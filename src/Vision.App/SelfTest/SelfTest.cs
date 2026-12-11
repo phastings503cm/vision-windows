@@ -225,6 +225,16 @@ public sealed partial class SelfTest
 
             await CapturePool(window, model);
 
+            // A chat another app starts through the dispatch folder.
+            try
+            {
+                await CaptureDispatch(window, model);
+            }
+            catch (Exception error)
+            {
+                Fail("dispatch", error);
+            }
+
             await CaptureMachineGlow(window, model, chat);
 
             // A turn's checkpoint and its rewind, the Rewind window, the MCP import and a Sensitive chat (10-19 #20).

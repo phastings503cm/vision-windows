@@ -54,6 +54,8 @@ public sealed partial class AgentHost
     private IProviderClient MakeChatClient(ProviderProfile profile, string sessionId)
     {
         var primary = MakeClient(profile, sessionId);
+        // A chat another app started stays on its model: a backup could be somewhere its material isn't allowed to go.
+        if (Session(sessionId)?.PinnedRoute is not null) return primary;
         var backups = BackupRoutes(profile.RouteId).Where(b => !b.IsInteractiveOnly || !IsUnattended(sessionId)).ToList();
         // A Sensitive chat falls over only to models it may use.
         // A Sensitive chat falls over only to routes it may use.
@@ -94,14 +96,14 @@ public sealed partial class AgentHost
     }
 
     /// <summary>Changes when what a chat's engine is built with around the model does (the shield's settings, the backups,
-    /// the subagent servers and their privacy), so the engine is rebuilt exactly then.</summary>
-    private string RoutingStamp(ProviderProfile chatRoute, SessionVM? vm = null)
+    /// the chat's subagent pool — never how busy its servers are) and its sensitivity, so the engine, and the prompt cache
+    /// with it, is rebuilt exactly then.</summary>
+    private string RoutingStamp(ProviderProfile chatRoute, SubagentPool pool, bool pinned, SessionVM? vm = null)
     {
         var backups = string.Join(",", RouteRoster.Backups(Config.Providers, chatRoute.RouteId).Select(b => b.RouteId + (b.IsPrivateRoute ? "+p" : "")));
-        var servers = string.Join(",", Fleet.Servers.Select(s => s.Label + (s.IsPrivate ? "+p" : "")));
         // A chat's sensitivity changes its shield and its prompt; the MCP servers' tools change its tool list.
         var power = vm is null ? "" : $"|s={vm.Sensitive}|mcp={Mcp.Revision}";
-        return $"{Config.Privacy}|{chatRoute.IsPrivateRoute}|{chatRoute.IsInteractiveOnly}|{backups}|{servers}{power}";
+        return $"{Config.Privacy}|{chatRoute.IsPrivateRoute}|{chatRoute.IsInteractiveOnly}|{backups}|{pool.Signature}|{pinned}{power}";
     }
 
     // MARK: Interactive-only plans
