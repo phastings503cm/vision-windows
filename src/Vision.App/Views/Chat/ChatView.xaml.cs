@@ -335,6 +335,9 @@ public partial class ChatView : UserControl
     /// <summary>Paste whatever is on the clipboard into the prompt box, for the self-test.</summary>
     internal bool SelfTestPasteAttachments() => PasteAttachments();
 
+    /// <summary>The context-menu / Shift+Insert paste route, for the self-test.</summary>
+    internal bool SelfTestAttachFromPaste(System.Windows.IDataObject data) => AttachFromDataObject(data);
+
     /// <summary>The transcript's scroll viewer, for the self-test's measurements.</summary>
     internal ScrollViewer? SelfTestScroller
     {
@@ -1139,10 +1142,51 @@ public partial class ChatView : UserControl
     /// <summary>A paste over 400 lines or 20,000 characters goes in as a "Pasted text" chip, not as text in the box.</summary>
     private void OnComposerPasting(object sender, DataObjectPastingEventArgs e)
     {
+        // A picture pasted with the context menu or Shift+Insert: Ctrl+V is handled on the way down, but every paste
+        // route lands here, and without this one an image would appear to do nothing at all.
+        if (_model.Config.PasteAttachmentsEnabled && AttachFromDataObject(e.DataObject))
+        {
+            e.CancelCommand();
+            return;
+        }
         if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText, autoConvert: true)) return;
         if (e.DataObject.GetData(DataFormats.UnicodeText, autoConvert: true) is not string text || !PastedText.IsLarge(text)) return;
         e.CancelCommand();
         AddPasted(text);
+    }
+
+    /// <summary>
+    /// Attach a picture or files from a paste's data object. Only when there is no plain text to paste instead: copying
+    /// text often also offers a rendered bitmap (rich-text editors do), and pasting prose must never turn into an
+    /// attachment. Ctrl+V with a picture keeps its own path, which prefers the picture over the text.
+    /// </summary>
+    private bool AttachFromDataObject(IDataObject? data)
+    {
+        if (data is null) return false;
+        try
+        {
+            if (data.GetDataPresent(DataFormats.UnicodeText, autoConvert: true)
+                && data.GetData(DataFormats.UnicodeText, autoConvert: true) is string text && text.Length > 0)
+                return false;
+
+            if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths)
+            {
+                foreach (var path in paths) Stage(path);
+                FocusComposer();
+                return true;
+            }
+            if (data.GetDataPresent(DataFormats.Bitmap) && data.GetData(DataFormats.Bitmap, autoConvert: true) is BitmapSource image
+                && ImageTools.ToAttachmentPng(image) is { } png)
+            {
+                AddPastedImage(png);
+                return true;
+            }
+        }
+        catch (ExternalException)
+        {
+            // Another app holds the clipboard; let the normal paste go ahead.
+        }
+        return false;
     }
 
     private void OnComposerDragOver(object sender, DragEventArgs e)

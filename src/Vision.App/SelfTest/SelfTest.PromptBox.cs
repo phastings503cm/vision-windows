@@ -86,6 +86,26 @@ public sealed partial class SelfTest
                 await Settle(600);
                 Capture(window, "chat-pasted-image");
                 view.SelfTestClearAttachments();
+
+                // The context menu's Paste and Shift+Insert reach the box through the pasting handler, not the
+                // Ctrl+V key. A picture with no text beside it must attach there too.
+                var data = new DataObject();
+                data.SetImage(LoadPng(png));
+                var attachedHere = view.SelfTestAttachFromPaste(data);
+                if (!attachedHere || view.SelfTestAttachmentCount == 0)
+                    Fail("chat-auto-correct", new InvalidOperationException("Paste from the context menu attached nothing"));
+                Note($"paste (context menu route): {view.SelfTestChipLabels.Count} attachment(s)");
+                view.SelfTestClearAttachments();
+
+                // A copy that carries both a picture and text is prose: it must paste as text, not as an image.
+                var both = new DataObject();
+                both.SetImage(LoadPng(png));
+                both.SetText("plain words, not a picture");
+                if (view.SelfTestAttachFromPaste(both))
+                    Fail("chat-auto-correct", new InvalidOperationException("text with a rendered bitmap was attached as a picture"));
+                if (view.SelfTestAttachmentCount != 0)
+                    Fail("chat-auto-correct", new InvalidOperationException("text with a rendered bitmap left an attachment behind"));
+                Note("paste: text that also carries a bitmap pastes as text, as it should");
             }
 
             await Settle(300);
