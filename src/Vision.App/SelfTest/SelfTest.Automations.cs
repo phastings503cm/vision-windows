@@ -3,11 +3,36 @@ using System.Windows;
 using Vision.App.Model;
 using Vision.App.Views;
 using Vision.Core;
+using MessageRole = Vision.App.Model.MessageRole;
 
 namespace Vision.App;
 
 public sealed partial class SelfTest
 {
+    /// <summary>Agent mode (Ctrl+3): the persistent thread, with what it remembers and the skill it kept — against demo data,
+    /// with nothing sent anywhere.</summary>
+    private async Task PrepareAgentMode(AppModel model, Window window)
+    {
+        try
+        {
+            model.Mode = WorkspaceMode.Agent;
+            var thread = model.Host.EnterAgentMode();
+            thread.AppendMessage(MessageRole.User, "Remember that the staging server is called orion, and keep the weekly sweep procedure as a skill.");
+            thread.AppendMessage(MessageRole.Assistant,
+                "Saved to memory: the staging server is called orion.\n\n" +
+                "And the sweep is a skill now — **weekly-ticket-sweep** — active from the next turn in every chat:\n\n" +
+                "1. Open the 503cm-help queue and filter to New.\n2. Route each ticket to its group.\n3. Post the count here.");
+            thread.AddFinishedTool("t1", "save_memory", "the staging server is called orion", "Saved", "Remembered.", true, DateTimeOffset.Now);
+            thread.AddFinishedTool("t2", "create_skill", "weekly-ticket-sweep", "Saved skill", "Saved skill “weekly-ticket-sweep”.", true, DateTimeOffset.Now.AddSeconds(1));
+            await Settle();
+            Capture(window, "agent-mode");
+        }
+        catch (Exception error)
+        {
+            Fail("agent mode", error);
+        }
+    }
+
     /// <summary>The Automations mode's picture (10-19 #20): a calendar with what is coming, the list, and one automation's
     /// history — against built-in demo data, no timer running, nothing sent anywhere.</summary>
     private async Task PrepareAutomations(AppModel model, Window window)

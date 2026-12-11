@@ -180,6 +180,8 @@ public sealed record EngineConfig(string Model)
     /// <summary>How many pictures one request may carry (a vision model's own limit; the rest roll off). 0 = no
     /// limit.</summary>
     public int MaxPictures { get; init; } = 8;
+    /// <summary>The workspace is the app's own scratch area, not a project the user opened.</summary>
+    public bool WorkspaceIsScratch { get; init; }
 }
 
 /// <summary>Called before each retry of a failed model call: the host re-resolves the route (the
@@ -402,6 +404,7 @@ public sealed class Engine
             AgentTypes = AgentTypes,
             Retry = Config.Retry,
             VisionEnabled = Config.VisionEnabled,
+            WorkspaceIsScratch = Config.WorkspaceIsScratch,
             Temperature = Config.Temperature,
             MaxOutputTokens = Config.MaxOutputTokens,
             Checkpoint = Checkpoints?.Current,

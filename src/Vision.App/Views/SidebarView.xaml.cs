@@ -36,6 +36,8 @@ public partial class SidebarView : UserControl
         _model = model;
         DataContext = model;
         _chats = new ListCollectionView(model.Host.Sessions);
+        _chats.IsLiveFiltering = true;
+        _chats.LiveFilteringProperties.Add(nameof(SessionVM.IsAgent));
         _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.Running), ListSortDirection.Descending));
         _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.UpdatedAt), ListSortDirection.Descending));
         _chats.IsLiveSorting = true;
@@ -115,9 +117,10 @@ public partial class SidebarView : UserControl
     private void Search_Changed(object sender, TextChangedEventArgs e)
     {
         var query = SearchBox.Text.Trim();
-        _chats.Filter = query.Length == 0
-            ? null
-            : item => item is SessionVM s && s.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+        // Agent mode's threads belong to Agent mode, not to the chat list (the Mac's sidebar does the same).
+        // Always a filter, so agent threads never show; the search narrows it when there is one.
+        _chats.Filter = item => item is SessionVM s && !s.IsAgent
+                               && (query.Length == 0 || s.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase));
     }
 
     private void ChatList_KeyDown(object sender, KeyEventArgs e)

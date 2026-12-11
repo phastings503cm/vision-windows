@@ -109,6 +109,14 @@ public sealed class GeneralPage : UserControl
             "when one needs the real mouse, chats take turns and wait while you use it. Ctrl+Alt+. stops them from any app.",
             Ui.Toggle(config.MachineOwnAppsOnly, on => config.MachineOwnAppsOnly = on), Icons.Shield));
 
+        // Agent mode
+        page.Children.Add(Ui.Section("Agent mode"));
+        page.Children.Add(Ui.Row("Save skills without asking",
+            "In Agent mode (Ctrl+3) the agent keeps the procedures worth repeating as skills. On, they go live at once and are " +
+            "available from the next turn in every chat. Off, they wait as drafts in Settings › Skills for you to approve, like " +
+            "a skill any other chat writes.",
+            Ui.Toggle(config.AgentSavesSkills, on => config.AgentSavesSkills = on), Icons.Robot));
+
         // The local API server
         page.Children.Add(Ui.Section("Local API server"));
         var apiPort = Ui.Field(config.ApiServerPort.ToString(System.Globalization.CultureInfo.InvariantCulture), placeholder: "8337", width: 90);

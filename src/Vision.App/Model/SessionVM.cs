@@ -253,6 +253,9 @@ public sealed partial class SessionVM : ObservableObject
     [ObservableProperty] private bool _sensitive;
     /// <summary>Other folders this chat works in, besides its project folder (the Mac's "extra folders").</summary>
     [ObservableProperty] private IReadOnlyList<string> _extraFolders = [];
+    /// <summary>An Agent mode thread rather than an ordinary chat: it carries on indefinitely in the agent's own folder, with
+    /// the agent's memory and skill habits in its prompt (the same flag Vision for macOS keeps on a session).</summary>
+    [ObservableProperty] private bool _isAgent;
     /// <summary>The model's live reasoning for the current step (not persisted).</summary>
     [ObservableProperty] private string _reasoning = "";
     [ObservableProperty] private DateTimeOffset? _reasoningStarted;

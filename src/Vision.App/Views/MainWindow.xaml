@@ -21,6 +21,8 @@
                     <MenuItem Header="_File">
                         <MenuItem Header="_New Chat" InputGestureText="Ctrl+N" Click="NewChat_Click" />
                         <MenuItem Header="New Chat _Without a Project" InputGestureText="Ctrl+Shift+N" Click="NewPlainChat_Click" />
+                        <MenuItem Header="New _Agent Thread" InputGestureText="Ctrl+3" Click="NewAgentThread_Click"
+                                  ToolTip="A fresh persistent thread in the agent's own folder" />
                         <MenuItem Header="New Chat in a _Worktree…" Click="NewWorktreeChat_Click"
                                   ToolTip="An isolated copy of the repository on its own branch, cut from the one the project is on; merge it back when the work is done" />
                         <MenuItem Header="_Open Folder…" InputGestureText="Ctrl+O" Click="OpenFolder_Click" />
@@ -50,7 +52,8 @@
                     <MenuItem Header="_View">
                         <MenuItem Header="_Chat" InputGestureText="Ctrl+1" Click="ChatMode_Click" />
                         <MenuItem Header="C_ode" InputGestureText="Ctrl+2" Click="CodeMode_Click" />
-                        <MenuItem Header="_Automations" InputGestureText="Ctrl+3" Click="AutomationsMode_Click" />
+                        <MenuItem Header="A_gent" InputGestureText="Ctrl+3" Click="AgentMode_Click" />
+                        <MenuItem Header="_Automations" InputGestureText="Ctrl+4" Click="AutomationsMode_Click" />
                         <Separator />
                         <MenuItem Header="Toggle _Sidebar" InputGestureText="Ctrl+Shift+E" Click="ToggleSidebar_Click" />
                         <MenuItem Header="Toggle _File Tree" InputGestureText="Ctrl+B" Click="ToggleTree_Click" />
@@ -118,8 +121,15 @@
                                 <TextBlock Text="Code" />
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton x:Name="AgentModeButton" Style="{StaticResource Segment}" GroupName="Mode" Click="AgentMode_Click"
+                                     ToolTip="Agent (Ctrl+3) — one persistent thread that remembers, writes skills and schedules work">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" FontSize="13" Text="{x:Static infra:Icons.Robot}" Margin="0,0,6,0" />
+                                <TextBlock Text="Agent" />
+                            </StackPanel>
+                        </RadioButton>
                         <RadioButton x:Name="AutomationsModeButton" Style="{StaticResource Segment}" GroupName="Mode" Click="AutomationsMode_Click"
-                                     ToolTip="Automations (Ctrl+3) — scheduled prompts that run unattended in their own chat">
+                                     ToolTip="Automations (Ctrl+4) — scheduled prompts that run unattended in their own chat">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Glyph}" FontSize="13" Text="{x:Static infra:Icons.Recent}" Margin="0,0,6,0" />
                                 <TextBlock Text="Automations" />

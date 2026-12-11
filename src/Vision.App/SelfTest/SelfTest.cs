@@ -118,7 +118,10 @@ public sealed partial class SelfTest
             await Settle();
             Capture(window, "new-chat");
 
-            // Automations (Ctrl+3): the calendar, the list and one automation's history.
+            // Agent mode (Ctrl+3): the persistent thread, its memory and the skill it kept.
+            await PrepareAgentMode(model, window);
+
+            // Automations (Ctrl+4): the calendar, the list and one automation's history.
             await PrepareAutomations(model, window);
 
             // Settings › MCP Servers shows three servers: connected, failed, off (10-19 #20).

@@ -9,7 +9,7 @@ using Microsoft.Win32;
 namespace Vision.App.Model;
 
 /// <summary>Which half of the window is showing.</summary>
-public enum WorkspaceMode { Chat, Code, Automations }
+public enum WorkspaceMode { Chat, Code, Agent, Automations }
 
 /// <summary>Settings pages. (<see cref="Spark"/> is the "Model servers" page: the Spark Swapper boxes.)</summary>
 public enum SettingsTab { General, Models, Spark, Skills, Plugins, Editor, Guardian, ImportExport, ClaudeCode, Mcp }
@@ -27,7 +27,7 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>File tree, open editors, and terminals for the current project.</summary>
     public CodeWorkspace Code { get; }
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsChatMode), nameof(IsCodeMode), nameof(IsAutomationsMode))] private WorkspaceMode _mode;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsChatMode), nameof(IsCodeMode), nameof(IsAgentMode), nameof(IsAutomationsMode))] private WorkspaceMode _mode;
     /// <summary>The folder both modes operate in.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProjectName))] private string? _project;
     /// <summary>A newer release is available (shown as a banner until dismissed).</summary>
@@ -73,6 +73,7 @@ public sealed partial class AppModel : ObservableObject
         _mode = config.LastMode switch
         {
             "code" => WorkspaceMode.Code,
+            "agent" => WorkspaceMode.Agent,
             "automations" => WorkspaceMode.Automations,
             _ => WorkspaceMode.Chat,
         };
@@ -107,6 +108,7 @@ public sealed partial class AppModel : ObservableObject
 
     public bool IsChatMode => Mode == WorkspaceMode.Chat;
     public bool IsCodeMode => Mode == WorkspaceMode.Code;
+    public bool IsAgentMode => Mode == WorkspaceMode.Agent;
     public bool IsAutomationsMode => Mode == WorkspaceMode.Automations;
     public string? ProjectName => Project is null ? null : Path.GetFileName(Project.TrimEnd('\\', '/'));
     public SessionVM? SelectedSession => Host.Selected;
@@ -115,6 +117,7 @@ public sealed partial class AppModel : ObservableObject
     partial void OnModeChanged(WorkspaceMode value) => Config.LastMode = value switch
     {
         WorkspaceMode.Code => "code",
+        WorkspaceMode.Agent => "agent",
         WorkspaceMode.Automations => "automations",
         _ => "chat",
     };

@@ -146,6 +146,9 @@ public sealed partial class AppConfig : ObservableObject
     [ObservableProperty] private bool _apiServerEnabled = false;
     /// <summary>The local API server's port (default 8337, as on the Mac).</summary>
     [ObservableProperty] private int _apiServerPort = 8337;
+    /// <summary>In Agent mode, skills the agent writes go live at once. Off: they wait as drafts for approval, like every
+    /// other chat (Settings › Agent mode).</summary>
+    [ObservableProperty] private bool _agentSavesSkills = true;
 
     /// <summary>Skill ids (file paths) switched off everywhere.</summary>
     public HashSet<string> DisabledSkills { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -604,6 +607,7 @@ public sealed partial class AppConfig : ObservableObject
         public int? PicturesPerRequest { get; set; }
         public bool? GitSyncEnabled { get; set; }
         public bool? ApiServerEnabled { get; set; }
+        public bool? AgentSavesSkills { get; set; }
         public int? ApiServerPort { get; set; }
         public List<SwapperConnection>? SwapperConnections { get; set; }
         public StoredPrivacy? Privacy { get; set; }
@@ -674,6 +678,7 @@ public sealed partial class AppConfig : ObservableObject
             GitSyncEnabled = stored?.GitSyncEnabled ?? true;
             ApiServerEnabled = stored?.ApiServerEnabled ?? false;
             ApiServerPort = Math.Clamp(stored?.ApiServerPort ?? 8337, 1, 65535);
+            AgentSavesSkills = stored?.AgentSavesSkills ?? true;
             Privacy = ReadPrivacy(stored?.Privacy, out migratePrivacy);
             foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
@@ -842,6 +847,7 @@ public sealed partial class AppConfig : ObservableObject
             GitSyncEnabled = GitSyncEnabled,
             ApiServerEnabled = ApiServerEnabled,
             ApiServerPort = ApiServerPort,
+            AgentSavesSkills = AgentSavesSkills,
             SubagentsUsePrimary = SubagentsUsePrimary,
             SwapperConnections = SwapperConnections.Select(c => c.DeepCopy()).ToList(),
             Privacy = WritePrivacy(Privacy),
