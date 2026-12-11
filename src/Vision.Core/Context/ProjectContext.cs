@@ -128,10 +128,12 @@ public sealed record ProjectContext(string Root, IReadOnlyList<InstructionFile> 
 
     /// <summary>The block appended to the system prompt for this project. Skills are advertised by
     /// name + description only; the model reads the SKILL.md with read_file when one applies.</summary>
-    public string PromptSupplement(string environment, bool includeSkills = true)
+    public string PromptSupplement(string environment, bool includeSkills = true, bool includeWorkingRules = false)
     {
         var parts = new List<string> { environment };
         foreach (var file in Instructions) parts.Add(Introduce(file));
+
+        if (includeWorkingRules) parts.Add(WorkingRules.Persistence);
 
         if (includeSkills && Skills.Count > 0)
         {

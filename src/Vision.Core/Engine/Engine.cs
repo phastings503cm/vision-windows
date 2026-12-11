@@ -174,6 +174,12 @@ public sealed record EngineConfig(string Model)
     public int StallStopAt { get; init; } = 8;
     /// <summary>Replies in a row cut off by the output-token limit that are continued automatically.</summary>
     public int MaxTruncationContinuations { get; init; } = 6;
+    /// <summary>Reply to a message-less, tool-less reply by asking the model to carry on (or say what it did), up to
+    /// <see cref="FollowThrough.MaxInARow"/> in a row — the backstop for "let me now…" and nothing else.</summary>
+    public bool FollowThrough { get; init; } = true;
+    /// <summary>How many pictures one request may carry (a vision model's own limit; the rest roll off). 0 = no
+    /// limit.</summary>
+    public int MaxPictures { get; init; } = 8;
 }
 
 /// <summary>Called before each retry of a failed model call: the host re-resolves the route (the
@@ -234,6 +240,9 @@ public sealed class Engine
     public AgentCatalog? AgentTypes { get; init; }
     /// <summary>Answers repeated read-only calls without redoing (or re-sending) the work; null = no caching.</summary>
     public ToolCache? Cache { get; init; }
+    /// <summary>Messages the person sends while this run works, read at the run's next step (null = the run takes
+    /// none: a queue task, a compaction, a subagent).</summary>
+    public SteeringInbox? Steering { get; init; }
     /// <summary>Where the running turn's checkpoint is (the host sets it per turn); null = file changes aren't recorded.</summary>
     public CheckpointSlot? Checkpoints { get; init; }
     /// <summary>The chat is marked Sensitive.</summary>
@@ -349,6 +358,25 @@ public sealed class Engine
         var batchSize = 0;         // tool calls in the model turn being recorded
         var lastRead = new Dictionary<string, string>(StringComparer.Ordinal); // read_file arguments → result key of the last full read
         var toolImages = new List<(string Tool, IReadOnlyList<MessageAttachment> Images)>();
+        var followUps = 0;         // automatic "carry on" messages sent in this run
+        var followUpsInARow = 0;
+        var workedWithTools = false;
+
+        // Messages the person sent while this run was working are read at the run's next step (and before it
+        // would end), so the model adjusts instead of waiting for the turn to finish.
+        bool TakeSteering()
+        {
+            if (Steering is null || !Steering.HasWaiting) return false;
+            var waiting = Steering.Deliver();
+            if (waiting.Count == 0) return false;
+            messages.Add(new LlmMessage(MessageRole.User, SteeringInbox.Wrap(waiting.Select(m => m.Text)))
+            {
+                ImageSource = "steering",
+                Attachments = waiting.SelectMany(m => m.Attachments).ToList() is { Count: > 0 } files ? files : null,
+            });
+            progress?.Update(messages);
+            return true;
+        }
 
         ToolContext MakeContext() => new()
         {
@@ -481,6 +509,8 @@ public sealed class Engine
             }
             segmentSteps++;
             cancellationToken.ThrowIfCancellationRequested();
+            // What the person typed while the agent worked, before the next model call.
+            TakeSteering();
 
             // -- Model turn (retried while the server is unavailable) --
             var text = new StringBuilder();
@@ -521,6 +551,7 @@ public sealed class Engine
                 cancellationToken.ThrowIfCancellationRequested();
 
                 PruneToolImages(messages, Config.MaxToolImageMessages);
+                if (Config.MaxPictures > 0) PrunePictures(messages, Config.MaxPictures);
                 var request = new LlmRequest(SystemPrompt, messages.ToList(), Registry.Specs, model,
                     Config.Temperature, Config.MaxOutputTokens, Config.Thinking);
 
@@ -610,12 +641,33 @@ public sealed class Engine
 
             if (calls.Count == 0)
             {
+                // A message that arrived while the final answer was being written keeps the turn going for another
+                // step, so the model reads it before anyone is told the run is over.
+                if (TakeSteering() && followUps < FollowThrough.MaxPerRun)
+                {
+                    followUps++;
+                    continue;
+                }
                 // Cut off by the output-token limit rather than finished: pick up where the reply
                 // stopped instead of leaving the user to type "continue".
                 if (IsTruncated(finish) && truncations < Config.MaxTruncationContinuations)
                 {
                     truncations++;
                     messages.Add(new LlmMessage(MessageRole.User, TruncationNotice) { ImageSource = "output limit" });
+                    progress?.Update(messages);
+                    continue;
+                }
+                // "Now let me take a screenshot." with no call in it: the work stopped short, not finished. Ask for the
+                // call (or, if it really is done, the result) instead of ending the run — a bounded number of times.
+                // A reply the truncation continuations already ran out on is theirs to end, not this one's.
+                if (!IsTruncated(finish) && Config.FollowThrough && followUps < FollowThrough.MaxPerRun
+                    && followUpsInARow < FollowThrough.MaxInARow
+                    && FollowThrough.Find(finalText, finish, workedWithTools) is { } gap
+                    && !(gap is FollowThrough.Gap.Announced && handsTurnBack(finalText)))
+                {
+                    followUps++;
+                    followUpsInARow++;
+                    messages.Add(new LlmMessage(MessageRole.User, FollowThrough.Nudge(gap)) { ImageSource = FollowThrough.Source });
                     progress?.Update(messages);
                     continue;
                 }
@@ -646,7 +698,9 @@ public sealed class Engine
                 continue;
             }
             truncations = 0;
+            followUpsInARow = 0;
             batchSize = calls.Count;
+            workedWithTools = true;
 
             // -- Tool turns --
             toolImages.Clear();
@@ -760,8 +814,46 @@ public sealed class Engine
                              LastReply: lastReplyText);
     }
 
+    /// <summary>Whether a reply that announced a next step actually hands the turn back to the person ("… let me know
+    /// and I'll run it"). A reply like that is a finished turn, not a dropped task.</summary>
+    private static bool handsTurnBack(string reply)
+    {
+        var closing = FollowThrough.ClosingLine(reply) ?? "";
+        var text = closing.ToLowerInvariant();
+        return text.Contains("let me know") || text.Contains("if you'd like") || text.Contains("if you want")
+               || text.Contains("would you like") || text.Contains("shall i") || text.Contains("should i")
+               || text.Contains("want me to") || text.Contains("your call") || text.Contains("say the word");
+    }
+
+    /// <summary>How many pictures one request may carry. Everything older than the newest <paramref name="budget"/> stays
+    /// on disk and is replaced by a line naming it, so a long screenshot-heavy chat never hits a server's per-request
+    /// picture limit. The newest message's own pictures and the last capture always travel.</summary>
+    public static void PrunePictures(List<LlmMessage> messages, int budget)
+    {
+        if (budget <= 0) return;
+        var total = messages.Sum(m => m.Attachments?.Count ?? 0);
+        if (total <= budget) return;
+        // Walk backwards: what the newest messages carry travels first.
+        var left = budget;
+        for (var index = messages.Count - 1; index >= 0; index--)
+        {
+            if (messages[index].Attachments is not { Count: > 0 } attachments) continue;
+            var keep = Math.Min(attachments.Count, left);
+            var rolled = attachments.Count - keep;
+            left -= keep;
+            if (rolled == 0) continue;
+            messages[index] = messages[index] with
+            {
+                // Keep the newest of this message's pictures when some of them fit.
+                Attachments = keep > 0 ? attachments.Skip(rolled).ToList() : null,
+                Content = (messages[index].Content ?? "") +
+                          $"\n({rolled} earlier picture{(rolled == 1 ? "" : "s")} rolled off to stay inside the model's " +
+                          "picture limit — kept on disk; view_image can show one again.)",
+            };
+        }
+    }
+
     /// <summary>One last model call with no more work asked of it: the report of a run that hit its step
-    /// budget. Null when the model has nothing to say or the call fails (the caller keeps what it has).</summary>
     private async Task<string?> WrapUpAsync(List<LlmMessage> messages, ILlmClient client, string model,
                                             Action<EngineEvent> sink, RunProgress? progress, CancellationToken cancellationToken)
     {

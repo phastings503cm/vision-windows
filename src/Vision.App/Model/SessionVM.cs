@@ -43,6 +43,18 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
 
     public bool HasAttachments => Attachments.Count > 0;
 
+    /// <summary>A message sent while the agent was working: null for an ordinary one; "sent" until the agent reads it at
+    /// its next step ("read"), or "returned" when the run ended first and it went back to the composer.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSteering), nameof(SteeringNote))] private string? _steering;
+    public bool IsSteering => Steering is not null;
+    public string? SteeringNote => Steering switch
+    {
+        "sent" => "Sent while working — read at the agent's next step.",
+        "read" => "Read by the agent.",
+        "returned" => "The run ended before the agent read this — it's back in the box.",
+        _ => null,
+    };
+
     // A long user message (a big paste in a chat from before pastes became attachments, or typed text) shows its first
     // lines and opens in a viewer on demand: laid out in full inside the transcript, a 10,000-line message is one row
     // hundreds of screens tall that the wheel crawls through 48 pixels at a time, re-wrapped on every resize.
@@ -363,6 +375,29 @@ public sealed partial class SessionVM : ObservableObject
     }
 
     public void Note(string text, MessageRole role = MessageRole.Notice) => AppendMessage(role, text);
+
+    /// <summary>A message the person sent while the agent was working, as its own bubble.</summary>
+    public string AppendSteering(string id, string text, DateTimeOffset at)
+    {
+        var entry = new MessageEntryVM(MessageRole.User, text, id, at) { Steering = "sent" };
+        Entries.Add(entry);
+        UpdatedAt = DateTimeOffset.Now;
+        ContentChanged?.Invoke();
+        return entry.Id;
+    }
+
+    /// <summary>The agent read the steering message at its next step.</summary>
+    public void MarkSteeringRead(string id)
+    {
+        if (Entries.FirstOrDefault(e => e.Id == id) is MessageEntryVM message) message.Steering = "read";
+    }
+
+    /// <summary>The run ended before the message was read: it went back to the composer.</summary>
+    public void MarkSteeringReturned(string id)
+    {
+        if (Entries.FirstOrDefault(e => e.Id == id) is MessageEntryVM message) message.Steering = "returned";
+        else Note("A message sent while the agent worked wasn't read — the run ended first.");
+    }
 
     /// <summary>Replace the badges under a user message (once its attachments are prepared and saved).</summary>
     public void SetAttachments(string entryId, IReadOnlyList<AttachmentBadge> badges)

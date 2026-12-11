@@ -135,6 +135,10 @@ public sealed partial class AppConfig : ObservableObject
     [ObservableProperty] private bool _memoryEnabled = true;
     /// <summary>When every subagent server (worker) is busy, let subagents also run on the main model server.</summary>
     [ObservableProperty] private bool _subagentsUsePrimary = true;
+    /// <summary>Settings › General › Pictures per request: how many pictures one request may carry. A vision model takes
+    /// only so many (vLLM refuses the whole request past its limit), so older ones roll off and are kept on disk. The
+    /// same setting and the same default (8) as Vision for macOS.</summary>
+    [ObservableProperty] private int _picturesPerRequest = 8;
 
     /// <summary>Skill ids (file paths) switched off everywhere.</summary>
     public HashSet<string> DisabledSkills { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -590,6 +594,7 @@ public sealed partial class AppConfig : ObservableObject
         public int? ValidationRetryCap { get; set; }
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
+        public int? PicturesPerRequest { get; set; }
         public List<SwapperConnection>? SwapperConnections { get; set; }
         public StoredPrivacy? Privacy { get; set; }
         public List<string>? SensitiveProjects { get; set; }
@@ -655,6 +660,7 @@ public sealed partial class AppConfig : ObservableObject
             ValidationRetryCap = stored?.ValidationRetryCap is > 0 and var cap ? cap : null;
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
+            PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
             Privacy = ReadPrivacy(stored?.Privacy, out migratePrivacy);
             foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
@@ -819,6 +825,7 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelAutoOpen = PlanPanelAutoOpen,
             ValidationRetryCap = ValidationRetryCap,
             MemoryEnabled = MemoryEnabled,
+            PicturesPerRequest = PicturesPerRequest,
             SubagentsUsePrimary = SubagentsUsePrimary,
             SwapperConnections = SwapperConnections.Select(c => c.DeepCopy()).ToList(),
             Privacy = WritePrivacy(Privacy),

@@ -117,6 +117,7 @@ public sealed partial class AgentHost : ObservableObject
         RefreshDrafts();
         InitQueue();
         InitAgents(memory);
+        HarnessMemory = new HarnessMemory(DataFolder);
         Vault.Changed += (_, _) => _dispatcher.BeginInvoke(() => VaultRevision = Vault.Revision);
     }
 
@@ -421,7 +422,10 @@ public sealed partial class AgentHost : ObservableObject
         if (context is not null && Config.MemoryEnabled) context = MemoryInstructions.Slim(context, Memory);
         var environment = Vision.Core.ProjectContext.EnvironmentBlock(workspace, profile.Model, vm.Preset, shell, scratch: plain);
         var basePrompt = _customPrompt ? _basePrompt : PlainChat.BasePrompt(vm.WorkspacePath, workspace, _basePrompt);
-        var prompt = basePrompt + "\n\n" + (context?.PromptSupplement(environment, includeSkills: false) ?? environment);
+        // Staying on task is said plainly (a smaller model drops it otherwise), and how to look at a screen when the
+        // computer tools are on.
+        var prompt = basePrompt + "\n\n" + (context?.PromptSupplement(environment, includeSkills: false, includeWorkingRules: true) ?? environment);
+        if (Config.ComputerToolsEnabled) prompt += "\n\n" + WorkingRules.Screen;
         // Skills: always-on rules, the ones the user selected for this chat, and a catalog the
         // model can load from with use_skill.
         if (skillState.Result.Text.Length > 0) prompt += "\n\n" + skillState.Result.Text;
@@ -472,6 +476,18 @@ public sealed partial class AgentHost : ObservableObject
                 _dispatcher.InvokeAsync(() => AgentQueueTask(title, details, front, start, sessionId)).Task));
             extra.Add(new ProposeSkillTool(vm.WorkspacePath, SkillLocations));
         }
+        // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
+        // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault
+        // or this PC's memory is not something Plan only mode does.
+        extra.Add(new ChatSearchTool(Log));
+        extra.Add(new HarnessInfoTool(Vault, HarnessMemory, PromptCount, HarnessExtrasHook is null ? null : HarnessExtras));
+        if (vm.Preset != PermissionPreset.Plan)
+        {
+            extra.Add(new VaultAddTool(Vault, () => VaultRevision = Vault.Revision));
+            extra.Add(new VaultUpdateTool(Vault, () => VaultRevision = Vault.Revision));
+            extra.Add(new VaultDeleteTool(Vault, () => VaultRevision = Vault.Revision));
+            extra.Add(new ImportMemoryTool(HarnessMemory));
+        }
         // The person's MCP servers' tools (built-ins and the tools above keep their names).
         extra.AddRange(Mcp.ToolsFor(vm.WorkspacePath, builtins.Names.Concat(extra.Select(t => t.Name)).ToList()));
         var registry = builtins.Adding(extra);
@@ -492,10 +508,13 @@ public sealed partial class AgentHost : ObservableObject
                 // turn) is the backstop for a run that explores for ever with ever-different calls.
                 ContinueAfterLimit = true,
                 MaxCheckpoints = 12,
+                // The model's own per-request picture ceiling; older pictures roll off (kept on disk).
+                MaxPictures = Config.PicturesPerRequest,
             },
             workspace, policy,
             (id, name, detail) => _dispatcher.InvokeAsync(() => AskGateAsync(sessionId, id, name, detail)).Task.Unwrap())
         {
+            Steering = SteeringFor(sessionId),
             OnTodos = todos => _dispatcher.BeginInvoke(() => Session(sessionId)?.SetTodos(todos)),
             Compactor = (used, messages, ct) =>
                 _dispatcher.InvokeAsync(() => CompactTranscriptAsync(sessionId, used, messages, ct)).Task.Unwrap(),
