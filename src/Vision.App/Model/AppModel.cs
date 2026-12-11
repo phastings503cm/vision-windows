@@ -206,7 +206,11 @@ public sealed partial class AppModel : ObservableObject
 
     public SessionVM NewChat()
     {
-        var session = Host.NewSession(Project);
+        // A chat started in Code mode is a Code chat, so it takes that section's preset (which follows the default
+        // unless Code mode has been given one of its own).
+        var session = Mode == WorkspaceMode.Code
+            ? Host.NewSession(Project, Config.PresetFor(PresetSection.Code))
+            : Host.NewSession(Project);
         Host.EnsureContextProbe();
         return session;
     }

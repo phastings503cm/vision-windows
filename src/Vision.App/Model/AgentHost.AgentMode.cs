@@ -100,7 +100,7 @@ public sealed partial class AgentHost
     /// <summary>Start a new Agent mode thread in the agent's own folder.</summary>
     public SessionVM NewAgentThread()
     {
-        var vm = NewSession(AgentFolder, PermissionPreset.WorkspaceWrite);
+        var vm = NewSession(AgentFolder, Config.PresetFor(PresetSection.Agent));
         vm.IsAgent = true;
         Log.SetKind(vm.Id, "agent");
         RenameSession(vm.Id, "Agent");

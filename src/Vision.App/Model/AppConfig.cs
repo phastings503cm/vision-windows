@@ -74,6 +74,12 @@ public sealed partial class AppConfig : ObservableObject
     [ObservableProperty] private string? _activeRoute;
     /// <summary>A PermissionPreset raw value for new chats.</summary>
     [ObservableProperty] private string _preset = PermissionPreset.WorkspaceWrite.RawValue();
+    /// <summary>A PermissionPreset raw value for Code mode, or "inherit" to follow <see cref="Preset"/>.</summary>
+    [ObservableProperty] private string _codePreset = PresetSections.Inherit;
+    /// <summary>A PermissionPreset raw value for Agent mode threads, or "inherit".</summary>
+    [ObservableProperty] private string _agentPreset = PresetSections.Inherit;
+    /// <summary>A PermissionPreset raw value for automation runs, or "inherit".</summary>
+    [ObservableProperty] private string _automationsPreset = PresetSections.Inherit;
     [ObservableProperty] private bool _wizardCompleted;
 
     [ObservableProperty] private double _editorFontSize = 13;
@@ -196,6 +202,10 @@ public sealed partial class AppConfig : ObservableObject
         Persist();
     }
 
+    /// <summary>A section's stored preset, tolerantly: an older build's absent or unknown value means inherit.</summary>
+    private static string StoredPreset(string? raw) =>
+        raw is { Length: > 0 } value && PermissionPresets.FromRaw(value) is not null ? value : PresetSections.Inherit;
+
     public SkillSources SkillSources
     {
         get => (SkillSources)SkillSourcesRaw;
@@ -203,6 +213,38 @@ public sealed partial class AppConfig : ObservableObject
     }
 
     public PermissionPreset AsPreset => PermissionPresets.FromRaw(Preset) ?? PermissionPreset.WorkspaceWrite;
+
+    /// <summary>The preset this section's new chats start with: its own when one is chosen, otherwise the one new
+    /// chats start with (so a single choice still governs everything until a section is set apart).</summary>
+    public PermissionPreset PresetFor(PresetSection section)
+    {
+        var raw = section switch
+        {
+            PresetSection.Code => CodePreset,
+            PresetSection.Agent => AgentPreset,
+            _ => AutomationsPreset,
+        };
+        return PermissionPresets.FromRaw(raw) ?? AsPreset;
+    }
+
+    /// <summary>The stored value for a section (for the menu's tick and the settings page).</summary>
+    public string RawPresetFor(PresetSection section) => section switch
+    {
+        PresetSection.Code => CodePreset,
+        PresetSection.Agent => AgentPreset,
+        _ => AutomationsPreset,
+    };
+
+    /// <summary>Set a section's preset, or "inherit" to follow the default again.</summary>
+    public void SetPresetFor(PresetSection section, string raw)
+    {
+        switch (section)
+        {
+            case PresetSection.Code: CodePreset = raw; break;
+            case PresetSection.Agent: AgentPreset = raw; break;
+            default: AutomationsPreset = raw; break;
+        }
+    }
 
     public Vision.Core.AgentShell ResolvedAgentShell => Vision.Core.AgentShell.Resolve(AgentShell);
 
@@ -572,6 +614,9 @@ public sealed partial class AppConfig : ObservableObject
         public List<ProviderProfile>? Providers { get; set; }
         public string? ActiveRoute { get; set; }
         public string? Preset { get; set; }
+        public string? CodePreset { get; set; }
+        public string? AgentPreset { get; set; }
+        public string? AutomationsPreset { get; set; }
         public List<string>? RecentProjects { get; set; }
         public bool WizardCompleted { get; set; }
         public double? EditorFontSize { get; set; }
@@ -646,6 +691,9 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var p in stored?.Providers is { Count: > 0 } list ? list : ProviderProfile.Presets.ToList()) Providers.Add(p);
             ActiveRoute = stored?.ActiveRoute;
             Preset = stored?.Preset ?? PermissionPreset.WorkspaceWrite.RawValue();
+            CodePreset = StoredPreset(stored?.CodePreset);
+            AgentPreset = StoredPreset(stored?.AgentPreset);
+            AutomationsPreset = StoredPreset(stored?.AutomationsPreset);
             foreach (var p in stored?.RecentProjects ?? []) RecentProjects.Add(p);
             WizardCompleted = stored?.WizardCompleted ?? false;
             EditorFontSize = stored?.EditorFontSize ?? 13;
@@ -818,6 +866,9 @@ public sealed partial class AppConfig : ObservableObject
             Providers = Providers.Select(p => p.DeepCopy() with { ApiKey = null }).ToList(),
             ActiveRoute = ActiveRoute,
             Preset = Preset,
+            CodePreset = CodePreset == PresetSections.Inherit ? null : CodePreset,
+            AgentPreset = AgentPreset == PresetSections.Inherit ? null : AgentPreset,
+            AutomationsPreset = AutomationsPreset == PresetSections.Inherit ? null : AutomationsPreset,
             RecentProjects = RecentProjects.ToList(),
             WizardCompleted = WizardCompleted,
             EditorFontSize = EditorFontSize,

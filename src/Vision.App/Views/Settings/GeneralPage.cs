@@ -49,8 +49,54 @@ public sealed class GeneralPage : UserControl
             radio.Checked += (_, _) => Choose(preset, radio);
             presets.Children.Add(radio);
         }
-        presets.Children.Add(Ui.Secondary("Each chat keeps the preset it was created with. /plan switches a chat into plan mode."));
+        presets.Children.Add(Ui.Secondary("Each chat keeps the preset it was created with. Any chat can be moved to another " +
+                                          "preset from the top bar's permission menu."));
         page.Children.Add(Ui.Card(presets));
+
+        // Each mode can be set apart from the default. Agent threads and automation runs are unattended: nobody is at
+        // the keyboard to answer an approval, so what they may do without asking is decided here, ahead of time.
+        page.Children.Add(Ui.Section("Permissions by mode"));
+        var perMode = new StackPanel();
+        foreach (var section in PresetSections.All)
+        {
+            var picker = new ComboBox { MinWidth = 210 };
+            void Tick()
+            {
+                picker.Items.Clear();
+                picker.Items.Add(new ComboBoxItem
+                {
+                    Content = "Same as new chats (" + config.AsPreset.Label() + ")",
+                    Tag = PresetSections.Inherit,
+                    IsSelected = config.RawPresetFor(section) == PresetSections.Inherit,
+                });
+                foreach (var preset in PermissionPresets.All)
+                    picker.Items.Add(new ComboBoxItem
+                    {
+                        Content = preset.Label(),
+                        Tag = preset.RawValue(),
+                        IsSelected = config.RawPresetFor(section) == preset.RawValue(),
+                    });
+            }
+            Tick();
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (picker.SelectedItem is not ComboBoxItem { Tag: string raw }) return;
+                if (PermissionPresets.FromRaw(raw) == PermissionPreset.FullAccess
+                    && !Dialog.Confirm("Turn on full access for " + section.Label() + "?",
+                        "Every new " + section.Label() + " chat will write files and run shell commands without asking, " +
+                        "anywhere your user account can reach. Automations and Agent threads run unattended, so no one is " +
+                        "there to approve a command. Existing chats keep the preset they were created with.",
+                        "Enable Full Access", destructive: true))
+                {
+                    Tick();
+                    return;
+                }
+                config.SetPresetFor(section, raw);
+            };
+            perMode.Children.Add(Ui.Row(section.Label(), section.Detail(), picker,
+                section == PresetSection.Agent ? Icons.Robot : section == PresetSection.Code ? Icons.Code : Icons.History));
+        }
+        page.Children.Add(Ui.Card(perMode));
 
         // Agent shell
         page.Children.Add(Ui.Section("Agent shell"));
