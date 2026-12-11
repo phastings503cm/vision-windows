@@ -59,6 +59,9 @@ public sealed record ToolContext
     /// <summary>The parent's model settings, which a subagent on the same server shares (a subagent on another server
     /// uses that server's — see <see cref="FleetTarget"/>).</summary>
     public bool VisionEnabled { get; init; } = true;
+    /// <summary>The folder is a scratch area the app keeps (a chat without a project, or Agent mode's own folder), not a
+    /// project the user opened — so nothing should record it as one (a scheduled task's folder, say).</summary>
+    public bool WorkspaceIsScratch { get; init; }
     public double? Temperature { get; init; }
     public int? MaxOutputTokens { get; init; }
     /// <summary>The running turn's checkpoint: a tool that changes files keeps each one as it was before its first change in

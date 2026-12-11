@@ -912,7 +912,30 @@ with the computer-use tools.
 }
 ```
 
-## Automations (Ctrl+3)
+## Agent mode (Ctrl+3)
+
+One long-running conversation that isn't tied to a project — the mode next to Chats and Code. It carries on
+indefinitely (old turns get summarized), its working folder is the app's own scratch space (`%APPDATA%\Vision\agent`,
+which the user can add project folders to), and its prompt carries the habits that make it an agent rather than a coding
+session:
+
+- **Memory** — `save_memory` without asking whenever it learns a lasting fact; `read_memory` and `chat_search` before
+  asking the user something the harness may already know.
+- **Skills** — after a multi-step procedure worth repeating, or when the user corrects how something should be done, it
+  keeps it. **Settings › General › Agent mode › Save skills without asking** (on by default) lets `create_skill` save one
+  that goes live at once in every chat; off, it only proposes drafts for approval like any other chat.
+- **Time** — `schedule_task` puts a reminder or recurring work on the calendar in Automations (`at` with an offset, a
+  5-field `cron`, or `every_minutes`); `list_scheduled_tasks` shows what is there and `cancel_scheduled_task` removes one.
+  Nothing is scheduled that you didn't ask for.
+- **The harness itself** — `harness_info`, the vault's `vault_add`/`vault_update`/`vault_delete`, `import_memory`, and
+  `automation_run` to fire a scheduled job now.
+
+Threads are stored with the chat (`kind: "agent"`), so a task list, `/goal`, compaction, subagents and the Prompts
+timeline all work as they do anywhere else. **File › New Agent Thread** starts a fresh one; the mode comes back to the
+thread you were last in. Agent threads stay out of the sidebar's chat list, and leaving the mode returns you to the chat
+you were on.
+
+## Automations (Ctrl+4)
 
 A third mode next to Chats and Code: **scheduled prompts that run unattended in their own chat** — *run the ticket sync
 every weekday at 8:30*, *check the build on Monday*. The calendar shows every upcoming run for the month, with a count on

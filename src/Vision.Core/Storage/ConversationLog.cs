@@ -45,6 +45,8 @@ public sealed record LogSession
     /// <summary>Other folders this chat works in, besides its own project folder (Vision for macOS's extra folders): their
     /// instruction files and skills are loaded and writes inside them are writes inside the project.</summary>
     public List<string>? ExtraFolders { get; set; }
+    /// <summary>"agent" for an Agent mode thread; null for an ordinary chat (the same field Vision for macOS keeps).</summary>
+    public string? Kind { get; set; }
 }
 
 /// <summary>Per-session conversation store: one JSON file per session under
@@ -117,6 +119,14 @@ public sealed class ConversationLog
         bool? stored = sensitive ? true : null;
         if (!_rows.TryGetValue(id, out var row) || row.Sensitive == stored) return;
         row.Sensitive = stored;
+        Persist(id);
+    }
+
+    /// <summary>Store what kind of thread this is ("agent", or null for an ordinary chat).</summary>
+    public void SetKind(string id, string? kind)
+    {
+        if (!_rows.TryGetValue(id, out var row) || row.Kind == kind) return;
+        row.Kind = kind;
         Persist(id);
     }
 

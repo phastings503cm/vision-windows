@@ -206,6 +206,7 @@ public partial class MainWindow : Window
     {
         ChatModeButton.IsChecked = Model.IsChatMode;
         CodeModeButton.IsChecked = Model.IsCodeMode;
+        AgentModeButton.IsChecked = Model.IsAgentMode;
         AutomationsModeButton.IsChecked = Model.IsAutomationsMode;
         if (Model.IsAutomationsMode) _automationsView.Refresh();
     }
@@ -215,6 +216,14 @@ public partial class MainWindow : Window
     {
         var session = Model.Host.Selected;
         _chatView.Session = session;
+        if (Model.IsAgentMode)
+        {
+            // Agent mode: the persistent thread, in the chat view like Chat mode.
+            _codeView.ChatHost.Content = null;
+            Detail.Content = session is null ? _emptyState : _chatView;
+            UpdateTitle();
+            return;
+        }
         if (Model.IsAutomationsMode)
         {
             _codeView.ChatHost.Content = null;
@@ -737,7 +746,8 @@ public partial class MainWindow : Window
         Bind(Key.K, ModifierKeys.Control | ModifierKeys.Shift, ShowVault);
         Bind(Key.D1, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Chat);
         Bind(Key.D2, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Code);
-        Bind(Key.D3, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Automations);
+        Bind(Key.D3, ModifierKeys.Control, () => EnterAgentMode());
+        Bind(Key.D4, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Automations);
         Bind(Key.B, ModifierKeys.Control, ToggleTree);
         Bind(Key.D, ModifierKeys.Control | ModifierKeys.Shift, ToggleEditor);
         Bind(Key.F, ModifierKeys.Control | ModifierKeys.Shift, ToggleChatOnly);
@@ -838,10 +848,11 @@ public partial class MainWindow : Window
         "Ctrl+Shift+N\tNew chat without a project",
         "Ctrl+O\tOpen folder",
         "Ctrl+L\tFocus the chat input",
-        "Enter\tSend  ·  Shift+Enter: new line  ·  while the agent works, Enter adds it to this chat's tasks",
+        "Enter\tSend  ·  Shift+Enter: new line  ·  while the agent works, Enter sends into the turn (it reads it at its next step)",
+        "Ctrl+Up / Ctrl+Down\tEarlier prompts, this chat's then every chat's (Alt+Up/Down too)",
         "Ctrl+Enter\tAdd to tasks: it starts by itself when the work before it finishes",
         "Ctrl+.\tStop the agent  ·  Ctrl+Shift+.: stop all",
-        "Ctrl+1 / Ctrl+2\tChat / Code",
+        "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4\tChat / Code / Agent / Automations",
         "Ctrl+P\tGo to file",
         "Ctrl+B\tToggle file tree",
         "Ctrl+Shift+D\tToggle the editor in code mode (opening a file shows it)",
@@ -1045,6 +1056,16 @@ public partial class MainWindow : Window
 
     private void NewChat_Click(object sender, RoutedEventArgs e) => NewChat();
 
+    /// <summary>A fresh Agent mode thread.</summary>
+    private void NewAgentThread_Click(object sender, RoutedEventArgs e)
+    {
+        Model.Mode = WorkspaceMode.Agent;
+        Model.Host.NewAgentThread();
+        UpdateDetail();
+        WatchSelected();
+        FocusComposer();
+    }
+
     /// <summary>A chat in its own worktree: an isolated copy of the repository on its own branch.</summary>
     private async void NewWorktreeChat_Click(object sender, RoutedEventArgs e)
     {
@@ -1096,9 +1117,26 @@ public partial class MainWindow : Window
     private void CloseEditor_Click(object sender, RoutedEventArgs e) => CloseEditor();
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettings();
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
-    private void ChatMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Chat;
+    private void ChatMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.IsAgentMode) Model.Host.LeaveAgentMode();
+        Model.Mode = WorkspaceMode.Chat;
+    }
+
     private void CodeMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Code;
     private void AutomationsMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Automations;
+
+    /// <summary>Agent mode: the thread that was last open, or a new one.</summary>
+    private void AgentMode_Click(object sender, RoutedEventArgs e) => EnterAgentMode();
+
+    private void EnterAgentMode()
+    {
+        Model.Mode = WorkspaceMode.Agent;
+        Model.Host.EnterAgentMode();
+        UpdateDetail();
+        WatchSelected();
+        FocusComposer();
+    }
     private void ToggleSidebar_Click(object sender, RoutedEventArgs e) => ToggleSidebar();
     private void ToggleTree_Click(object sender, RoutedEventArgs e) => ToggleTree();
     private void ToggleEditor_Click(object sender, RoutedEventArgs e) => ToggleEditor();

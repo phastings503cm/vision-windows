@@ -307,6 +307,7 @@ public sealed partial class AgentHost : ObservableObject
                 Thinking = ThinkingLevels.FromRaw(row.Thinking),
                 Sensitive = row.Sensitive == true,
                 ExtraFolders = row.ExtraFolders is { Count: > 0 } extra ? extra.ToList() : [],
+                IsAgent = string.Equals(row.Kind, "agent", StringComparison.OrdinalIgnoreCase),
                 PinnedRoute = row.PinnedRoute,
             };
             Sessions.Add(vm);
@@ -424,6 +425,8 @@ public sealed partial class AgentHost : ObservableObject
         // A chat without a project is a regular conversation: it works in a scratch folder of its own, made on first use.
         var plain = vm.WorkspacePath is null;
         var workspace = plain ? PlainChat.Ensure(vm.WorkingFolder) : vm.WorkingFolder;
+        // Agent mode's own folder is scratch space too: a chat there is a conversation, not a project.
+        var scratch = plain || IsAgentWorkspace(workspace);
         // Extra folders: writes inside them count as inside the project, and their instructions are loaded.
         var policy = new PermissionPolicy(vm.Preset, workspace, vm.ExtraFolders);
         var profile = client.Profile;
@@ -459,6 +462,8 @@ public sealed partial class AgentHost : ObservableObject
         if (Mcp.PromptSection(vm.WorkspacePath) is { } mcpSection) prompt += "\n\n" + mcpSection;
         var sensitive = IsSensitive(vm);
         if (sensitive) prompt += "\n\n" + SensitivePrompt;
+        // Agent mode: the habits that make this a personal agent rather than a one-off session.
+        if (vm.IsAgent) prompt += "\n\n" + Vision.Core.AgentModePrompt.Section;
         _systemPrompts[sessionId] = prompt;
 
         // Background processes: the model's own long-running programs (game engines, dev servers,
@@ -499,6 +504,12 @@ public sealed partial class AgentHost : ObservableObject
             // A Spark Swapper box from inside the chat: what it serves, switching it, installing a model. The main agent's
             // alone (the engine builds subagents without it), and anything that changes a box asks first.
             if (Spark is { IsConfigured: true } boxes) extra.Add(new ModelServerTool(boxes));
+            // On the calendar: what is scheduled, one fired now, one added (Agent mode's schedule_task), one removed.
+            extra.Add(new CancelScheduledTaskTool(CancelAutomation));
+            extra.Add(new ScheduleTaskTool(ScheduleFromChat(vm)));
+            // In Agent mode the agent keeps its own skills — live, or as drafts when the setting says so.
+            if (AgentSavesSkills(vm))
+                extra.Add(new CreateSkillTool(SkillLocations, saved => NoteSkillSaved(vm)));
         }
         // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
         // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault
@@ -534,6 +545,8 @@ public sealed partial class AgentHost : ObservableObject
                 MaxCheckpoints = 12,
                 // The model's own per-request picture ceiling; older pictures roll off (kept on disk).
                 MaxPictures = Config.PicturesPerRequest,
+                // The folder is the app's own scratch area (a chat without a project, or Agent mode's folder), not a project.
+                WorkspaceIsScratch = scratch,
             },
             workspace, policy,
             (id, name, detail) => _dispatcher.InvokeAsync(() => AskGateAsync(sessionId, id, name, detail)).Task.Unwrap())

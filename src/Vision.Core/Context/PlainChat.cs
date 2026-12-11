@@ -13,6 +13,19 @@ public static class PlainChat
     /// <summary>Where every chat's scratch folder lives.</summary>
     public static string Root => Path.Combine(AppPaths.Root, "Chats");
 
+    /// <summary>
+    /// Agent mode's own scratch folder (%APPDATA%\Vision\agent), made on first use: the persistent thread's working folder,
+    /// which is not a project. The same place Vision for macOS keeps it.
+    /// </summary>
+    public static string AgentRoot => Path.Combine(AppPaths.Root, "agent");
+
+    /// <summary>Agent mode's folder, made if missing.</summary>
+    public static string EnsureAgent()
+    {
+        Directory.CreateDirectory(AgentRoot);
+        return AgentRoot;
+    }
+
     /// <summary>Legacy: where DSH (Vision's former name) kept scratch folders, %APPDATA%\DSH\Chats. A chat whose folder
     /// is recorded there is still a chat without a project — its folder now lives under <see cref="Root"/> (see
     /// <see cref="DataFolderMigration"/>, which also rewrites the recorded folder; this covers anything it missed).</summary>
