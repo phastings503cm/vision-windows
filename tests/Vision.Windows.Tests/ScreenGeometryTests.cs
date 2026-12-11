@@ -52,7 +52,7 @@ public class ScreenGeometryTests
     public void APicturePositionWithNoCaptureSaysSo()
     {
         Assert.Null(CaptureGeometry.Target(10, 10, CaptureGeometry.Space.Picture, null, out var error));
-        Assert.Contains("take a screenshot first", error);
+        Assert.Contains("Take a screenshot first", error);
         Assert.Contains("coordinates: \"screen\"", error);
     }
 
