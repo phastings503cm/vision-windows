@@ -92,6 +92,10 @@ public sealed class GeneralPage : UserControl
                     return;
                 }
                 config.SetPresetFor(section, raw);
+                // The thread on screen follows at once, so the choice is not something to discover next visit.
+                if (section == PresetSection.Agent && _model.Host.Selected is { IsAgent: true } agent
+                    && PermissionPresets.FromRaw(raw) is { } chosen && agent.Preset != chosen)
+                    _model.Host.SetSessionPreset(agent, chosen);
             };
             perMode.Children.Add(Ui.Row(section.Label(), section.Detail(), picker,
                 section == PresetSection.Agent ? Icons.Robot : section == PresetSection.Code ? Icons.Code : Icons.History));

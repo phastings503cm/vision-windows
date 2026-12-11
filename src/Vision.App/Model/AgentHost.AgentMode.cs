@@ -83,6 +83,11 @@ public sealed partial class AgentHost
         var existing = threads.FirstOrDefault(s => s.Id == _lastAgentThread) ?? threads.FirstOrDefault();
         if (existing is not null)
         {
+            // An Agent thread outlives the visit: it is the same thread the user comes back to, so it carries the Agent
+            // mode preset rather than whatever it was created with. Without this a thread made before full access was
+            // granted would keep asking for approval that nobody is present to give.
+            var wanted = Config.PresetFor(PresetSection.Agent);
+            if (existing.Preset != wanted) SetSessionPreset(existing, wanted);
             SelectedId = existing.Id;
             return existing;
         }
