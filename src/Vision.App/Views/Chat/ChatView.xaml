@@ -695,6 +695,23 @@
                 <!-- Where a walk through the earlier prompts is (Ctrl+Up / Ctrl+Down). -->
                 <TextBlock x:Name="RecallLabel" Style="{StaticResource MetaText}" Visibility="Collapsed" Margin="2,0,0,4" />
 
+                <!-- What auto-correct just fixed, with Undo (Settings › General › "Fix spelling and grammar as I type"). -->
+                <Border x:Name="CorrectionCard" CornerRadius="6" Padding="8,4" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SystemFillColorSuccessBackgroundBrush}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Content="Undo" Padding="8,1" FontSize="11.5"
+                                Margin="8,0,0,0" Click="UndoCorrection_Click"
+                                ToolTip="Put the text back the way I typed it (Ctrl+Z)" AutomationProperties.Name="Undo the correction" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
+                                MinWidth="20" MinHeight="20" Padding="3" Margin="4,0,0,0" Click="HideCorrection_Click"
+                                ToolTip="Dismiss" AutomationProperties.Name="Dismiss the correction notice" />
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Edit}" Margin="0,0,7,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                        <TextBlock x:Name="CorrectionText" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </DockPanel>
+                </Border>
+
                 <!-- Input row -->
                 <Grid>
                     <Grid.ColumnDefinitions>

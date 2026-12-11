@@ -323,6 +323,18 @@ public partial class ChatView : UserControl
     /// <summary>Press "Add to tasks" (Ctrl+Enter), for the self-test.</summary>
     internal void SelfTestAddToTasks() => AddToTasks();
 
+    /// <summary>What the correction notice says, or null when no correction is showing, for the self-test.</summary>
+    internal string? SelfTestCorrectionNotice => CorrectionCard.Visibility == Visibility.Visible ? CorrectionText.Text : null;
+
+    /// <summary>Run the prompt box's auto-correct now (instead of waiting for the typing pause), for the self-test.</summary>
+    internal void SelfTestAutoCorrect() => RunAutoCorrect();
+
+    /// <summary>Press the correction notice's Undo, for the self-test.</summary>
+    internal void SelfTestUndoCorrection() => UndoCorrection_Click(this, new RoutedEventArgs());
+
+    /// <summary>Paste whatever is on the clipboard into the prompt box, for the self-test.</summary>
+    internal bool SelfTestPasteAttachments() => PasteAttachments();
+
     /// <summary>The transcript's scroll viewer, for the self-test's measurements.</summary>
     internal ScrollViewer? SelfTestScroller
     {
@@ -586,9 +598,126 @@ public partial class ChatView : UserControl
         if (!_recalling && _recall is not null) EndRecall();
         UpdateSendState();
         UpdateSlashHints();
+        // Fix spelling and grammar in what was typed, once the user pauses (never mid-word, never while undoing).
+        ScheduleAutoCorrect();
         _gaugeTimer.Stop();
         _gaugeTimer.Start();
     }
+
+    // MARK: - Auto-correct in the prompt box
+    //
+    // Corrections are applied after a short pause in typing and only to the word just finished, with the caret put back
+    // where the user left it. One Ctrl+Z undoes a whole correction. Anything that looks like code is left alone
+    // (AutoCorrect in the core): backticks, paths, --flags, URLs and ALL_CAPS names are copied through untouched.
+
+    /// <summary>How long typing must pause before a correction is applied.</summary>
+    private static readonly TimeSpan AutoCorrectPause = TimeSpan.FromMilliseconds(700);
+
+    private DispatcherTimer? _autoCorrectTimer;
+    /// <summary>Set while auto-correct is writing the box, so its own change is not corrected again.</summary>
+    private bool _correcting;
+    /// <summary>The text as it was before the correction now showing, for the notice's Undo.</summary>
+    private string? _beforeCorrection;
+    /// <summary>The last correction applied, so the next pass only looks at what came after it.</summary>
+    private int _correctedThrough;
+    private string? _lastCorrectedText;
+
+    private void ScheduleAutoCorrect()
+    {
+        if (_correcting) return;
+        // Any edit the user makes ends the offer to undo the last correction.
+        HideCorrectionNotice();
+        if (!_model.Config.AutoCorrectPrompts) return;
+        _autoCorrectTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+        _autoCorrectTimer.Interval = AutoCorrectPause;
+        _autoCorrectTimer.Stop();
+        _autoCorrectTimer.Tick += AutoCorrectTimer_Tick;
+        _autoCorrectTimer.Start();
+    }
+
+    private void AutoCorrectTimer_Tick(object? sender, EventArgs e)
+    {
+        _autoCorrectTimer?.Stop();
+        RunAutoCorrect();
+    }
+
+    /// <summary>Corrects the composer's text in place, keeping the caret where it was. Called by the timer, and directly
+    /// by tests and by the "Fix now" action.</summary>
+    internal void RunAutoCorrect()
+    {
+        if (_correcting || !_model.Config.AutoCorrectPrompts || _session is null) return;
+        var text = Composer.Text;
+        if (text.Length == 0) return;
+
+        var result = Vision.Core.AutoCorrect.Apply(text);
+        if (!result.Changed) return;
+
+        var caret = Composer.CaretIndex;
+        var selectionStart = Composer.SelectionStart;
+        var selectionLength = Composer.SelectionLength;
+
+        _correcting = true;
+        try
+        {
+            _beforeCorrection = text;
+            Composer.Text = result.Text;
+            // Put the caret back where the user left it, shifted by however much the text grew or shrank before it.
+            var shift = result.Text.Length - text.Length;
+            Composer.CaretIndex = Math.Clamp(caret + shift, 0, result.Text.Length);
+            if (selectionLength > 0)
+            {
+                Composer.SelectionStart = Math.Clamp(selectionStart + shift, 0, result.Text.Length);
+                Composer.SelectionLength = Math.Min(selectionLength, result.Text.Length - Composer.SelectionStart);
+            }
+        }
+        finally
+        {
+            _correcting = false;
+        }
+
+        _lastCorrectedText = result.Text;
+        _correctedThrough = result.Text.Length;
+        ShowCorrectionNotice(result);
+        UpdateSendState();
+        UpdateSlashHints();
+    }
+
+    /// <summary>The notice under the box describing what was fixed, with Undo.</summary>
+    private void ShowCorrectionNotice(AutoCorrectResult result)
+    {
+        CorrectionText.Text = result.Summary();
+        CorrectionCard.Visibility = Visibility.Visible;
+        CorrectionCard.ToolTip = "Fixed as you typed. Ctrl+Z, or Undo, puts it back.";
+    }
+
+    private void HideCorrectionNotice()
+    {
+        if (CorrectionCard.Visibility != Visibility.Visible) return;
+        CorrectionCard.Visibility = Visibility.Collapsed;
+        _beforeCorrection = null;
+    }
+
+    private void UndoCorrection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_beforeCorrection is not { } before) return;
+        _correcting = true;
+        try
+        {
+            var caret = Composer.CaretIndex;
+            Composer.Text = before;
+            Composer.CaretIndex = Math.Clamp(caret - (Composer.Text.Length - before.Length), 0, Composer.Text.Length);
+        }
+        finally
+        {
+            _correcting = false;
+        }
+        HideCorrectionNotice();
+        UpdateSendState();
+    }
+
+    private void CorrectNow_Click(object sender, RoutedEventArgs e) => RunAutoCorrect();
+
+    private void HideCorrection_Click(object sender, RoutedEventArgs e) => HideCorrectionNotice();
 
     private void Composer_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -627,6 +756,11 @@ public partial class ChatView : UserControl
 
         switch (e.Key)
         {
+            // Ctrl+Z while the correction notice is up: put the user's own text back.
+            case Key.Z when modifiers == ModifierKeys.Control && CorrectionCard.Visibility == Visibility.Visible:
+                UndoCorrection_Click(this, new RoutedEventArgs());
+                e.Handled = true;
+                break;
             case Key.Enter when modifiers == ModifierKeys.Control && _gate is not null:
                 Answer(true);
                 e.Handled = true;
@@ -668,6 +802,9 @@ public partial class ChatView : UserControl
     private void Send()
     {
         if (_session is not { } session) return;
+        // A last correction on the way out, so a prompt typed fast enough to beat the pause is still corrected.
+        // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
+        RunAutoCorrect();
         var text = Composer.Text.Trim();
         // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
         // 0.21). One that lands after the run ended goes as the next prompt.
@@ -732,6 +869,8 @@ public partial class ChatView : UserControl
     private void AddToTasks()
     {
         if (_session is not { } session) return;
+        // Corrected the same way a sent prompt is.
+        RunAutoCorrect();
         var text = Composer.Text.Trim();
         if (text.Length == 0 && _attachments.Count == 0) return;
         var payload = _attachments.Select(c => c.Attachment).ToList();
@@ -1056,28 +1195,91 @@ public partial class ChatView : UserControl
             TextViewerWindow.View(Window.GetWindow(this), $"Your message · {AttachmentFormat.Count(AttachmentFormat.LineCount(message.Text), "line", "lines")}", message.Text);
     }
 
-    /// <summary>Ctrl+V with an image or files on the clipboard attaches them instead of pasting text.</summary>
+    /// <summary>
+    /// Ctrl+V with pictures or files on the clipboard attaches them instead of pasting text.
+    /// Handles every format an app puts a picture in: a bitmap (a screenshot, a copied image), a copied picture
+    /// <em>file</em> (PNG, JPEG, GIF, BMP, TIFF, WebP), an HTML fragment that carries an image (what a copied web page
+    /// gives), and several at once. Falls back to a plain text paste when there is no picture, so Ctrl+V never loses text.
+    /// </summary>
     private bool PasteAttachments()
     {
+        if (!_model.Config.PasteAttachmentsEnabled) return false;
+
+        // Several items at once: a copy from File Explorer, and some apps, put files on the drop list.
         try
         {
             if (Clipboard.ContainsFileDropList())
             {
-                foreach (var path in Clipboard.GetFileDropList().Cast<string>()) Stage(path);
-                return true;
-            }
-            if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } image && ImageTools.ToAttachmentPng(image) is { } png)
-            {
-                var index = _attachments.Count(a => a.Name.StartsWith("pasted-image", StringComparison.Ordinal)) + 1;
-                Add(new MessageAttachment(AttachmentKind.Image, $"pasted-image-{index}.png", png));
-                return true;
+                var paths = Clipboard.GetFileDropList().Cast<string>().ToList();
+                if (paths.Count > 0)
+                {
+                    foreach (var path in paths) Stage(path);
+                    FocusComposer();
+                    return true;
+                }
             }
         }
         catch (ExternalException)
         {
-            // Another app holds the clipboard; fall through to a normal paste.
+            // Another app holds the clipboard; try the other shapes, then fall through to a normal paste.
         }
+
+        // A picture on the clipboard as a bitmap: a screenshot, or an image copied out of an app.
+        if (Clipboard.ContainsImage())
+        {
+            try
+            {
+                if (Clipboard.GetImage() is { } image && ImageTools.ToAttachmentPng(image) is { } png)
+                {
+                    AddPastedImage(png);
+                    return true;
+                }
+            }
+            catch (ExternalException) { }
+        }
+
+        // A picture file copied from Explorer, or an image some apps leave in the drop list only.
+        try
+        {
+            foreach (var format in PictureClipboardFormats)
+            {
+                if (!Clipboard.ContainsData(format) || Clipboard.GetData(format) is not { } data) continue;
+                if (data is byte[] bytes && ImageTools.ToAttachmentPng(bytes) is { } fromFile)
+                {
+                    AddPastedImage(fromFile);
+                    return true;
+                }
+            }
+        }
+        catch (ExternalException) { }
+
+        // An image inside a copied HTML fragment (a copied web page or rich-text editor).
+        try
+        {
+            if (Clipboard.ContainsData(DataFormats.Html) && Clipboard.GetData(DataFormats.Html) is string html
+                && HtmlImage.Url(html) is { } url && HtmlImage.Png(url) is { } pngFromHtml)
+            {
+                AddPastedImage(pngFromHtml);
+                return true;
+            }
+        }
+        catch (ExternalException) { }
+
         return false;
+    }
+
+    /// <summary>The clipboard formats that carry a picture file's bytes.</summary>
+    private static readonly string[] PictureClipboardFormats =
+    [
+        "PNG", "image/png", "JFIF", "JPEG", "GIF", "GIF+HTML", "image/gif", "Bitmap", "TIFF", "image/tiff",
+    ];
+
+    /// <summary>Attach a picture the user pasted, named like the others so several stay apart.</summary>
+    private void AddPastedImage(byte[] png)
+    {
+        var index = _attachments.Count(a => a.Name.StartsWith("pasted-image", StringComparison.Ordinal)) + 1;
+        Add(new MessageAttachment(AttachmentKind.Image, $"pasted-image-{index}.png", png));
+        FocusComposer();
     }
 
     protected override void OnDragEnter(DragEventArgs e)
