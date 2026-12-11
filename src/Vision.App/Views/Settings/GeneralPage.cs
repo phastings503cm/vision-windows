@@ -109,6 +109,30 @@ public sealed class GeneralPage : UserControl
             "when one needs the real mouse, chats take turns and wait while you use it. Ctrl+Alt+. stops them from any app.",
             Ui.Toggle(config.MachineOwnAppsOnly, on => config.MachineOwnAppsOnly = on), Icons.Shield));
 
+        // What a request may carry
+        page.Children.Add(Ui.Section("Pictures"));
+        var pictures = new ComboBox { MinWidth = 170 };
+        foreach (var (value, label) in new[]
+                 {
+                     (0, "No limit"), (2, "2 per request"), (4, "4 per request"), (6, "6 per request"),
+                     (8, "8 per request (default)"), (16, "16 per request"), (32, "32 per request"),
+                 })
+            pictures.Items.Add(new ComboBoxItem { Content = label, Tag = value, IsSelected = config.PicturesPerRequest == value });
+        pictures.SelectionChanged += (_, _) =>
+        {
+            if (pictures.SelectedItem is ComboBoxItem { Tag: int value })
+            {
+                config.PicturesPerRequest = value;
+                _model.Host.ResetRouteCache();
+            }
+        };
+        page.Children.Add(Ui.Row("Pictures per request",
+            "A vision model takes only so many pictures in one request (a Spark Swapper serves some with eight, and vLLM refuses " +
+            "the whole request past its limit). Each request carries at most this many: what a tool captured last and the pictures " +
+            "on your newest message travel, and older ones roll off — kept on disk, replaced by a line naming them, so the model " +
+            "can ask for one again with view_image.",
+            pictures, Icons.Picture));
+
         // Windows integration
         page.Children.Add(Ui.Section("Windows"));
         page.Children.Add(Ui.Row("\u201COpen with Vision\u201D in Explorer",

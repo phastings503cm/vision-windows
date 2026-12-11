@@ -35,6 +35,48 @@ public sealed partial class AgentHost
         }
     }
 
+    /// <summary>
+    /// The prompts sent before, newest first: this chat's first (oldest to newest), then every other chat's, each text
+    /// once — what the composer's Ctrl+Up / Ctrl+Down walks (Vision for macOS 0.21).
+    /// </summary>
+    public IReadOnlyList<string> EarlierPrompts(string sessionId)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var output = new List<string>();
+        void Take(IEnumerable<PromptRecord> records)
+        {
+            foreach (var record in records)
+            {
+                var text = record.Text.Trim();
+                if (text.Length > 0 && seen.Add(text)) output.Add(text);
+            }
+        }
+        if (Session(sessionId) is { } vm)
+        {
+            if (!vm.PromptHistoryLoaded) LoadPromptHistory(vm);
+            Take(vm.PromptHistory.AsEnumerable().Reverse());
+        }
+        try
+        {
+            var folder = PromptStore.Folder;
+            if (Directory.Exists(folder))
+            {
+                foreach (var file in Directory.GetFiles(folder, "*.json").OrderByDescending(f => File.GetLastWriteTimeUtc(f)))
+                {
+                    var id = Path.GetFileNameWithoutExtension(file);
+                    if (id == PromptTimelineStore.SafeName(sessionId)) continue;
+                    if (PromptStore.Load(id) is not { } records) continue;
+                    Take(records.AsEnumerable().Reverse());
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // What this chat has is still worth walking.
+        }
+        return output;
+    }
+
     /// <summary>The lines `harness_info` adds that only the app knows (automations, when this build has them).</summary>
     public Func<string, string?>? HarnessExtrasHook { get; set; }
 

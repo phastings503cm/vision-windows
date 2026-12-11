@@ -692,6 +692,9 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
+                <!-- Where a walk through the earlier prompts is (Ctrl+Up / Ctrl+Down). -->
+                <TextBlock x:Name="RecallLabel" Style="{StaticResource MetaText}" Visibility="Collapsed" Margin="2,0,0,4" />
+
                 <!-- Input row -->
                 <Grid>
                     <Grid.ColumnDefinitions>

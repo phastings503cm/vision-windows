@@ -39,6 +39,10 @@ public partial class ChatView : UserControl
     private IReadOnlyList<Skill> _slashSkills = [];
     private int _slashSkillsRevision = -1;
     private readonly DispatcherTimer _gaugeTimer;
+    /// <summary>The walk through the prompts sent before (Ctrl+Up / Ctrl+Down), while it is on.</summary>
+    private PromptRecall? _recall;
+    /// <summary>Set while the recall is writing the box, so the box's own change doesn't end the walk.</summary>
+    private bool _recalling;
     private GateVM? _gate;
 
     /// <summary>Attachments larger than this are refused: no model reads a 50 MB file usefully.</summary>
@@ -504,10 +508,16 @@ public partial class ChatView : UserControl
         GaugeFill.Width = Math.Max(fraction > 0 ? 3 : 0, 64 * fraction);
         var key = fraction >= 0.9 ? "SystemFillColorCriticalBrush" : fraction >= 0.7 ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush";
         GaugeFill.SetResourceReference(Border.BackgroundProperty, key);
-        GaugeText.Text = $"{used:N0} / {limit:N0} ctx";
+        // The Mac's meter: the percentage used and "41K / 256K" beside it, the accent while there is room, amber from
+        // 70%, red from 90%.
+        var percent = (int)Math.Round(fraction * 100);
+        GaugeText.Text = $"{percent}%  ·  {Fmt.N(used)} / {Fmt.N(limit)}";
+        GaugeText.SetResourceReference(TextBlock.ForegroundProperty, key);
         var model = _model.Host.ModelIdFor(session) ?? "this model";
+        var free = Math.Max(0, limit - used);
         Gauge.ToolTip = GaugeText.ToolTip =
-            $"Context window in use for {model}: {used:N0} of {limit:N0} tokens — window {_model.Host.ContextSource(session)}. Type /compact to free space.";
+            $"{model}: {used:N0} of {limit:N0} tokens used — {free:N0} left. The window comes from {_model.Host.ContextSource(session)}.\n" +
+            $"Auto-compaction starts near {(int)(Vision.Core.Compaction.TriggerFraction * 100)}%; /compact compacts now.";
     }
 
     private void UpdateSkillsButton()
@@ -572,6 +582,8 @@ public partial class ChatView : UserControl
 
     private void Composer_TextChanged(object sender, TextChangedEventArgs e)
     {
+        // Typing over a recalled prompt ends the walk and keeps what was typed.
+        if (!_recalling && _recall is not null) EndRecall();
         UpdateSendState();
         UpdateSlashHints();
         _gaugeTimer.Stop();
@@ -581,6 +593,13 @@ public partial class ChatView : UserControl
     private void Composer_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         var modifiers = Keyboard.Modifiers;
+        // Earlier prompts: Ctrl+Up / Ctrl+Down, or Alt+Up / Alt+Down.
+        if (e.Key is Key.Up or Key.Down && modifiers is ModifierKeys.Control or ModifierKeys.Alt)
+        {
+            WalkEarlierPrompts(older: e.Key == Key.Up);
+            e.Handled = true;
+            return;
+        }
         if (SlashPopup.IsOpen && SlashList.Items.Count > 0)
         {
             switch (e.Key)
@@ -650,14 +669,30 @@ public partial class ChatView : UserControl
     {
         if (_session is not { } session) return;
         var text = Composer.Text.Trim();
-        // While the agent works, Enter queues what you typed on this chat's tasks, with its files and large pastes: it starts
-        // by itself after.
+        // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
+        // 0.21). One that lands after the run ended goes as the next prompt.
         if (session.Running && (text.Length > 0 || _attachments.Count > 0))
         {
-            AddToTasks();
+            if (!_model.Host.AcceptsSteering(session.Id))
+            {
+                session.Note("The agent is working on a task from its list, which doesn't take messages — press Ctrl+Enter to queue this after it.");
+                AddToTasks();
+                return;
+            }
+            var steering = _attachments.Select(c => c.Attachment).ToList();
+            if (_model.Host.Steer(session.Id, text, steering) is null)
+            {
+                session.Note("The agent is still working; what you typed stays in the box.");
+                return;
+            }
+            _attachments.Clear();
+            Composer.Clear();
+            SlashPopup.IsOpen = false;
+            _pinned = true;
+            ScrollIfPinned();
             return;
         }
-        if ((text.Length == 0 && _attachments.Count == 0) || session.Running) return;
+        if (text.Length == 0 && _attachments.Count == 0) return;
         // A Sensitive chat on a model it may not use: say why, and keep what was typed (a command still runs — /sensitive off —
         // but not what sends the conversation to the model: a message, /goal, /compact, /skill new …).
         if (GoesToModel(text) && _model.Host.SensitiveRefusal(session) is { } refusal)
@@ -670,6 +705,7 @@ public partial class ChatView : UserControl
         Composer.Clear();
         _attachments.Clear();
         SlashPopup.IsOpen = false;
+        EndRecall();
         _pinned = true;
         _model.Send(text, session, payload);
         ScrollIfPinned();
@@ -705,6 +741,40 @@ public partial class ChatView : UserControl
         SlashPopup.IsOpen = false;
         _pinned = true;
         ScrollIfPinned();
+    }
+
+    /// <summary>
+    /// Ctrl+Up / Ctrl+Down in the composer: walk the prompts sent before — this chat's first, then every other chat's,
+    /// newest first, each text once. Past the newest, what was being typed comes back; typing over one keeps it.
+    /// </summary>
+    private void WalkEarlierPrompts(bool older)
+    {
+        if (_session is not { } session) return;
+        _recall ??= new PromptRecall(_model.Host.EarlierPrompts(session.Id), Composer.Text);
+        if (_recall.Count == 0)
+        {
+            RecallLabel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var moved = older ? _recall.Older() : _recall.Newer();
+        if (!moved)
+        {
+            if (!older) EndRecall();
+            return;
+        }
+        _recalling = true;
+        Composer.Text = _recall.Current;
+        Composer.CaretIndex = Composer.Text.Length;
+        _recalling = false;
+        RecallLabel.Text = _recall.Label ?? "";
+        RecallLabel.Visibility = _recall.Label is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateSendState();
+    }
+
+    private void EndRecall()
+    {
+        _recall = null;
+        RecallLabel.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>Drop <paramref name="text"/> into the composer (the Prompts timeline's "Add to composer"), after what is there.</summary>
