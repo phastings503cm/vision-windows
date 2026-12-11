@@ -109,6 +109,52 @@ public sealed class GeneralPage : UserControl
             "when one needs the real mouse, chats take turns and wait while you use it. Ctrl+Alt+. stops them from any app.",
             Ui.Toggle(config.MachineOwnAppsOnly, on => config.MachineOwnAppsOnly = on), Icons.Shield));
 
+        // The local API server
+        page.Children.Add(Ui.Section("Local API server"));
+        var apiPort = Ui.Field(config.ApiServerPort.ToString(System.Globalization.CultureInfo.InvariantCulture), placeholder: "8337", width: 90);
+        apiPort.LostFocus += (_, _) =>
+        {
+            if (int.TryParse(apiPort.Text.Trim(), out var port) && port is > 0 and < 65536)
+            {
+                config.ApiServerPort = port;
+                if (config.ApiServerEnabled) _model.Host.RestartApiServer();
+            }
+            else
+            {
+                apiPort.Text = config.ApiServerPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        };
+        var apiState = Ui.Secondary("");
+        void ShowApiState()
+        {
+            apiState.Text = !config.ApiServerEnabled
+                ? "Off. Nothing is listening."
+                : _model.Host.Api is { IsRunning: true, BoundPort: { } bound }
+                    ? $"Listening on http://127.0.0.1:{bound}/v1 — POST /v1/chat/completions, GET /v1/models, GET /health. It serves whatever the primary model is."
+                    : "Switched on but not listening" + (_model.Host.ApiError is { } why ? $": {why}" : ".");
+        }
+        var apiToggle = Ui.Toggle(config.ApiServerEnabled, on =>
+        {
+            config.ApiServerEnabled = on;
+            _model.Host.RestartApiServer();
+            ShowApiState();
+        });
+        var apiStack = Ui.Stack(
+            DockRow(Ui.Stack(Ui.Text("Serve the primary model to programs on this PC", 13.5),
+                             Ui.Secondary("An OpenAI-shaped endpoint on 127.0.0.1 only (nothing off this PC can reach it), for a script, " +
+                                          "an editor plugin or a scheduled job that wants your model without its own provider. It always serves " +
+                                          "whatever the model menu has as the primary: change it in the app and the next request follows.")),
+                    apiToggle),
+            new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0),
+                Children = { Ui.Secondary("Port"), apiPort },
+            },
+            apiState);
+        ShowApiState();
+        _model.Host.ApiChanged += ShowApiState;
+        page.Children.Add(Ui.Card(apiStack));
+
         // Git
         page.Children.Add(Ui.Section("Git"));
         page.Children.Add(Ui.Row("Keep git in sync before turns",

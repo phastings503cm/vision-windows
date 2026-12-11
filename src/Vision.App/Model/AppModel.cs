@@ -100,6 +100,8 @@ public sealed partial class AppModel : ObservableObject
         // The scheduled prompts start their own chats when their time comes (Automations, Ctrl+3). The self-test renders
         // views against fixed demo data, so its clock never fires anything.
         Host.StartAutomations(tick: Vision.App.SelfTest.Current is null);
+        // The local API server (Settings › General), when it is switched on: the primary model on loopback.
+        Host.StartApiServer();
     }
 
     public bool IsChatMode => Mode == WorkspaceMode.Chat;

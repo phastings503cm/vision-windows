@@ -142,6 +142,10 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>Settings › General › Keep git in sync: fetch, fast-forward, push or rebase the open project's branch before
     /// turns (never forcing, never touching uncommitted work). On by default, as on the Mac; `/git-sync off` per chat.</summary>
     [ObservableProperty] private bool _gitSyncEnabled = true;
+    /// <summary>Settings › General › Local API server: expose the primary model on loopback for other programs on this PC.</summary>
+    [ObservableProperty] private bool _apiServerEnabled = false;
+    /// <summary>The local API server's port (default 8337, as on the Mac).</summary>
+    [ObservableProperty] private int _apiServerPort = 8337;
 
     /// <summary>Skill ids (file paths) switched off everywhere.</summary>
     public HashSet<string> DisabledSkills { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -599,6 +603,8 @@ public sealed partial class AppConfig : ObservableObject
         public bool? SubagentsUsePrimary { get; set; }
         public int? PicturesPerRequest { get; set; }
         public bool? GitSyncEnabled { get; set; }
+        public bool? ApiServerEnabled { get; set; }
+        public int? ApiServerPort { get; set; }
         public List<SwapperConnection>? SwapperConnections { get; set; }
         public StoredPrivacy? Privacy { get; set; }
         public List<string>? SensitiveProjects { get; set; }
@@ -666,6 +672,8 @@ public sealed partial class AppConfig : ObservableObject
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
             GitSyncEnabled = stored?.GitSyncEnabled ?? true;
+            ApiServerEnabled = stored?.ApiServerEnabled ?? false;
+            ApiServerPort = Math.Clamp(stored?.ApiServerPort ?? 8337, 1, 65535);
             Privacy = ReadPrivacy(stored?.Privacy, out migratePrivacy);
             foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
@@ -832,6 +840,8 @@ public sealed partial class AppConfig : ObservableObject
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
             GitSyncEnabled = GitSyncEnabled,
+            ApiServerEnabled = ApiServerEnabled,
+            ApiServerPort = ApiServerPort,
             SubagentsUsePrimary = SubagentsUsePrimary,
             SwapperConnections = SwapperConnections.Select(c => c.DeepCopy()).ToList(),
             Privacy = WritePrivacy(Privacy),
