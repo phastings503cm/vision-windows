@@ -249,6 +249,9 @@ public sealed partial class SelfTest
             // What the composer says it will send for a PDF, a Markdown file, a Word file, a scan and a large paste.
             await CaptureAttachments(window, model);
 
+            // The prompt box: auto-correct as you type (code untouched, Undo), and a pasted picture.
+            await CapturePromptBox(window, model);
+
             // Near the end, since it leaves a chat holding 10,000 lines: a very large paste, measured.
             await ProbeLargePaste(window, model);
 

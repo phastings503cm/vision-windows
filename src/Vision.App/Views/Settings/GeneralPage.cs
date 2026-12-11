@@ -97,6 +97,18 @@ public sealed class GeneralPage : UserControl
                              Ui.Secondary("What run_shell_command uses. The agent is told which shell it is so it writes commands for it.")), shell),
             customPath, resolved)));
 
+        // The prompt box
+        page.Children.Add(Ui.Section("The prompt box"));
+        page.Children.Add(Ui.Row("Fix spelling and grammar as I type",
+            "Corrects a misspelled word (teh → the), a missing apostrophe (dont → don't) and a doubled word (the the) in " +
+            "the prompt box, and tidies spacing around punctuation. Code is never touched: anything in backticks, a path, " +
+            "a --flag, a URL or an ALL_CAPS name is left exactly as written. Ctrl+Z undoes any correction.",
+            Ui.Toggle(config.AutoCorrectPrompts, on => config.AutoCorrectPrompts = on), Icons.Edit));
+        page.Children.Add(Ui.Row("Paste pictures and long text into the prompt",
+            "Ctrl+V with a picture on the clipboard attaches it to the prompt; several files attach at once. A very large " +
+            "block of text becomes a “Pasted text” chip instead of a wall of text, so it can be read, edited or removed.",
+            Ui.Toggle(config.PasteAttachmentsEnabled, on => config.PasteAttachmentsEnabled = on), Icons.Picture));
+
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
         page.Children.Add(Ui.Row("Let the agent see and use this PC",
