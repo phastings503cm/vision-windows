@@ -97,7 +97,7 @@ public sealed record CaptureGeometry
         }
         if (capture is null)
         {
-            error = $"Error: coordinates \"{Word(space)}\" are measured in the last screenshot, and there is none yet. Take a screenshot first, or give screen pixels (coordinates: \"screen\").";
+            error = "Error: coordinates \"" + Word(space) + "\" are measured in the last screenshot, and there is none yet. Take a screenshot first, or give screen pixels (coordinates: \"screen\").";
             return null;
         }
         if (!capture.Contains(px, py, space))
