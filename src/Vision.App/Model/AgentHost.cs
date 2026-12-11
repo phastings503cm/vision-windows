@@ -1147,8 +1147,8 @@ public sealed partial class AgentHost : ObservableObject
         // Prime the model transcript from the timeline when it's missing (a chat from an earlier launch),
         // before this turn's entry is added so its text isn't sent twice.
         if (!_transcripts.ContainsKey(sessionId)) _transcripts[sessionId] = ReplayMessages(vm.Entries);
-        // A Sensitive chat never sends on a route it may not use (checked before anything is shown as sent).
-        if (SensitiveRefusal(vm) is { } earlyRefusal) throw new SensitivityRefusalException(earlyRefusal);
+        // (A Sensitive chat's refusal is checked below, once its model is resolved — so the message is shown, marked as not
+        // delivered, and the chat's model is known for the "why".)
         var firstBadges = attachments.Select(a => AttachmentBadge.Of(a)).ToList();
         var userEntryId = vm.AppendMessage(MessageRole.User, displayText, attachments: firstBadges);
         Log.RecordItem(sessionId, "user", displayText, attachments: firstBadges);

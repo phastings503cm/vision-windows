@@ -321,15 +321,24 @@ public sealed partial class AgentHost
     /// <summary>/sensitive [on|off].</summary>
     private void SensitiveCommand(string? argument, SessionVM vm)
     {
+        var route = ChatRoute(vm);
         switch (argument?.Trim().ToLowerInvariant())
         {
             case "on" or "yes" or "true":
-                if (vm.Sensitive) vm.Note("This chat is already Sensitive. " + (SensitivityHeader(vm) ?? ""));
-                SetChatSensitive(vm, true);
+                // The Mac's words: one line saying it is Sensitive now and how the chat's model stands — an error when that
+                // model is refused, a notice when it is private or masked.
+                vm.Sensitive = true;
+                Log.SetSensitive(vm.Id, true);
+                if (route is not null && SensitivityPolicy.Admission(route, ShieldOn).Refusal is { } refusal)
+                    vm.Note($"This chat is Sensitive now. {refusal}", MessageRole.Error);
+                else vm.Note($"This chat is Sensitive now. {SensitivityPolicy.HeaderLine(route, ShieldOn)}");
+                SensitivityChanged?.Invoke();
                 break;
             case "off" or "no" or "false":
-                if (!vm.Sensitive) vm.Note("This chat isn't Sensitive.");
-                SetChatSensitive(vm, false);
+                vm.Sensitive = false;
+                Log.SetSensitive(vm.Id, false);
+                vm.Note("This chat isn't Sensitive any more: every model may be used.");
+                SensitivityChanged?.Invoke();
                 break;
             case null or "":
                 vm.Note(vm.Sensitive
