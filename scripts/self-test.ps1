@@ -21,6 +21,13 @@ $exePath = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
 $failed = @()
 
+# A throwaway data folder, as the description promises. Without this the exe writes to the real
+# %APPDATA%\Vision, which the upgrade test that runs after this one refuses to run against (it seeds and
+# removes that folder and only does so where it does not already exist).
+$home = Join-Path $Output 'home'
+New-Item -ItemType Directory -Force -Path $home | Out-Null
+$env:VISION_HOME = $home
+
 foreach ($t in $Theme) {
     Write-Host "Self-test ($t theme)"
     $process = Start-Process -FilePath $exePath -ArgumentList @('--self-test', "`"$Output`"", '--theme', $t) -PassThru
