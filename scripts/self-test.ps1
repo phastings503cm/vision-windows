@@ -24,9 +24,10 @@ $failed = @()
 # A throwaway data folder, as the description promises. Without this the exe writes to the real
 # %APPDATA%\Vision, which the upgrade test that runs after this one refuses to run against (it seeds and
 # removes that folder and only does so where it does not already exist).
-$home = Join-Path $Output 'home'
-New-Item -ItemType Directory -Force -Path $home | Out-Null
-$env:VISION_HOME = $home
+# Not $home: that name is a read-only automatic variable in PowerShell.
+$visionHome = Join-Path $Output 'home'
+New-Item -ItemType Directory -Force -Path $visionHome | Out-Null
+$env:VISION_HOME = $visionHome
 
 foreach ($t in $Theme) {
     Write-Host "Self-test ($t theme)"
