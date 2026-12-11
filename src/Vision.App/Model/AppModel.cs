@@ -216,6 +216,13 @@ public sealed partial class AppModel : ObservableObject
         return session;
     }
 
+    /// <summary>Re-read what a restore changed: the chat list, the project, the skills and the memories.</summary>
+    public void RefreshAll()
+    {
+        Host.ReloadAfterRestore();
+        OnPropertyChanged(nameof(SelectedSession));
+    }
+
     public void Send(string text, SessionVM session, IReadOnlyList<MessageAttachment>? attachments = null) =>
         Host.Send(text, session.Id, attachments);
 

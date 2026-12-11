@@ -277,6 +277,17 @@ public sealed partial class AgentHost : ObservableObject
         Log.Touch(id, title);
     }
 
+    /// <summary>Re-read everything a restore changed (chats, skills, memory, automations) without a restart.</summary>
+    public void ReloadAfterRestore()
+    {
+        Reload();
+        RefreshProjectContext();
+        Memory.Reload();
+        _automations = Vision.Core.AutomationFile.Load(AutomationPath) ?? new AutomationStore();
+        _automationScheduler.ReplaceStore(_automations);
+        AutomationsChanged?.Invoke();
+    }
+
     public void Reload()
     {
         foreach (var row in Log.List())

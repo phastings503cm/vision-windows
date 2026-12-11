@@ -43,6 +43,18 @@ public sealed class ImportExportPage : UserControl
         intro.Margin = new Thickness(0, 6, 0, 4);
         page.Children.Add(intro);
 
+        page.Children.Add(Ui.Section("Backup"));
+        page.Children.Add(Ui.Row("Export everything",
+            "One timestamped folder (and a zip beside it) with everything Vision holds: chats, skills, harness memory, the vault " +
+            "(encrypted for this Windows account), automations, the task queue, attachments, checkpoints, the settings file, " +
+            "the Credential Manager names it uses (never the values) and OpenClaw's durable state. A manifest.json says what " +
+            "is in it. OpenClaw's caches are left out — they are exhaust, not state.",
+            Ui.Button("Export Everything…", ExportEverything, accent: true), Icons.Download));
+        page.Children.Add(Ui.Row("Import a backup",
+            "Take a folder or zip from another install, tick what to bring in, and restore it here. Files merge — a newer local " +
+            "file is kept — and the current data folder is copied aside first, so a bad import can be undone by hand.",
+            Ui.Button("Import…", ImportBackup), Icons.Import));
+
         page.Children.Add(Ui.Section("Chats"));
         page.Children.Add(Ui.Row("Import chats", "From Claude Code, Codex and OpenClaw on this PC, a Claude.ai or ChatGPT export, and your Guardian chats — as chats you can carry on with any model. Importing again brings only what's new.",
             Ui.Button("Import chats…", model.ShowChatImport, accent: true), Icons.Import));
@@ -69,6 +81,118 @@ public sealed class ImportExportPage : UserControl
         RenderOpenClaw();
         RenderExport();
         if (SelfTest.Current is null) _ = LookAsync();
+    }
+
+    // MARK: Backup & export
+
+    private void ExportEverything()
+    {
+        var dialog = new OpenFolderDialog { Title = "Where to put the backup", Multiselect = false };
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        try
+        {
+            var manifest = BackupExport.ExportEverything(dialog.FolderName);
+            var folder = manifest.ZippedPath is { } zip ? Path.GetDirectoryName(zip)! : dialog.FolderName;
+            var sections = string.Join("\n", manifest.Sections.Where(s => s.Files > 0)
+                .Select(s => $"  • {s.Name}: {s.Files} file{(s.Files == 1 ? "" : "s")}, {Human(manifest, s.Bytes)}"));
+            var problems = manifest.Errors.Count == 0 ? "" : "\n\nNot copied:\n" + string.Join("\n", manifest.Errors.Select(e => "  • " + e));
+            Dialog.Info("Backup written",
+                $"Everything Vision holds is in:\n{folder}\n\n{Human(manifest, manifest.TotalBytes)} in all.\n\n{sections}" +
+                (manifest.ZippedPath is { } written ? $"\n\nThe zip is {Path.GetFileName(written)}." : "") + problems +
+                "\n\nSecret values are not in a backup: they are encrypted for one Windows account, and a copy that travels would be a secret in the clear. Keep the vault's file safe.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Dialog.Info("The backup couldn't be written", error.Message);
+        }
+    }
+
+    private static string Human(BackupExport.Manifest _, long bytes) => bytes switch
+    {
+        >= 1_048_576 => $"{bytes / 1_048_576.0:0.0} MB",
+        >= 1024 => $"{bytes / 1024.0:0} KB",
+        _ => $"{bytes} bytes",
+    };
+
+    private void ImportBackup()
+    {
+        var pick = new OpenFileDialog
+        {
+            Title = "A Vision or DSH backup",
+            Filter = "A backup folder's zip (*.zip)|*.zip|All files|*.*",
+            CheckFileExists = true,
+        };
+        if (pick.ShowDialog(Window.GetWindow(this)) != true) return;
+        BackupImport.Contents contents;
+        try
+        {
+            contents = BackupImport.Inspect(pick.FileName);
+        }
+        catch (BackupImport.NotABackupException error)
+        {
+            Dialog.Info("That isn't a backup", error.Message);
+            return;
+        }
+        var choices = new List<(BackupExport.Module Module, CheckBox Box)>();
+        var panel = new StackPanel { MaxWidth = 460 };
+        panel.Children.Add(Ui.Text("A backup from " + (contents.Manifest is { } manifest ? manifest.StartedAt.LocalDateTime.ToString("d MMM yyyy HH:mm") : "another install"), 13.5, FontWeights.SemiBold));
+        panel.Children.Add(Ui.Secondary(contents.DataFolder is null
+            ? "It holds settings and secrets."
+            : "Tick what to bring in. Files merge — a newer local file is kept — and your data folder is copied aside first."));
+        foreach (var module in new[]
+                 {
+                     BackupExport.Module.Chats, BackupExport.Module.Skills, BackupExport.Module.Memory,
+                     BackupExport.Module.Automations, BackupExport.Module.OtherData, BackupExport.Module.Settings,
+                     BackupExport.Module.Secrets, BackupExport.Module.OpenClaw,
+                 })
+        {
+            var available = module is BackupExport.Module.Settings ? contents.SettingsFiles.Count > 0
+                : module is BackupExport.Module.Secrets ? contents.SecretNames > 0
+                : module is BackupExport.Module.OpenClaw ? contents.HasOpenClaw
+                : contents.DataFolder is not null;
+            var box = new CheckBox
+            {
+                Content = module.Label(), IsChecked = available, IsEnabled = available,
+                Margin = new Thickness(0, 4, 0, 4), FontSize = 12.5,
+            };
+            choices.Add((module, box));
+            panel.Children.Add(box);
+        }
+        var window = new Window
+        {
+            Title = "Import a backup", SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Owner = Window.GetWindow(this),
+            Content = new StackPanel { Margin = new Thickness(18), Children = { panel } },
+        };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var go = new Button { Content = "Import", Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(6, 0, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Padding = new Thickness(14, 4, 14, 4), IsCancel = true };
+        go.Click += (_, _) =>
+        {
+            window.DialogResult = true;
+            window.Close();
+        };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(go);
+        panel.Children.Add(buttons);
+        if (window.ShowDialog() != true) return;
+        var wanted = choices.Where(c => c.Box.IsChecked == true).Select(c => c.Module).ToHashSet();
+        try
+        {
+            var report = BackupImport.Restore(pick.FileName, wanted);
+            _model.Host.ReloadAfterRestore();
+            _model.RefreshAll();
+            Dialog.Info("Imported",
+                $"{report.FilesCopied} file{(report.FilesCopied == 1 ? "" : "s")} copied" +
+                (report.FilesKeptNewer > 0 ? $", {report.FilesKeptNewer} kept as the newer local copy" : "") +
+                (report.SettingsRestored > 0 ? $", {report.SettingsRestored} setting file(s) restored" : "") + "." +
+                (report.SafetyCopy is { } safety ? $"\n\nWhat was here first is in:\n{safety}" : "") +
+                "\n\nVision reads the restored chats, skills and memory now. A restored settings file applies from the next start.");
+        }
+        catch (Exception error) when (error is BackupImport.NotABackupException or IOException or UnauthorizedAccessException)
+        {
+            Dialog.Info("The import didn't finish", error.Message);
+        }
     }
 
     /// <summary>The open chat: Markdown to read or share, JSON to import elsewhere, or a copy in the Guardian account.</summary>

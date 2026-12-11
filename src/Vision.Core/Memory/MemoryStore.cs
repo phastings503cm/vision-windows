@@ -100,6 +100,22 @@ public sealed class MemoryStore
     public string Directory { get; }
     public string FilePath { get; }
 
+    /// <summary>Read the log again from disk (a restore brought another install's notes in): what was in memory is replaced by
+    /// what the file says now, so nothing is written over a newer file.</summary>
+    public void Reload()
+    {
+        lock (_lock)
+        {
+            _items.Clear();
+            _loadFailed = false;
+            _backedUp = false;
+            _batch = null;
+        }
+        Load();
+        _revision++;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     /// <summary>Set when the log couldn't be read or written; the store keeps working in memory.</summary>
     public string? StorageProblem { get; private set; }
 
