@@ -226,9 +226,10 @@ public sealed class AutomationsView : UserControl
         foreach (var automation in Host.Automations.Automations)
         {
             var row = new AutomationRow(automation);
+            // The switch on the row turns it on or off; anywhere else on the row selects it (and must not toggle as well).
+            row.Toggled += () => Host.ToggleAutomation(automation.Id);
             row.MouseLeftButtonUp += (_, _) =>
             {
-                if (row.Tag is "toggle") { Host.ToggleAutomation(automation.Id); return; }
                 _selectedId = automation.Id;
                 _adding = false;
                 ShowDetail();
@@ -553,13 +554,21 @@ public sealed class AutomationsView : UserControl
                 IsChecked = automation.Enabled, VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = automation.Enabled ? "On — turn it off" : "Off — turn it on",
             };
-            toggle.Click += (_, _) => { Tag = "toggle"; };
+            toggle.Click += (_, e) =>
+            {
+                // The row's own click handler must not also fire.
+                e.Handled = true;
+                Toggled?.Invoke();
+            };
             Grid.SetColumn(toggle, 1);
             grid.Children.Add(toggle);
             Child = grid;
         }
 
         public Automation Automation { get; }
+
+        /// <summary>Raised when the row's switch is clicked.</summary>
+        public event Action? Toggled;
     }
 
     /// <summary>The month at a glance: a square per day with how many automations run that day.</summary>

@@ -88,7 +88,7 @@ public sealed partial class AgentHost
             // Nothing to say for the ordinary cases (not a repo, no remote, up to date).
             if (report.Notice is not { Length: > 0 } notice) return;
             cancellationToken.ThrowIfCancellationRequested();
-            _dispatcher.BeginInvoke(() =>
+            _ = _dispatcher.BeginInvoke(() =>
             {
                 if (Session(vm.Id) is not { } live) return;
                 live.Note(notice);
@@ -101,7 +101,7 @@ public sealed partial class AgentHost
         }
         catch (Exception error)
         {
-            _dispatcher.BeginInvoke(() =>
+            _ = _dispatcher.BeginInvoke(() =>
             {
                 if (Session(vm.Id) is not { } live) return;
                 var notice = $"🔄 Git sync couldn't run: {error.Message}";

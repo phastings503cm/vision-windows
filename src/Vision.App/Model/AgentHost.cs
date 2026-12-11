@@ -1831,6 +1831,7 @@ public sealed partial class AgentHost : ObservableObject
         if (vm is not null) vm.Activity = "Compacting conversation to fit the context window…";
         try
         {
+            if (vm is null) return messages;
             var profile = await ResolveRouteAsync(vm);
             if (profile is null) return messages;
             if (ConversationRefusal(vm, profile) is { } refused) throw new SensitivityRefusalException(refused);

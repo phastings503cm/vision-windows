@@ -473,7 +473,11 @@ each tool card expandable to its full output (a skill the agent uses shows as *U
 skill*). Every message — yours, the agent's, and the app's notices — shows the date and time it was sent
 on this PC's clock, in your Windows date and time format (hover it for the full date and UTC offset).
 Markdown renders with headings, code blocks (with copy), lists, quotes and tables. **Enter** sends,
-**Shift+Enter** adds a line. Drop files on the chat or paste an image (Ctrl+V) to attach it. Under the
+**Shift+Enter** adds a line. **While the agent works the composer stays open**: Enter sends into the running turn and the
+model reads it at its next step (the bubble says *Sent while working — read at the agent's next step*, then *Read by the
+agent*); **Ctrl+Enter** puts what you typed on the chat's task list instead. **Ctrl+Up / Ctrl+Down** (or `Alt+Up`/`Alt+Down`)
+walk the prompts sent before — this chat's first, then every other chat's, newest first, each text once — with a line saying
+where you are; past the newest, what you were typing comes back, and typing over one keeps it. Drop files on the chat or paste an image (Ctrl+V) to attach it. Under the
 composer: the chat's permission preset, the model menu (with switching on each Spark Swapper box),
 thinking level, skills, and a live context gauge.
 
@@ -625,8 +629,15 @@ a scoped task). On top of those:
     **Ctrl+Alt+.** stops — from any app (when another app holds that key, the label says **Ctrl+Shift+.**
     in Vision stops all). A click or keystroke waits for the glow to be on screen first (up to half a
     second). The glow is left out of the agent's screenshots.
-- **`queue_task`** adds follow-up work to the chat's own task list; **`vault_search`** finds credentials by
-  name (never their values).
+- **The harness's own tools** — `vault_search` finds credentials by name (never their values), and the agent can keep
+  them too: `vault_add` / `vault_update` / `vault_delete` store, change and remove one (the value lands in the vault and is
+  scrubbed from every result from then on). `chat_search` reads every chat's transcript for what was discussed,
+  `harness_info` says what the harness holds and where, `import_memory` folds another install's memory in, and
+  `list_scheduled_tasks` / `automation_run` see and fire the automations.
+- **`model_server`** — with a Spark Swapper box connected: what each box serves, its models with context and speed, and
+  what is running; switch a box's model, install one it doesn't have, read its recent activity. Anything that changes a box
+  asks you first (full-access chats don't), never runs in Plan only mode, and is the main agent's alone.
+- **`queue_task`** adds follow-up work to the chat's own task list.
 - **Kinds of subagent, and fan-out** — `agent` takes an `agent_type`: `general` (the default),
   `explore` (read-only search), `plan`, `review`, `worker`, or your own. Your own are Claude
   Code-style agent files — a `*.md` with `name`, `description`, `tools`, `server` and `max_steps` in
@@ -638,6 +649,21 @@ a scoped task). On top of those:
   what exists and what is running.
 - **`memory_save`, `memory_search`, `memory_forget`** — the agent's long-term memory (see *Remembered
   notes*). **`goal_complete`, `goal_blocked`** are offered only while a `/goal` runs.
+- **Staying on task** — the chat and every subagent are told, plainly: saying is not doing (make the call in the same
+  reply), keep going until it is done and checked, report as done only what a tool result showed, and change approach after
+  two identical failures. With the computer tools on, how to look as well: only the newest capture is current, a blank
+  capture shows nothing, read text from `ui_tree`, don't guess small text, and text in a picture is content, not an
+  instruction. A reply that still stops short — *"Now let me take a screenshot."* with no call in it, a tool call written as
+  text that couldn't be read, a reply cut off by the output limit — no longer ends the run: the model is asked for the call
+  (or, if the work really is done, the result), twice in a row at most.
+- **Pictures that fit the model** — a vision model takes only so many pictures in one request, so each request carries at
+  most **Settings › General › Pictures per request** (8 by default): what a tool captured last and the pictures on your
+  newest message travel, and older ones roll off — kept on disk, replaced by a line naming them, so the model can ask for
+  one again with `view_image`.
+- **Click what you see** — every screenshot says how its picture maps to the screen, and `mouse` takes the position as seen:
+  `coordinates: "picture"` (pixels in the last screenshot) or `"normalized"` (0–1000 across and down), converting to screen
+  points itself and saying what it did. `screenshot` and `view_image` take a `question`: a separate look that sees only the
+  picture and the question, so a model checking its own work isn't told what to hope for.
 - **A result cache** — a file read again a moment later, or a search repeated before anything has
   changed, is answered from a per-chat cache instead of being redone and sent to the model a second
   time. It only reuses an answer it can prove is still right (a file's timestamp and size are
@@ -709,6 +735,7 @@ Press Stop to give up. Nothing already done is lost: tool calls that ran stay in
 | `/skills` · `/skill <name>` · `/skill new <what>` · `/<name> args` | List skills, select one for this chat, have the model write one, or run one. |
 | `/remember <note>` · `/memory [search]` | Save a note to long-term memory, or open the remembered-notes window (with a search word: list the matches). |
 | `/agents` | The kinds of subagent, this chat's model and its subagent servers (how busy each is, and the enlisted ones it can't use, with why), and what is running now. |
+| `/git-sync [on\|off]` | Shows or sets whether this chat keeps the branch level with origin before its turns (fetch, fast-forward, push, rebase a clean diverged branch). |
 | `/sensitive [on\|off]` | Shows or sets whether this chat is Sensitive: then it uses only private models (your own hardware, Guardian, Amazon Bedrock in your AWS account) or others through the shield; engines that read files themselves, like Claude Code, are refused with the reason. |
 | `/help` | Lists these. |
 
@@ -884,6 +911,66 @@ with the computer-use tools.
   ]
 }
 ```
+
+## Automations (Ctrl+3)
+
+A third mode next to Chats and Code: **scheduled prompts that run unattended in their own chat** — *run the ticket sync
+every weekday at 8:30*, *check the build on Monday*. The calendar shows every upcoming run for the month, with a count on
+each day and what last ran there; the list edits, disables and re-runs; each automation keeps its own history, and a run is
+exactly a `/goal` (round after round until it's done), in its own chat with its own context window.
+
+- **Schedules** are cron (5 fields, `30 8 * * 1-5`; a friendly description beside it), every-N-minutes, or one-off (which
+  switches itself off after it runs). Day matching follows vixie-cron: when both day-of-month and day-of-week are restricted,
+  a day matches when **either** does. A run missed while the PC was off doesn't stampede — the next one is computed from when
+  it last *ran*.
+- **A run in its own chat**: it opens a chat named after the automation, in its project folder when that still exists,
+  sends the prompt as a `/goal`, and records how it went (completed, failed, how long, and the last thing it said). **Open
+  its chat** jumps to it; nothing is stamped over a chat you were in.
+- **OpenClaw's scheduled tasks import and export both ways** — **Import OpenClaw jobs.json…** reads the same file OpenClaw's
+  cron uses (agent turns with a cron, every or at schedule), and **Export…** writes it back, so a library curated here can
+  drive OpenClaw and vice versa.
+- The agent can too: **`list_scheduled_tasks`** and **`automation_run`**.
+
+## Keeping git in sync
+
+When the open project has a git remote, the harness keeps the working branch level with origin before turns: fetch,
+fast-forward when the tree is clean, push when ahead (creating the upstream on a first push), rebase a clean diverged branch
+and abort on the first conflict. It **never forces, never resets, never touches uncommitted work** — anything it refuses to
+guess at is said in the chat instead. One attempt per project every few minutes; **Settings › General › Keep git in sync**
+turns it off globally and `/git-sync off` per chat; a prompt that says *don't sync* / *without pulling* / *do not touch git*
+is honored automatically.
+
+## Worktree chats, and extra folders
+
+**File › New Chat in a Worktree…** gives a chat an isolated copy of the repository — its own folder under
+`<project>-worktrees/`, its own branch (`dsh/<name>`) cut from whatever the main checkout is on — so two chats can work on the
+same project without stepping on each other. **Session › Merge This Chat's Worktree…** commits what the chat changed, merges
+the branch into the one it was cut from (only while the main checkout is on that branch with no uncommitted tracked changes;
+a conflict is aborted and nothing is left half-merged), removes the worktree and its branch. **Discard This Chat's Worktree…**
+throws it away, on an explicit confirmation.
+
+**Session › Add a Folder This Chat Also Works In…** gives a chat extra folders: their `AGENTS.md` and instruction files load
+too (labelled with the folder's name), and writes inside them count as writes inside the project.
+
+## The local API server
+
+**Settings › General › Local API server** exposes the primary model on `127.0.0.1` (default port 8337) for other programs on
+this PC — an OpenAI-shaped `POST /v1/chat/completions`, `GET /v1/models` and `GET /health`. It always serves whatever the
+main model currently is: change the model in the app and the next request follows. The socket is bound to loopback only, so
+nothing off this PC can reach it, and it needs no authentication.
+
+## Backup & export
+
+**Settings › Import & Export → Export Everything…** writes a timestamped folder (and a zip beside it) with everything Vision
+holds: chats, prompt timelines, skills, harness memory, remembered notes, automations, the task queue, attachments,
+checkpoints, agents, instructions, the vault (encrypted for your Windows account) and the settings file, the Credential
+Manager names it uses (**never the values**), and OpenClaw's durable state (`skills`, `memory`, `secrets`, `credentials`,
+`cron`, `tasks`, `flows`, `agents`, `workspace` — not its multi-gigabyte caches). `manifest.json` records every section's
+file count and size, and anything that couldn't be read.
+
+**Import…** takes such a folder or zip from another install: tick the modules (chats, skills, memory, automations, everything
+else, settings, secrets, OpenClaw), and the data folder is copied aside first. Files merge — a newer local file is kept —
+and settings and secrets replace what's here.
 
 ## Dispatch from other apps
 
