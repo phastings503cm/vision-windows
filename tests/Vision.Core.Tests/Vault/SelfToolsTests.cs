@@ -14,6 +14,11 @@ public sealed class SelfToolsTests : IDisposable
     /// <summary>The handle the agent writes for a credential, built here so this file holds no live one.</summary>
     private static string Handle(string name) => "{" + "{vault:" + name + "}}";
 
+    /// <summary>A {"path": …} argument, encoded properly: a Windows path's backslashes are not valid JSON escapes, so
+    /// building this by interpolation would hand the tool null (and it would rightly say the path is missing).</summary>
+    private static string PathArgument(string path) =>
+        "{\"path\":" + System.Text.Json.JsonSerializer.Serialize(path) + "}";
+
     private ToolContext Context(string workspace) => new()
     {
         Workspace = workspace,
@@ -176,7 +181,7 @@ public sealed class SelfToolsTests : IDisposable
         var memory = new HarnessMemory(Path.Combine(_root.Path, "app"));
         var tool = new ImportMemoryTool(memory);
 
-        var result = await tool.ExecuteAsync($$"""{"path":"{{source}}"}""", Context(_root.Path), default);
+        var result = await tool.ExecuteAsync(PathArgument(source), Context(_root.Path), default);
 
         Assert.Contains("Imported 2 new lines", result.Output);
         var durable = memory.Durable();
@@ -190,8 +195,9 @@ public sealed class SelfToolsTests : IDisposable
     public async Task ImportMemoryRefusesAPathThatIsNotThere()
     {
         var tool = new ImportMemoryTool(new HarnessMemory(_root.Path));
-        var result = await tool.ExecuteAsync($$"""{"path":"{{Path.Combine(_root.Path, "nope")}}"}""", Context(_root.Path), default);
+        var result = await tool.ExecuteAsync(PathArgument(Path.Combine(_root.Path, "nope")), Context(_root.Path), default);
         Assert.StartsWith("Error:", result.Output);
+        Assert.Contains("nothing exists at", result.Output);
     }
 
     [Fact]
@@ -204,7 +210,7 @@ public sealed class SelfToolsTests : IDisposable
         var memory = new HarnessMemory(Path.Combine(_root.Path, "app"));
         var tool = new ImportMemoryTool(memory);
 
-        await tool.ExecuteAsync($$"""{"path":"{{source}}"}""", Context(_root.Path), default);
+        await tool.ExecuteAsync(PathArgument(source), Context(_root.Path), default);
 
         Assert.DoesNotContain("sk-proj", memory.Durable());
         Assert.Contains("orion", memory.Durable());
