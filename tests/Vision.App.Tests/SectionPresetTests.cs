@@ -11,10 +11,19 @@ public sealed class SectionPresetTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vision-presets-{Guid.NewGuid():N}");
 
-    public SectionPresetTests() => Directory.CreateDirectory(_dir);
+    private readonly string? _previousHome = Environment.GetEnvironmentVariable("VISION_HOME");
+
+    public SectionPresetTests()
+    {
+        Directory.CreateDirectory(_dir);
+        // Entering Agent mode makes the agent's scratch folder under AppPaths.Root, which is the real
+        // %APPDATA%\Vision unless VISION_HOME points elsewhere. A test must not write there.
+        Environment.SetEnvironmentVariable("VISION_HOME", Path.Combine(_dir, "home"));
+    }
 
     public void Dispose()
     {
+        Environment.SetEnvironmentVariable("VISION_HOME", _previousHome);
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
