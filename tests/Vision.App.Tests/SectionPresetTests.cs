@@ -11,14 +11,29 @@ public sealed class SectionPresetTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vision-presets-{Guid.NewGuid():N}");
 
-    public SectionPresetTests() => Directory.CreateDirectory(_dir);
+    private readonly string? _previousHome = Environment.GetEnvironmentVariable("VISION_HOME");
+
+    public SectionPresetTests()
+    {
+        Directory.CreateDirectory(_dir);
+        // Entering Agent mode makes the agent's scratch folder under AppPaths.Root, which is the real
+        // %APPDATA%\Vision unless VISION_HOME points elsewhere. A test must not write there.
+        Environment.SetEnvironmentVariable("VISION_HOME", Path.Combine(_dir, "home"));
+    }
 
     public void Dispose()
     {
+        Environment.SetEnvironmentVariable("VISION_HOME", _previousHome);
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
     private string SettingsPath => Path.Combine(_dir, "settings.json");
+
+    private AgentHost Host(AppConfig config) => new(config, new ConversationLog(Path.Combine(_dir, "log")),
+        Dispatcher.CurrentDispatcher, queueFile: Path.Combine(_dir, "task-queue.json"),
+        skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),
+        vault: new CredentialVault(Path.Combine(_dir, "vault"), new MemoryBlobStore()),
+        memory: new MemoryStore(Path.Combine(_dir, "memory")));
 
     [Fact]
     public void EveryModeFollowsTheDefaultUntilItIsSetApart()
@@ -88,6 +103,57 @@ public sealed class SectionPresetTests : IDisposable
             Assert.Equal(PermissionPreset.WorkspaceWrite, config.PresetFor(section));
         }
     }
+
+    /// <summary>The bug this guards: an Agent thread created before the mode was given full access was reused forever,
+    /// so the choice never reached the one thread the user actually works in.</summary>
+    [Fact]
+    public void AnAgentThreadMadeEarlierPicksUpTheModePresetWhenItIsEntered() => UiThread.Run(() =>
+    {
+        var config = new AppConfig(SettingsPath) { Preset = PermissionPreset.WorkspaceWrite.RawValue() };
+        var host = Host(config);
+
+        // The thread as it was made, while the mode still followed the default.
+        var thread = host.NewAgentThread();
+        Assert.Equal(PermissionPreset.WorkspaceWrite, thread.Preset);
+
+        // The user grants the mode full access, then comes back to that same thread.
+        config.SetPresetFor(PresetSection.Agent, PermissionPreset.FullAccess.RawValue());
+        var entered = host.EnterAgentMode();
+
+        Assert.Equal(thread.Id, entered.Id);
+        Assert.Equal(PermissionPreset.FullAccess, entered.Preset);
+
+        // And the tools follow, which is the point: no approval nobody is there to give.
+        var policy = new PermissionPolicy(entered.Preset, thread.WorkspacePath);
+        Assert.Equal(PermissionVerdict.Proceed, policy.CheckWrite(Path.Combine(_dir, "outside.txt")).Verdict);
+        return Task.CompletedTask;
+    });
+
+    /// <summary>Entering Agent mode is how the user gets back to their thread; a thread made before the mode was given
+    /// full access must not keep asking for approval nobody is present to give.</summary>
+    [Fact]
+    public void EnteringAgentModeAgainKeepsTheThreadAndMovesItToTheModePreset() => UiThread.Run(() =>
+    {
+        var config = new AppConfig(SettingsPath) { Preset = PermissionPreset.WorkspaceWrite.RawValue() };
+        var host = Host(config);
+        config.SetPresetFor(PresetSection.Agent, PermissionPreset.FullAccess.RawValue());
+
+        // A brand-new thread already has it.
+        var first = host.NewAgentThread();
+        Assert.Equal(PermissionPreset.FullAccess, first.Preset);
+
+        // A thread that predates the choice (as if made before) is brought into line on the way in.
+        first.Preset = PermissionPreset.WorkspaceWrite;
+        var again = host.EnterAgentMode();
+        Assert.Equal(first.Id, again.Id);
+        Assert.Equal(PermissionPreset.FullAccess, again.Preset);
+
+        // Going back to inherit returns the thread to the default too, so the choice stays reversible.
+        config.SetPresetFor(PresetSection.Agent, PresetSections.Inherit);
+        var third = host.EnterAgentMode();
+        Assert.Equal(PermissionPreset.WorkspaceWrite, third.Preset);
+        return Task.CompletedTask;
+    });
 
     [Fact]
     public void MovingAChatToFullAccessChangesWhatItsToolsMayDo() => UiThread.Run(() =>
