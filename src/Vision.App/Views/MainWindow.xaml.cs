@@ -1053,6 +1053,14 @@ public partial class MainWindow : Window
         if (chat is not null) FocusComposer();
     }
 
+    /// <summary>An extra folder for this chat: its instructions and skills load, and its writes are inside the project.</summary>
+    private void AddExtraFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Host.Selected is not { } session) return;
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "A folder this chat also works in", Multiselect = false };
+        if (dialog.ShowDialog(this) == true) Model.Host.AddExtraFolder(session, dialog.FolderName);
+    }
+
     private async void MergeWorktree_Click(object sender, RoutedEventArgs e)
     {
         if (Model.Host.Selected is not { } session || Model.Host.WorktreeFor(session.Id) is not { } reference)

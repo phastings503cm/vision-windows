@@ -303,6 +303,7 @@ public sealed partial class AgentHost : ObservableObject
                 RouteId = row.Route,
                 Thinking = ThinkingLevels.FromRaw(row.Thinking),
                 Sensitive = row.Sensitive == true,
+                ExtraFolders = row.ExtraFolders is { Count: > 0 } extra ? extra.ToList() : [],
                 PinnedRoute = row.PinnedRoute,
             };
             Sessions.Add(vm);
@@ -420,7 +421,8 @@ public sealed partial class AgentHost : ObservableObject
         // A chat without a project is a regular conversation: it works in a scratch folder of its own, made on first use.
         var plain = vm.WorkspacePath is null;
         var workspace = plain ? PlainChat.Ensure(vm.WorkingFolder) : vm.WorkingFolder;
-        var policy = new PermissionPolicy(vm.Preset, workspace);
+        // Extra folders: writes inside them count as inside the project, and their instructions are loaded.
+        var policy = new PermissionPolicy(vm.Preset, workspace, vm.ExtraFolders);
         var profile = client.Profile;
         var shell = Config.ResolvedAgentShell;
 
@@ -430,7 +432,7 @@ public sealed partial class AgentHost : ObservableObject
             ? Vision.Core.ProjectContext.UserOnly(SkillLocations) // no project: still your own instructions
             : ProjectContext is { } pc && SamePath(pc.Root, workspace)
                 ? pc
-                : Vision.Core.ProjectContext.Load(workspace, SkillLocations, Config.SkillSources);
+                : Vision.Core.ProjectContext.Load(workspace, SkillLocations, Config.SkillSources, vm.ExtraFolders);
         // A big MEMORY.md would take the window over: keep its opening and make the rest searchable.
         if (context is not null && Config.MemoryEnabled) context = MemoryInstructions.Slim(context, Memory);
         var environment = Vision.Core.ProjectContext.EnvironmentBlock(workspace, profile.Model, vm.Preset, shell, scratch: plain);

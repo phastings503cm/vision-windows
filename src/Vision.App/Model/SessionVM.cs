@@ -251,6 +251,8 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>The chat is Sensitive: only private models, or others through the shield (see <see cref="SensitivityPolicy"/>).
     /// Stored with the conversation; a new chat starts with its project's default. Set through <see cref="AgentHost.SetChatSensitive"/>.</summary>
     [ObservableProperty] private bool _sensitive;
+    /// <summary>Other folders this chat works in, besides its project folder (the Mac's "extra folders").</summary>
+    [ObservableProperty] private IReadOnlyList<string> _extraFolders = [];
     /// <summary>The model's live reasoning for the current step (not persisted).</summary>
     [ObservableProperty] private string _reasoning = "";
     [ObservableProperty] private DateTimeOffset? _reasoningStarted;

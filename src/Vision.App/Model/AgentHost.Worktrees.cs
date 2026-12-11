@@ -148,6 +148,48 @@ public sealed partial class AgentHost
         WorktreesChanged?.Invoke();
     }
 
+    // MARK: Extra folders
+
+    /// <summary>Add a folder this chat also works in (the Mac's "extra folders"): its instructions and skills load, and
+    /// writes inside it count as writes inside the project.</summary>
+    public void AddExtraFolder(SessionVM vm, string folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+        var clean = Path.GetFullPath(folder);
+        var folders = vm.ExtraFolders.ToList();
+        if (folders.Any(f => string.Equals(Path.GetFullPath(f), clean,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))) return;
+        folders.Add(clean);
+        SetExtraFolders(vm, folders);
+    }
+
+    public void RemoveExtraFolder(SessionVM vm, string folder)
+    {
+        var folders = vm.ExtraFolders
+            .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(folder),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            .ToList();
+        SetExtraFolders(vm, folders);
+    }
+
+    private void SetExtraFolders(SessionVM vm, IReadOnlyList<string> folders)
+    {
+        vm.ExtraFolders = folders;
+        Log.SetExtraFolders(vm.Id, folders);
+        // The engine is built with them next turn (its permission policy and its instructions).
+        _engines.Remove(vm.Id);
+        _engineKeys.Remove(vm.Id);
+        var text = folders.Count == 0
+            ? "This chat works in its project folder alone again."
+            : "This chat also works in:\n" + string.Join("\n", folders.Select(f => "  • " + f));
+        vm.Note(text);
+        Log.RecordItem(vm.Id, "notice", text);
+        ExtraFoldersChanged?.Invoke();
+    }
+
+    /// <summary>Raised when a chat's extra folders change (the composer's chips follow it).</summary>
+    public event Action? ExtraFoldersChanged;
+
     private void Report(SessionVM vm, string text, bool error = false)
     {
         _dispatcher.BeginInvoke(() =>

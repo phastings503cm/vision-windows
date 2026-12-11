@@ -42,6 +42,9 @@ public sealed record LogSession
     /// <summary>Where the chat was imported from (Claude Code, Codex, OpenClaw, Claude.ai, ChatGPT, Guardian); null for one
     /// that began here. A re-import skips a chat whose source and id are already here.</summary>
     public ChatOrigin? Imported { get; set; }
+    /// <summary>Other folders this chat works in, besides its own project folder (Vision for macOS's extra folders): their
+    /// instruction files and skills are loaded and writes inside them are writes inside the project.</summary>
+    public List<string>? ExtraFolders { get; set; }
 }
 
 /// <summary>Per-session conversation store: one JSON file per session under
@@ -114,6 +117,24 @@ public sealed class ConversationLog
         bool? stored = sensitive ? true : null;
         if (!_rows.TryGetValue(id, out var row) || row.Sensitive == stored) return;
         row.Sensitive = stored;
+        Persist(id);
+    }
+
+    /// <summary>Store the chat's extra folders (null or empty clears them).</summary>
+    public void SetExtraFolders(string id, IReadOnlyList<string>? folders)
+    {
+        if (!_rows.TryGetValue(id, out var row)) return;
+        var clean = (folders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
+        if (clean.Count == 0)
+        {
+            if (row.ExtraFolders is null) return;
+            row.ExtraFolders = null;
+        }
+        else
+        {
+            if (row.ExtraFolders is { } existing && existing.SequenceEqual(clean, StringComparer.OrdinalIgnoreCase)) return;
+            row.ExtraFolders = clean;
+        }
         Persist(id);
     }
 

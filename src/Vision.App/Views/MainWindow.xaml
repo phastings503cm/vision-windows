@@ -74,6 +74,8 @@
                         <MenuItem Header="All _Prompts…" InputGestureText="Ctrl+Alt+H" Click="AllPrompts_Click" />
                         <MenuItem Header="Credentials _Vault…" InputGestureText="Ctrl+Shift+K" Click="Vault_Click" />
                         <Separator />
+                        <MenuItem Header="Add a Folder This Chat Also Works In…" Click="AddExtraFolder_Click"
+                                  ToolTip="Its AGENTS.md and skills load too, and writes inside it count as writes inside the project" />
                         <MenuItem Header="Merge This Chat's _Worktree…" Click="MergeWorktree_Click" />
                         <MenuItem Header="Discard This Chat's Work_tree…" Click="DiscardWorktree_Click" />
                         <Separator />
