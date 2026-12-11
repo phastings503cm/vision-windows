@@ -68,6 +68,7 @@ public sealed partial class AppModel : ObservableObject
         Config = config;
         Host = host ?? new AgentHost(config, log, dispatcher);
         Spark = new SparkController(config, Host);
+        Host.Spark = Spark;
         Code = new CodeWorkspace(config, dispatcher);
         _mode = config.LastMode switch
         {

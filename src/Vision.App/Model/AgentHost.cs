@@ -82,6 +82,9 @@ public sealed partial class AgentHost : ObservableObject
     /// <param name="skillLocations">Where skills live (tests point it at a temp folder).</param>
     /// <param name="vault">The credentials vault (default: DPAPI-encrypted, under the data folder).</param>
     /// <param name="memory">The long-term memory (default: under the data folder).</param>
+    /// <summary>The Spark Swapper boxes (set by the app once the controller exists): what model_server drives.</summary>
+    public SparkController? Spark { get; set; }
+
     public AgentHost(AppConfig config, ConversationLog log, Dispatcher dispatcher, string? systemPrompt = null,
                      string? queueFile = null, SkillLocations? skillLocations = null, CredentialVault? vault = null,
                      MemoryStore? memory = null)
@@ -493,6 +496,9 @@ public sealed partial class AgentHost : ObservableObject
             // The automations the calendar shows: fire one now, or look at what is coming.
             extra.Add(new AutomationRunTool((id, name) => RunAutomation(id, name)));
             extra.Add(new ListScheduledTasksTool(ScheduledTasks));
+            // A Spark Swapper box from inside the chat: what it serves, switching it, installing a model. The main agent's
+            // alone (the engine builds subagents without it), and anything that changes a box asks first.
+            if (Spark is { IsConfigured: true } boxes) extra.Add(new ModelServerTool(boxes));
         }
         // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
         // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault
