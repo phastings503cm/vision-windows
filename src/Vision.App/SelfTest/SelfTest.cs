@@ -170,6 +170,7 @@ public sealed partial class SelfTest
             await CaptureGuardian(window, model);
             await CaptureClaudeCode(window, model);
             await CaptureImportExport(window, model);
+            await CaptureChatImport(window, model);
 
             FillQueue(model, chat.Id);
             window.ShowQueuePanel(true);
