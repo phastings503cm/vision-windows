@@ -475,6 +475,9 @@ public sealed partial class AgentHost : ObservableObject
             extra.Add(new QueueAddTool((title, details, front, start) =>
                 _dispatcher.InvokeAsync(() => AgentQueueTask(title, details, front, start, sessionId)).Task));
             extra.Add(new ProposeSkillTool(vm.WorkspacePath, SkillLocations));
+            // The automations the calendar shows: fire one now, or look at what is coming.
+            extra.Add(new AutomationRunTool((id, name) => RunAutomation(id, name)));
+            extra.Add(new ListScheduledTasksTool(ScheduledTasks));
         }
         // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
         // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault

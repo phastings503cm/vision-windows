@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
+// Vision.Core.Automation (a scheduled prompt) shares its name with WPF's static Automation class: this file means WPF's.
+using Automation = System.Windows.Automation.Automation;
 using Vision.Core;
 
 namespace Vision.Windows;

@@ -48,6 +48,7 @@
                     <MenuItem Header="_View">
                         <MenuItem Header="_Chat" InputGestureText="Ctrl+1" Click="ChatMode_Click" />
                         <MenuItem Header="C_ode" InputGestureText="Ctrl+2" Click="CodeMode_Click" />
+                        <MenuItem Header="_Automations" InputGestureText="Ctrl+3" Click="AutomationsMode_Click" />
                         <Separator />
                         <MenuItem Header="Toggle _Sidebar" InputGestureText="Ctrl+Shift+E" Click="ToggleSidebar_Click" />
                         <MenuItem Header="Toggle _File Tree" InputGestureText="Ctrl+B" Click="ToggleTree_Click" />
@@ -108,6 +109,13 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Glyph}" FontSize="13" Text="{x:Static infra:Icons.Code}" Margin="0,0,6,0" />
                                 <TextBlock Text="Code" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="AutomationsModeButton" Style="{StaticResource Segment}" GroupName="Mode" Click="AutomationsMode_Click"
+                                     ToolTip="Automations (Ctrl+3) — scheduled prompts that run unattended in their own chat">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" FontSize="13" Text="{x:Static infra:Icons.Recent}" Margin="0,0,6,0" />
+                                <TextBlock Text="Automations" />
                             </StackPanel>
                         </RadioButton>
                     </StackPanel>

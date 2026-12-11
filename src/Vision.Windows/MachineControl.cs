@@ -44,6 +44,8 @@ internal sealed class AgentInput
 {
     public TypingTarget? TypingTarget { get; set; }
     public AimedWindow? Window { get; set; }
+    /// <summary>The last capture's geometry, so a picture position can be turned into a screen point.</summary>
+    public CaptureGeometry? Capture { get; set; }
     public DateTimeOffset Touched { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -116,6 +118,14 @@ public sealed class MachineChat
 
     /// <summary>The window this agent last captured or aimed at, while fresh.</summary>
     internal AimedWindow? AimedWindow => Input.Window is { IsFresh: true } aimed ? aimed : null;
+
+    /// <summary>The last capture this agent had its picture of the screen taken from (see <see cref="CaptureGeometry"/>):
+    /// what `mouse` maps `coordinates: "picture"` and `"normalized"` through.</summary>
+    internal CaptureGeometry? LastCapture
+    {
+        get => Input.Capture;
+        set => Input.Capture = value;
+    }
 
     /// <summary>This agent now looks at / works in <paramref name="top"/> (a top-level window; zero clears it).</summary>
     internal void Aim(IntPtr top, string? label = null)

@@ -9,7 +9,7 @@ using Microsoft.Win32;
 namespace Vision.App.Model;
 
 /// <summary>Which half of the window is showing.</summary>
-public enum WorkspaceMode { Chat, Code }
+public enum WorkspaceMode { Chat, Code, Automations }
 
 /// <summary>Settings pages. (<see cref="Spark"/> is the "Model servers" page: the Spark Swapper boxes.)</summary>
 public enum SettingsTab { General, Models, Spark, Skills, Plugins, Editor, Guardian, ImportExport, ClaudeCode, Mcp }
@@ -27,7 +27,7 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>File tree, open editors, and terminals for the current project.</summary>
     public CodeWorkspace Code { get; }
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsChatMode), nameof(IsCodeMode))] private WorkspaceMode _mode;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsChatMode), nameof(IsCodeMode), nameof(IsAutomationsMode))] private WorkspaceMode _mode;
     /// <summary>The folder both modes operate in.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProjectName))] private string? _project;
     /// <summary>A newer release is available (shown as a banner until dismissed).</summary>
@@ -69,7 +69,12 @@ public sealed partial class AppModel : ObservableObject
         Host = host ?? new AgentHost(config, log, dispatcher);
         Spark = new SparkController(config, Host);
         Code = new CodeWorkspace(config, dispatcher);
-        _mode = config.LastMode == "code" ? WorkspaceMode.Code : WorkspaceMode.Chat;
+        _mode = config.LastMode switch
+        {
+            "code" => WorkspaceMode.Code,
+            "automations" => WorkspaceMode.Automations,
+            _ => WorkspaceMode.Chat,
+        };
 
         // Only the primary model's own box switching holds the chats back (another box may switch freely).
         Host.IsServerSwitching = () => Spark.IsSwitchingFor(Config.Providers.FirstOrDefault(p => p.RouteId == Config.ActiveRoute));
@@ -92,15 +97,24 @@ public sealed partial class AppModel : ObservableObject
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
+        // The scheduled prompts start their own chats when their time comes (Automations, Ctrl+3). The self-test renders
+        // views against fixed demo data, so its clock never fires anything.
+        Host.StartAutomations(tick: Vision.App.SelfTest.Current is null);
     }
 
     public bool IsChatMode => Mode == WorkspaceMode.Chat;
     public bool IsCodeMode => Mode == WorkspaceMode.Code;
+    public bool IsAutomationsMode => Mode == WorkspaceMode.Automations;
     public string? ProjectName => Project is null ? null : Path.GetFileName(Project.TrimEnd('\\', '/'));
     public SessionVM? SelectedSession => Host.Selected;
     public bool NeedsSetup => !Config.WizardCompleted || !Config.IsConfigured;
 
-    partial void OnModeChanged(WorkspaceMode value) => Config.LastMode = value == WorkspaceMode.Code ? "code" : "chat";
+    partial void OnModeChanged(WorkspaceMode value) => Config.LastMode = value switch
+    {
+        WorkspaceMode.Code => "code",
+        WorkspaceMode.Automations => "automations",
+        _ => "chat",
+    };
 
     public void Start()
     {

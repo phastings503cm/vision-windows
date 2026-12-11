@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     public AppModel Model { get; }
 
     private readonly ChatView _chatView;
+    /// <summary>The scheduled prompts (Ctrl+3): a calendar, the list, and each automation's history.</summary>
+    private readonly AutomationsView _automationsView;
     private readonly CodeModeView _codeView;
     private readonly EmptyStateView _emptyState;
     private SessionVM? _watchedSession;
@@ -46,6 +48,7 @@ public partial class MainWindow : Window
         DataContext = model;
 
         _chatView = new ChatView(model);
+        _automationsView = new AutomationsView(model);
         _codeView = new CodeModeView(model);
         _emptyState = new EmptyStateView(model);
         Sidebar.Attach(model);
@@ -203,6 +206,8 @@ public partial class MainWindow : Window
     {
         ChatModeButton.IsChecked = Model.IsChatMode;
         CodeModeButton.IsChecked = Model.IsCodeMode;
+        AutomationsModeButton.IsChecked = Model.IsAutomationsMode;
+        if (Model.IsAutomationsMode) _automationsView.Refresh();
     }
 
     /// <summary>One chat view serves both modes, so a half-written message survives a switch.</summary>
@@ -210,6 +215,14 @@ public partial class MainWindow : Window
     {
         var session = Model.Host.Selected;
         _chatView.Session = session;
+        if (Model.IsAutomationsMode)
+        {
+            _codeView.ChatHost.Content = null;
+            Detail.Content = null;
+            Detail.Content = _automationsView;
+            UpdateTitle();
+            return;
+        }
         if (Model.IsChatMode)
         {
             _codeView.ChatHost.Content = null;
@@ -724,6 +737,7 @@ public partial class MainWindow : Window
         Bind(Key.K, ModifierKeys.Control | ModifierKeys.Shift, ShowVault);
         Bind(Key.D1, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Chat);
         Bind(Key.D2, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Code);
+        Bind(Key.D3, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Automations);
         Bind(Key.B, ModifierKeys.Control, ToggleTree);
         Bind(Key.D, ModifierKeys.Control | ModifierKeys.Shift, ToggleEditor);
         Bind(Key.F, ModifierKeys.Control | ModifierKeys.Shift, ToggleChatOnly);
@@ -1041,6 +1055,7 @@ public partial class MainWindow : Window
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
     private void ChatMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Chat;
     private void CodeMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Code;
+    private void AutomationsMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Automations;
     private void ToggleSidebar_Click(object sender, RoutedEventArgs e) => ToggleSidebar();
     private void ToggleTree_Click(object sender, RoutedEventArgs e) => ToggleTree();
     private void ToggleEditor_Click(object sender, RoutedEventArgs e) => ToggleEditor();
