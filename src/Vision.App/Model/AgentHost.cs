@@ -258,6 +258,8 @@ public sealed partial class AgentHost : ObservableObject
         // A chat without a project takes its scratch folder with it, to the Recycle Bin: its task list, which worked in the
         // chat (and so in that folder), has just gone too.
         ForgetScratch(id);
+        // A worktree chat's record goes with it; its folder stays, so nothing in it is lost.
+        ForgetWorktree(id);
         if (SelectedId == id) SelectedId = Sessions.FirstOrDefault()?.Id;
     }
 

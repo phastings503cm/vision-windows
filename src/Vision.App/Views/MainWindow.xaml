@@ -21,6 +21,8 @@
                     <MenuItem Header="_File">
                         <MenuItem Header="_New Chat" InputGestureText="Ctrl+N" Click="NewChat_Click" />
                         <MenuItem Header="New Chat _Without a Project" InputGestureText="Ctrl+Shift+N" Click="NewPlainChat_Click" />
+                        <MenuItem Header="New Chat in a _Worktree…" Click="NewWorktreeChat_Click"
+                                  ToolTip="An isolated copy of the repository on its own branch, cut from the one the project is on; merge it back when the work is done" />
                         <MenuItem Header="_Open Folder…" InputGestureText="Ctrl+O" Click="OpenFolder_Click" />
                         <MenuItem x:Name="RecentMenu" Header="Open _Recent" SubmenuOpened="RecentMenu_Opened">
                             <MenuItem Header="(none)" IsEnabled="False" />
@@ -71,6 +73,9 @@
                         <MenuItem Header="Task _Log…" Click="QueueLog_Click" />
                         <MenuItem Header="All _Prompts…" InputGestureText="Ctrl+Alt+H" Click="AllPrompts_Click" />
                         <MenuItem Header="Credentials _Vault…" InputGestureText="Ctrl+Shift+K" Click="Vault_Click" />
+                        <Separator />
+                        <MenuItem Header="Merge This Chat's _Worktree…" Click="MergeWorktree_Click" />
+                        <MenuItem Header="Discard This Chat's Work_tree…" Click="DiscardWorktree_Click" />
                         <Separator />
                         <MenuItem Header="_Memory &amp; Skills…" InputGestureText="Ctrl+Shift+M" Click="Memory_Click" />
                         <MenuItem Header="Remembered _Notes…" Click="Memories_Click" />

@@ -1044,6 +1044,41 @@ public partial class MainWindow : Window
     // MARK: - Menu handlers
 
     private void NewChat_Click(object sender, RoutedEventArgs e) => NewChat();
+
+    /// <summary>A chat in its own worktree: an isolated copy of the repository on its own branch.</summary>
+    private async void NewWorktreeChat_Click(object sender, RoutedEventArgs e)
+    {
+        Model.Mode = WorkspaceMode.Chat;
+        var chat = await Model.Host.NewWorktreeChatAsync();
+        if (chat is not null) FocusComposer();
+    }
+
+    private async void MergeWorktree_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Host.Selected is not { } session || Model.Host.WorktreeFor(session.Id) is not { } reference)
+        {
+            Dialog.Info("No worktree", "This chat doesn't work in a worktree. New Chat in a Worktree makes one.");
+            return;
+        }
+        var status = await Model.Host.WorktreeStatusFor(session.Id);
+        var what = status.Exists
+            ? $"{status.Ahead} commit{(status.Ahead == 1 ? "" : "s")} on “{reference.Branch}”" +
+              (status.IsDirty ? $" and {status.Changes.Count} uncommitted file(s) (they are committed first)" : "")
+            : "its folder is gone";
+        if (!Dialog.Confirm("Merge this chat's worktree back?",
+                $"{what} will go into “{reference.BaseBranch}” in {reference.RepoPath}, and the worktree and its branch are removed. " +
+                "If the merge conflicts it is aborted and nothing changes.", "Merge and clean up")) return;
+        await Model.Host.MergeWorktreeAsync(session);
+    }
+
+    private async void DiscardWorktree_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Host.Selected is not { } session || Model.Host.WorktreeFor(session.Id) is not { } reference) return;
+        if (!Dialog.Confirm("Discard this chat's worktree?",
+                $"The worktree folder and branch “{reference.Branch}” are deleted, with everything in them. The main checkout is never touched. " +
+                "This cannot be undone.", "Discard the work", destructive: true)) return;
+        await Model.Host.DiscardWorktreeAsync(session);
+    }
     private void NewPlainChat_Click(object sender, RoutedEventArgs e) => NewPlainChat();
     private void OpenFolder_Click(object sender, RoutedEventArgs e) => Model.ChooseProject();
     private void CloseFolder_Click(object sender, RoutedEventArgs e) => Model.CloseProject();
