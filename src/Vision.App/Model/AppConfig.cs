@@ -139,6 +139,9 @@ public sealed partial class AppConfig : ObservableObject
     /// only so many (vLLM refuses the whole request past its limit), so older ones roll off and are kept on disk. The
     /// same setting and the same default (8) as Vision for macOS.</summary>
     [ObservableProperty] private int _picturesPerRequest = 8;
+    /// <summary>Settings › General › Keep git in sync: fetch, fast-forward, push or rebase the open project's branch before
+    /// turns (never forcing, never touching uncommitted work). On by default, as on the Mac; `/git-sync off` per chat.</summary>
+    [ObservableProperty] private bool _gitSyncEnabled = true;
 
     /// <summary>Skill ids (file paths) switched off everywhere.</summary>
     public HashSet<string> DisabledSkills { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -595,6 +598,7 @@ public sealed partial class AppConfig : ObservableObject
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
         public int? PicturesPerRequest { get; set; }
+        public bool? GitSyncEnabled { get; set; }
         public List<SwapperConnection>? SwapperConnections { get; set; }
         public StoredPrivacy? Privacy { get; set; }
         public List<string>? SensitiveProjects { get; set; }
@@ -661,6 +665,7 @@ public sealed partial class AppConfig : ObservableObject
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
+            GitSyncEnabled = stored?.GitSyncEnabled ?? true;
             Privacy = ReadPrivacy(stored?.Privacy, out migratePrivacy);
             foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
@@ -826,6 +831,7 @@ public sealed partial class AppConfig : ObservableObject
             ValidationRetryCap = ValidationRetryCap,
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
+            GitSyncEnabled = GitSyncEnabled,
             SubagentsUsePrimary = SubagentsUsePrimary,
             SwapperConnections = SwapperConnections.Select(c => c.DeepCopy()).ToList(),
             Privacy = WritePrivacy(Privacy),

@@ -865,6 +865,10 @@ public sealed partial class AgentHost : ObservableObject
                 SensitiveCommand(sensitive.Argument, vm);
                 break;
 
+            case SlashCommand.GitSync gitSync:
+                GitSyncCommand(gitSync.Argument, vm);
+                break;
+
             case SlashCommand.Goal goal:
                 if (goal.Text.Trim().ToLowerInvariant() is "stop" or "cancel" or "off" or "clear" or "drop" or "forget")
                 {
@@ -1155,6 +1159,10 @@ public sealed partial class AgentHost : ObservableObject
             MarkUndelivered(vm, userEntryId);
             throw new SensitivityRefusalException(refusal);
         }
+        // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
+        // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
+        await GitSyncBeforeTurnAsync(vm, displayText, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         // What this turn runs on, for its timeline row and the activity menu.
         vm.TurnModel = profile.Model;
         vm.TurnRoute = RouteLabel(profile);

@@ -109,6 +109,15 @@ public sealed class GeneralPage : UserControl
             "when one needs the real mouse, chats take turns and wait while you use it. Ctrl+Alt+. stops them from any app.",
             Ui.Toggle(config.MachineOwnAppsOnly, on => config.MachineOwnAppsOnly = on), Icons.Shield));
 
+        // Git
+        page.Children.Add(Ui.Section("Git"));
+        page.Children.Add(Ui.Row("Keep git in sync before turns",
+            "When the open project has a git remote, fetch and level the working branch with origin before the agent works: " +
+            "fast-forward when the tree is clean, push when ahead, rebase a clean diverged branch and abort on the first conflict. " +
+            "Never forces, never resets, never touches uncommitted work — anything it refuses to guess at is said in the chat. " +
+            "`/git-sync off` in a chat turns it off there; a prompt that says “don't sync” is honored by itself.",
+            Ui.Toggle(config.GitSyncEnabled, on => config.GitSyncEnabled = on), Icons.Refresh));
+
         // What a request may carry
         page.Children.Add(Ui.Section("Pictures"));
         var pictures = new ComboBox { MinWidth = 170 };

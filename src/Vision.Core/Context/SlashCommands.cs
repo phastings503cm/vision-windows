@@ -37,6 +37,8 @@ public abstract record SlashCommand
     public sealed record Rewind(string? Argument) : SlashCommand;
     /// <summary>The MCP servers and their tools; "/mcp reload" reconnects them.</summary>
     public sealed record Mcp(string? Argument) : SlashCommand;
+    /// <summary>"git-sync on|off": fetch, fast-forward, push or rebase the branch before this chat's turns.</summary>
+    public sealed record GitSync(string? Argument) : SlashCommand;
     /// <summary>Show this chat's sensitivity, or set it ("/sensitive on", "/sensitive off").</summary>
     public sealed record Sensitive(string? Argument) : SlashCommand;
     public sealed record Help : SlashCommand;
@@ -58,6 +60,7 @@ public abstract record SlashCommand
         new("/agents", "Show the subagent types, the model servers they run on, and what is running now"),
         new("/rewind [n]", "List the recent turns that changed files, or undo turn n's file changes"),
         new("/mcp [reload]", "Show the MCP servers and their tools, or reconnect them"),
+        new("/git-sync [on|off]", "Fetch, fast-forward, push or rebase the branch before turns — show or set it for this chat"),
         new("/sensitive [on|off]", "Show or set whether this chat is Sensitive (private models only, or masked)"),
         new("/help", "List commands"),
     ];
@@ -86,6 +89,7 @@ public abstract record SlashCommand
             "/agents" or "/fleet" => new Agents(),
             "/rewind" or "/checkpoints" => new Rewind(arg),
             "/mcp" => new Mcp(arg),
+            "/git-sync" or "/gitsync" or "/sync" => new GitSync(arg),
             "/sensitive" => new Sensitive(arg),
             "/help" or "/?" or "/commands" => new Help(),
             _ => null,
