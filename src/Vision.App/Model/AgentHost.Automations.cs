@@ -131,7 +131,7 @@ public sealed partial class AgentHost
         }
         // Its project, when the folder is still there; else the chat's own scratch folder (no project).
         var cwd = automation.ProjectPath is { Length: > 0 } project && System.IO.Directory.Exists(project) ? project : null;
-        var vm = NewSession(cwd, PermissionPreset.WorkspaceWrite, select: false);
+        var vm = NewSession(cwd, Config.PresetFor(PresetSection.Automations), select: false);
         RenameSession(vm.Id, automation.Name);
         vm.PhasesEnabled = true;
         var started = DateTimeOffset.Now;

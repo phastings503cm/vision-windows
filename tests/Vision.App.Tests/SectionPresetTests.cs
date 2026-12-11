@@ -1,0 +1,128 @@
+using System.IO;
+using System.Windows.Threading;
+using Vision.App.Model;
+using Vision.Core;
+
+namespace Vision.App.Tests;
+
+/// <summary>Permissions by mode: Code, Agent mode and Automations may each be set apart from the preset new chats
+/// start with, and every one of them follows the default until it is.</summary>
+public sealed class SectionPresetTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vision-presets-{Guid.NewGuid():N}");
+
+    public SectionPresetTests() => Directory.CreateDirectory(_dir);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private string SettingsPath => Path.Combine(_dir, "settings.json");
+
+    [Fact]
+    public void EveryModeFollowsTheDefaultUntilItIsSetApart()
+    {
+        var config = new AppConfig(SettingsPath) { Preset = PermissionPreset.WorkspaceWrite.RawValue() };
+        foreach (var section in PresetSections.All)
+            Assert.Equal(PermissionPreset.WorkspaceWrite, config.PresetFor(section));
+
+        // A single choice still governs everything.
+        config.Preset = PermissionPreset.FullAccess.RawValue();
+        foreach (var section in PresetSections.All)
+            Assert.Equal(PermissionPreset.FullAccess, config.PresetFor(section));
+
+        Assert.Equal(PresetSections.Inherit, config.RawPresetFor(PresetSection.Agent));
+    }
+
+    [Fact]
+    public void AnUnwatchedRunCanBeGivenFullAccessWhileTheRestOfTheAppStaysConfined()
+    {
+        var config = new AppConfig(SettingsPath) { Preset = PermissionPreset.WorkspaceWrite.RawValue() };
+
+        config.SetPresetFor(PresetSection.Automations, PermissionPreset.FullAccess.RawValue());
+        config.SetPresetFor(PresetSection.Agent, PermissionPreset.FullAccess.RawValue());
+
+        Assert.Equal(PermissionPreset.FullAccess, config.PresetFor(PresetSection.Automations));
+        Assert.Equal(PermissionPreset.FullAccess, config.PresetFor(PresetSection.Agent));
+        Assert.Equal(PermissionPreset.WorkspaceWrite, config.PresetFor(PresetSection.Code));
+        Assert.Equal(PermissionPreset.WorkspaceWrite, config.AsPreset);
+
+        // And back to following the default.
+        config.SetPresetFor(PresetSection.Agent, PresetSections.Inherit);
+        Assert.Equal(PermissionPreset.WorkspaceWrite, config.PresetFor(PresetSection.Agent));
+    }
+
+    [Fact]
+    public void TheChoiceIsRememberedAndSurvivesARestart()
+    {
+        var config = new AppConfig(SettingsPath);
+        config.SetPresetFor(PresetSection.Code, PermissionPreset.Plan.RawValue());
+        config.SetPresetFor(PresetSection.Automations, PermissionPreset.FullAccess.RawValue());
+
+        var reloaded = new AppConfig(SettingsPath);
+        Assert.Equal(PermissionPreset.Plan, reloaded.PresetFor(PresetSection.Code));
+        Assert.Equal(PermissionPreset.FullAccess, reloaded.PresetFor(PresetSection.Automations));
+        Assert.Equal(PresetSections.Inherit, reloaded.RawPresetFor(PresetSection.Agent));
+    }
+
+    [Fact]
+    public void AnOlderSettingsFileWithNoModeChoicesFollowsTheDefault()
+    {
+        File.WriteAllText(SettingsPath, """{ "preset": "fullAccess", "wizardCompleted": true }""");
+        var config = new AppConfig(SettingsPath);
+        Assert.Equal(PermissionPreset.FullAccess, config.AsPreset);
+        foreach (var section in PresetSections.All)
+            Assert.Equal(PermissionPreset.FullAccess, config.PresetFor(section));
+    }
+
+    [Fact]
+    public void ADamagedModeChoiceFallsBackToTheDefaultRatherThanFailing()
+    {
+        File.WriteAllText(SettingsPath,
+            """{ "preset": "workspaceWrite", "agentPreset": "nonsense", "codePreset": "", "automationsPreset": null }""");
+        var config = new AppConfig(SettingsPath);
+        foreach (var section in PresetSections.All)
+        {
+            Assert.Equal(PresetSections.Inherit, config.RawPresetFor(section));
+            Assert.Equal(PermissionPreset.WorkspaceWrite, config.PresetFor(section));
+        }
+    }
+
+    [Fact]
+    public void MovingAChatToFullAccessChangesWhatItsToolsMayDo() => UiThread.Run(() =>
+    {
+        var project = Path.Combine(_dir, "project");
+        Directory.CreateDirectory(project);
+        var config = new AppConfig(SettingsPath);
+        config.Preset = PermissionPreset.WorkspaceWrite.RawValue();
+        var host = new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
+            queueFile: Path.Combine(_dir, "task-queue.json"),
+            skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),
+            vault: new CredentialVault(Path.Combine(_dir, "vault"), new MemoryBlobStore()),
+            memory: new MemoryStore(Path.Combine(_dir, "memory")));
+
+        var chat = host.NewSession(project);
+        Assert.Equal(PermissionPreset.WorkspaceWrite, chat.Preset);
+
+        // Confined: a write outside the project asks, and so does a command that changes things.
+        var confined = new PermissionPolicy(chat.Preset, project);
+        var outside = Path.Combine(_dir, "elsewhere.txt");
+        Assert.Equal(PermissionVerdict.Ask, confined.CheckWrite(outside).Verdict);
+        Assert.Equal(PermissionVerdict.Ask, confined.CheckShell("Remove-Item C:\\temp\\x -Force").Verdict);
+
+        host.SetSessionPreset(chat, PermissionPreset.FullAccess);
+
+        Assert.Equal(PermissionPreset.FullAccess, chat.Preset);
+        var open = new PermissionPolicy(chat.Preset, project);
+        Assert.Equal(PermissionVerdict.Proceed, open.CheckWrite(outside).Verdict);
+        Assert.Equal(PermissionVerdict.Proceed, open.CheckShell("Remove-Item C:\\temp\\x -Force").Verdict);
+        // Driving the machine needs no approval either, which is the whole point of an unattended run.
+        Assert.Equal(PermissionVerdict.Proceed, open.CheckComputer(ComputerAccess.Control).Verdict);
+
+        // And it was said in the chat, and kept.
+        Assert.Contains(chat.Entries, e => e is MessageEntryVM { Text: var text }
+                                        && text.Contains("Full access", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    });
+}

@@ -54,6 +54,46 @@ public static class PermissionPresets
     };
 }
 
+/// <summary>The modes that can carry a permission preset of their own instead of following the one new chats start
+/// with. Agent threads and Automations run unattended — a scheduled prompt is never at the keyboard to answer an
+/// approval — so each says how far its chats may go without asking.</summary>
+public enum PresetSection { Code, Agent, Automations }
+
+public static class PresetSections
+{
+    /// <summary>The stored value that means "whatever new chats start with".</summary>
+    public const string Inherit = "inherit";
+
+    public static IReadOnlyList<PresetSection> All { get; } =
+        [PresetSection.Code, PresetSection.Agent, PresetSection.Automations];
+
+    public static string RawValue(this PresetSection section) => section switch
+    {
+        PresetSection.Code => "code",
+        PresetSection.Agent => "agent",
+        _ => "automations",
+    };
+
+    public static string Label(this PresetSection section) => section switch
+    {
+        PresetSection.Code => "Code mode",
+        PresetSection.Agent => "Agent mode",
+        _ => "Automations",
+    };
+
+    public static string Detail(this PresetSection section) => section switch
+    {
+        PresetSection.Code =>
+            "A file opened in Code mode starts this way. Code chats work in the open project, so workspace write is the usual choice.",
+        PresetSection.Agent =>
+            "Each new Agent mode thread (Ctrl+3). Agent threads work in their own scratch folder and keep going for a long time; " +
+            "full access lets one fix things and run commands without stopping to ask.",
+        _ =>
+            "Every automation run, in its own chat. A run nobody is watching cannot answer an approval, so a prompt that needs one " +
+            "waits until the run ends instead of carrying on.",
+    };
+}
+
 public enum PermissionVerdict { Proceed, Deny, Ask }
 
 /// <summary>Outcome of asking a tool call's permission gate.</summary>

@@ -124,6 +124,9 @@ public sealed partial class SelfTest
             // Automations (Ctrl+4): the calendar, the list and one automation's history.
             await PrepareAutomations(model, window);
 
+            // Permissions by mode: Code, Agent mode and Automations each follow the default unless set apart.
+            await PrepareSectionPresets(window, model);
+
             // Settings › MCP Servers shows three servers: connected, failed, off (10-19 #20).
             await PrepareMcp(model);
             foreach (var tab in Enum.GetValues<SettingsTab>())

@@ -227,6 +227,22 @@ public sealed partial class AgentHost : ObservableObject
         return vm;
     }
 
+    /// <summary>Move a chat to another permission preset. Its engine is rebuilt on the next turn (the preset is part of
+    /// <c>EngineKey</c>), and the log keeps the change so the chat comes back the same way.</summary>
+    public void SetSessionPreset(SessionVM vm, PermissionPreset preset)
+    {
+        if (vm.Preset == preset) return;
+        var was = vm.Preset;
+        vm.Preset = preset;
+        Log.Upsert(vm.Id, vm.WorkspacePath, vm.Title, preset.RawValue());
+        _engineKeys.Remove(vm.Id);
+        var text = preset == PermissionPreset.FullAccess
+            ? "Full access from here on: files are written and commands run without asking, anywhere your account can reach."
+            : $"Permissions for this chat are now {preset.Label().ToLowerInvariant()} (was {was.Label().ToLowerInvariant()}).";
+        vm.Note(text);
+        Log.RecordItem(vm.Id, "notice", text);
+    }
+
     public void DeleteSession(string id)
     {
         ResolveAllGates(id, false);

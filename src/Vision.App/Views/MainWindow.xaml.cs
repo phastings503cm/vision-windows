@@ -318,9 +318,10 @@ public partial class MainWindow : Window
 
     private void UpdatePreset()
     {
-        // The open chat's preset when there is one — that is what is in force — otherwise the
-        // default for new chats.
-        var preset = Model.Host.Selected?.Preset ?? Model.Config.AsPreset;
+        // The open chat's preset when there is one — that is what is in force — otherwise the default for new chats.
+        // In Agent mode and Automations the running chats' preset is the section's, so it shows that even mid-thread.
+        var preset = Model.Host.Selected?.Preset
+                     ?? Model.Config.PresetFor(CurrentPresetSection());
         PresetGlyph.Text = Icons.ForPreset(preset);
         PresetLabel.Text = preset.Label();
         PresetGlyph.Foreground = preset == PermissionPreset.FullAccess
@@ -633,12 +634,86 @@ public partial class MainWindow : Window
             item.Click += (_, _) => ChoosePreset(preset);
             menu.Items.Add(item);
         }
+
+        // One mode at a time may be set apart from the default: Code, Agent, and Automations each say how far their
+        // chats go without asking, and Agent and Automations run unattended, where nobody is at the keyboard to approve.
+        var section = CurrentPresetSection();
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Header(section.Label()));
+        foreach (var preset in PermissionPresets.All)
+        {
+            var item = new MenuItem
+            {
+                Header = preset.Label(),
+                IsChecked = Model.Config.PresetFor(section) == preset,
+                ToolTip = preset.Detail(),
+                Icon = new TextBlock { Text = Icons.ForPreset(preset), Style = (Style)FindResource("Glyph"), FontSize = 13 },
+            };
+            item.Click += (_, _) => ChooseSectionPreset(section, preset.RawValue());
+            menu.Items.Add(item);
+        }
+        var inherit = new MenuItem
+        {
+            Header = "Same as new chats (" + Model.Config.AsPreset.Label() + ")",
+            IsChecked = Model.Config.RawPresetFor(section) == PresetSections.Inherit,
+        };
+        inherit.Click += (_, _) => ChooseSectionPreset(section, PresetSections.Inherit);
+        menu.Items.Add(inherit);
+
         if (Model.Host.Selected is { } session)
         {
             menu.Items.Add(new Separator());
             menu.Items.Add(new MenuItem { Header = $"This chat: {session.Preset.Label()}", IsEnabled = false });
+            foreach (var preset in PermissionPresets.All)
+            {
+                if (preset == session.Preset) continue;
+                var item = new MenuItem { Header = $"Move this chat to {preset.Label().ToLowerInvariant()}" };
+                item.Click += (_, _) => MoveThisChat(session, preset);
+                menu.Items.Add(item);
+            }
         }
         Open(menu, (FrameworkElement)sender);
+    }
+
+    /// <summary>Which section's preset the menu edits: the mode on screen, or the open chat's own kind.</summary>
+    private PresetSection CurrentPresetSection()
+    {
+        if (Model.Host.Selected is { } session)
+        {
+            if (session.IsAgent) return PresetSection.Agent;
+            if (Model.Mode == WorkspaceMode.Automations) return PresetSection.Automations;
+            if (Model.Mode == WorkspaceMode.Code) return PresetSection.Code;
+            if (Model.Mode == WorkspaceMode.Agent) return PresetSection.Agent;
+            return PresetSection.Code;
+        }
+        return Model.Mode switch
+        {
+            WorkspaceMode.Agent => PresetSection.Agent,
+            WorkspaceMode.Automations => PresetSection.Automations,
+            _ => PresetSection.Code,
+        };
+    }
+
+    private void ChooseSectionPreset(PresetSection section, string raw)
+    {
+        if (PermissionPresets.FromRaw(raw) == PermissionPreset.FullAccess
+            && !Dialog.Confirm("Turn on full access for " + section.Label() + "?",
+                "Every new " + section.Label() + " chat will write files and run shell commands without asking, anywhere " +
+                "your user account can reach. Automations and Agent threads run unattended, so no one is there to approve a " +
+                "command. Existing chats keep the preset they were created with.", "Enable Full Access", destructive: true))
+            return;
+        Model.Config.SetPresetFor(section, raw);
+        UpdatePreset();
+    }
+
+    private void MoveThisChat(SessionVM session, PermissionPreset preset)
+    {
+        if (preset == PermissionPreset.FullAccess && !Dialog.Confirm("Move this chat to full access?",
+                "This chat will write files and run shell commands without asking, anywhere your user account can reach.",
+                "Enable Full Access", destructive: true))
+            return;
+        Model.Host.SetSessionPreset(session, preset);
+        UpdatePreset();
     }
 
     private void ChoosePreset(PermissionPreset preset)
