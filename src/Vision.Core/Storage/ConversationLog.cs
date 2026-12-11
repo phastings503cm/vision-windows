@@ -25,8 +25,12 @@ public sealed record LogSession
     /// Null = not chosen yet (an older chat: it takes the primary when it next sends). The same fields as Vision for macOS.</summary>
     public string? Route { get; set; }
     public string? Thinking { get; set; }
-    /// <summary>The chat is Sensitive (see <see cref="SensitivityPolicy"/>). Null = no (an older chat). The same field as Vision for macOS.</summary>
+    /// <summary>The chat is Sensitive (see <see cref="SensitivityPolicy"/>): true, or null = not (stored only when it is, like
+    /// Vision for macOS).</summary>
     public bool? Sensitive { get; set; }
+    /// <summary>The route the chat stays on, when another app started it on a chosen one (see <see cref="DispatchInbox"/>): no backups, no
+    /// other servers, and it doesn't move if that route goes. Null = an ordinary chat. The same field as Vision for macOS.</summary>
+    public string? PinnedRoute { get; set; }
     /// <summary>The Claude Code session this chat's turns carry on (--resume), when it has talked to Claude Code.</summary>
     public string? ClaudeSession { get; set; }
     /// <summary>What Claude Code last said that session had cost so far (its estimate adds up across turns), so a turn's
@@ -35,6 +39,12 @@ public sealed record LogSession
     /// <summary>When a turn last reached Claude Code in that session: turns other models answered after it go to Claude Code
     /// as a recap with the next message. The same fields as Vision for macOS.</summary>
     public DateTimeOffset? ClaudeSyncedAt { get; set; }
+    /// <summary>Where the chat was imported from (Claude Code, Codex, OpenClaw, Claude.ai, ChatGPT, Guardian); null for one
+    /// that began here. A re-import skips a chat whose source and id are already here.</summary>
+    public ChatOrigin? Imported { get; set; }
+    /// <summary>Other folders this chat works in, besides its own project folder (Vision for macOS's extra folders): their
+    /// instruction files and skills are loaded and writes inside them are writes inside the project.</summary>
+    public List<string>? ExtraFolders { get; set; }
 }
 
 /// <summary>Per-session conversation store: one JSON file per session under
@@ -101,6 +111,33 @@ public sealed class ConversationLog
         Persist(id);
     }
 
+    /// <summary>Store whether the chat is Sensitive.</summary>
+    public void SetSensitive(string id, bool sensitive)
+    {
+        bool? stored = sensitive ? true : null;
+        if (!_rows.TryGetValue(id, out var row) || row.Sensitive == stored) return;
+        row.Sensitive = stored;
+        Persist(id);
+    }
+
+    /// <summary>Store the chat's extra folders (null or empty clears them).</summary>
+    public void SetExtraFolders(string id, IReadOnlyList<string>? folders)
+    {
+        if (!_rows.TryGetValue(id, out var row)) return;
+        var clean = (folders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
+        if (clean.Count == 0)
+        {
+            if (row.ExtraFolders is null) return;
+            row.ExtraFolders = null;
+        }
+        else
+        {
+            if (row.ExtraFolders is { } existing && existing.SequenceEqual(clean, StringComparer.OrdinalIgnoreCase)) return;
+            row.ExtraFolders = clean;
+        }
+        Persist(id);
+    }
+
     /// <summary>Store the chat's own model choice.</summary>
     public void SetChoice(string id, string? route, string? thinking)
     {
@@ -110,12 +147,11 @@ public sealed class ConversationLog
         Persist(id);
     }
 
-    /// <summary>Store whether the chat is Sensitive.</summary>
-    public void SetSensitive(string id, bool sensitive)
+    /// <summary>Store the route the chat stays on (null: an ordinary chat).</summary>
+    public void SetPinnedRoute(string id, string? route)
     {
-        bool? stored = sensitive ? true : null;
-        if (!_rows.TryGetValue(id, out var row) || row.Sensitive == stored) return;
-        row.Sensitive = stored;
+        if (!_rows.TryGetValue(id, out var row) || row.PinnedRoute == route) return;
+        row.PinnedRoute = route;
         Persist(id);
     }
 
@@ -136,6 +172,19 @@ public sealed class ConversationLog
     public LogSession? Row(string id) => _rows.GetValueOrDefault(id);
 
     public IReadOnlyList<LogSession> List() => _rows.Values.OrderByDescending(r => r.UpdatedAt).ToList();
+
+    public bool Contains(string id) => _rows.ContainsKey(id);
+
+    public LogSession? Session(string id) => _rows.GetValueOrDefault(id);
+
+    /// <summary>Store an imported chat as it was: its own title, times and rows (each keeps the time the source recorded), and
+    /// where it came from.</summary>
+    public void Import(LogSession session, IReadOnlyList<LogItemRow> rows)
+    {
+        _rows[session.Id] = session;
+        _items[session.Id] = rows.Select((r, i) => r with { SessionId = session.Id, Seq = i }).ToList();
+        Persist(session.Id);
+    }
 
     public IReadOnlyList<LogItemRow> LoadItems(string id) => _items.TryGetValue(id, out var list) ? list : [];
 

@@ -43,6 +43,18 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
 
     public bool HasAttachments => Attachments.Count > 0;
 
+    /// <summary>A message sent while the agent was working: null for an ordinary one; "sent" until the agent reads it at
+    /// its next step ("read"), or "returned" when the run ended first and it went back to the composer.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSteering), nameof(SteeringNote))] private string? _steering;
+    public bool IsSteering => Steering is not null;
+    public string? SteeringNote => Steering switch
+    {
+        "sent" => "Sent while working — read at the agent's next step.",
+        "read" => "Read by the agent.",
+        "returned" => "The run ended before the agent read this — it's back in the box.",
+        _ => null,
+    };
+
     // A long user message (a big paste in a chat from before pastes became attachments, or typed text) shows its first
     // lines and opens in a viewer on demand: laid out in full inside the transcript, a 10,000-line message is one row
     // hundreds of screens tall that the wheel crawls through 48 pixels at a time, re-wrapped on every resize.
@@ -141,6 +153,58 @@ public sealed partial class CompactionEntryVM(int removed, string summary, DateT
     [ObservableProperty] private bool _isExpanded;
 }
 
+/// <summary>"Files changed (N)" under a turn that changed files: the files, their +added −removed counts, and "Rewind this turn…"
+/// (10-19 item 20). The checkpoint itself is on disk (see <see cref="CheckpointStore"/>); a pruned one leaves the row saying so.</summary>
+public sealed partial class CheckpointEntryVM(string turnId, string storedHeading, DateTimeOffset? at = null) : ChatEntryVM(null, at)
+{
+    public string TurnId { get; } = turnId;
+    /// <summary>The heading it was stored with (shown when the checkpoint was pruned).</summary>
+    public string StoredTitle { get; } = storedHeading;
+
+    /// <summary>The checkpoint as on disk now; null = no longer kept (pruned).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(LineSummary), nameof(Files), nameof(Status), nameof(HasStatus), nameof(CanRewind), nameof(IsRewound), nameof(TurnTitle))]
+    private TurnCheckpoint? _turn;
+
+    [ObservableProperty] private bool _isExpanded;
+
+    /// <summary>"Files changed (3)".</summary>
+    public string Title => Turn?.Heading ?? StoredTitle;
+    /// <summary>What the turn was asked ("Fix the build", "Rewind of “Fix the build”").</summary>
+    public string TurnTitle => Turn?.Title ?? "";
+    public bool IsRewound => Turn?.IsRewound == true;
+    public string LineSummary => Turn is { } t && t.Changed.Any(f => !f.Binary && f.Skipped is null) ? t.LineSummary : "";
+
+    public IReadOnlyList<CheckpointFileVM> Files => Turn is { } t
+        ? t.Changed.Select(f => new CheckpointFileVM(f, t.Workspace)).ToList()
+        : [];
+
+    /// <summary>"Rewound", "Its record is no longer kept", what a rewind's own row undid ("Rewind of “…”"), or nothing.</summary>
+    public string Status => Turn switch
+    {
+        null => "Its record is no longer kept",
+        { IsRewound: true } => "Rewound",
+        { } t when t.Id.StartsWith("rewind-", StringComparison.Ordinal) => TextUtil.Prefix(t.Title, 70),
+        _ => "",
+    };
+
+    public bool HasStatus => Status.Length > 0;
+    /// <summary>A rewound turn can be rewound again (a file changed since asks first); one whose record is gone can't.</summary>
+    public bool CanRewind => Turn is not null;
+}
+
+/// <summary>One file of a checkpoint, as its row shows it.</summary>
+public sealed record CheckpointFileVM(CheckpointFile File, string? Root)
+{
+    public string Name => System.IO.Path.GetFileName(File.Path);
+    public string RelativePath => CheckpointRewind.Display(File.Path, Root);
+    public string Change => File.Change switch { CheckpointChange.Created => "created", CheckpointChange.Deleted => "deleted", _ => "modified" };
+    public string Counts => File.Skipped is not null ? "can't be rewound" : File.Binary ? "binary" : $"+{File.Added} −{File.Removed}";
+    public bool IsCreated => File.Change == CheckpointChange.Created;
+    public bool IsDeleted => File.Change == CheckpointChange.Deleted;
+    public string Tooltip => $"{File.Path} — {Change} by {File.By}" + (File.Skipped is { } why ? $"\nCan't be rewound: {why}" : "");
+}
+
 /// <summary>A pending permission question surfaced by the engine.</summary>
 public sealed record GateVM(string Id, string Name, string Detail)
 {
@@ -179,9 +243,16 @@ public sealed partial class SessionVM : ObservableObject
     /// two chats in two projects never share a model by accident. Null = not chosen yet (it takes the primary when it next
     /// sends, and keeps it). Set through <see cref="AgentHost.SetChatRoute"/>.</summary>
     [ObservableProperty] private string? _routeId;
+    /// <summary>The route this chat stays on, because another app started it there (see <see cref="AgentHost.StartDispatch"/>): no backups,
+    /// no other subagent servers, and it stops rather than moves if the route goes. Choosing a model in the chat clears it.</summary>
+    [ObservableProperty] private string? _pinnedRoute;
     /// <summary>The chat is Sensitive: only private models, or others through the shield (see <see cref="SensitivityPolicy"/>);
     /// engines that read files themselves (Claude Code) are refused. Stored with the conversation; set with /sensitive.</summary>
+    /// <summary>The chat is Sensitive: only private models, or others through the shield (see <see cref="SensitivityPolicy"/>).
+    /// Stored with the conversation; a new chat starts with its project's default. Set through <see cref="AgentHost.SetChatSensitive"/>.</summary>
     [ObservableProperty] private bool _sensitive;
+    /// <summary>Other folders this chat works in, besides its project folder (the Mac's "extra folders").</summary>
+    [ObservableProperty] private IReadOnlyList<string> _extraFolders = [];
     /// <summary>The model's live reasoning for the current step (not persisted).</summary>
     [ObservableProperty] private string _reasoning = "";
     [ObservableProperty] private DateTimeOffset? _reasoningStarted;
@@ -306,6 +377,29 @@ public sealed partial class SessionVM : ObservableObject
     }
 
     public void Note(string text, MessageRole role = MessageRole.Notice) => AppendMessage(role, text);
+
+    /// <summary>A message the person sent while the agent was working, as its own bubble.</summary>
+    public string AppendSteering(string id, string text, DateTimeOffset at)
+    {
+        var entry = new MessageEntryVM(MessageRole.User, text, id, at) { Steering = "sent" };
+        Entries.Add(entry);
+        UpdatedAt = DateTimeOffset.Now;
+        ContentChanged?.Invoke();
+        return entry.Id;
+    }
+
+    /// <summary>The agent read the steering message at its next step.</summary>
+    public void MarkSteeringRead(string id)
+    {
+        if (Entries.FirstOrDefault(e => e.Id == id) is MessageEntryVM message) message.Steering = "read";
+    }
+
+    /// <summary>The run ended before the message was read: it went back to the composer.</summary>
+    public void MarkSteeringReturned(string id)
+    {
+        if (Entries.FirstOrDefault(e => e.Id == id) is MessageEntryVM message) message.Steering = "returned";
+        else Note("A message sent while the agent worked wasn't read — the run ended first.");
+    }
 
     /// <summary>Replace the badges under a user message (once its attachments are prepared and saved).</summary>
     public void SetAttachments(string entryId, IReadOnlyList<AttachmentBadge> badges)

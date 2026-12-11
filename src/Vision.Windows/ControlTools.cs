@@ -119,6 +119,7 @@ public sealed class MouseTool : IToolExecutor
         "\"clicks\":{\"type\":\"integer\",\"description\":\"1 default, 2 for double-click\"}," +
         "\"to_x\":{\"type\":\"integer\",\"description\":\"Drag release x\"},\"to_y\":{\"type\":\"integer\",\"description\":\"Drag release y\"}," +
         "\"scroll\":{\"type\":\"string\",\"enum\":[\"up\",\"down\",\"left\",\"right\"],\"description\":\"Scroll instead of clicking\"}," +
+        "\"coordinates\":{\"type\":\"string\",\"enum\":[\"screen\",\"picture\",\"normalized\"],\"description\":\"How x,y are measured: screen pixels (default), pixels in the last screenshot (picture), or 0-1000 across and down it (normalized). ui_tree and list_windows give screen points\"}," +
         "\"amount\":{\"type\":\"integer\",\"description\":\"Scroll notches (default 3)\"}," +
         "\"app\":{\"type\":\"string\",\"description\":\"The app (process name or window title) whose element or window to use\"}," +
         "\"element\":{\"type\":\"string\",\"description\":\"With app: click this element (name or #automationId from ui_tree) instead of x,y\"}," +
@@ -156,12 +157,33 @@ public sealed class MouseTool : IToolExecutor
         // A window named on purpose becomes this chat's: its next clicks by coordinates go there too.
         if (window is not null) _chat.Aim(window.Handle, window.Label);
         var screen = ScreenCapture.VirtualScreen();
+        // A position read off a screenshot is in the picture's own pixels (or 0–1000 across and down), not the screen's:
+        // map it through the capture before anything else (a drag's release point too), and say what it became.
+        var space = CaptureGeometry.ParseSpace(JsonArgs.String(args, "coordinates"));
+        if (space is null) return "Error: coordinates must be screen, picture or normalized.";
+        var pictureNote = "";
+        (int X, int Y) FromPicture(double px, double py, out string? error)
+        {
+            error = null;
+            if (CaptureGeometry.Target(px, py, space.Value, _chat.LastCapture, out error) is not { } mapped) return (int.MinValue, int.MinValue);
+            return ((int)Math.Round(mapped.X), (int)Math.Round(mapped.Y));
+        }
         (int X, int Y)? to = null;
         if (ToolArgs.Number(args, "to_x") is { } tx && ToolArgs.Number(args, "to_y") is { } ty)
         {
-            to = ((int)Math.Round(tx), (int)Math.Round(ty));
+            // A drag's release point is measured the same way as its press.
+            if (space is not CaptureGeometry.Space.Screen)
+            {
+                to = FromPicture(tx, ty, out var releaseError);
+                if (releaseError is not null) return releaseError;
+            }
+            else
+            {
+                to = ((int)Math.Round(tx), (int)Math.Round(ty));
+            }
             if (!screen.Contains(to.Value.X, to.Value.Y)) return OffScreen(to.Value.X, to.Value.Y, screen);
         }
+
 
         // Where the input goes: an element by name, or a point (in a given window, the chat's own window, or whatever is on
         // top there).
@@ -180,8 +202,17 @@ public sealed class MouseTool : IToolExecutor
         else
         {
             if (ToolArgs.Number(args, "x") is not { } fx || ToolArgs.Number(args, "y") is not { } fy)
-                return "Error: x and y are required (screen pixels from screenshot/list_windows), or app and element (from ui_tree).";
-            (x, y) = ((int)Math.Round(fx), (int)Math.Round(fy));
+                return "Error: x and y are required (screen pixels from screenshot/list_windows, or picture positions with coordinates), or app and element (from ui_tree).";
+            if (space is CaptureGeometry.Space.Screen)
+            {
+                (x, y) = ((int)Math.Round(fx), (int)Math.Round(fy));
+            }
+            else
+            {
+                (x, y) = FromPicture(fx, fy, out var pictureError);
+                if (pictureError is not null) return pictureError;
+                pictureNote = $" ({CaptureGeometry.Word(space.Value)} ({CaptureGeometry.Number(fx)},{CaptureGeometry.Number(fy)}) → screen ({x},{y}))";
+            }
             if (!screen.Contains(x, y)) return OffScreen(x, y, screen);
             if (window is not null && !window.Bounds.Contains(x, y))
                 return $"Error: ({x},{y}) is outside {window.Label} (it spans {window.Bounds}). Take coordinates from a screenshot of it.";
@@ -249,10 +280,10 @@ public sealed class MouseTool : IToolExecutor
                 if (x == int.MinValue) return $"Error: {target.Label} has no position on screen to click with the real mouse.";
                 if (!screen.Contains(x, y)) return OffScreen(x, y, screen);
                 var real = await RealAsync(target, aimedThere, x, y, to, button, clicks, scroll, cancellationToken).ConfigureAwait(false);
-                return real.Output.StartsWith("Error", StringComparison.Ordinal) ? real : WithNote(real.Output, aimNote);
+                return real.Output.StartsWith("Error", StringComparison.Ordinal) ? real : WithNote(real.Output, (aimNote + pictureNote).Trim());
             }
             var result = await PointerRoutes.TryAsync(route, target, _chat, action, scroll ?? default, cancellationToken).ConfigureAwait(false);
-            if (result.Outcome == RouteOutcome.Done) return WithNote(result.Message, aimNote);
+            if (result.Outcome == RouteOutcome.Done) return WithNote(result.Message, (aimNote + pictureNote).Trim());
             if (result.Outcome != RouteOutcome.Skip) return result.Message;
             if (result.Message.Length > 0) skipped.Add($"{InputPlanner.Describe(route)}: {result.Message}");
         }

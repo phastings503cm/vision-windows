@@ -97,8 +97,6 @@ public static class Menus
             {
                 var route = provider.RouteId;
                 var claudeCode = ClaudeCodeRoutes.IsClaudeCode(provider);
-                // A Sensitive chat can't pick a model it may not use (Claude Code reads files itself; see SensitivityPolicy).
-                var refusal = session is not null && route != chosen ? model.Host.SensitivityRefusal(session, provider) : null;
                 var item = Item(claudeCode ? $"{provider.Name} · {ClaudeCodeRoutes.ModelTitle(provider.Model)}" : provider.DisplayName, () =>
                 {
                     if (session is not null)
@@ -109,13 +107,22 @@ public static class Menus
                     if (config.ActiveRoute == route) return;
                     config.MakePrimary(route);
                     model.Host.ResetRouteCache();
-                }, claudeCode ? Icons.Code : provider.IsPrivateRoute ? Icons.Lock : Icons.Shield, isChecked: route == chosen, enabled: refusal is null);
-                item.ToolTip = refusal ?? (session is not null
+                }, provider.IsPrivateRoute ? Icons.Lock : Icons.Shield, isChecked: route == chosen);
+                // A Sensitive chat can't pick a route its policy refuses (Claude Code; online ones while the shield is off).
+                if (session is not null && route != chosen && model.Host.AdmissionFor(session, provider) is { IsAllowed: false, Refusal: { } refusal })
+                {
+                    item.Header = (claudeCode ? $"{provider.Name} · {ClaudeCodeRoutes.ModelTitle(provider.Model)}" : provider.DisplayName) + " — not in a Sensitive chat";
+                    item.IsEnabled = false;
+                    item.ToolTip = refusal;
+                    ToolTipService.SetShowOnDisabled(item, true);
+                    menu.Items.Add(item);
+                    continue;
+                }
+                item.ToolTip = (session is not null
                                    ? route == chosen ? "This chat's model. " : "Use this model in this chat (other chats keep theirs; new chats in this project start with it). "
                                    : role == RouteRole.Primary ? "The primary model: it answers you. " : "Make this the primary model. ") +
                                (claudeCode ? "Claude Code on this computer — your Claude plan, through the claude app (it reads your files itself, so nothing is masked)."
                                 : provider.IsPrivateRoute ? "Private — it may see sensitive data." : "Not private — sensitive details are masked before anything is sent.");
-                if (refusal is not null) ToolTipService.SetShowOnDisabled(item, true);
                 if (route == chosen) item.FontWeight = FontWeights.SemiBold;
                 menu.Items.Add(item);
             }
@@ -202,6 +209,31 @@ public static class Menus
                        "Not private — sensitive details are masked before anything is sent.";
         if (routeId == chosen) item.FontWeight = FontWeights.SemiBold;
         return item;
+    }
+
+    /// <summary>The header's Sensitive menu (Vision for macOS's composer menu): this chat, and what new chats in its project start
+    /// with, and what the policy is.</summary>
+    public static ContextMenu Sensitivity(AppModel model, SessionVM? session)
+    {
+        var menu = new ContextMenu();
+        var host = model.Host;
+        var project = session is not null ? session.WorkspacePath : model.Project;
+        if (session is not null)
+            menu.Items.Add(Item("Sensitive Chat", () => host.SetChatSensitive(session, !session.Sensitive), Icons.Lock, isChecked: session.Sensitive));
+        var name = project is { } p ? System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) : null;
+        var starts = host.ProjectStartsSensitive(project);
+        menu.Items.Add(Item(name is null ? "New Chats Without a Project Start Sensitive" : $"New Chats in {name} Start Sensitive",
+            () => host.SetProjectStartsSensitive(project, !starts), isChecked: starts));
+        menu.Items.Add(new Separator());
+        var explanation = new MenuItem
+        {
+            Header = new TextBlock { Text = SensitivityPolicy.Explanation, TextWrapping = TextWrapping.Wrap, MaxWidth = 380 },
+            IsEnabled = false,
+        };
+        menu.Items.Add(explanation);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Sensitive-Data Shield Settings…", () => model.ShowSettings(SettingsTab.Models), Icons.Settings));
+        return menu;
     }
 
     /// <summary>Per-chat thinking level: only the levels the chat's model takes (GLM-5.3: Low, High, Max; Kimi K2.6: Off, On;

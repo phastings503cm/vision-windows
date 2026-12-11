@@ -8,7 +8,7 @@
          default branch) so every release gets a unique, increasing version. -->
     <!-- 0.9 is the first version under the name Vision. Versions only ever go up: installed copies
          offer a release only when its version is higher than their own. -->
-    <VersionPrefix>0.9.0</VersionPrefix>
+    <VersionPrefix>0.10.0</VersionPrefix>
     <Product>Vision for Windows</Product>
     <Company>Vision</Company>
     <Copyright>Copyright © Vision contributors</Copyright>

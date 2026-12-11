@@ -22,10 +22,13 @@ public sealed class ScreenshotTool : IToolExecutor
         "Capture the screen (or one window, or one area) as a PNG and show it to the model. " +
         "`window` matches an app (process) or window-title substring (e.g. \"Godot\") — the usual way to watch a running game; " +
         "`area` is x,y,w,h in screen pixels. Big captures are downscaled to keep vision tokens sane. " +
+        "Every capture says how its picture maps to the screen, so `mouse` can take a position in the picture: coordinates \"picture\" " +
+        "(pixels from its top-left corner) or \"normalized\" (0–1000). `question` gets a separate look that sees only this picture and " +
+        "the question — use it to check a result (did the dialog close? what does the error say?) without telling it what you expect. " +
         "Pair with process_start to debug GUI apps: start it, screenshot it, read its output, fix, repeat.",
-        """{"type":"object","properties":{"window":{"type":"string","description":"Capture the window whose app or title contains this text"},"area":{"type":"string","description":"Region as x,y,width,height (screen pixels)"},"description":{"type":"string","description":"What you are looking for in the shot"}},"required":[]}""");
+        """{"type":"object","properties":{"window":{"type":"string","description":"Capture the window whose app or title contains this text"},"area":{"type":"string","description":"Region as x,y,width,height (screen pixels)"},"description":{"type":"string","description":"What you are looking for in the shot"},"question":{"type":"string","description":"A question about the picture, answered by a separate look that sees only it (e.g. 'Is the Save button enabled, and where is it?')"}},"required":[]}""");
 
-    public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
         var args = JsonArgs.Object(arguments);
         var window = JsonArgs.String(args, "window");
@@ -36,19 +39,19 @@ public sealed class ScreenshotTool : IToolExecutor
         WindowInfo? captured = null;
         if (!string.IsNullOrWhiteSpace(window))
         {
-            if (WindowServices.Match(window) is not { } hit) return Task.FromResult<ToolResult>(NoWindow(window));
+            if (WindowServices.Match(window) is not { } hit) return NoWindow(window);
             what = $"{hit.Owner} — {(hit.Title.Length == 0 ? $"(window {hit.Id})" : hit.Title)}";
-            if (hit.Minimized) return Task.FromResult<ToolResult>(Minimized(what, hit));
+            if (hit.Minimized) return Minimized(what, hit);
             capture = ScreenCapture.Window(hit, out fromScreen);
             captured = hit;
         }
         else if (!string.IsNullOrWhiteSpace(area))
         {
             if (!ToolArgs.TryParseArea(area, out var rect))
-                return Task.FromResult<ToolResult>("Error: area must be x,y,width,height (e.g. \"100,200,800,600\").");
+                return "Error: area must be x,y,width,height (e.g. \"100,200,800,600\").";
             var screen = ScreenCapture.VirtualScreen();
             if (rect.Intersect(screen).IsEmpty)
-                return Task.FromResult<ToolResult>($"Error: area {rect} is off screen (the screen spans {screen}).");
+                return $"Error: area {rect} is off screen (the screen spans {screen}).";
             what = $"region {rect.X},{rect.Y},{rect.Width},{rect.Height}";
             capture = ScreenCapture.Screen(rect);
         }
@@ -57,7 +60,7 @@ public sealed class ScreenshotTool : IToolExecutor
             what = "main display";
             capture = ScreenCapture.Screen(ScreenCapture.PrimaryScreen());
         }
-        if (capture is null) return Task.FromResult<ToolResult>(CaptureFailed);
+        if (capture is null) return CaptureFailed;
         // What the next click by coordinates means: in this window (a window's capture shows it whole, covered or not), or
         // whatever is on top there (the screen as it is).
         if (captured is not null) _chat.Aim(captured.Handle, captured.Label);
@@ -66,12 +69,22 @@ public sealed class ScreenshotTool : IToolExecutor
         var name = $"screenshot-{FileSafe(what, 30)}.png";
         var image = ImagePipeline.Png(capture, ImagePipeline.LongEdge, name);
         var note = JsonArgs.String(args, "description");
+        // What the picture shows, so a position read off it can be turned into a screen point by `mouse`.
+        var geometry = RecordGeometry(_chat, capture, image, what, captured);
         var output = $"Captured {what} ({image.Data.Length / 1024} KB; {Geometry(capture, image)})"
                      + (string.IsNullOrWhiteSpace(note) ? "" : $" — looking for: {note}")
-                     + ". It is shown below; describe what you see before deciding the next step."
+                     + ". " + geometry.Mapping
+                     + " It is shown below; describe what you see before deciding the next step."
                      + (captured is null ? "" : " " + AimNote(captured))
                      + (fromScreen ? " (The window would not draw itself off screen — typical for GPU-rendered games — so these are the pixels on screen: anything overlapping it shows too.)" : "");
-        return Task.FromResult(new ToolResult(output) { Images = [new MessageAttachment(AttachmentKind.Image, image.Name, image.Data)] });
+        // A `question` gets a separate look that sees only this picture (see PictureQuestion).
+        if (JsonArgs.String(args, "question") is { Length: > 0 } question)
+        {
+            var answer = await PictureQuestion.AskAsync(context.Client, context.Model, image, question,
+                context.Thinking, cancellationToken).ConfigureAwait(false);
+            output += "\n\nQuestion — " + question + "\n" + answer;
+        }
+        return new ToolResult(output) { Images = [new MessageAttachment(AttachmentKind.Image, image.Name, image.Data)] };
     }
 
     /// <summary>What a window's capture tells the model about its next click: which window the coordinates belong to.</summary>
@@ -86,6 +99,24 @@ public sealed class ScreenshotTool : IToolExecutor
             ? $"{capture.Area} on screen, shown 1:1"
             : string.Create(CultureInfo.InvariantCulture, // "× 1.667" on every locale, never "× 1,667"
                 $"{capture.Area} on screen, shown at {image.Width}×{image.Height}: screen = {capture.Area.X},{capture.Area.Y} + image × {capture.Width / (double)image.Width:0.###}");
+
+    /// <summary>The capture's mapping, recorded on the chat so `mouse` can convert a picture position into a screen point.</summary>
+    internal static CaptureGeometry RecordGeometry(MachineChat chat, Capture capture, PreparedImage image, string what, WindowInfo? window)
+    {
+        var geometry = new CaptureGeometry
+        {
+            Label = what,
+            X = capture.Area.X,
+            Y = capture.Area.Y,
+            Width = capture.Area.Width,
+            Height = capture.Area.Height,
+            PixelWidth = image.Width,
+            PixelHeight = image.Height,
+            WindowHandle = window?.Handle ?? IntPtr.Zero,
+        };
+        chat.LastCapture = geometry;
+        return geometry;
+    }
 
     /// <summary>"Godot — My Game (DEBUG)" → "Godot-My-Game-DEBUG": the attachment name may become a
     /// file name, so only letters, digits, '.', '_' and '-' survive.</summary>
@@ -228,8 +259,9 @@ public sealed class ViewImageTool : IToolExecutor
     public string Name => ToolName;
     public ToolSpec Spec { get; } = new(ToolName,
         "Show an image FILE to the model — a screenshot the user dropped in, a frame a process saved, an art asset under review. " +
-        "Downscaled to ~1600 px long edge so vision tokens stay sane.",
-        """{"type":"object","properties":{"file_path":{"type":"string","description":"Image path (png/jpg/gif/bmp/tiff/webp; may be relative to the project)"}},"required":["file_path"]}""");
+        "Downscaled to ~1600 px long edge so vision tokens stay sane. `question` gets a separate look that sees only this picture " +
+        "and the question — use it to read a label or check a detail without telling it what you expect.",
+        """{"type":"object","properties":{"file_path":{"type":"string","description":"Image path (png/jpg/gif/bmp/tiff/webp; may be relative to the project)"},"question":{"type":"string","description":"A question about the picture, answered by a separate look that sees only it"}},"required":["file_path"]}""");
 
     internal static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -239,12 +271,20 @@ public sealed class ViewImageTool : IToolExecutor
     /// <summary>Far beyond any real screenshot or texture; decoding more would only exhaust memory.</summary>
     private const long MaxBytes = 64L * 1024 * 1024;
 
-    public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
         var raw = JsonArgs.String(arguments, "file_path");
-        if (string.IsNullOrWhiteSpace(raw)) return Task.FromResult<ToolResult>("Error: file_path is required.");
+        if (string.IsNullOrWhiteSpace(raw)) return "Error: file_path is required.";
         var (path, _) = context.Policy.Resolve(raw);
-        return Task.FromResult(Load(path));
+        var result = Load(path);
+        if (JsonArgs.String(arguments, "question") is { Length: > 0 } question && result.Images is { Count: 1 } images
+            && images[0] is { } picture && ImagePipeline.PrepareFile(picture.Data, picture.Name) is { } prepared)
+        {
+            var answer = await PictureQuestion.AskAsync(context.Client, context.Model, prepared, question,
+                context.Thinking, cancellationToken).ConfigureAwait(false);
+            return new ToolResult(result.Output + "\n\nQuestion — " + question + "\n" + answer) { Images = result.Images };
+        }
+        return result;
     }
 
     internal static ToolResult Load(string path)

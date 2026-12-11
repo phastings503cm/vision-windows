@@ -9,10 +9,10 @@ using Microsoft.Win32;
 namespace Vision.App.Model;
 
 /// <summary>Which half of the window is showing.</summary>
-public enum WorkspaceMode { Chat, Code }
+public enum WorkspaceMode { Chat, Code, Automations }
 
 /// <summary>Settings pages. (<see cref="Spark"/> is the "Model servers" page: the Spark Swapper boxes.)</summary>
-public enum SettingsTab { General, Models, Spark, Skills, Plugins, Editor, Guardian, ImportExport, ClaudeCode }
+public enum SettingsTab { General, Models, Spark, Skills, Plugins, Editor, Guardian, ImportExport, ClaudeCode, Mcp }
 
 public enum SkillsAction { Generate, Import, NewManual }
 
@@ -27,7 +27,7 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>File tree, open editors, and terminals for the current project.</summary>
     public CodeWorkspace Code { get; }
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsChatMode), nameof(IsCodeMode))] private WorkspaceMode _mode;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsChatMode), nameof(IsCodeMode), nameof(IsAutomationsMode))] private WorkspaceMode _mode;
     /// <summary>The folder both modes operate in.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProjectName))] private string? _project;
     /// <summary>A newer release is available (shown as a banner until dismissed).</summary>
@@ -53,6 +53,9 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>Open the setup window on "Connect a subscription plan" (optionally with a plan already chosen).</summary>
     public event Action<string?>? PlanGuideRequested;
     public event Action? MemoryRequested;
+    /// <summary>/rewind, or a turn's "Changes…": the Rewind window for a chat, at a turn and file (null = the newest), asking to
+    /// rewind that turn when told to (/rewind n).</summary>
+    public event Action<SessionVM, string?, string?, bool>? RewindRequested;
     public event Action? ExternalImportRequested;
     public event Action? MemoriesRequested;
     public event Action? OpenClawImportRequested;
@@ -65,8 +68,14 @@ public sealed partial class AppModel : ObservableObject
         Config = config;
         Host = host ?? new AgentHost(config, log, dispatcher);
         Spark = new SparkController(config, Host);
+        Host.Spark = Spark;
         Code = new CodeWorkspace(config, dispatcher);
-        _mode = config.LastMode == "code" ? WorkspaceMode.Code : WorkspaceMode.Chat;
+        _mode = config.LastMode switch
+        {
+            "code" => WorkspaceMode.Code,
+            "automations" => WorkspaceMode.Automations,
+            _ => WorkspaceMode.Chat,
+        };
 
         // Only the primary model's own box switching holds the chats back (another box may switch freely).
         Host.IsServerSwitching = () => Spark.IsSwitchingFor(Config.Providers.FirstOrDefault(p => p.RouteId == Config.ActiveRoute));
@@ -82,30 +91,45 @@ public sealed partial class AppModel : ObservableObject
                 Host.ResumeAfterServerSwitch();
         };
         Host.OnSwapCommand = (arg, vm) => _ = Spark.HandleCommandAsync(arg, vm);
+        Host.OnRewindCommand = (vm, turnId) => ShowRewind(vm, turnId, null, ask: turnId is not null);
         // The agent's file writes drive the editor's live reload.
         Host.OnFilesChanged = changes => Code.ApplyExternalChanges(changes);
         Code.ImageRequested += path => ImageRequested?.Invoke(path);
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
+        // The scheduled prompts start their own chats when their time comes (Automations, Ctrl+3). The self-test renders
+        // views against fixed demo data, so its clock never fires anything.
+        Host.StartAutomations(tick: Vision.App.SelfTest.Current is null);
+        // The local API server (Settings › General), when it is switched on: the primary model on loopback.
+        Host.StartApiServer();
     }
 
     public bool IsChatMode => Mode == WorkspaceMode.Chat;
     public bool IsCodeMode => Mode == WorkspaceMode.Code;
+    public bool IsAutomationsMode => Mode == WorkspaceMode.Automations;
     public string? ProjectName => Project is null ? null : Path.GetFileName(Project.TrimEnd('\\', '/'));
     public SessionVM? SelectedSession => Host.Selected;
     public bool NeedsSetup => !Config.WizardCompleted || !Config.IsConfigured;
 
-    partial void OnModeChanged(WorkspaceMode value) => Config.LastMode = value == WorkspaceMode.Code ? "code" : "chat";
+    partial void OnModeChanged(WorkspaceMode value) => Config.LastMode = value switch
+    {
+        WorkspaceMode.Code => "code",
+        WorkspaceMode.Automations => "automations",
+        _ => "chat",
+    };
 
     public void Start()
     {
         StartGuardian();
+        // The MCP servers that are on connect now, so their tools are there for the first turn.
+        Host.StartMcp();
         Spark.StartMonitoring();
         Host.EnsureContextProbe();
         // A task list interrupted mid-run (crash, restart, quit) resumes by itself; one the user stopped
         // on purpose does not.
         Host.ResumeQueueIfNeeded();
+        StartDispatchWatch();
     }
 
     // MARK: - Projects
@@ -193,6 +217,13 @@ public sealed partial class AppModel : ObservableObject
         return session;
     }
 
+    /// <summary>Re-read what a restore changed: the chat list, the project, the skills and the memories.</summary>
+    public void RefreshAll()
+    {
+        Host.ReloadAfterRestore();
+        OnPropertyChanged(nameof(SelectedSession));
+    }
+
     public void Send(string text, SessionVM session, IReadOnlyList<MessageAttachment>? attachments = null) =>
         Host.Send(text, session.Id, attachments);
 
@@ -206,7 +237,11 @@ public sealed partial class AppModel : ObservableObject
     public void StopAll() => Host.StopAll();
 
     /// <summary>App exit: cancel everything without marking the queue as stopped by the user.</summary>
-    public void Shutdown() => Host.Shutdown();
+    public void Shutdown()
+    {
+        _dispatchTimer?.Stop();
+        Host.Shutdown();
+    }
 
     /// <summary>Anything working — a turn, a queue task, or a background agent.</summary>
     public bool AnythingRunning => Host.AnythingRunning;
@@ -229,6 +264,8 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>"Connect a subscription plan": GLM, Kimi, Qwen or OpenAI.</summary>
     public void ShowPlanGuide(string? plan = null) => PlanGuideRequested?.Invoke(plan);
     public void ShowMemory() => MemoryRequested?.Invoke();
+    /// <summary>Open the Rewind window for <paramref name="session"/> (at a turn and file, or its newest).</summary>
+    public void ShowRewind(SessionVM session, string? turnId, string? file, bool ask) => RewindRequested?.Invoke(session, turnId, file, ask);
     /// <summary>Open "Bring in Claude Code &amp; Cursor".</summary>
     public void ShowExternalImport() => ExternalImportRequested?.Invoke();
     /// <summary>Open the remembered-notes manager.</summary>

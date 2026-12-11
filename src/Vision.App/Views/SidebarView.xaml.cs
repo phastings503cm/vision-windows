@@ -186,9 +186,25 @@ public partial class SidebarView : UserControl
             MessageEntryVM m => "> " + m.Text.Replace("\n", "\n> "),
             ToolEntryVM t => $"- {t.Label} `{t.Preview}` → {t.Summary ?? (t.IsOk == false ? "failed" : "ok")}",
             CompactionEntryVM c => $"--- compacted {c.Removed} earlier messages ---",
+            CheckpointEntryVM k => $"- {k.Title} {k.LineSummary}{(k.HasStatus ? " · " + k.Status : "")}".TrimEnd(),
             _ => null,
         }).Where(s => s is not null));
         try { Clipboard.SetText(text); } catch (Exception) { }
+    }
+
+    private void ExportMarkdown_Click(object sender, RoutedEventArgs e)
+    {
+        if (SessionOf(sender) is { } session) _model.ExportChat(session.Id, json: false, Window.GetWindow(this));
+    }
+
+    private void ExportJson_Click(object sender, RoutedEventArgs e)
+    {
+        if (SessionOf(sender) is { } session) _model.ExportChat(session.Id, json: true, Window.GetWindow(this));
+    }
+
+    private void SendToGuardian_Click(object sender, RoutedEventArgs e)
+    {
+        if (SessionOf(sender) is { } session) _ = _model.SendChatToGuardianAsync(session.Id);
     }
 
     private void RunningBar_Click(object sender, MouseButtonEventArgs e)

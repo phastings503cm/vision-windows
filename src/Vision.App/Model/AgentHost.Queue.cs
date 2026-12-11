@@ -718,6 +718,13 @@ public sealed partial class AgentHost
                 {
                     throw;
                 }
+                catch (SensitivityRefusalException refused)
+                {
+                    // A Sensitive chat on a model it may not use: retrying can't help — the goal pauses until the person picks
+                    // another model (or turns Sensitive off).
+                    Notice(refused.Message, error: true);
+                    return new GoalOutcome.Blocked(refused.Message);
+                }
                 catch (Exception error)
                 {
                     if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);

@@ -1,0 +1,81 @@
+using Vision.Core;
+using Xunit;
+
+namespace Vision.Core.Tests.Continue;
+
+// A message sent into a run that is already working: it is read at the run's next step, once, and what never reached the
+// model goes back to the caller. The same shape and words as Vision for macOS's SteeringTests.
+
+public class SteeringTests
+{
+    [Fact]
+    public void APostedMessageIsWaitingWithAHandle()
+    {
+        var inbox = new SteeringInbox();
+        Assert.False(inbox.HasWaiting);
+        var message = inbox.Post("  use the other table  ");
+        Assert.True(inbox.HasWaiting);
+        Assert.Equal(1, inbox.Count);
+        Assert.Equal("use the other table", message.Text);
+        Assert.Equal(12, message.Id.Length);
+    }
+
+    [Fact]
+    public void DeliveringTakesEverythingOnce()
+    {
+        var inbox = new SteeringInbox();
+        var read = new List<string>();
+        inbox.OnDelivered = m => read.Add(m.Text);
+        inbox.Post("first");
+        inbox.Post("second");
+
+        var taken = inbox.Deliver();
+        Assert.Equal(["first", "second"], taken.Select(m => m.Text));
+        Assert.Equal(["first", "second"], read);
+        Assert.False(inbox.HasWaiting);
+        Assert.Empty(inbox.Deliver());
+    }
+
+    [Fact]
+    public void WhatNeverReachedTheModelGoesBackToTheCaller()
+    {
+        var inbox = new SteeringInbox();
+        inbox.Post("too late");
+        var remaining = inbox.TakeRemaining();
+        Assert.Equal("too late", Assert.Single(remaining).Text);
+        Assert.False(inbox.HasWaiting);
+    }
+
+    [Fact]
+    public void TheWrapCarriesTheUsersWordsAndTheGuidance()
+    {
+        var wrapped = SteeringInbox.Wrap(["actually, use the other table", "and keep the old rows"]);
+        Assert.StartsWith(SteeringInbox.Header, wrapped);
+        Assert.Contains("actually, use the other table", wrapped);
+        Assert.Contains("and keep the old rows", wrapped);
+        Assert.EndsWith(SteeringInbox.Guidance, wrapped);
+    }
+
+    [Fact]
+    public void UnwrapGivesTheUsersOwnWordsBack()
+    {
+        var wrapped = SteeringInbox.Wrap(["change the table name"]);
+        Assert.Equal("change the table name", SteeringInbox.Unwrap(wrapped));
+    }
+
+    [Fact]
+    public void UnwrapLeavesAnyOtherMessageAlone()
+    {
+        Assert.Null(SteeringInbox.Unwrap("just a normal prompt"));
+        Assert.Null(SteeringInbox.Unwrap(null));
+    }
+
+    [Fact]
+    public void ClearingDropsWhatIsWaiting()
+    {
+        var inbox = new SteeringInbox();
+        inbox.Post("dropped");
+        inbox.Clear();
+        Assert.False(inbox.HasWaiting);
+    }
+}

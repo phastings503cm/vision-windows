@@ -301,8 +301,13 @@ public sealed class SubagentPool
 
     /// <summary>How a Sensitive chat may use the route (the sensitivity policy's own rule).</summary>
     public static RouteAdmission Admission(SubagentRouteFacts route, bool shieldOn) =>
-        SensitivityPolicy.Admission(route.Label, readsFilesDirectly: route.Kind == SubagentKind.ClaudeCode,
-            guardian: route.Kind == SubagentKind.Guardian, bedrock: route.Kind == SubagentKind.Bedrock, isPrivate: route.Private, shieldOn: shieldOn);
+        SensitivityPolicy.Admission(route.Kind switch
+        {
+            SubagentKind.ClaudeCode => "claudeCode",
+            SubagentKind.Guardian => "guardian",
+            SubagentKind.Bedrock => "bedrock",
+            _ => route.Kind.ToString(),
+        }, route.Label, route.Private, shieldOn);
 
     // MARK: Labels
 

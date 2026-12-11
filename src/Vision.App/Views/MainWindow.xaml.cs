@@ -26,6 +26,8 @@ public partial class MainWindow : Window
     public AppModel Model { get; }
 
     private readonly ChatView _chatView;
+    /// <summary>The scheduled prompts (Ctrl+3): a calendar, the list, and each automation's history.</summary>
+    private readonly AutomationsView _automationsView;
     private readonly CodeModeView _codeView;
     private readonly EmptyStateView _emptyState;
     private SessionVM? _watchedSession;
@@ -46,6 +48,7 @@ public partial class MainWindow : Window
         DataContext = model;
 
         _chatView = new ChatView(model);
+        _automationsView = new AutomationsView(model);
         _codeView = new CodeModeView(model);
         _emptyState = new EmptyStateView(model);
         Sidebar.Attach(model);
@@ -78,15 +81,20 @@ public partial class MainWindow : Window
                 Dispatcher.BeginInvoke(ConfirmSparkSwap);
         };
         model.Host.ContextInfoChanged += UpdateModelLabel;
+        model.Host.SensitivityChanged += UpdateSensitivity;
         model.SettingsRequested += (tab, action) => ShowSettings(tab, action);
         model.WizardRequested += ShowWizard;
         model.BedrockGuideRequested += ShowBedrockGuide;
         model.SwapperGuideRequested += ShowSwapperGuide;
         model.PlanGuideRequested += ShowPlanGuide;
         model.MemoryRequested += ShowMemory;
+        model.RewindRequested += ShowRewind;
         model.ExternalImportRequested += ShowExternalImport;
         model.MemoriesRequested += ShowMemories;
         model.OpenClawImportRequested += ShowOpenClawImport;
+        model.ChatImportRequested += ShowChatImport;
+        model.ChatSearchRequested += query => Views.Import.ChatSearchWindow.Show(this, Model, query);
+        model.ChatRowRequested += ShowChatRow;
         model.Host.OpenMemoryManagerRequested += ShowMemories;
         model.Host.PlanAppeared += OnPlanAppeared;
         model.ImageRequested += path => ImageViewerWindow.Show(this, path);
@@ -166,6 +174,10 @@ public partial class MainWindow : Window
             case nameof(AppConfig.Preset):
                 UpdatePreset();
                 break;
+            case nameof(AppConfig.Privacy):
+            case nameof(AppConfig.SensitiveProjects):
+                UpdateSensitivity();
+                break;
             case nameof(AppConfig.ExternalImportOffered):
                 // Taken up from Settings or Memory & Skills as well as from the card itself.
                 if (Model.Config.ExternalImportOffered) ImportCard.Visibility = Visibility.Collapsed;
@@ -185,6 +197,7 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(SessionVM.Running) or nameof(SessionVM.Stopping)) UpdateRunning();
         if (e.PropertyName is nameof(SessionVM.Preset)) UpdatePreset();
         if (e.PropertyName is nameof(SessionVM.RouteId)) UpdateModelLabel();
+        if (e.PropertyName is nameof(SessionVM.Sensitive) or nameof(SessionVM.Cwd)) UpdateSensitivity();
         if (e.PropertyName is nameof(SessionVM.Title)) UpdateTitle();
         if (e.PropertyName is nameof(SessionVM.Todos) or nameof(SessionVM.Outline) or nameof(SessionVM.Running)) UpdatePlanButton();
     }
@@ -193,6 +206,8 @@ public partial class MainWindow : Window
     {
         ChatModeButton.IsChecked = Model.IsChatMode;
         CodeModeButton.IsChecked = Model.IsCodeMode;
+        AutomationsModeButton.IsChecked = Model.IsAutomationsMode;
+        if (Model.IsAutomationsMode) _automationsView.Refresh();
     }
 
     /// <summary>One chat view serves both modes, so a half-written message survives a switch.</summary>
@@ -200,6 +215,14 @@ public partial class MainWindow : Window
     {
         var session = Model.Host.Selected;
         _chatView.Session = session;
+        if (Model.IsAutomationsMode)
+        {
+            _codeView.ChatHost.Content = null;
+            Detail.Content = null;
+            Detail.Content = _automationsView;
+            UpdateTitle();
+            return;
+        }
         if (Model.IsChatMode)
         {
             _codeView.ChatHost.Content = null;
@@ -254,6 +277,34 @@ public partial class MainWindow : Window
             ? $"{served}\nClaude Code on this computer — your Claude plan, through the claude app"
             : $"{provider.DisplayName}\n{provider.BaseUrl}" + (provider.IsPrivateRoute ? "\nPrivate" : "\nNot private: sensitive details are masked") +
               (Model.Spark.IsSwitchingFor(provider) ? $"\n{Model.Spark.BoxFor(provider)?.Name} is switching models…" : "");
+        UpdateSensitivity();
+    }
+
+    /// <summary>The header's sensitivity control: "Sensitive" (a lock, green — red when the chat's model can't be used) or "Not
+    /// sensitive", and a menu for the chat and its project (Vision for macOS's composer menu).</summary>
+    private void UpdateSensitivity()
+    {
+        var session = Model.Host.Selected;
+        var sensitive = session?.Sensitive ?? Model.Config.IsSensitiveProject(Model.Project);
+        SensitiveLabel.Text = SensitivityPolicy.Label(sensitive);
+        SensitiveGlyph.Text = sensitive ? Icons.Lock : Icons.Shield;
+        var refused = session is not null && Model.Host.SensitiveRefusal(session) is not null;
+        SensitiveGlyph.Foreground = !sensitive
+            ? ThemeService.Brush("TextFillColorSecondaryBrush", System.Windows.Media.Colors.Gray)
+            : refused
+                ? ThemeService.Brush("SystemFillColorCriticalBrush", System.Windows.Media.Colors.IndianRed)
+                : ThemeService.Brush("SystemFillColorSuccessBrush", System.Windows.Media.Colors.SeaGreen);
+        SensitiveButton.ToolTip = sensitive
+            ? "Sensitive: only private models, or others through the shield. Claude Code is refused."
+            : "Not sensitive: every model may be used. Make it Sensitive to keep it on private models (or masked).";
+    }
+
+    private void SensitiveButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = Menus.Sensitivity(Model, Model.Host.Selected);
+        menu.PlacementTarget = SensitiveButton;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
 
     private void UpdatePreset()
@@ -680,11 +731,13 @@ public partial class MainWindow : Window
         Bind(Key.Q, ModifierKeys.Control | ModifierKeys.Shift, ToggleQueuePanel);
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Shift, () => ToggleRunTab(RunTab.Prompts));
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Alt, ShowAllPrompts);
+        Bind(Key.F, ModifierKeys.Control | ModifierKeys.Alt, () => Model.ShowChatSearch());
         Bind(Key.A, ModifierKeys.Control | ModifierKeys.Shift, ToggleActivity);
         Bind(Key.P, ModifierKeys.Control | ModifierKeys.Shift, TogglePlanPanel);
         Bind(Key.K, ModifierKeys.Control | ModifierKeys.Shift, ShowVault);
         Bind(Key.D1, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Chat);
         Bind(Key.D2, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Code);
+        Bind(Key.D3, ModifierKeys.Control, () => Model.Mode = WorkspaceMode.Automations);
         Bind(Key.B, ModifierKeys.Control, ToggleTree);
         Bind(Key.D, ModifierKeys.Control | ModifierKeys.Shift, ToggleEditor);
         Bind(Key.F, ModifierKeys.Control | ModifierKeys.Shift, ToggleChatOnly);
@@ -802,6 +855,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+Q\tTask list (this chat's): what it is doing now, and what is queued",
         "Ctrl+Shift+H\tPrompts (this chat's): every prompt it sent, and how it ended",
         "Ctrl+Alt+H\tAll prompts, across chats",
+        "Ctrl+Alt+F\tSearch all chats: every chat on this PC, imported or not",
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
@@ -885,6 +939,13 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    /// <summary>The Rewind window: a chat's recent turns that changed files, their diffs, Rewind.</summary>
+    public void ShowRewind(SessionVM session, string? turnId, string? file, bool ask)
+    {
+        var window = new RewindWindow(Model, session, turnId, file, ask) { Owner = this };
+        window.Show();
+    }
+
     private MemoriesWindow? _memories;
 
     /// <summary>The remembered notes: search, add, edit, pin, delete.</summary>
@@ -906,6 +967,37 @@ public partial class MainWindow : Window
     {
         var owner = OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? this;
         new OpenClawImportWindow(Model) { Owner = owner }.ShowDialog();
+    }
+
+    /// <summary>"Import chats", over whatever window is in front (Settings › Import &amp; Export, or the main window).</summary>
+    public void ShowChatImport()
+    {
+        var owner = OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? this;
+        new Views.Import.ChatImportWindow(Model) { Owner = owner }.ShowDialog();
+    }
+
+    /// <summary>A search result: open its chat and show that row (by its time, else by its place among the stored rows).</summary>
+    private void ShowChatRow(string chatId, int seq)
+    {
+        if (Model.Host.Session(chatId) is not { } vm) return;
+        Model.OpenSession(chatId);
+        Activate();
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            var rows = Model.Host.Log.LoadItems(chatId);
+            if (rows.FirstOrDefault(r => r.Seq == seq) is not { } row) return;
+            var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction" };
+            var index = rows.TakeWhile(r => r.Seq < seq).Count(r => shown.Contains(r.Kind));
+            var entry = vm.Entries.FirstOrDefault(e => e.At == row.At && Same(e, row.Kind)) ?? vm.Entries.ElementAtOrDefault(index);
+            if (entry is not null) _chatView.ScrollToEntry(entry.Id);
+        });
+
+        static bool Same(ChatEntryVM entry, string kind) => kind switch
+        {
+            "tool" => entry is ToolEntryVM,
+            "compaction" => entry is CompactionEntryVM,
+            _ => entry is MessageEntryVM,
+        };
     }
 
     /// <summary>"Bring in Claude Code &amp; Cursor". Opened over whatever window is in front, so it works
@@ -952,6 +1044,49 @@ public partial class MainWindow : Window
     // MARK: - Menu handlers
 
     private void NewChat_Click(object sender, RoutedEventArgs e) => NewChat();
+
+    /// <summary>A chat in its own worktree: an isolated copy of the repository on its own branch.</summary>
+    private async void NewWorktreeChat_Click(object sender, RoutedEventArgs e)
+    {
+        Model.Mode = WorkspaceMode.Chat;
+        var chat = await Model.Host.NewWorktreeChatAsync();
+        if (chat is not null) FocusComposer();
+    }
+
+    /// <summary>An extra folder for this chat: its instructions and skills load, and its writes are inside the project.</summary>
+    private void AddExtraFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Host.Selected is not { } session) return;
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "A folder this chat also works in", Multiselect = false };
+        if (dialog.ShowDialog(this) == true) Model.Host.AddExtraFolder(session, dialog.FolderName);
+    }
+
+    private async void MergeWorktree_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Host.Selected is not { } session || Model.Host.WorktreeFor(session.Id) is not { } reference)
+        {
+            Dialog.Info("No worktree", "This chat doesn't work in a worktree. New Chat in a Worktree makes one.");
+            return;
+        }
+        var status = await Model.Host.WorktreeStatusFor(session.Id);
+        var what = status.Exists
+            ? $"{status.Ahead} commit{(status.Ahead == 1 ? "" : "s")} on “{reference.Branch}”" +
+              (status.IsDirty ? $" and {status.Changes.Count} uncommitted file(s) (they are committed first)" : "")
+            : "its folder is gone";
+        if (!Dialog.Confirm("Merge this chat's worktree back?",
+                $"{what} will go into “{reference.BaseBranch}” in {reference.RepoPath}, and the worktree and its branch are removed. " +
+                "If the merge conflicts it is aborted and nothing changes.", "Merge and clean up")) return;
+        await Model.Host.MergeWorktreeAsync(session);
+    }
+
+    private async void DiscardWorktree_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Host.Selected is not { } session || Model.Host.WorktreeFor(session.Id) is not { } reference) return;
+        if (!Dialog.Confirm("Discard this chat's worktree?",
+                $"The worktree folder and branch “{reference.Branch}” are deleted, with everything in them. The main checkout is never touched. " +
+                "This cannot be undone.", "Discard the work", destructive: true)) return;
+        await Model.Host.DiscardWorktreeAsync(session);
+    }
     private void NewPlainChat_Click(object sender, RoutedEventArgs e) => NewPlainChat();
     private void OpenFolder_Click(object sender, RoutedEventArgs e) => Model.ChooseProject();
     private void CloseFolder_Click(object sender, RoutedEventArgs e) => Model.CloseProject();
@@ -963,6 +1098,7 @@ public partial class MainWindow : Window
     private void Exit_Click(object sender, RoutedEventArgs e) => Close();
     private void ChatMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Chat;
     private void CodeMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Code;
+    private void AutomationsMode_Click(object sender, RoutedEventArgs e) => Model.Mode = WorkspaceMode.Automations;
     private void ToggleSidebar_Click(object sender, RoutedEventArgs e) => ToggleSidebar();
     private void ToggleTree_Click(object sender, RoutedEventArgs e) => ToggleTree();
     private void ToggleEditor_Click(object sender, RoutedEventArgs e) => ToggleEditor();
@@ -982,6 +1118,20 @@ public partial class MainWindow : Window
     private void TogglePlan_Click(object sender, RoutedEventArgs e) => TogglePlanPanel();
     private void Memories_Click(object sender, RoutedEventArgs e) => ShowMemories();
     private void ImportOpenClaw_Click(object sender, RoutedEventArgs e) => ShowOpenClawImport();
+    private void ImportChats_Click(object sender, RoutedEventArgs e) => ShowChatImport();
+    private void SearchChats_Click(object sender, RoutedEventArgs e) => Model.ShowChatSearch();
+    private void ExportChatMarkdown_Click(object sender, RoutedEventArgs e) => ExportSelectedChat(json: false);
+    private void ExportChatJson_Click(object sender, RoutedEventArgs e) => ExportSelectedChat(json: true);
+    private void SendChatToGuardian_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Host.SelectedId is { } id) _ = Model.SendChatToGuardianAsync(id);
+    }
+
+    private void ExportSelectedChat(bool json)
+    {
+        if (Model.Host.SelectedId is { } id) Model.ExportChat(id, json, this);
+        else Dialog.Info("No chat open", "Open the chat you want to export first.");
+    }
     private void QueueLog_Click(object sender, RoutedEventArgs e)
     {
         if (Model.Host.SelectedId is not { } chatId) return;

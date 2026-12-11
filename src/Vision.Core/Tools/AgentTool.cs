@@ -92,7 +92,8 @@ public sealed class AgentTool : IToolExecutor
         var choice = ServerChoice(JsonArgs.String(args, "server"), context);
         if (choice?.Error is { } wrongServer) return wrongServer;
         var pin = choice?.Entry;
-        var sensitive = JsonArgs.Bool(args, "sensitive", false);
+        // A Sensitive chat with the shield off: its subagents stay on private servers.
+        var sensitive = JsonArgs.Bool(args, "sensitive", false) || context.PrivateSubagentsOnly;
         var step = StepArgument(args);
 
         if (JsonArgs.Bool(args, "run_in_background", false))
@@ -220,7 +221,7 @@ public sealed class AgentTool : IToolExecutor
                 {
                     // No fleet: it would run on the chat's own model — for a sensitive task, only if that is private (as a
                     // Sensitive chat counts it: own hardware, Guardian, Bedrock in your account).
-                    if (sensitive && !(context.Client is IProviderClient provider && SensitivityPolicy.IsPrivate(provider.Profile)))
+                    if (sensitive && !(context.Client is IProviderClient provider && SensitivityPolicy.Admission(provider.Profile, shieldOn: false) is RouteAdmission.Private))
                     {
                         if (runId is not null) roster!.Finish(runId, AgentRunStatus.Failed, NoPrivateServerException.Text);
                         return Outcome(false, NoPrivateServerException.Text, null);
@@ -398,6 +399,10 @@ public sealed class AgentTool : IToolExecutor
         {
             Vault = context.Vault,
             VaultGrants = context.VaultGrants,
+            // Its edits belong to the turn that started it: they rewind with it.
+            Checkpoints = context.Checkpoint is { } turn ? new CheckpointSlot { Current = turn } : null,
+            Sensitive = context.Sensitive,
+            PrivateSubagentsOnly = context.PrivateSubagentsOnly,
             // Same window the parent resolved — without this, a long subagent task runs uncompacted
             // until it hits the server's hard limit. A subagent's run is one user message followed
             // by many tool round-trips, so it opts into the assistant-boundary rule (which still
@@ -528,10 +533,10 @@ public sealed class DelegateTool : IToolExecutor
         if (array.Count > MaxTasks) return $"Error: at most {MaxTasks} tasks at once; split the rest into a second delegate call.";
 
         var catalog = context.AgentTypes ?? AgentCatalog.Default;
-        var allSensitive = JsonArgs.Bool(args, "sensitive", false);
         // Where the main agent wants them: every server named is checked before any task starts.
         var allChoice = AgentTool.ServerChoice(JsonArgs.String(args, "server"), context);
         if (allChoice?.Error is { } wrongServer) return wrongServer;
+        var allSensitive = JsonArgs.Bool(args, "sensitive", false) || context.PrivateSubagentsOnly;
         var tasks = new List<Task1>();
         var index = 0;
         foreach (var node in array)
@@ -551,7 +556,7 @@ public sealed class DelegateTool : IToolExecutor
             }
             var description = (JsonArgs.String(item, "description") ?? "").Trim();
             tasks.Add(new Task1(description.Length > 0 ? description : $"task {index}", prompt, definition,
-                JsonArgs.Bool(item, "sensitive", allSensitive), AgentTool.StepArgument(item), pin));
+                JsonArgs.Bool(item, "sensitive", allSensitive) || context.PrivateSubagentsOnly, AgentTool.StepArgument(item), pin));
         }
 
         var parallel = Math.Clamp(JsonArgs.Int(args, "max_parallel", DefaultParallel), 1, MaxTasks);

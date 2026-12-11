@@ -39,23 +39,38 @@ public sealed record ProjectContext(string Root, IReadOnlyList<InstructionFile> 
     private static string Join(string root, string relative) => Path.Combine([root, .. relative.Split('/')]);
 
     /// <summary>Read the project's instruction files and skill catalog from disk.</summary>
-    public static ProjectContext Load(string root, SkillLocations? locations = null, SkillSources sources = SkillSources.All)
+    public static ProjectContext Load(string root, SkillLocations? locations = null, SkillSources sources = SkillSources.All,
+                                      IEnumerable<string>? extraFolders = null)
     {
         locations ??= SkillLocations.Standard;
         var instructions = new List<InstructionFile>();
         // Your own instructions come first; the project's files are more specific, so they follow.
         instructions.AddRange(UserInstructionFiles(locations));
         var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        foreach (var name in InstructionNames)
+        void ReadFolder(string folder, string? label = null)
         {
-            var path = Join(root, name);
-            if (!seen.Add(Path.GetFullPath(path))) continue; // CLAUDE.md vs claude.md on a case-insensitive disk
-            if (ReadNonEmpty(path) is { } text) instructions.Add(new InstructionFile(path, text, name));
+            foreach (var name in InstructionNames)
+            {
+                var path = Join(folder, name);
+                if (!seen.Add(Path.GetFullPath(path))) continue; // CLAUDE.md vs claude.md on a case-insensitive disk
+                if (ReadNonEmpty(path) is { } text)
+                    instructions.Add(new InstructionFile(path, text, label is null ? name : $"{label}: {name}"));
+            }
+            // Today's daily memory log, if the folder keeps one.
+            var daily = Join(folder, $"memory/{DayStamp()}.md");
+            if (ReadNonEmpty(daily) is { } log)
+                instructions.Add(new InstructionFile(daily, log, $"{(label is null ? "" : label + ": ")}memory/{DayStamp()}.md"));
         }
-        // Today's daily memory log, if the project keeps one.
-        var today = DayStamp();
-        var daily = Join(root, $"memory/{today}.md");
-        if (ReadNonEmpty(daily) is { } log) instructions.Add(new InstructionFile(daily, log, $"memory/{today}.md"));
+        ReadFolder(root);
+        // Extra folders (a chat working across two projects): their instructions follow the main folder's, labelled with
+        // the folder's name so the model can tell which project a rule belongs to.
+        foreach (var folder in extraFolders ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) continue;
+            if (string.Equals(Path.GetFullPath(folder).TrimEnd('\\', '/'), Path.GetFullPath(root).TrimEnd('\\', '/'),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) continue;
+            ReadFolder(folder, Path.GetFileName(folder.TrimEnd('\\', '/')));
+        }
         // Notes imported for this project (kept outside the folder).
         if (ImportedNotes(root, locations) is { } notes) instructions.Add(notes);
 
@@ -128,10 +143,12 @@ public sealed record ProjectContext(string Root, IReadOnlyList<InstructionFile> 
 
     /// <summary>The block appended to the system prompt for this project. Skills are advertised by
     /// name + description only; the model reads the SKILL.md with read_file when one applies.</summary>
-    public string PromptSupplement(string environment, bool includeSkills = true)
+    public string PromptSupplement(string environment, bool includeSkills = true, bool includeWorkingRules = false)
     {
         var parts = new List<string> { environment };
         foreach (var file in Instructions) parts.Add(Introduce(file));
+
+        if (includeWorkingRules) parts.Add(WorkingRules.Persistence);
 
         if (includeSkills && Skills.Count > 0)
         {

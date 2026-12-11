@@ -71,10 +71,24 @@ public sealed partial class PermissionPolicy
     /// except for a drive root).</summary>
     public string WorkspaceRoot { get; }
 
-    public PermissionPolicy(PermissionPreset preset, string workspaceRoot)
+    /// <summary>
+    /// Other folders the chat works in (Vision for macOS's "extra folders"): writes inside them are writes inside the
+    /// project, and their instruction files, skills and notes are loaded. Empty for an ordinary chat.
+    /// </summary>
+    public IReadOnlyList<string> ExtraFolders { get; }
+
+    public PermissionPolicy(PermissionPreset preset, string workspaceRoot, IEnumerable<string>? extraFolders = null)
     {
         Preset = preset;
         WorkspaceRoot = Normalize(workspaceRoot);
+        ExtraFolders = (extraFolders ?? []).Where(f => !string.IsNullOrWhiteSpace(f)).Select(Normalize).ToList();
+    }
+
+    /// <summary>Whether a resolved path is inside the project root or one of its extra folders.</summary>
+    public bool IsInsideWorkspace(string fullPath)
+    {
+        if (IsInside(fullPath)) return true;
+        return ExtraFolders.Any(folder => IsInside(fullPath, folder));
     }
 
     private static StringComparison PathComparison =>
@@ -99,10 +113,12 @@ public sealed partial class PermissionPolicy
         return (resolved, IsInside(resolved));
     }
 
-    public bool IsInside(string fullPath)
+    public bool IsInside(string fullPath) => IsInside(fullPath, WorkspaceRoot);
+
+    private static bool IsInside(string fullPath, string root)
     {
-        if (string.Equals(fullPath, WorkspaceRoot, PathComparison)) return true;
-        var prefix = WorkspaceRoot.EndsWith(Path.DirectorySeparatorChar) ? WorkspaceRoot : WorkspaceRoot + Path.DirectorySeparatorChar;
+        if (string.Equals(fullPath, root, PathComparison)) return true;
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
         return fullPath.StartsWith(prefix, PathComparison);
     }
 
@@ -139,7 +155,10 @@ public sealed partial class PermissionPolicy
         // Plan mode promises the user nothing gets modified, so a write asks wherever it lands
         // rather than only outside the project.
         if (Preset == PermissionPreset.Plan) return PermissionDecision.Ask;
-        return Resolve(path).Inside ? PermissionDecision.Proceed : PermissionDecision.Ask;
+        var resolved = Resolve(path);
+        return resolved.Inside || ExtraFolders.Count > 0 && IsInsideWorkspace(resolved.Path)
+            ? PermissionDecision.Proceed
+            : PermissionDecision.Ask;
     }
 
     /// <summary>Shell commands. The command string is never parsed deeply; under workspace-write,

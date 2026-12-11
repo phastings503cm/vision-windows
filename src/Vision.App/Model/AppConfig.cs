@@ -109,6 +109,8 @@ public sealed partial class AppConfig : ObservableObject
 
     /// <summary>The sensitive-data shield's settings.</summary>
     [ObservableProperty] private PrivacySettings _privacy = PrivacySettings.Default;
+    /// <summary>Project folders whose new chats start Sensitive ("" = chats without a project; see SensitivityPolicy).</summary>
+    public HashSet<string> SensitiveProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     [ObservableProperty] private double _sidebarWidth = 260;
     public WindowPlacement? Window { get; set; }
@@ -133,6 +135,17 @@ public sealed partial class AppConfig : ObservableObject
     [ObservableProperty] private bool _memoryEnabled = true;
     /// <summary>When every subagent server (worker) is busy, let subagents also run on the main model server.</summary>
     [ObservableProperty] private bool _subagentsUsePrimary = true;
+    /// <summary>Settings › General › Pictures per request: how many pictures one request may carry. A vision model takes
+    /// only so many (vLLM refuses the whole request past its limit), so older ones roll off and are kept on disk. The
+    /// same setting and the same default (8) as Vision for macOS.</summary>
+    [ObservableProperty] private int _picturesPerRequest = 8;
+    /// <summary>Settings › General › Keep git in sync: fetch, fast-forward, push or rebase the open project's branch before
+    /// turns (never forcing, never touching uncommitted work). On by default, as on the Mac; `/git-sync off` per chat.</summary>
+    [ObservableProperty] private bool _gitSyncEnabled = true;
+    /// <summary>Settings › General › Local API server: expose the primary model on loopback for other programs on this PC.</summary>
+    [ObservableProperty] private bool _apiServerEnabled = false;
+    /// <summary>The local API server's port (default 8337, as on the Mac).</summary>
+    [ObservableProperty] private int _apiServerPort = 8337;
 
     /// <summary>Skill ids (file paths) switched off everywhere.</summary>
     public HashSet<string> DisabledSkills { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -348,6 +361,17 @@ public sealed partial class AppConfig : ObservableObject
         if (ProjectChoices.GetValueOrDefault(key) == choice) return;
         ProjectChoices[key] = choice;
         Persist();
+    }
+
+    // MARK: - Sensitive projects
+
+    /// <summary>Whether new chats in <paramref name="project"/> (null = without a project) start Sensitive.</summary>
+    public bool IsSensitiveProject(string? project) => SensitiveProjects.Contains(ProjectKey(project));
+
+    public void SetSensitiveProject(string? project, bool sensitive)
+    {
+        var key = ProjectKey(project);
+        if (sensitive ? SensitiveProjects.Add(key) : SensitiveProjects.Remove(key)) OnPropertyChanged(nameof(SensitiveProjects));
     }
 
     // MARK: - Secrets (Credential Manager)
@@ -577,8 +601,13 @@ public sealed partial class AppConfig : ObservableObject
         public int? ValidationRetryCap { get; set; }
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
+        public int? PicturesPerRequest { get; set; }
+        public bool? GitSyncEnabled { get; set; }
+        public bool? ApiServerEnabled { get; set; }
+        public int? ApiServerPort { get; set; }
         public List<SwapperConnection>? SwapperConnections { get; set; }
         public StoredPrivacy? Privacy { get; set; }
+        public List<string>? SensitiveProjects { get; set; }
         /// <summary>Legacy: Bedrock routes DSH saved without a profile have been given DSH's profile by name
         /// (<see cref="AwsSignIn.PinLegacyDefaultProfile"/>); done once.</summary>
         public bool? LegacyAwsProfilePinned { get; set; }
@@ -641,7 +670,12 @@ public sealed partial class AppConfig : ObservableObject
             ValidationRetryCap = stored?.ValidationRetryCap is > 0 and var cap ? cap : null;
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
+            PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
+            GitSyncEnabled = stored?.GitSyncEnabled ?? true;
+            ApiServerEnabled = stored?.ApiServerEnabled ?? false;
+            ApiServerPort = Math.Clamp(stored?.ApiServerPort ?? 8337, 1, 65535);
             Privacy = ReadPrivacy(stored?.Privacy, out migratePrivacy);
+            foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
             pinAwsProfile = stored is not null && stored.LegacyAwsProfilePinned != true;
             if (stored?.SwapperConnections is { } connections)
@@ -804,9 +838,14 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelAutoOpen = PlanPanelAutoOpen,
             ValidationRetryCap = ValidationRetryCap,
             MemoryEnabled = MemoryEnabled,
+            PicturesPerRequest = PicturesPerRequest,
+            GitSyncEnabled = GitSyncEnabled,
+            ApiServerEnabled = ApiServerEnabled,
+            ApiServerPort = ApiServerPort,
             SubagentsUsePrimary = SubagentsUsePrimary,
             SwapperConnections = SwapperConnections.Select(c => c.DeepCopy()).ToList(),
             Privacy = WritePrivacy(Privacy),
+            SensitiveProjects = SensitiveProjects.Count == 0 ? null : SensitiveProjects.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             LegacyAwsProfilePinned = true,
         };
         try
