@@ -456,33 +456,6 @@ public sealed partial class AgentHost
         if (stream.SessionId is { } id) Log.SetClaudeSession(sessionId, id, outcome.Result?.TotalCostUsd ?? Log.Row(sessionId)?.ClaudeCost);
     }
 
-    /// <summary>/sensitive [on|off]: show or set whether the chat is Sensitive.</summary>
-    private void SensitiveCommand(string? argument, SessionVM vm)
-    {
-        var route = ChatRoute(vm);
-        switch (argument?.Trim().ToLowerInvariant())
-        {
-            case null or "":
-                vm.Note((vm.Sensitive ? SensitivityPolicy.HeaderLine(route, ShieldOn) : "This chat isn't Sensitive: every model may be used.") +
-                        "\n" + SensitivityPolicy.Explanation + " Change it with `/sensitive on` or `/sensitive off`.");
-                return;
-            case "on" or "yes" or "true":
-                SetSensitive(vm, true);
-                var line = SensitivityPolicy.HeaderLine(route, ShieldOn);
-                if (route is not null && SensitivityPolicy.Admission(route, ShieldOn).Refusal is { } refusal)
-                    vm.Note($"This chat is Sensitive now. {refusal}", MessageRole.Error);
-                else vm.Note($"This chat is Sensitive now. {line}");
-                return;
-            case "off" or "no" or "false":
-                SetSensitive(vm, false);
-                vm.Note("This chat isn't Sensitive any more: every model may be used.");
-                return;
-            default:
-                vm.Note($"Unknown setting “{argument}”. Use `/sensitive on` or `/sensitive off`.", MessageRole.Error);
-                return;
-        }
-    }
-
     /// <summary>Mark a chat Sensitive (or not), and store it with the conversation.</summary>
     public void SetSensitive(SessionVM vm, bool sensitive)
     {

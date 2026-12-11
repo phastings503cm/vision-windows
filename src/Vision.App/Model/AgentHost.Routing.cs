@@ -56,6 +56,7 @@ public sealed partial class AgentHost
         var primary = MakeClient(profile, sessionId);
         var backups = BackupRoutes(profile.RouteId).Where(b => !b.IsInteractiveOnly || !IsUnattended(sessionId)).ToList();
         // A Sensitive chat falls over only to models it may use.
+        // A Sensitive chat falls over only to routes it may use.
         if (Session(sessionId) is { Sensitive: true }) backups = SensitivityPolicy.AdmittedBackups(backups, ShieldOn).ToList();
         if (backups.Count == 0) return primary;
         return new FailoverClient(primary, backups.Select(b => MakeClient(b, sessionId)).ToList(),
@@ -93,12 +94,14 @@ public sealed partial class AgentHost
     }
 
     /// <summary>Changes when what a chat's engine is built with around the model does (the shield's settings, the backups,
-    /// the chat's subagent pool — never how busy its servers are), so the engine, and the prompt cache with it, is rebuilt
-    /// exactly then.</summary>
-    private string RoutingStamp(ProviderProfile chatRoute, SubagentPool pool)
+    /// the subagent servers and their privacy), so the engine is rebuilt exactly then.</summary>
+    private string RoutingStamp(ProviderProfile chatRoute, SessionVM? vm = null)
     {
         var backups = string.Join(",", RouteRoster.Backups(Config.Providers, chatRoute.RouteId).Select(b => b.RouteId + (b.IsPrivateRoute ? "+p" : "")));
-        return $"{Config.Privacy}|{chatRoute.IsPrivateRoute}|{chatRoute.IsInteractiveOnly}|{backups}|{pool.Signature}";
+        var servers = string.Join(",", Fleet.Servers.Select(s => s.Label + (s.IsPrivate ? "+p" : "")));
+        // A chat's sensitivity changes its shield and its prompt; the MCP servers' tools change its tool list.
+        var power = vm is null ? "" : $"|s={vm.Sensitive}|mcp={Mcp.Revision}";
+        return $"{Config.Privacy}|{chatRoute.IsPrivateRoute}|{chatRoute.IsInteractiveOnly}|{backups}|{servers}{power}";
     }
 
     // MARK: Interactive-only plans

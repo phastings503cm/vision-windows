@@ -25,7 +25,8 @@ public sealed record LogSession
     /// Null = not chosen yet (an older chat: it takes the primary when it next sends). The same fields as Vision for macOS.</summary>
     public string? Route { get; set; }
     public string? Thinking { get; set; }
-    /// <summary>The chat is Sensitive (see <see cref="SensitivityPolicy"/>). Null = no (an older chat). The same field as Vision for macOS.</summary>
+    /// <summary>The chat is Sensitive (see <see cref="SensitivityPolicy"/>): true, or null = not (stored only when it is, like
+    /// Vision for macOS).</summary>
     public bool? Sensitive { get; set; }
     /// <summary>The Claude Code session this chat's turns carry on (--resume), when it has talked to Claude Code.</summary>
     public string? ClaudeSession { get; set; }
@@ -101,21 +102,21 @@ public sealed class ConversationLog
         Persist(id);
     }
 
-    /// <summary>Store the chat's own model choice.</summary>
-    public void SetChoice(string id, string? route, string? thinking)
-    {
-        if (!_rows.TryGetValue(id, out var row) || (row.Route == route && row.Thinking == thinking)) return;
-        row.Route = route;
-        row.Thinking = thinking;
-        Persist(id);
-    }
-
     /// <summary>Store whether the chat is Sensitive.</summary>
     public void SetSensitive(string id, bool sensitive)
     {
         bool? stored = sensitive ? true : null;
         if (!_rows.TryGetValue(id, out var row) || row.Sensitive == stored) return;
         row.Sensitive = stored;
+        Persist(id);
+    }
+
+    /// <summary>Store the chat's own model choice.</summary>
+    public void SetChoice(string id, string? route, string? thinking)
+    {
+        if (!_rows.TryGetValue(id, out var row) || (row.Route == route && row.Thinking == thinking)) return;
+        row.Route = route;
+        row.Thinking = thinking;
         Persist(id);
     }
 

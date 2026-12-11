@@ -75,7 +75,9 @@ public partial class ChatView : UserControl
                 UpdateMeta();
                 RefreshChipDeliveries();
             }
+            if (e.PropertyName is nameof(AppConfig.Privacy) or nameof(AppConfig.ActiveRoute) or nameof(AppConfig.ActiveProvider)) UpdateSensitiveStrip();
         };
+        _model.Host.SensitivityChanged += UpdateSensitiveStrip;
         _model.Host.ContextInfoChanged += () =>
         {
             UpdateMeta();
@@ -139,6 +141,7 @@ public partial class ChatView : UserControl
         {
             Transcript.ItemsSource = null;
             Composer.Text = "";
+            UpdateSensitiveStrip();
             return;
         }
         session.PropertyChanged += OnSessionChanged;
@@ -170,6 +173,7 @@ public partial class ChatView : UserControl
         UpdateBackgroundBar();
         UpdateRunningTool();
         UpdateGauge();
+        UpdateSensitiveStrip();
         _pinned = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
@@ -192,7 +196,11 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.Cwd):
                 UpdateMeta();
                 break;
+            case nameof(SessionVM.Sensitive):
+                UpdateSensitiveStrip();
+                break;
             case nameof(SessionVM.RouteId):
+                UpdateSensitiveStrip();
                 UpdateMeta();
                 UpdateGauge();
                 UpdateStarter();
@@ -650,6 +658,14 @@ public partial class ChatView : UserControl
             return;
         }
         if ((text.Length == 0 && _attachments.Count == 0) || session.Running) return;
+        // A Sensitive chat on a model it may not use: say why, and keep what was typed (a command still runs — /sensitive off —
+        // but not what sends the conversation to the model: a message, /goal, /compact, /skill new …).
+        if (GoesToModel(text) && _model.Host.SensitiveRefusal(session) is { } refusal)
+        {
+            session.Note(refusal, MessageRole.Error);
+            ScrollIfPinned();
+            return;
+        }
         var payload = _attachments.Select(c => c.Attachment).ToList();
         Composer.Clear();
         _attachments.Clear();
@@ -658,6 +674,14 @@ public partial class ChatView : UserControl
         _model.Send(text, session, payload);
         ScrollIfPinned();
     }
+
+    /// <summary>Whether what was typed goes to the chat's model: a message, or a command that sends the conversation.</summary>
+    internal static bool GoesToModel(string text) => SlashCommand.Parse(text) switch
+    {
+        null or SlashCommand.Goal or SlashCommand.Compact => true,
+        SlashCommand.Skill { Argument: { } argument } => argument.Split(' ', 2)[0].ToLowerInvariant() is "new" or "generate" or "create",
+        _ => false,
+    };
 
     private void Stop_Click(object sender, RoutedEventArgs e)
     {

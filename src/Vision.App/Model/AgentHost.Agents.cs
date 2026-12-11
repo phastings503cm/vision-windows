@@ -68,7 +68,7 @@ public sealed partial class AgentHost
                 Label = label,
                 IsPrimary = false,
                 // Private as a Sensitive chat counts it: own hardware, Guardian, Bedrock in your account — never Claude Code.
-                IsPrivate = SensitivityPolicy.IsPrivate(route),
+                IsPrivate = SensitivityPolicy.Admission(route, shieldOn: false) is RouteAdmission.Private,
                 InteractiveOnly = route.IsInteractiveOnly,
                 MaxParallel = Math.Clamp(route.SubagentParallel ?? 2, 1, 16),
                 Handle = handleOf.GetValueOrDefault(routeId),

@@ -218,6 +218,7 @@ public sealed partial class AgentHost : ObservableObject
         Sessions.Insert(0, vm);
         Log.Upsert(id, cwd, "New chat", resolved.RawValue());
         AssignInitialChoice(vm);
+        AssignInitialSensitivity(vm);
         if (select) SelectedId = id;
         return vm;
     }
@@ -251,6 +252,7 @@ public sealed partial class AgentHost : ObservableObject
         _pendingPromptSource.Remove(id);
         AttachmentStoreFor(id).RemoveAll();
         _pendingShield.Remove(id);
+        ForgetPowerState(id);
         if (Session(id) is { } vm) Sessions.Remove(vm);
         // A chat without a project takes its scratch folder with it, to the Recycle Bin: its task list, which worked in the
         // chat (and so in that folder), has just gone too.
@@ -332,6 +334,10 @@ public sealed partial class AgentHost : ObservableObject
                     break;
                 case "compaction":
                     vm.Entries.Add(new CompactionEntryVM(int.TryParse(row.ArgSummary, out var removed) ? removed : 0, row.Text ?? "", row.At));
+                    break;
+                case "checkpoint" when row.ArgSummary is { Length: > 0 } turnId:
+                    // "Files changed (N)": the checkpoint is read from disk (null when it was pruned).
+                    vm.Entries.Add(new CheckpointEntryVM(turnId, row.Text ?? "Files changed", row.At) { Turn = Checkpoints.Load(vm.Id, turnId) });
                     break;
             }
         }
@@ -423,6 +429,10 @@ public sealed partial class AgentHost : ObservableObject
         if (vm.Preset == PermissionPreset.Plan)
             prompt += "\n\n--- Plan mode ---\nDo not modify anything. Research and produce a plan, then call `exit_plan_mode` with it and stop.";
         // The chat's subagent servers are listed once, in the agent tool's description (cached with the tools), not here.
+        // The person's MCP servers that apply here, by name (their own instructions are data, not passed on).
+        if (Mcp.PromptSection(vm.WorkspacePath) is { } mcpSection) prompt += "\n\n" + mcpSection;
+        var sensitive = IsSensitive(vm);
+        if (sensitive) prompt += "\n\n" + SensitivePrompt;
         _systemPrompts[sessionId] = prompt;
 
         // Background processes: the model's own long-running programs (game engines, dev servers,
@@ -458,6 +468,8 @@ public sealed partial class AgentHost : ObservableObject
                 _dispatcher.InvokeAsync(() => AgentQueueTask(title, details, front, start, sessionId)).Task));
             extra.Add(new ProposeSkillTool(vm.WorkspacePath, SkillLocations));
         }
+        // The person's MCP servers' tools (built-ins and the tools above keep their names).
+        extra.AddRange(Mcp.ToolsFor(vm.WorkspacePath, builtins.Names.Concat(extra.Select(t => t.Name)).ToList()));
         var registry = builtins.Adding(extra);
 
         if (!_grants.TryGetValue(sessionId, out var grants)) _grants[sessionId] = grants = new ComputerGrants();
@@ -468,7 +480,8 @@ public sealed partial class AgentHost : ObservableObject
                 MaxOutputTokens = profile.MaxOutputTokens,
                 ContextWindow = window,
                 Thinking = thinking,
-                VisionEnabled = VisionOn(profile),
+                // A Sensitive chat sends no pictures to a model that only gets it masked (the shield can't check them).
+                VisionEnabled = VisionOn(profile) && !WithholdsPictures(vm, profile),
                 Shell = shell,
                 Retry = RetryPolicy,
                 // The step limit is a checkpoint, not a stop: nobody has to type "continue". Twelve of them (360 steps in one
@@ -497,6 +510,9 @@ public sealed partial class AgentHost : ObservableObject
             Roster = RosterFor(sessionId),
             AgentTypes = agents,
             Cache = CacheFor(sessionId),
+            Checkpoints = CheckpointSlotFor(sessionId),
+            Sensitive = sensitive,
+            PrivateSubagentsOnly = PrivateSubagentsOnly(vm),
         };
         _engines[sessionId] = engine;
         return engine;
@@ -806,6 +822,19 @@ public sealed partial class AgentHost : ObservableObject
                 AgentsCommand(vm);
                 break;
 
+            case SlashCommand.Rewind rewind:
+                RewindCommand(rewind.Argument, vm);
+                break;
+
+            case SlashCommand.Mcp mcp:
+                if (mcp.Argument?.Trim().ToLowerInvariant() is "reload" or "restart" or "reconnect")
+                {
+                    vm.Note($"Reconnecting {Mcp.Statuses.Count(s => s.Config.Enabled)} MCP server(s)…");
+                    _ = Task.Run(() => Mcp.ReconnectAllAsync());
+                }
+                else McpCommand(vm);
+                break;
+
             case SlashCommand.Sensitive sensitive:
                 SensitiveCommand(sensitive.Argument, vm);
                 break;
@@ -913,6 +942,13 @@ public sealed partial class AgentHost : ObservableObject
                 await ClaudeCodeCompactAsync(vm, profile, focus, ct);
                 return;
             }
+            // A Sensitive chat's summary goes only where its turns may.
+            if (ConversationRefusal(vm, profile) is { } refused)
+            {
+                vm.Note(refused, MessageRole.Error);
+                Log.RecordItem(sessionId, "error", refused, isError: true);
+                return;
+            }
             var prompt = _systemPrompts.GetValueOrDefault(sessionId) ?? _basePrompt;
             var before = TokenEstimate.Request(prompt, messages);
             if (Compaction.MakePlan(before, ContextLimit(profile), messages, force: true) is not { } plan)
@@ -958,6 +994,8 @@ public sealed partial class AgentHost : ObservableObject
         if (!automatic && (!resumingGoal || vm.TurnPhase is not { IsOver: false })) PhasesBegin(vm, modelText ?? goal ?? text);
         var source = goal is not null ? PromptSource.Goal : modelText is not null && text.StartsWith('/') ? PromptSource.Skill : PromptSource.Typed;
         if (!automatic) BeginPrompt(vm, text, source);
+        // What the turn's tools change is recorded, so the turn can be rewound.
+        BeginCheckpoint(vm, goal ?? text);
         // How it ended, for its timeline row and the chat's task list.
         var outcome = PromptOutcome.Completed;
         string? reason = null;
@@ -1029,6 +1067,7 @@ public sealed partial class AgentHost : ObservableObject
             Log.Touch(sessionId);
             vm.UpdatedAt = DateTimeOffset.Now;
             SortSessions();
+            FinishCheckpoint(vm);
             if (!automatic) FinishPrompt(vm, outcome, reason);
             AfterWork(vm, outcome);
         }
@@ -1057,6 +1096,8 @@ public sealed partial class AgentHost : ObservableObject
         // Prime the model transcript from the timeline when it's missing (a chat from an earlier launch),
         // before this turn's entry is added so its text isn't sent twice.
         if (!_transcripts.ContainsKey(sessionId)) _transcripts[sessionId] = ReplayMessages(vm.Entries);
+        // A Sensitive chat never sends on a route it may not use (checked before anything is shown as sent).
+        if (SensitiveRefusal(vm) is { } earlyRefusal) throw new SensitivityRefusalException(earlyRefusal);
         var firstBadges = attachments.Select(a => AttachmentBadge.Of(a)).ToList();
         var userEntryId = vm.AppendMessage(MessageRole.User, displayText, attachments: firstBadges);
         Log.RecordItem(sessionId, "user", displayText, attachments: firstBadges);
@@ -1065,6 +1106,8 @@ public sealed partial class AgentHost : ObservableObject
         if (vm.Preset != PermissionPreset.Plan) vm.ProposedPlan = null;
         // Notes that bear on this message ride along with it (a few, only when relevant — never a dump).
         if (recallQuery is not null && RecallBlockFor(vm, recallQuery) is { } recalled) modelText = recalled + "\n\n" + modelText;
+        // The person rewound a turn since the last one: the model reads those files again instead of trusting its memory.
+        if (TakeModelNotes(sessionId) is { } notes) modelText = notes + "\n\n" + modelText;
         if (vm.Title == "New chat")
         {
             var first = displayText.Split('\n').FirstOrDefault() ?? displayText;
@@ -1103,8 +1146,8 @@ public sealed partial class AgentHost : ObservableObject
         // The chat's subagent servers: its model leads them (the engine is rebuilt when the pool changes — never with load).
         var subagentPool = SubagentPoolFor(vm, profile, IsUnattended(sessionId));
         var key = new EngineKey(ProfileKey(profile), window, thinking, vm.Preset, skillState.Signature,
-                                Config.ComputerToolsEnabled, VisionOn(profile), shell.Executable, Vault.Revision,
-                                vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool), IsUnattended(sessionId));
+                                Config.ComputerToolsEnabled, VisionOn(profile) && !WithholdsPictures(vm, profile), shell.Executable, Vault.Revision,
+                                vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, vm), IsUnattended(sessionId));
         if (_engineKeys.TryGetValue(sessionId, out var previous))
         {
             // The chat was moved to another model (its model menu): say which one answers from here on.
@@ -1211,6 +1254,7 @@ public sealed partial class AgentHost : ObservableObject
     {
         var store = AttachmentStoreFor(vm.Id);
         var route = AttachmentRouteFor(profile);
+        if (WithholdsPictures(vm, profile)) route = route with { Vision = false, Documents = false };
         var previous = vm.Activity;
         if (attachments.Any(a => a.Digest is null)) vm.Activity = "Reading attachments…";
         AttachmentPrep.Prepared prepared;
@@ -1568,6 +1612,8 @@ public sealed partial class AgentHost : ObservableObject
                                                          CancellationToken ct = default)
     {
         var profile = await (vm is null ? ResolveRouteAsync() : ResolveRouteAsync(vm)) ?? throw LlmException.NoModel();
+        // A skill written from a Sensitive chat carries its conversation: only where the chat's turns may go.
+        if (vm is not null && ConversationRefusal(vm, profile) is { } refused) throw new SensitivityRefusalException(refused);
         if (vm is not null && !_transcripts.ContainsKey(vm.Id)) Hydrate(vm);
         var conversation = vm is not null ? _transcripts.GetValueOrDefault(vm.Id) ?? [] : [];
         var request = new SkillGenerationRequest(goal, conversation, Skills(vm).Select(s => s.Name).ToList(), improving);
@@ -1594,6 +1640,10 @@ public sealed partial class AgentHost : ObservableObject
         catch (OperationCanceledException)
         {
             vm.Note("Stopped.");
+        }
+        catch (SensitivityRefusalException refused)
+        {
+            vm.Note(refused.Message, MessageRole.Error);
         }
         catch (Exception error)
         {
@@ -1637,6 +1687,7 @@ public sealed partial class AgentHost : ObservableObject
         foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
         // Claude Code turns run in their own process: interrupted, a moment to end, then killed — none outlives Vision.
         ClaudeCodeRunner.StopAll();
+        StopMcp();
     }
 
     private bool _shuttingDown;
@@ -1726,6 +1777,7 @@ public sealed partial class AgentHost : ObservableObject
         {
             var profile = await ResolveRouteAsync(vm);
             if (profile is null) return messages;
+            if (ConversationRefusal(vm, profile) is { } refused) throw new SensitivityRefusalException(refused);
             var summary = await Compaction.SummarizeAsync(MakeClient(profile, sessionId), plan, model: profile.Model, cancellationToken: ct);
             // No summary (no client, or it failed): keep the transcript as-is; the server may still
             // accept it, and an overflow is surfaced rather than silently dropped.
@@ -1803,6 +1855,8 @@ public sealed partial class AgentHost : ObservableObject
                 // The removed count rides in ArgSummary so a reloaded divider still says how much
                 // was folded away.
                 CompactionEntryVM c => new LogItemRow(sessionId, seq, "compaction", c.Summary, "compaction", c.Removed.ToString(), null, false, entry.At),
+                // The turn's id rides in ArgSummary; the checkpoint itself is on disk.
+                CheckpointEntryVM k => new LogItemRow(sessionId, seq, "checkpoint", k.StoredTitle, "checkpoint", k.TurnId, null, false, entry.At),
                 _ => new LogItemRow(sessionId, seq, "todos", null, null, null, null, false, entry.At),
             };
             output.Add(row);

@@ -224,7 +224,7 @@ public sealed partial class AgentHost
             IsHome = true,
             Handle = SubagentPool.PrimaryId,
             // Private as a Sensitive chat counts it (own hardware, Guardian, Bedrock in your account).
-            IsPrivate = SensitivityPolicy.IsPrivate(profile),
+            IsPrivate = profile.IsPrivateRoute || AdmissionFor(vm, profile) is { IsPrivate: true },
             InteractiveOnly = profile.IsInteractiveOnly,
             MaxParallel = Math.Clamp(profile.SubagentParallel ?? 4, 1, 16),
             Machine = SubagentPool.Machine(facts),

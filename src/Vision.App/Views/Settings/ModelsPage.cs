@@ -519,6 +519,14 @@ public sealed class ModelsPage : UserControl
         tryTitle.Margin = new Thickness(0, 14, 0, 4);
         _privacy.Children.Add(Ui.Card(Ui.Stack(master, explain, categories, termsTitle, terms, termsHint, _termProblems, tryTitle, _tryIn,
             _tryLabel, _tryOut)));
+
+        // Sensitive chats (10-19 #20): the policy a chat (or a project's chats) can be put under from the header.
+        var sensitiveTitle = Ui.Text("Sensitive chats", 13.5, FontWeights.SemiBold);
+        var sensitiveExplain = Ui.Secondary(SensitivityPolicy.Explanation +
+            " Mark a chat Sensitive with the Sensitive button beside the model at the top (or /sensitive on); the same menu makes a project's " +
+            "new chats start Sensitive. While the shield above is off, a Sensitive chat can use private models only.");
+        sensitiveExplain.Margin = new Thickness(0, 4, 0, 0);
+        _privacy.Children.Add(Ui.Card(Ui.Stack(sensitiveTitle, sensitiveExplain)));
         UpdateTermProblems();
         UpdateTry();
     }

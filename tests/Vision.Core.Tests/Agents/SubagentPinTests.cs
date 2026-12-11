@@ -149,7 +149,7 @@ public sealed class SubagentPinTests : IDisposable
         Assert.Equal((SubagentKind.Guardian, "route:Guardian|claude-haiku-5-5"), (facts.Kind, SubagentPool.Machine(facts)));
         var entry = SubagentPool.EntryFor(facts, "guardian-claude-haiku-5-5", primary: false);
         Assert.Equal((true, SubagentTier.Org, SubagentSpeed.Fast, "Guardian"), (entry.IsPrivate, entry.Tier, entry.Speed, entry.Provider));
-        Assert.True(SensitivityPolicy.IsPrivate(haiku));
+        Assert.True(SensitivityPolicy.Admission(haiku, shieldOn: false) is RouteAdmission.Private);
     }
 
     [Fact]
@@ -162,7 +162,7 @@ public sealed class SubagentPinTests : IDisposable
         Assert.NotEqual(SubagentPool.Machine(facts), SubagentPool.Machine(SubagentRouteFacts.From(opus, enlisted: true)));
         var entry = SubagentPool.EntryFor(facts, "claude-code-sonnet", primary: false);
         Assert.Equal((false, SubagentTier.Subscription, true, false, "200K"), (entry.IsPrivate, entry.Tier, entry.OwnAgent, entry.Images, entry.Context));
-        Assert.False(SensitivityPolicy.IsPrivate(sonnet));
+        Assert.False(SensitivityPolicy.Admission(sonnet, shieldOn: false) is RouteAdmission.Private);
         // A Sensitive chat's pool leaves it out; a chat on it has no pool (it runs Claude Code's own agent).
         var spark = new SubagentRouteFacts { Name = "Spark", Model = "q", BaseUrl = "http://spark:8000/v1", Private = true, PrivateAddress = true, SelfHosted = true, Enlisted = false };
         var sensitive = SubagentPool.Build([spark, facts], spark, true, sensitive: true, shieldOn: true, unattended: false, overflow: true);

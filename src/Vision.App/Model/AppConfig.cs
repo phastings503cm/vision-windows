@@ -109,6 +109,8 @@ public sealed partial class AppConfig : ObservableObject
 
     /// <summary>The sensitive-data shield's settings.</summary>
     [ObservableProperty] private PrivacySettings _privacy = PrivacySettings.Default;
+    /// <summary>Project folders whose new chats start Sensitive ("" = chats without a project; see SensitivityPolicy).</summary>
+    public HashSet<string> SensitiveProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     [ObservableProperty] private double _sidebarWidth = 260;
     public WindowPlacement? Window { get; set; }
@@ -350,6 +352,17 @@ public sealed partial class AppConfig : ObservableObject
         Persist();
     }
 
+    // MARK: - Sensitive projects
+
+    /// <summary>Whether new chats in <paramref name="project"/> (null = without a project) start Sensitive.</summary>
+    public bool IsSensitiveProject(string? project) => SensitiveProjects.Contains(ProjectKey(project));
+
+    public void SetSensitiveProject(string? project, bool sensitive)
+    {
+        var key = ProjectKey(project);
+        if (sensitive ? SensitiveProjects.Add(key) : SensitiveProjects.Remove(key)) OnPropertyChanged(nameof(SensitiveProjects));
+    }
+
     // MARK: - Secrets (Credential Manager)
 
     public void SetApiKey(string key, ProviderProfile provider)
@@ -579,6 +592,7 @@ public sealed partial class AppConfig : ObservableObject
         public bool? SubagentsUsePrimary { get; set; }
         public List<SwapperConnection>? SwapperConnections { get; set; }
         public StoredPrivacy? Privacy { get; set; }
+        public List<string>? SensitiveProjects { get; set; }
         /// <summary>Legacy: Bedrock routes DSH saved without a profile have been given DSH's profile by name
         /// (<see cref="AwsSignIn.PinLegacyDefaultProfile"/>); done once.</summary>
         public bool? LegacyAwsProfilePinned { get; set; }
@@ -642,6 +656,7 @@ public sealed partial class AppConfig : ObservableObject
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             Privacy = ReadPrivacy(stored?.Privacy, out migratePrivacy);
+            foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
             pinAwsProfile = stored is not null && stored.LegacyAwsProfilePinned != true;
             if (stored?.SwapperConnections is { } connections)
@@ -807,6 +822,7 @@ public sealed partial class AppConfig : ObservableObject
             SubagentsUsePrimary = SubagentsUsePrimary,
             SwapperConnections = SwapperConnections.Select(c => c.DeepCopy()).ToList(),
             Privacy = WritePrivacy(Privacy),
+            SensitiveProjects = SensitiveProjects.Count == 0 ? null : SensitiveProjects.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             LegacyAwsProfilePinned = true,
         };
         try
