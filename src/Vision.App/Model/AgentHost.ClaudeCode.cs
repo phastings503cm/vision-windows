@@ -185,7 +185,8 @@ public sealed partial class AgentHost
         var row = Log.Row(sessionId);
         var session = row?.ClaudeSession;
         var lastCost = row?.ClaudeCost;
-        var body = modelText;
+        // Files and folders linked to the prompt go by their Windows paths; inside WSL the CLI reaches them under /mnt.
+        var body = wsl ? PromptPaths.MapMentions(modelText, ClaudeCodeCli.ToWslPath) : modelText;
         if (vm.Goal is not null) body += "\n\n" + ClaudeCodeGoalNote;
         if (notes.Count > 0) body += "\n\n" + string.Join("\n", notes);
         var shield = ShieldFor(sessionId);

@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Vision.Core;
 
 // MARK: - Files and folders linked to a prompt (issue #3)
@@ -43,7 +45,7 @@ public sealed record LinkedPath(string Path)
     public string Tooltip => $"{Path}\n{(IsFolder ? "Folder" : "File")} linked by its path: the agent reads it from there.";
 }
 
-public static class PromptPaths
+public static partial class PromptPaths
 {
     /// <summary>A paste becomes chips only when it is this many paths or more: one path pasted into a sentence stays text.</summary>
     public const int PasteMinimum = 2;
@@ -56,6 +58,34 @@ public static class PromptPaths
         (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/')
         || (path.Length > 2 && path.StartsWith(@"\\", StringComparison.Ordinal))
         || path.StartsWith('/');
+
+    /// <summary>Whether <paramref name="path"/> is on a network share ("\\server\share\…"): checking that it is there can
+    /// block for the share's whole timeout when the server is away, so the UI thread does not.</summary>
+    public static bool IsNetwork(string path) => path.Length > 2 && path.StartsWith(@"\\", StringComparison.Ordinal);
+
+    /// <summary>Link <paramref name="fullPath"/> to a prompt's <paramref name="links"/> once: a folder (as
+    /// <paramref name="isFolder"/> says) ends with a separator, and a path already linked, in any case, is not added again.
+    /// False when it was already there.</summary>
+    public static bool AddLink(IList<LinkedPath> links, string fullPath, Func<string, bool> isFolder)
+    {
+        if (fullPath.Length == 0) return false;
+        var link = new LinkedPath(isFolder(fullPath) ? AsFolder(fullPath) : fullPath);
+        if (links.Any(l => string.Equals(l.Bare, link.Bare, StringComparison.OrdinalIgnoreCase))) return false;
+        links.Add(link);
+        return true;
+    }
+
+    /// <summary>What a file dropped or picked for a prompt becomes.</summary>
+    public enum Staging { Skip, Attach, Link }
+
+    /// <summary>A folder, or a file dropped with Alt held (<paramref name="linkFiles"/>), is linked; a file larger than
+    /// <paramref name="maxBytes"/> is linked too, since it cannot be attached; any other file is attached; a path that is
+    /// not there is skipped. <paramref name="fileLength"/> is null when no file is there.</summary>
+    public static Staging Stage(bool isFolder, long? fileLength, bool linkFiles, long maxBytes) =>
+        isFolder ? Staging.Link
+        : fileLength is not { } length ? Staging.Skip
+        : linkFiles || length > maxBytes ? Staging.Link
+        : Staging.Attach;
 
     /// <summary>The path of a folder, ending with one separator.</summary>
     public static string AsFolder(string path)
@@ -138,6 +168,26 @@ public static class PromptPaths
         }
         return found.Count > 0 ? found : null;
     }
+
+    /// <summary>The paths a paste links instead of pasting as text: <see cref="PastedPaths"/>, when every one is there (as
+    /// <paramref name="exists"/> says). A path on a network share is not checked — the agent says so if it is gone —
+    /// so a paste never waits on a server that is away. Null: the paste is text.</summary>
+    public static IReadOnlyList<string>? PasteLinks(string text, Func<string, bool> exists) =>
+        PastedPaths(text) is { } paths && paths.All(p => IsNetwork(p) || exists(p)) ? paths : null;
+
+    /// <summary>The prompt with every "@C:\…" mention of a Windows drive path passed through <paramref name="map"/> — for
+    /// Claude Code inside WSL, which reaches C:\ as /mnt/c. The prompt kept in the chat keeps the Windows paths.</summary>
+    public static string MapMentions(string text, Func<string, string> map) =>
+        DriveMention().Replace(text, m =>
+        {
+            var quoted = m.Groups["q"].Success;
+            var path = quoted ? m.Groups["q"].Value : m.Groups["p"].Value;
+            var mapped = map(path);
+            return m.Groups["lead"].Value + "@" + (quoted || mapped.Any(char.IsWhiteSpace) ? $"\"{mapped}\"" : mapped);
+        });
+
+    [GeneratedRegex(@"(?<lead>^|\s)@(?:""(?<q>[A-Za-z]:[\\/][^""]*)""|(?<p>[A-Za-z]:[\\/]\S*))", RegexOptions.Multiline)]
+    private static partial Regex DriveMention();
 
     /// <summary>The paths in pasted text made only of full paths, one per line — as Explorer's "Copy as path" gives them, in
     /// quotes or not, with or without an "@" — when there are at least <see cref="PasteMinimum"/>; otherwise null (the paste

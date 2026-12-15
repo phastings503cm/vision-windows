@@ -636,8 +636,9 @@ public partial class ChatView : UserControl
             case Key.V when modifiers == ModifierKeys.Control:
                 if (PasteAttachments()) e.Handled = true;
                 break;
-            case Key.Up when modifiers == ModifierKeys.None && Composer.Text.Length == 0:
-                // Recall the last thing you sent, like a shell (not a huge one: that is what the chip is for).
+            case Key.Up when modifiers == ModifierKeys.None && Composer.Text.Length == 0 && _links.Count == 0:
+                // Recall the last thing you sent, like a shell (not a huge one: that is what the chip is for). Its linked files
+                // and folders come back as their full paths, so not while chips wait: they would go twice.
                 if (_session?.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m.IsUser) is { } last && !PastedText.IsLarge(last.Text))
                 {
                     Composer.Text = last.Text;
@@ -733,9 +734,16 @@ public partial class ChatView : UserControl
         FocusComposer();
     }
 
-    /// <summary>Link a file or folder to the prompt by its full path (once): a chip in the composer, the path in the prompt.</summary>
-    private void LinkPath(string path)
+    /// <summary>Link a file or folder to the prompt by its full path (once): a chip in the composer, the path in the prompt.
+    /// A pasted path on a network share (<paramref name="pasted"/>) is not looked up: with its server away that would hold
+    /// the window for the share's timeout, so it is a folder only when it ends with a separator.</summary>
+    private void LinkPath(string path, bool pasted = false)
     {
+        if (pasted && PromptPaths.IsNetwork(path))
+        {
+            PromptPaths.AddLink(_links, path, p => p.EndsWith('\\') || p.EndsWith('/'));
+            return;
+        }
         string full;
         try
         {
@@ -745,9 +753,7 @@ public partial class ChatView : UserControl
         {
             return;
         }
-        var link = new LinkedPath(Directory.Exists(full) ? PromptPaths.AsFolder(full) : full);
-        if (_links.Any(l => string.Equals(l.Path, link.Path, StringComparison.OrdinalIgnoreCase))) return;
-        _links.Add(link);
+        PromptPaths.AddLink(_links, full, Directory.Exists);
     }
 
     private void RemoveLink_Click(object sender, RoutedEventArgs e)
@@ -877,17 +883,14 @@ public partial class ChatView : UserControl
     {
         try
         {
-            if (Directory.Exists(path) || (link && File.Exists(path)))
-            {
-                LinkPath(path);
-                return;
-            }
             var info = new FileInfo(path);
-            if (!info.Exists) return;
-            if (info.Length > MaxAttachmentBytes)
+            var staging = PromptPaths.Stage(Directory.Exists(path), info.Exists ? info.Length : null, link, MaxAttachmentBytes);
+            if (staging == PromptPaths.Staging.Skip) return;
+            if (staging == PromptPaths.Staging.Link)
             {
                 LinkPath(path);
-                _session?.Note($"{info.Name} is too large to attach ({info.Length / 1024 / 1024} MB), so it is linked by its path instead: the agent can read the part it needs.");
+                if (info.Exists && !link && info.Length > MaxAttachmentBytes)
+                    _session?.Note($"{info.Name} is too large to attach ({info.Length / 1024 / 1024} MB), so it is linked by its path instead: the agent can read the part it needs.");
                 return;
             }
             var data = File.ReadAllBytes(path);
@@ -966,10 +969,10 @@ public partial class ChatView : UserControl
             return;
         }
         // Several full paths, one per line (Explorer's "Copy as path"), that are all there: linked, not pasted as text.
-        if (PromptPaths.PastedPaths(text) is { } paths && paths.All(p => File.Exists(p) || Directory.Exists(p)))
+        if (PromptPaths.PasteLinks(text, p => File.Exists(p) || Directory.Exists(p)) is { } paths)
         {
             e.CancelCommand();
-            foreach (var path in paths) LinkPath(path);
+            foreach (var path in paths) LinkPath(path, pasted: true);
         }
     }
 
@@ -1054,12 +1057,16 @@ public partial class ChatView : UserControl
         DropHint.Visibility = Visibility.Visible;
     }
 
+    /// <summary>A drop links its files when Alt is held and the source allows a link; otherwise they are copied in as usual.</summary>
+    private static bool DropLinks(DragEventArgs e) =>
+        (e.KeyStates & DragDropKeyStates.AltKey) != 0 && (e.AllowedEffects & DragDropEffects.Link) != 0;
+
     protected override void OnDragOver(DragEventArgs e)
     {
         base.OnDragOver(e);
         // Alt links what is dropped (as Explorer's Alt makes a shortcut): the cursor says so.
         e.Effects = !e.Data.GetDataPresent(DataFormats.FileDrop) || _session is not { Running: false } ? DragDropEffects.None
-            : (e.KeyStates & DragDropKeyStates.AltKey) != 0 ? DragDropEffects.Link : DragDropEffects.Copy;
+            : DropLinks(e) ? DragDropEffects.Link : DragDropEffects.Copy;
         e.Handled = true;
     }
 
@@ -1074,7 +1081,7 @@ public partial class ChatView : UserControl
         base.OnDrop(e);
         DropHint.Visibility = Visibility.Collapsed;
         if (_session is not { Running: false } || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
-        var link = (e.KeyStates & DragDropKeyStates.AltKey) != 0;
+        var link = DropLinks(e);
         foreach (var path in paths) Stage(path, link);
         FocusComposer();
     }
