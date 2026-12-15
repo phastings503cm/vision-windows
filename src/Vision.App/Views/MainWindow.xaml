@@ -62,7 +62,7 @@
                         <MenuItem Header="Task _Log…" Click="QueueLog_Click" />
                         <MenuItem Header="All _Prompts…" InputGestureText="Ctrl+Alt+H" Click="AllPrompts_Click" />
                         <MenuItem Header="Credentials _Vault…" InputGestureText="Ctrl+Shift+K" Click="Vault_Click" />
-                        <MenuItem Header="Import Passwords from Kee_per…" Click="ImportKeeper_Click" />
+                        <MenuItem Header="Import Passwords _from Keeper…" Click="ImportKeeper_Click" />
                         <Separator />
                         <MenuItem Header="_Memory &amp; Skills…" InputGestureText="Ctrl+Shift+M" Click="Memory_Click" />
                         <MenuItem Header="Remembered _Notes…" Click="Memories_Click" />

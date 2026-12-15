@@ -883,34 +883,43 @@ public sealed class Engine
         if (Vault is null || !VaultPlaceholders.SubstitutesInto(call.Name)) return new VaultResolution.None();
         var names = VaultPlaceholders.Names(call.Arguments);
         if (names.Count == 0) return new VaultResolution.None();
+        foreach (var name in names)
+        {
+            var lookup = Vault.Lookup(name);
+            if (VaultRefusal(name, lookup) is { } refusal) return refusal;
+            if (lookup is VaultLookup.Value { Access: VaultAccess.Ask } && !VaultGrants.Has(name))
+            {
+                var approved = await PermissionGate(call.Id, call.Name,
+                    $"Use the credential {name} from the vault in {call.Name}").ConfigureAwait(false);
+                if (!approved)
+                    return new VaultResolution.Refused(
+                        $"Permission denied: the user did not allow {name} to be used. Don't retry with it; say what you needed it for.");
+                VaultGrants.Grant(name);
+            }
+        }
+        // The values are looked up only now that every prompt has been answered: a one-time code is
+        // made for this moment, not for when a prompt appeared (it may have expired since), and a
+        // credential changed or withheld while the user was deciding counts as it is now.
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
         {
-            switch (Vault.Lookup(name))
-            {
-                case VaultLookup.Value { Access: VaultAccess.Never }:
-                    return new VaultResolution.Refused(
-                        $"Error: the user has made the credential {name} unavailable to the agent. Tell them what you needed it for.");
-                case VaultLookup.Value found:
-                    if (found.Access == VaultAccess.Ask && !VaultGrants.Has(name))
-                    {
-                        var approved = await PermissionGate(call.Id, call.Name,
-                            $"Use the credential {name} from the vault in {call.Name}").ConfigureAwait(false);
-                        if (!approved)
-                            return new VaultResolution.Refused(
-                                $"Permission denied: the user did not allow {name} to be used. Don't retry with it; say what you needed it for.");
-                        VaultGrants.Grant(name);
-                    }
-                    values[name] = found.Secret;
-                    break;
-                default:
-                    return new VaultResolution.Refused(
-                        $"Error: there is no credential named {name} in the vault. Use vault_search to see what's there; if it's missing, ask the user to add it to the Credentials Vault ({VaultPrompt.Shortcut}) — never to paste it into chat.");
-            }
+            var lookup = Vault.Lookup(name);
+            if (VaultRefusal(name, lookup) is { } refusal) return refusal;
+            values[name] = ((VaultLookup.Value)lookup).Secret;
         }
         foreach (var name in names) Vault.NoteUse(name);
         return new VaultResolution.Substituted(VaultPlaceholders.Substitute(call.Arguments, values));
     }
+
+    /// <summary>Why a looked-up credential can't be used, or null when it can.</summary>
+    private static VaultResolution.Refused? VaultRefusal(string name, VaultLookup lookup) => lookup switch
+    {
+        VaultLookup.Value { Access: VaultAccess.Never } => new VaultResolution.Refused(
+            $"Error: the user has made the credential {name} unavailable to the agent. Tell them what you needed it for."),
+        VaultLookup.Value => null,
+        _ => new VaultResolution.Refused(
+            $"Error: there is no credential named {name} in the vault. Use vault_search to see what's there; if it's missing, ask the user to add it to the Credentials Vault ({VaultPrompt.Shortcut}) — never to paste it into chat."),
+    };
 
     // MARK: - Permission
 

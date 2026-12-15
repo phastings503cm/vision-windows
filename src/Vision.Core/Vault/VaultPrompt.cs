@@ -53,7 +53,8 @@ public static class VaultPrompt
     /// <summary>What a one-time code placeholder stands for: said once, wherever one is listed.</summary>
     public const string OneTimeCodeNote =
         "A One-time code credential's placeholder becomes the two-factor code current when the tool runs (codes change every " +
-        "30 seconds or so, so use it straight away), never the secret behind it.";
+        "30 seconds or so, so use it straight away), never the secret behind it. Unlike other values, the code itself is not " +
+        "hidden in results: it shows as digits, not [vault:NAME].";
 
     /// <summary>Setting environment variable <paramref name="variable"/> to a credential in
     /// <paramref name="shell"/>'s syntax: <c>$env:API_KEY = '{{vault:NAME}}'</c> in PowerShell (quoted,

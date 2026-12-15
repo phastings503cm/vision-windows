@@ -219,6 +219,9 @@ public sealed class CredentialVault
     private readonly Lock _lock = new();
     private readonly ISecretBlobStore _store;
     private readonly List<VaultEntry> _entries;
+    /// <summary>Entries in vault.json this build can't read (a kind or access level from a newer Vision): never
+    /// offered, but written back as they were so going back to that build finds them again.</summary>
+    private readonly List<JsonElement> _unreadable;
     /// <summary>Decrypted values by entry id, loaded from the store on first need.</summary>
     private Dictionary<string, string>? _values;
     /// <summary>Entries held for this run of the app only (Guardian's "Usable in Vision" secrets): never written to
@@ -239,7 +242,7 @@ public sealed class CredentialVault
         StorageDirectory = directory ?? AppPaths.Root;
         MetadataPath = Path.Combine(StorageDirectory, MetadataFileName);
         _store = store ?? new DpapiBlobStore(Path.Combine(StorageDirectory, DpapiBlobStore.DefaultFileName));
-        _entries = LoadEntries(MetadataPath);
+        (_entries, _unreadable) = LoadEntries(MetadataPath);
     }
 
     public string StorageDirectory { get; }
@@ -715,21 +718,36 @@ public sealed class CredentialVault
         return true;
     });
 
-    private static List<VaultEntry> LoadEntries(string path)
+    private static (List<VaultEntry> Entries, List<JsonElement> Unreadable) LoadEntries(string path)
     {
         byte[] bytes;
         try
         {
-            if (!File.Exists(path)) return [];
+            if (!File.Exists(path)) return ([], []);
             bytes = File.ReadAllBytes(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return [];
+            return ([], []);
         }
         try
         {
-            return (JsonSerializer.Deserialize<List<VaultEntry?>>(bytes, Json) ?? []).OfType<VaultEntry>().ToList();
+            // Entry by entry: one this build can't read (a newer kind, say) mustn't empty the whole vault.
+            var entries = new List<VaultEntry>();
+            var unreadable = new List<JsonElement>();
+            foreach (var element in JsonSerializer.Deserialize<List<JsonElement>>(bytes, Json) ?? [])
+            {
+                if (element.ValueKind == JsonValueKind.Null) continue;
+                try
+                {
+                    if (element.Deserialize<VaultEntry>(Json) is { } entry) entries.Add(entry);
+                }
+                catch (JsonException)
+                {
+                    unreadable.Add(element.Clone());
+                }
+            }
+            return (entries, unreadable);
         }
         catch (JsonException)
         {
@@ -743,7 +761,7 @@ public sealed class CredentialVault
             {
                 // Best effort.
             }
-            return [];
+            return ([], []);
         }
     }
 
@@ -804,7 +822,9 @@ public sealed class CredentialVault
             _batchEntriesDirty = true;
             return;
         }
-        var data = JsonSerializer.SerializeToUtf8Bytes(_entries, Json);
+        var data = _unreadable.Count == 0
+            ? JsonSerializer.SerializeToUtf8Bytes(_entries, Json)
+            : JsonSerializer.SerializeToUtf8Bytes(_entries.Select(e => JsonSerializer.SerializeToElement(e, Json)).Concat(_unreadable).ToList(), Json);
         try
         {
             VaultFiles.WriteAtomic(MetadataPath, data);

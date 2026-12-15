@@ -41,6 +41,11 @@ public sealed record KeeperImportItem
     /// <summary>What it holds, without the secret: "pat@example.com", "6 digits every 30 s", "notes and 2 fields".</summary>
     public string Detail { get; init; } = "";
     public KeeperItemStatus Status { get; init; }
+    /// <summary>When the name is taken: the name it would be kept under alongside the vault's (null when every one
+    /// the import tries is taken too).</summary>
+    public string? KeepBothName { get; init; }
+    /// <summary>An earlier import already kept this value under <see cref="KeepBothName"/>.</summary>
+    public bool KeptBefore { get; init; }
 }
 
 /// <summary>What an export would bring, credential by credential, checked against the vault.</summary>
@@ -61,9 +66,11 @@ public sealed record KeeperImportPlan
     {
         var items = new List<KeeperImportItem>();
         var problems = new List<string>(export.Problems);
-        // Names this plan has handed out, with the fingerprint each holds, so two records called "Gmail" become GMAIL and
-        // GMAIL_2 — and the same record exported twice comes in once.
+        // Names this plan has handed out, with the fingerprint each holds; and the base names each title has led to.
+        // Two records called "Gmail" become GMAIL (GMAIL_TOTP, …) and GMAIL_2 (GMAIL_2_TOTP, …), so a password and its
+        // code always share a base — and the same record exported twice comes in once.
         var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var basesByTitle = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var index = 0;
         foreach (var record in export.Records)
         {
@@ -73,14 +80,12 @@ public sealed record KeeperImportPlan
             var tags = new List<string> { "keeper" };
             tags.AddRange(record.Folders);
             var where = record.Folders.Count == 0 ? "" : $" (folder {string.Join(", ", record.Folders)})";
-            var before = items.Count;
             var reported = problems.Count;
 
+            // What this record brings, each part with the suffix its name gets.
+            var parts = new List<(string Part, string Suffix, VaultKind Kind, SecretText Value, string Description, string Detail)>();
             if (record.Password is { Length: > 0 } password)
-            {
-                Plan("password", baseName, VaultKind.Password, password, $"Password for {title}, from Keeper{where}",
-                    record.Login ?? "password");
-            }
+                parts.Add(("password", "", VaultKind.Password, password, $"Password for {title}, from Keeper{where}", record.Login ?? "password"));
             var codeNumber = 0;
             foreach (var code in record.OneTimeCodes)
             {
@@ -90,52 +95,61 @@ public sealed record KeeperImportPlan
                     continue;
                 }
                 codeNumber++;
-                var suffix = codeNumber == 1 ? "_TOTP" : $"_TOTP_{codeNumber}";
                 var detail = $"{secret!.Digits} digits every {secret.Period} s" + (secret.Issuer is { } issuer ? $" · {issuer}" : "");
-                Plan($"totp{codeNumber}", Suffixed(baseName, suffix), VaultKind.OneTimeCode, new SecretText(code.Reveal().Trim()),
-                    $"Two-factor code for {title}, from Keeper{where}", detail);
+                parts.Add(($"totp{codeNumber}", codeNumber == 1 ? "_TOTP" : $"_TOTP_{codeNumber}", VaultKind.OneTimeCode,
+                    new SecretText(code.Reveal().Trim()), $"Two-factor code for {title}, from Keeper{where}", detail));
             }
             if (includeNotes && NotesText(record) is { Length: > 0 } notes)
             {
-                var parts = new List<string>();
-                if (record.Notes is { Length: > 0 }) parts.Add("notes");
-                if (record.Fields.Count > 0) parts.Add(record.Fields.Count == 1 ? "1 field" : $"{record.Fields.Count} fields");
-                Plan("notes", Suffixed(baseName, "_NOTES"), VaultKind.Other, new SecretText(notes),
-                    $"Notes for {title}, from Keeper{where}", string.Join(" and ", parts));
+                var what = new List<string>();
+                if (record.Notes is { Length: > 0 }) what.Add("notes");
+                if (record.Fields.Count > 0) what.Add(record.Fields.Count == 1 ? "1 field" : $"{record.Fields.Count} fields");
+                parts.Add(("notes", "_NOTES", VaultKind.Other, new SecretText(notes), $"Notes for {title}, from Keeper{where}", string.Join(" and ", what)));
             }
-            if (items.Count == before && problems.Count == reported)
-                problems.Add($"“{title}” has no password{(includeNotes ? ", one-time code or notes" : " or one-time code")} to bring — left out.");
 
-            void Plan(string part, string name, VaultKind kind, SecretText value, string description, string detail)
+            // A part an earlier record with this title already brought, value and all, comes in once.
+            if (!basesByTitle.TryGetValue(baseName, out var earlier)) basesByTitle[baseName] = earlier = [];
+            var duplicates = parts.Where(p => earlier.Any(b => taken.TryGetValue(Suffixed(b, p.Suffix), out var held) && held == p.Value.Fingerprint)).ToList();
+            foreach (var p in duplicates)
             {
-                var fingerprint = value.Fingerprint;
-                var unique = name;
-                for (var n = 2; taken.TryGetValue(unique, out var held); n++)
-                {
-                    if (held == fingerprint)
-                    {
-                        problems.Add($"“{title}” is in the export twice with the same {Words(kind)} — brought in once.");
-                        return;
-                    }
-                    unique = Suffixed(name, $"_{n}");
-                }
-                taken[unique] = fingerprint;
-                var existing = vault.Entry(unique);
+                problems.Add($"“{title}” is in the export twice with the same {Words(p.Kind)} — brought in once.");
+                parts.Remove(p);
+            }
+            if (parts.Count == 0)
+            {
+                if (problems.Count == reported)
+                    problems.Add($"“{title}” has no password{(includeNotes ? ", one-time code or notes" : " or one-time code")} to bring — left out.");
+                continue;
+            }
+
+            // The record's base name: the first of GMAIL, GMAIL_2, … none of whose names this plan has handed out.
+            var unique = baseName;
+            for (var n = 2; parts.Any(p => taken.ContainsKey(Suffixed(unique, p.Suffix))); n++) unique = Suffixed(baseName, $"_{n}");
+            earlier.Add(unique);
+            foreach (var p in parts)
+            {
+                var name = Suffixed(unique, p.Suffix);
+                var fingerprint = p.Value.Fingerprint;
+                taken[name] = fingerprint;
+                var existing = vault.Entry(name);
+                var keepBoth = existing is null || existing.Fingerprint == fingerprint ? null : FreeKeepBothName(vault, name, fingerprint);
                 items.Add(new KeeperImportItem
                 {
-                    Id = $"{index}:{part}",
+                    Id = $"{index}:{p.Part}",
                     RecordTitle = title,
-                    Name = unique,
-                    Kind = kind,
-                    Value = value,
+                    Name = name,
+                    Kind = p.Kind,
+                    Value = p.Value,
                     Username = record.Login,
                     Url = record.Url,
-                    Description = description,
+                    Description = p.Description,
                     Tags = tags,
-                    Detail = detail,
+                    Detail = p.Detail,
                     Status = existing is null ? KeeperItemStatus.New
                         : existing.Fingerprint == fingerprint ? KeeperItemStatus.AlreadyInVault
                         : KeeperItemStatus.NameTaken,
+                    KeepBothName = keepBoth,
+                    KeptBefore = keepBoth is not null && vault.Entry(keepBoth) is { } kept && kept.Fingerprint == fingerprint,
                 });
             }
         }
@@ -146,7 +160,8 @@ public sealed record KeeperImportPlan
     public static bool WouldImport(KeeperImportItem item, OpenClawConflict conflict) => item.Status switch
     {
         KeeperItemStatus.New => true,
-        KeeperItemStatus.NameTaken => conflict != OpenClawConflict.Skip,
+        KeeperItemStatus.NameTaken => conflict == OpenClawConflict.Replace
+                                      || conflict == OpenClawConflict.KeepBoth && item.KeepBothName is not null && !item.KeptBefore,
         _ => false,
     };
 
@@ -159,9 +174,31 @@ public sealed record KeeperImportPlan
         {
             OpenClawConflict.Replace => $"Replaces the vault's {item.Name}",
             OpenClawConflict.Skip => $"{item.Name} is taken — left out",
-            _ => $"{item.Name} is taken — added as {Suffixed(item.Name, KeepBothSuffix)}",
+            _ when item.KeepBothName is null => $"{item.Name} is taken, and so are its other names — left out",
+            _ when item.KeptBefore => $"Already in the vault as {item.KeepBothName}",
+            _ => $"{item.Name} is taken — added as {item.KeepBothName}",
         },
     };
+
+    /// <summary>The <paramref name="attempt"/>th name a credential is kept under when its own is taken: NAME_KEEPER,
+    /// then NAME_KEEPER_2, NAME_KEEPER_3, ….</summary>
+    internal static string KeepBothNameFor(string name, int attempt) =>
+        Suffixed(name, attempt == 1 ? KeepBothSuffix : $"{KeepBothSuffix}_{attempt}");
+
+    /// <summary>How many keep-both names the import tries before it gives up on a credential.</summary>
+    internal const int KeepBothAttempts = 5;
+
+    /// <summary>The first keep-both name that is free in <paramref name="vault"/> or already holds this value (the import
+    /// then has nothing to add); null when all are taken.</summary>
+    private static string? FreeKeepBothName(CredentialVault vault, string name, string fingerprint)
+    {
+        for (var attempt = 1; attempt <= KeepBothAttempts; attempt++)
+        {
+            var candidate = KeepBothNameFor(name, attempt);
+            if (vault.Entry(candidate) is not { } held || held.Fingerprint == fingerprint) return candidate;
+        }
+        return null;
+    }
 
     /// <summary>A vault name from a record title: ASCII letters and digits in capitals, everything else one underscore
     /// ("GitHub (work)" → GITHUB_WORK, "Café Wi-Fi" → CAFE_WI-FI). Room is left for the _TOTP_2/_NOTES/_KEEPER suffixes.</summary>
@@ -323,8 +360,9 @@ public static class KeeperImporter
         reason = null;
         var value = item.Value.Reveal();
         var fingerprint = item.Value.Fingerprint;
-        for (var attempt = 1; attempt <= 6; attempt++)
+        for (var attempt = 0; attempt <= KeeperImportPlan.KeepBothAttempts; attempt++)
         {
+            if (attempt > 0) name = KeeperImportPlan.KeepBothNameFor(item.Name, attempt);
             var existing = vault.Entry(name);
             if (existing is not null)
             {
@@ -340,17 +378,17 @@ public static class KeeperImporter
                         Tags = item.Tags,
                         Username = item.Username,
                         Url = item.Url,
-                        Access = access,
+                        // The stricter of the two: replacing a value never makes a credential the user withheld usable.
+                        Access = (VaultAccess)Math.Max((int)existing.Access, (int)access),
                     }, value);
                     return Outcome.Replaced;
                 }
-                name = KeeperImportPlan.Suffixed(item.Name, attempt == 1 ? KeeperImportPlan.KeepBothSuffix : $"{KeeperImportPlan.KeepBothSuffix}_{attempt + 1}");
                 continue;
             }
             vault.Add(name, value, item.Kind, item.Description, item.Tags, item.Username, item.Url, access);
             return Outcome.Added;
         }
-        return Skip("Its name was taken six times over.", out reason);
+        return Skip($"{item.Name} and the names it could be kept under are all taken.", out reason);
     }
 
     private static Outcome Skip(string why, out string? reason)

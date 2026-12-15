@@ -156,6 +156,37 @@ public sealed class VaultOneTimeCodeTests : IDisposable
         Assert.Equal(2, new CredentialVault(_dir.Path, new MemoryBlobStore()).All.Count);
     }
 
+    [Fact]
+    public void VaultJsonCallsTheKindOneTimeCode()
+    {
+        Vault().Add("GITHUB_TOTP", Link, VaultKind.OneTimeCode);
+        var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(_dir.Path, CredentialVault.MetadataFileName)))!;
+        Assert.Equal("oneTimeCode", (string?)saved[0]!["kind"]);
+        Assert.DoesNotContain("JBSWY3DPEHPK3PXP", File.ReadAllText(Path.Combine(_dir.Path, CredentialVault.MetadataFileName)));
+    }
+
+    [Fact]
+    public void AnEntryFromANewerVisionDoesNotEmptyTheVault()
+    {
+        // A build that doesn't know a kind (as an older one didn't know One-time code) keeps the rest, and writes
+        // the unknown entry back untouched when it saves.
+        var path = Path.Combine(_dir.Path, CredentialVault.MetadataFileName);
+        var first = Vault();
+        first.Add("API_KEY", "fake-api-key-0001");
+        first.Add("LATER", "fake-later-0002");
+        var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsArray();
+        saved[1]!["kind"] = "somethingNewer";
+        File.WriteAllText(path, saved.ToJsonString());
+
+        var v = Vault();
+        Assert.Equal(["API_KEY"], v.All.Select(e => e.Name));
+        Assert.False(File.Exists(path + ".damaged"));
+        v.Add("ANOTHER", "fake-another-0003");
+        var after = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsArray();
+        Assert.Equal(["API_KEY", "ANOTHER", "LATER"], after.Select(e => (string)e!["name"]!));
+        Assert.Equal("somethingNewer", (string?)after[2]!["kind"]);
+    }
+
     // MARK: - Engine
 
     [Fact]
@@ -177,6 +208,33 @@ public sealed class VaultOneTimeCodeTests : IDisposable
         var everything = string.Concat(result.Messages.Select(m => m.Content)) + string.Concat(client.Requests.SelectMany(r => r.Messages).Select(m => m.Content));
         Assert.DoesNotContain("JBSWY3DPEHPK3PXP", everything);
         Assert.Equal(1, v.Entry("GITHUB_TOTP")!.UseCount);
+    }
+
+    [Fact]
+    public async Task AnAskFirstCodeIsMadeAfterTheUserAnswers()
+    {
+        // The prompt appears 5 seconds before the code changes and the user answers 9 seconds later:
+        // the tool must get the new code, not the one current when the prompt appeared.
+        var periodStart = DateTimeOffset.FromUnixTimeSeconds(At.ToUnixTimeSeconds() / 30 * 30);
+        var now = periodStart.AddSeconds(25);
+        var asked = now;
+        var v = Vault(() => now);
+        v.Add("GITHUB_TOTP", Link, VaultKind.OneTimeCode, access: VaultAccess.Ask);
+        Assert.NotEqual(Expected(now), Expected(now.AddSeconds(9)));
+        var tool = new RecordingTool();
+        var client = new ScriptedClient([Turn.Calling(new ToolCall("1", "record", """{"text":"code {{vault:GITHUB_TOTP}}"}""")), new Turn("done")]);
+        var engine = new Engine(client, new ToolRegistry([tool]), "s", new EngineConfig("m") { MaxIterations = 4 },
+            _dir.Path, new PermissionPolicy(PermissionPreset.FullAccess, _dir.Path), (_, _, _) =>
+            {
+                now = now.AddSeconds(9);
+                return Task.FromResult(true);
+            })
+        {
+            Vault = v,
+            VaultGrants = new VaultGrants(),
+        };
+        await engine.RunAsync([], "sign in");
+        Assert.Equal($"code {Expected(asked.AddSeconds(9))}", JsonArgs.String(Assert.Single(tool.Seen), "text"));
     }
 
     private sealed class CountingStore : ISecretBlobStore

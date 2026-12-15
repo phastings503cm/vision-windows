@@ -235,12 +235,15 @@ public static class KeeperReader
         var records = new List<KeeperRecord>();
         var problems = new List<string>();
         var line = 0;
+        var first = true;
         foreach (var row in rows)
         {
             line++;
             if (row.All(string.IsNullOrWhiteSpace)) continue;
-            // A header row, when there is one.
-            if (line == 1 && row.Count >= 2 && row[0].Trim().Equals("Folder", StringComparison.OrdinalIgnoreCase)
+            // A header row, when there is one: the first row that isn't blank.
+            var isFirst = first;
+            first = false;
+            if (isFirst && row.Count >= 2 && row[0].Trim().Equals("Folder", StringComparison.OrdinalIgnoreCase)
                 && row[1].Trim().Equals("Title", StringComparison.OrdinalIgnoreCase)) continue;
             if (row.Count < 4)
             {

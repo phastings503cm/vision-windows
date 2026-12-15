@@ -100,6 +100,15 @@ public sealed class KeeperImportTests : IDisposable
     }
 
     [Fact]
+    public void CsvHeaderAfterABlankLineIsSkippedToo()
+    {
+        var export = KeeperReader.Parse(
+            "\r\nFolder,Title,Login,Password,Website Address,Notes,Shared Folder,Custom Fields\r\n" +
+            "Work,Jira,pat,fake-jira-0009,https://jira.example.com,,\r\n");
+        Assert.Equal("Jira", Assert.Single(export.Records).Title);
+    }
+
+    [Fact]
     public void CsvRowsFollowRfc4180()
     {
         var rows = KeeperReader.CsvRows("a,\"b,c\",\"d\"\"e\"\r\n\"multi\nline\",,\n");
@@ -305,6 +314,52 @@ public sealed class KeeperImportTests : IDisposable
                 Assert.Equal("Nothing new was brought in. 1 was left out.", result.Summary);
                 break;
         }
+    }
+
+    [Fact]
+    public void SameTitledRecordsKeepTheirCodesBesideTheirPasswords()
+    {
+        const string Second = "otpauth://totp/Gmail:two?secret=GEZDGNBVGY3TQOJQ";
+        const string Third = "otpauth://totp/Gmail:three?secret=MFRGGZDFMZTWQ2LK";
+        var export = KeeperReader.Parse($$$"""
+            [
+              {"title":"Gmail","password":"fake-gmail-A","custom_fields":{"$oneTimeCode":"otpauth://totp/Gmail:one?secret=JBSWY3DPEHPK3PXP","TFC:Keeper":"{{{Second}}}"}},
+              {"title":"Gmail","password":"fake-gmail-B","custom_fields":{"$oneTimeCode":"{{{Third}}}"}}
+            ]
+            """);
+        var plan = KeeperImportPlan.Build(export, Vault());
+        Assert.Equal(["GMAIL", "GMAIL_TOTP", "GMAIL_TOTP_2", "GMAIL_2", "GMAIL_2_TOTP"], plan.Items.Select(i => i.Name));
+        Assert.Equal(Second, plan.Items.Single(i => i.Name == "GMAIL_TOTP_2").Value.Reveal());
+        Assert.Equal(Third, plan.Items.Single(i => i.Name == "GMAIL_2_TOTP").Value.Reveal());
+        Assert.Empty(plan.Problems);
+    }
+
+    [Fact]
+    public void TheKeepBothNameIsTheOneThePreviewPromised()
+    {
+        var vault = Vault();
+        vault.Add("OLD_BANK", "an-older-bank-password", VaultKind.Password);
+        vault.Add("OLD_BANK_KEEPER", "an-even-older-bank-password", VaultKind.Password);
+        var plan = KeeperImportPlan.Build(KeeperReader.ReadFile(Fixture("keeper-export.json")), vault);
+        var bank = plan.Items.Single(i => i.Name == "OLD_BANK");
+        Assert.Equal("OLD_BANK is taken — added as OLD_BANK_KEEPER_2", KeeperImportPlan.Outcome(bank, OpenClawConflict.KeepBoth));
+        var result = KeeperImporter.Import(plan, [bank.Id], vault);
+        Assert.Equal(["OLD_BANK_KEEPER_2"], result.Added);
+
+        // Planned again, the value is found where it was kept.
+        var again = KeeperImportPlan.Build(KeeperReader.ReadFile(Fixture("keeper-export.json")), vault).Items.Single(i => i.Name == "OLD_BANK");
+        Assert.Equal("Already in the vault as OLD_BANK_KEEPER_2", KeeperImportPlan.Outcome(again, OpenClawConflict.KeepBoth));
+        Assert.False(KeeperImportPlan.WouldImport(again, OpenClawConflict.KeepBoth));
+    }
+
+    [Fact]
+    public void ReplacingNeverLoosensAccess()
+    {
+        var vault = Vault();
+        vault.Add("OLD_BANK", "an-older-bank-password", VaultKind.Password, access: VaultAccess.Never);
+        var plan = KeeperImportPlan.Build(KeeperReader.ReadFile(Fixture("keeper-export.json")), vault);
+        KeeperImporter.Import(plan, [plan.Items.Single(i => i.Name == "OLD_BANK").Id], vault, VaultAccess.Ask, OpenClawConflict.Replace);
+        Assert.Equal(("fake-bank-pass-0002", VaultAccess.Never), (vault.Value(vault.Entry("OLD_BANK")!.Id), vault.Entry("OLD_BANK")!.Access));
     }
 
     [Fact]
