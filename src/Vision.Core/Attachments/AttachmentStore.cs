@@ -234,6 +234,83 @@ public sealed class AttachmentStore
         return path;
     }
 
+    // MARK: Pictures sent in the chat
+
+    /// <summary>Where the pictures sent in the chat are kept, inside its folder (so deleting the chat deletes them too).</summary>
+    public const string ImagesFolder = "images";
+
+    /// <summary>Keep a picture sent in the chat, under images/&lt;hash&gt;/&lt;its name&gt; — so the transcript can show it as a
+    /// thumbnail and open it whole, and copying it gives other apps a file of the same name. The same picture sent again
+    /// keeps the one copy. Returns its path relative to the chat's folder, with forward slashes.</summary>
+    public string SaveImage(MessageAttachment image)
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(image.Data))[..16];
+        var name = SafeFileName(image.Name);
+        var folder = Path.Combine(Directory, ImagesFolder, hash);
+        var path = Path.Combine(folder, name);
+        // A store is made per call, so two sends in one chat may save the same picture at once: each writes its own
+        // temporary file, and whichever moves second finds the copy already there (the same bytes) and lets its own go.
+        if (!System.IO.File.Exists(path))
+        {
+            System.IO.Directory.CreateDirectory(folder);
+            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                System.IO.File.WriteAllBytes(temporary, image.Data);
+                System.IO.File.Move(temporary, path, overwrite: false);
+            }
+            catch (IOException) when (System.IO.File.Exists(path))
+            {
+                // Saved meanwhile by the other send.
+            }
+            finally
+            {
+                try { System.IO.File.Delete(temporary); } catch (IOException) { } // gone already, or left for RemoveAll
+            }
+        }
+        return $"{ImagesFolder}/{hash}/{name}";
+    }
+
+    /// <summary>The file a badge's <see cref="AttachmentBadge.Preview"/> names; null when it is gone or would point anywhere
+    /// but this chat's images folder.</summary>
+    public string? ImagePath(string preview)
+    {
+        try
+        {
+            var root = Path.GetFullPath(Path.Combine(Directory, ImagesFolder));
+            var path = Path.GetFullPath(Path.Combine(Directory, preview.Replace('/', Path.DirectorySeparatorChar)));
+            if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return null;
+            return System.IO.File.Exists(path) ? path : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A name that is a file name on Windows and macOS alike: no folders, no reserved characters, not too long.</summary>
+    internal static string SafeFileName(string name)
+    {
+        var last = name.Replace('\\', '/').Split('/')[^1];
+        var clean = new StringBuilder(last.Length);
+        foreach (var c in last) clean.Append(c < ' ' || "<>:\"|?*".Contains(c) ? '_' : c);
+        var safe = clean.ToString().Trim().TrimEnd('.');
+        if (safe.Length > 100)
+        {
+            var ext = Path.GetExtension(safe);
+            if (ext.Length > 16) ext = "";
+            safe = safe[..(100 - ext.Length)] + ext;
+        }
+        if (safe.Length == 0 || safe.All(c => c == '.')) return "image.png";
+        // CON, NUL, COM1 … are devices on Windows, whatever their extension.
+        var stem = safe.Split('.')[0].TrimEnd();
+        return ReservedNames.Contains(stem) ? "_" + safe : safe;
+    }
+
+    private static readonly HashSet<string> ReservedNames = new(
+        ["CON", "PRN", "AUX", "NUL", .. Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })],
+        StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Remove everything saved for the chat (the chat was deleted).</summary>
     public void RemoveAll()
     {

@@ -118,6 +118,17 @@ public sealed partial class ToolEntryVM(string name, string preview, string? id 
     /// <summary>What the tool captured (screenshots), as thumbnails — kept for the live session only.</summary>
     public ObservableCollection<BitmapSource> Images { get; } = [];
 
+    /// <summary>The pictures as the tool captured them, whole, for Copy Image and the viewer — kept only on the newest few
+    /// cards (SessionVM.AttachImages), so a long session doesn't hold every full screenshot.</summary>
+    private readonly Dictionary<BitmapSource, byte[]> _originals = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>The whole picture a thumbnail on this card was made from; null once it has been let go.</summary>
+    public byte[]? OriginalOf(BitmapSource image) => _originals.GetValueOrDefault(image);
+
+    internal void KeepOriginal(BitmapSource image, byte[] data) => _originals[image] = data;
+
+    internal void DropOriginals() => _originals.Clear();
+
     public bool IsFinished => IsOk is not null;
     public bool IsRunning => IsOk is null;
     public bool Failed => IsOk == false;
@@ -528,16 +539,29 @@ public sealed partial class SessionVM : ObservableObject
     }
 
     /// <summary>Show what a tool captured on its card. Only the newest cards keep their pictures.</summary>
-    public void AttachImages(string id, IEnumerable<BitmapSource> images)
+    public void AttachImages(string id, IEnumerable<BitmapSource> images) =>
+        AttachImages(id, images.Select(image => (image, (byte[]?)null)));
+
+    /// <summary>The newest cards keep their pictures whole too, for Copy Image and the viewer.</summary>
+    public const int CardsWithOriginals = 5;
+
+    /// <summary>Show what a tool captured on its card, each thumbnail with the whole picture it was made from.</summary>
+    public void AttachImages(string id, IEnumerable<(BitmapSource Thumbnail, byte[]? Original)> images)
     {
         if (Entries.LastOrDefault(e => e.Id == id) is not ToolEntryVM tool) return;
         tool.Images.Clear();
-        foreach (var image in images) tool.Images.Add(image);
+        tool.DropOriginals();
+        foreach (var (thumbnail, original) in images)
+        {
+            tool.Images.Add(thumbnail);
+            if (original is not null) tool.KeepOriginal(thumbnail, original);
+        }
         var kept = 0;
         for (var i = Entries.Count - 1; i >= 0; i--)
         {
             if (Entries[i] is not ToolEntryVM { Images.Count: > 0 } card) continue;
-            if (++kept > 30) card.Images.Clear();
+            if (++kept > CardsWithOriginals) card.DropOriginals();
+            if (kept > 30) card.Images.Clear();
         }
         ContentChanged?.Invoke();
     }
