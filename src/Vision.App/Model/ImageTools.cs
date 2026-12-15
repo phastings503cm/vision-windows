@@ -9,23 +9,8 @@ namespace Vision.App.Model;
 /// hold hundreds of full screenshots.</summary>
 public static class ImageTools
 {
-    public static BitmapSource? Thumbnail(byte[] data, int maxEdge = 720)
-    {
-        try
-        {
-            using var stream = new MemoryStream(data);
-            var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-            BitmapSource frame = decoder.Frames[0];
-            var scale = Math.Min(1.0, maxEdge / (double)Math.Max(frame.PixelWidth, frame.PixelHeight));
-            if (scale < 1.0) frame = new TransformedBitmap(frame, new ScaleTransform(scale, scale));
-            frame.Freeze();
-            return frame;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
+    /// <summary>A tool's picture for its card: decoded small (<see cref="ImageThumbnails.Decode"/>), never whole.</summary>
+    public static BitmapSource? Thumbnail(byte[] data, int maxEdge = 720) => ImageThumbnails.Decode(data, maxEdge);
 
     public static BitmapSource? Load(byte[] data)
     {

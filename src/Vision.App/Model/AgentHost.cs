@@ -1363,7 +1363,10 @@ public sealed partial class AgentHost : ObservableObject
                 break;
 
             case EngineEvent.ToolImages images:
-                vm.AttachImages(images.Id, images.Images.Select(i => ImageTools.Thumbnail(i.Data)).OfType<System.Windows.Media.Imaging.BitmapSource>());
+                vm.AttachImages(images.Id, images.Images
+                    .Select(i => (Thumbnail: ImageTools.Thumbnail(i.Data), Original: i.Data))
+                    .Where(i => i.Thumbnail is not null)
+                    .Select(i => (i.Thumbnail!, (byte[]?)i.Original)));
                 break;
 
             case EngineEvent.FilesChanged changes:

@@ -99,4 +99,31 @@ public sealed class AttachmentImageTests
             File.Delete(path);
         }
     }
+    [Fact]
+    public void AToolsThumbnailIsDecodedSmallLikeAnyOther()
+    {
+        var thumbnail = ImageTools.Thumbnail(ImageTools.ToPng(Noise(1440, 720))!)!;
+        Assert.True(thumbnail.IsFrozen);
+        Assert.Equal((720, 360), (thumbnail.PixelWidth, thumbnail.PixelHeight));
+    }
+
+    [Fact]
+    public void OnlyTheNewestToolCardsKeepTheirPicturesWhole()
+    {
+        var vm = new SessionVM("s1", "Shots", Path.GetTempPath(), Vision.Core.PermissionPreset.FullAccess);
+        var whole = ImageTools.ToPng(Noise(1440, 720))!;
+        var cards = new List<ToolEntryVM>();
+        for (var i = 0; i < SessionVM.CardsWithOriginals + 2; i++)
+        {
+            vm.StartTool($"t{i}", "screenshot", "");
+            vm.AttachImages($"t{i}", [(ImageTools.Thumbnail(whole)!, (byte[]?)whole)]);
+            cards.Add(vm.Entries.OfType<ToolEntryVM>().Last());
+        }
+        // Copy Image on a recent screenshot gives the whole picture; older ones keep only what the transcript shows.
+        Assert.Same(whole, cards[^1].OriginalOf(cards[^1].Images[0]));
+        Assert.Same(whole, cards[2].OriginalOf(cards[2].Images[0]));
+        Assert.Null(cards[1].OriginalOf(cards[1].Images[0]));
+        Assert.Null(cards[0].OriginalOf(cards[0].Images[0]));
+        Assert.All(cards, c => Assert.Single(c.Images));
+    }
 }

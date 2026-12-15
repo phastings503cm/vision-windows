@@ -302,6 +302,21 @@ public sealed class AttachmentPrepTests : IDisposable
         Assert.Null(store.ImagePath("images/0000000000000000/missing.png"));
     }
 
+    [Fact]
+    public void TwoSendsSavingTheSamePictureAtOnceBothGetIt()
+    {
+        // Each prepare makes its own store, so nothing but the file system is shared between them.
+        var data = TestImages.Png(64, 64);
+        var previews = new string[16];
+        Parallel.For(0, previews.Length, i =>
+            previews[i] = AttachmentStore.ForChat("chat-race", _root).SaveImage(new MessageAttachment(AttachmentKind.Image, "same.png", data)));
+        var store = AttachmentStore.ForChat("chat-race", _root);
+        Assert.Single(previews.Distinct());
+        Assert.Equal(data, File.ReadAllBytes(store.ImagePath(previews[0])!));
+        var folder = Path.GetDirectoryName(store.ImagePath(previews[0])!)!;
+        Assert.Equal(["same.png"], Directory.GetFiles(folder).Select(Path.GetFileName));
+    }
+
     [Theory]
     [InlineData("shot.png", "shot.png")]
     [InlineData("..\\..\\evil.png", "evil.png")]

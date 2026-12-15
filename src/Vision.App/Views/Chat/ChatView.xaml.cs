@@ -305,6 +305,9 @@ public partial class ChatView : UserControl
     /// <summary>The composer's chips as they read ("PDF · 3 pages · sent as text"), for the self-test.</summary>
     internal IReadOnlyList<string> SelfTestChipLabels => _attachments.Select(c => (c.ShowsName ? c.Name + "  " : "") + c.Label).ToList();
 
+    /// <summary>The composer's picture chips whose small preview is showing, for the self-test.</summary>
+    internal int SelfTestChipThumbnails => _attachments.Count(c => c.HasThumbnail);
+
     /// <summary>Attach a file the way a drop does, for the self-test.</summary>
     internal void SelfTestStage(string path) => Stage(path);
 
@@ -1071,12 +1074,21 @@ public partial class ChatView : UserControl
 
     private void OpenToolImage_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is BitmapSource image) ImageViewerWindow.Show(Window.GetWindow(this), image);
+        if (ToolPicture(sender) is { } image) ImageViewerWindow.Show(Window.GetWindow(this), image);
     }
 
     private void CopyToolImage_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is BitmapSource image) ImageClipboard.Copy(image);
+        if (ToolPicture(sender) is { } image) ImageClipboard.Copy(image);
+    }
+
+    /// <summary>A tool's picture whole, as it captured it, while its card still keeps it (the newest few do); else the
+    /// thumbnail the transcript shows.</summary>
+    private BitmapSource? ToolPicture(object sender)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BitmapSource thumbnail) return null;
+        var original = _session?.Entries.OfType<ToolEntryVM>().Select(t => t.OriginalOf(thumbnail)).FirstOrDefault(o => o is not null);
+        return original is not null && ImageTools.Load(original) is { } whole ? whole : thumbnail;
     }
 
     // MARK: - Pictures in messages and chips

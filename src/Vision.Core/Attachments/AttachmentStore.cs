@@ -248,13 +248,24 @@ public sealed class AttachmentStore
         var name = SafeFileName(image.Name);
         var folder = Path.Combine(Directory, ImagesFolder, hash);
         var path = Path.Combine(folder, name);
-        lock (_lock)
+        // A store is made per call, so two sends in one chat may save the same picture at once: each writes its own
+        // temporary file, and whichever moves second finds the copy already there (the same bytes) and lets its own go.
+        if (!System.IO.File.Exists(path))
         {
-            if (!System.IO.File.Exists(path))
+            System.IO.Directory.CreateDirectory(folder);
+            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
             {
-                System.IO.Directory.CreateDirectory(folder);
-                System.IO.File.WriteAllBytes(path + ".tmp", image.Data);
-                System.IO.File.Move(path + ".tmp", path, overwrite: true);
+                System.IO.File.WriteAllBytes(temporary, image.Data);
+                System.IO.File.Move(temporary, path, overwrite: false);
+            }
+            catch (IOException) when (System.IO.File.Exists(path))
+            {
+                // Saved meanwhile by the other send.
+            }
+            finally
+            {
+                try { System.IO.File.Delete(temporary); } catch (IOException) { } // gone already, or left for RemoveAll
             }
         }
         return $"{ImagesFolder}/{hash}/{name}";
