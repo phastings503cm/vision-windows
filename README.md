@@ -490,6 +490,13 @@ A paste of more than 400 lines or 20,000 characters becomes a *Pasted text · 10
 attachment instead of text in the box (the pencil views and edits it), and a very long message in an older
 chat shows its first 40 lines, with *Show more* and *Show all* (in a window).
 
+**Linked files and folders** go by their path, not their contents: a dropped folder, files dropped with
+**Alt** held, a file too large to attach, a paste of several full paths (Explorer's *Copy as path*) and
+*Mention in Chat* in the code view. The composer and the sent message show each as a chip — a folder or file
+icon and its name, the whole path in its tooltip (click it to reveal it in Explorer) — while the prompt
+itself ends with each one's full absolute path (`@C:\src\app\`, one per line). So the model reads absolute
+paths, and a prompt recalled as text (Up in an empty box, Copy, the Prompts panel, a task) shows them in full.
+
 **Long chats** are paged: a chat opens on its newest 50 messages and tool cards, with **Load earlier
 messages · 1,950 earlier** above them — scrolling to the top loads the page before, and the message you
 were reading stays where it was on screen. Far back in a chat (or after jumping to an old message), **Load
@@ -522,7 +529,7 @@ editor). The terminal runs under both.
 
 - **File tree** — lazy, filterable (Ctrl+P), live-updating as the agent or a build writes files.
   Right-click to open, reveal in Explorer, rename, create, delete (to the Recycle Bin), open a
-  terminal there, or mention the file in the chat as `@path`.
+  terminal there, or mention the file in the chat (linked by its full path).
 - **Editor** — tabbed, with syntax colours, line numbers, find/replace (Ctrl+F / Ctrl+H), and a
   remembered position per file. Files keep their line endings (CRLF or LF) and byte-order mark. When
   the agent rewrites a file you have open, a clean tab just follows it; a tab with unsaved edits
