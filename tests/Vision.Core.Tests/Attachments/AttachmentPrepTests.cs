@@ -245,6 +245,109 @@ public sealed class AttachmentPrepTests : IDisposable
         Assert.True(reloaded.Attachments[1].Image);
     }
 
+    // MARK: Pictures kept for their thumbnails
+
+    [Fact]
+    public void ASentPictureIsKeptWithTheChatAndItsBadgeNamesTheCopy()
+    {
+        var store = AttachmentStore.ForChat("chat-pic", _root);
+        var png = TestImages.Png(4, 3);
+        var prepared = AttachmentPrep.Prepare([
+            new MessageAttachment(AttachmentKind.Image, "shot.png", png),
+            new MessageAttachment(AttachmentKind.File, "notes.md", "# Notes"u8.ToArray()),
+        ], window: 262_144, store);
+        var picture = prepared.Badges[0];
+        Assert.True(picture.HasPreview);
+        Assert.Matches("^images/[0-9a-f]{16}/shot\\.png$", picture.Preview);
+        Assert.Equal(png, File.ReadAllBytes(store.ImagePath(picture.Preview!)!));
+        // A file has no picture to show.
+        Assert.Null(prepared.Badges[1].Preview);
+        Assert.False(prepared.Badges[1].HasPreview);
+        // The model is told nothing new about it.
+        Assert.Equal("[Attached: shot.png — Image. Its content was sent with this message and isn't kept.]", picture.ReplayNote);
+
+        // The same picture sent again keeps the one copy; another picture of the same name gets its own.
+        var again = AttachmentPrep.Prepare([new MessageAttachment(AttachmentKind.Image, "shot.png", png)], 262_144, store).Badges[0];
+        Assert.Equal(picture.Preview, again.Preview);
+        var other = AttachmentPrep.Prepare([new MessageAttachment(AttachmentKind.Image, "shot.png", TestImages.Png(5, 5))], 262_144, store).Badges[0];
+        Assert.NotEqual(picture.Preview, other.Preview);
+        Assert.Equal(2, Directory.GetDirectories(Path.Combine(store.Directory, AttachmentStore.ImagesFolder)).Length);
+
+        // Deleting the chat deletes its pictures.
+        store.RemoveAll();
+        Assert.Null(store.ImagePath(picture.Preview!));
+    }
+
+    [Fact]
+    public void WithoutAStoreAPictureHasNoPreview()
+    {
+        var badge = AttachmentPrep.Prepare([new MessageAttachment(AttachmentKind.Image, "shot.png", TestImages.Png(2, 2))], 262_144, null).Badges[0];
+        Assert.True(badge.Image);
+        Assert.Null(badge.Preview);
+        Assert.False(badge.HasPreview);
+    }
+
+    [Fact]
+    public void APreviewNeverReachesOutsideTheChatsPictures()
+    {
+        var store = AttachmentStore.ForChat("chat-safe", _root);
+        var preview = store.SaveImage(new MessageAttachment(AttachmentKind.Image, "a.png", TestImages.Png(2, 2)));
+        Assert.NotNull(store.ImagePath(preview));
+        Directory.CreateDirectory(Path.Combine(store.Directory, AttachmentStore.QueuedFolder));
+        File.WriteAllBytes(Path.Combine(store.Directory, AttachmentStore.QueuedFolder, "x.bin"), [1]);
+        File.WriteAllBytes(Path.Combine(_root, "outside.png"), [1]);
+        Assert.Null(store.ImagePath($"{AttachmentStore.QueuedFolder}/x.bin"));
+        Assert.Null(store.ImagePath("../outside.png"));
+        Assert.Null(store.ImagePath("images/../../outside.png"));
+        Assert.Null(store.ImagePath("images/0000000000000000/missing.png"));
+    }
+
+    [Theory]
+    [InlineData("shot.png", "shot.png")]
+    [InlineData("..\\..\\evil.png", "evil.png")]
+    [InlineData("../../evil.png", "evil.png")]
+    [InlineData("what: a <view>?.png", "what_ a _view__.png")]
+    [InlineData("tab\there.png", "tab_here.png")]
+    [InlineData("  trailing. ", "trailing")]
+    [InlineData("...", "image.png")]
+    [InlineData("", "image.png")]
+    [InlineData("con.png", "_con.png")]
+    [InlineData("LPT1", "_LPT1")]
+    [InlineData("console.png", "console.png")]
+    public void APicturesNameIsAFileNameEverywhere(string name, string expected) =>
+        Assert.Equal(expected, AttachmentStore.SafeFileName(name));
+
+    [Fact]
+    public void AVeryLongNameIsCutKeepingItsExtension()
+    {
+        var safe = AttachmentStore.SafeFileName(new string('a', 300) + ".png");
+        Assert.Equal(100, safe.Length);
+        Assert.EndsWith("a.png", safe);
+    }
+
+    [Fact]
+    public void APreviewRoundTripsThroughTheConversationLog()
+    {
+        var dir = Path.Combine(_root, "conversations-preview");
+        var log = new ConversationLog(dir);
+        log.Upsert("c1", null, "Chat", null);
+        log.RecordItem("c1", "user", "look", attachments: [new AttachmentBadge("a.png", "Image · sent as image", image: true) { Preview = "images/0123456789abcdef/a.png" }]);
+        Assert.Contains("\"image\":true,\"preview\":\"images/0123456789abcdef/a.png\"}", File.ReadAllText(Path.Combine(dir, "c1.json")));
+        var badge = new ConversationLog(dir).LoadItems("c1").Single().Attachments!.Single();
+        Assert.Equal("images/0123456789abcdef/a.png", badge.Preview);
+        Assert.True(badge.HasPreview);
+    }
+
+    [Theory]
+    [InlineData(4000, 2000, 480, 480, 240)]
+    [InlineData(1000, 3000, 480, 160, 480)]
+    [InlineData(300, 200, 480, 300, 200)]
+    [InlineData(480, 480, 480, 480, 480)]
+    [InlineData(10000, 10, 128, 128, 1)]
+    [InlineData(0, 0, 128, 0, 0)]
+    public void AThumbnailIsDecodedNoLargerThanItsEdgeAndNeverEnlarged(int width, int height, int edge, int expectedWidth, int expectedHeight) =>
+        Assert.Equal((expectedWidth, expectedHeight), ThumbnailSize.Fit(width, height, edge));
+
     // MARK: Large pastes
 
     [Fact]

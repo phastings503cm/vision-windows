@@ -4,19 +4,23 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Vision.App.Infrastructure;
 using Vision.App.Model;
 
 namespace Vision.App.Views;
 
-/// <summary>A screenshot or image file, enlarged, with copy and zoom.</summary>
+/// <summary>A screenshot or image file, enlarged, with copy (the button, or right-click the picture) and zoom.</summary>
 public sealed class ImageViewerWindow : Window
 {
     private readonly BitmapSource _image;
+    /// <summary>The file it was opened from, if any: Copy puts it on the clipboard too.</summary>
+    private readonly string? _path;
     private readonly ScaleTransform _scale = new(1, 1);
 
-    private ImageViewerWindow(BitmapSource image, string title)
+    private ImageViewerWindow(BitmapSource image, string title, string? path)
     {
         _image = image;
+        _path = path;
         Title = title;
         Width = Math.Clamp(image.PixelWidth + 40, 480, SystemParameters.WorkArea.Width * 0.85);
         Height = Math.Clamp(image.PixelHeight + 110, 360, SystemParameters.WorkArea.Height * 0.85);
@@ -25,6 +29,14 @@ public sealed class ImageViewerWindow : Window
 
         var picture = new Image { Source = image, Stretch = Stretch.Uniform, LayoutTransform = _scale };
         RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+        var menu = new ContextMenu();
+        var copyItem = new MenuItem { Header = "Copy Image" };
+        copyItem.Click += (_, _) => ImageClipboard.Copy(_image, _path);
+        var saveItem = new MenuItem { Header = "Save As…" };
+        saveItem.Click += (_, _) => SaveAs();
+        menu.Items.Add(copyItem);
+        menu.Items.Add(saveItem);
+        picture.ContextMenu = menu;
         var scroller = new ScrollViewer
         {
             Content = picture,
@@ -40,10 +52,7 @@ public sealed class ImageViewerWindow : Window
         };
 
         var copy = new Button { Content = "Copy", Padding = new Thickness(12, 4, 12, 4) };
-        copy.Click += (_, _) =>
-        {
-            try { Clipboard.SetImage(_image); } catch (Exception) { }
-        };
+        copy.Click += (_, _) => ImageClipboard.Copy(_image, _path);
         var save = new Button { Content = "Save As…", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 0, 0, 0) };
         save.Click += (_, _) => SaveAs();
         var fit = new Button { Content = "Actual Size", Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 0, 0, 0) };
@@ -92,15 +101,15 @@ public sealed class ImageViewerWindow : Window
             try { File.WriteAllBytes(dialog.FileName, png); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    public static void Show(Window? owner, BitmapSource image, string title = "Image") =>
-        new ImageViewerWindow(image, title) { Owner = owner }.Show();
+    public static void Show(Window? owner, BitmapSource image, string title = "Image", string? path = null) =>
+        new ImageViewerWindow(image, title, path) { Owner = owner }.Show();
 
     public static void Show(Window? owner, string path)
     {
         try
         {
             var bytes = File.ReadAllBytes(path);
-            if (ImageTools.Load(bytes) is { } image) Show(owner, image, Path.GetFileName(path));
+            if (ImageTools.Load(bytes) is { } image) Show(owner, image, Path.GetFileName(path), path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

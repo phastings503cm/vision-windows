@@ -1,3 +1,4 @@
+using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Vision.App.Infrastructure;
 using Vision.Core;
@@ -15,6 +16,14 @@ public sealed partial class ComposerChip : ObservableObject
     [NotifyPropertyChangedFor(nameof(Name), nameof(IsReading), nameof(IsPasted), nameof(ShowsName), nameof(Summary), nameof(Label),
         nameof(Glyph), nameof(Tooltip))]
     private MessageAttachment _attachment;
+
+    /// <summary>A picture's small preview, shown in place of its glyph (click it for the whole picture); null until it is
+    /// decoded, and for files.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasThumbnail), nameof(Tooltip))] private BitmapSource? _thumbnail;
+
+    public bool HasThumbnail => Thumbnail is not null;
+
+    public bool IsImage => Attachment.Kind == AttachmentKind.Image;
 
     /// <summary>How it will be sent on the current route ("sent as text", "sent as image" …); empty while it is read.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Label), nameof(Tooltip))] private string _delivery = "";
@@ -42,6 +51,7 @@ public sealed partial class ComposerChip : ObservableObject
             var lines = new List<string> { IsPasted ? "Pasted text" : Name, Label };
             if (Attachment.Digest?.Problem is { } problem) lines.Add(problem);
             if (IsPasted) lines.Add("Click to view or edit it.");
+            if (HasThumbnail) lines.Add("Click the picture to enlarge it.");
             return string.Join("\n", lines);
         }
     }

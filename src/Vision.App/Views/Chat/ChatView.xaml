@@ -47,7 +47,7 @@
                                        Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                         </StackPanel>
                     </Button>
-                    <!-- What the message carried: names and how each went, never content. -->
+                    <!-- What the message carried: names and how each went, never content — a picture also small above its badge. -->
                     <ItemsControl ItemsSource="{Binding Attachments}" Margin="0,6,0,0" Focusable="False"
                                   Visibility="{Binding HasAttachments, Converter={StaticResource BoolToVisibility}}">
                         <ItemsControl.ItemsPanel>
@@ -57,17 +57,32 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type core:AttachmentBadge}">
-                                <Border Style="{StaticResource Chip}" Margin="0,0,6,4" ToolTip="{Binding Tooltip}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock x:Name="BadgeGlyph" Style="{StaticResource Glyph}" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"
-                                                   Text="{x:Static infra:Icons.Attach}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="220"
-                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"
-                                                   Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
-                                        <TextBlock Text="{Binding Label}" FontSize="11.5" MaxWidth="420" TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    </StackPanel>
-                                </Border>
+                                <StackPanel Margin="0,0,6,4">
+                                    <!-- The picture as it was sent, kept with the chat: click for the whole of it, right-click to copy it. -->
+                                    <Border CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                            HorizontalAlignment="Left" Margin="0,0,0,4" Cursor="Hand" ToolTip="Click to enlarge"
+                                            Visibility="{Binding HasPreview, Converter={StaticResource BoolToVisibility}}"
+                                            Loaded="BadgePicture_Loaded" MouseLeftButtonUp="BadgePicture_Click">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Copy Image" Click="CopyBadgePicture_Click" />
+                                                <MenuItem Header="Open Image" Click="OpenBadgePicture_Click" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <Image MaxHeight="120" MaxWidth="240" Stretch="Uniform" />
+                                    </Border>
+                                    <Border Style="{StaticResource Chip}" HorizontalAlignment="Left" ToolTip="{Binding Tooltip}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="BadgeGlyph" Style="{StaticResource Glyph}" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                       Text="{x:Static infra:Icons.Attach}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="220"
+                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"
+                                                       Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+                                            <TextBlock Text="{Binding Label}" FontSize="11.5" MaxWidth="420" TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding Image}" Value="True">
                                         <Setter TargetName="BadgeGlyph" Property="Text" Value="{x:Static infra:Icons.Picture}" />
@@ -191,6 +206,12 @@
                             <DataTemplate>
                                 <Border CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                                         Margin="0,0,8,6" Cursor="Hand" MouseLeftButtonUp="ToolImage_Click" ToolTip="Click to enlarge">
+                                    <Border.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Copy Image" Click="CopyToolImage_Click" />
+                                            <MenuItem Header="Open Image" Click="OpenToolImage_Click" />
+                                        </ContextMenu>
+                                    </Border.ContextMenu>
                                     <Image Source="{Binding}" Height="150" Stretch="Uniform" />
                                 </Border>
                             </DataTemplate>
@@ -576,7 +597,22 @@
                         <DataTemplate DataType="{x:Type chat:ComposerChip}">
                             <Border Style="{StaticResource Chip}" Margin="0,0,6,4" Padding="8,2,2,2" ToolTip="{Binding Tooltip}">
                                 <StackPanel Orientation="Horizontal">
-                                    <Grid Width="14" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <!-- A picture shows itself, small: click for the whole of it, right-click to copy it. -->
+                                    <Border Width="32" Height="32" CornerRadius="4" Margin="-4,2,8,2" VerticalAlignment="Center" Cursor="Hand"
+                                            ToolTip="Click to enlarge" MouseLeftButtonUp="ChipPicture_Click"
+                                            Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
+                                        <Border.Background>
+                                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                        </Border.Background>
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Copy Image" Click="CopyChipPicture_Click" />
+                                                <MenuItem Header="Open Image" Click="OpenChipPicture_Click" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                    </Border>
+                                    <Grid Width="14" Margin="0,0,6,0" VerticalAlignment="Center"
+                                          Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
                                         <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{Binding Glyph}"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                    Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />

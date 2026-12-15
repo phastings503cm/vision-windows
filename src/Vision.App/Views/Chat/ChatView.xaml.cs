@@ -58,6 +58,9 @@ public partial class ChatView : UserControl
         };
         // Every way text is pasted (Ctrl+V, Shift+Insert, the context menu) and dropped: a very large block becomes a chip.
         DataObject.AddPastingHandler(Composer, OnComposerPasting);
+        // Every way Paste is asked for (Ctrl+V, Shift+Insert, the context menu): a picture or files on the clipboard attach.
+        CommandManager.AddPreviewExecutedHandler(Composer, OnComposerPasteCommand);
+        CommandManager.AddPreviewCanExecuteHandler(Composer, OnComposerCanPaste);
         Composer.PreviewDragOver += OnComposerDragOver;
         Composer.PreviewDrop += OnComposerDrop;
         _gaugeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) =>
@@ -621,9 +624,6 @@ public partial class ChatView : UserControl
                 Answer(false);
                 e.Handled = true;
                 break;
-            case Key.V when modifiers == ModifierKeys.Control:
-                if (PasteAttachments()) e.Handled = true;
-                break;
             case Key.Up when modifiers == ModifierKeys.None && Composer.Text.Length == 0:
                 // Recall the last thing you sent, like a shell (not a huge one: that is what the chip is for).
                 if (_session?.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m.IsUser) is { } last && !PastedText.IsLarge(last.Text))
@@ -861,7 +861,12 @@ public partial class ChatView : UserControl
         var chip = new ComposerChip(attachment);
         _attachments.Add(chip);
         _ = ReadAsync(chip);
+        if (chip.IsImage) _ = LoadThumbnailAsync(chip);
     }
+
+    /// <summary>A picture's chip shows the picture, small (decoded off the UI thread).</summary>
+    private static async Task LoadThumbnailAsync(ComposerChip chip) =>
+        chip.Thumbnail = await ImageThumbnails.DecodeAsync(chip.Attachment.Data, ImageThumbnails.ChipEdge);
 
     /// <summary>Read what is in a file off the UI thread (a PDF page by page, an Office file from its XML, a picture with
     /// OCR), so the chip can say what will be sent and the message goes out without the wait.</summary>
@@ -962,7 +967,34 @@ public partial class ChatView : UserControl
             TextViewerWindow.View(Window.GetWindow(this), $"Your message · {AttachmentFormat.Count(AttachmentFormat.LineCount(message.Text), "line", "lines")}", message.Text);
     }
 
-    /// <summary>Ctrl+V with an image or files on the clipboard attaches them instead of pasting text.</summary>
+    /// <summary>Paste — Ctrl+V, Shift+Insert or the context menu — with a picture or files on the clipboard attaches them
+    /// instead of pasting text; text pastes as always (a very large block as a chip, OnComposerPasting).</summary>
+    private void OnComposerPasteCommand(object sender, ExecutedRoutedEventArgs e)
+    {
+        if (e.Command == ApplicationCommands.Paste && PasteAttachments()) e.Handled = true;
+    }
+
+    /// <summary>The context menu's Paste is on for a picture or files too, not only for text.</summary>
+    private void OnComposerCanPaste(object sender, CanExecuteRoutedEventArgs e)
+    {
+        if (e.Command != ApplicationCommands.Paste || Composer.IsReadOnly || !ClipboardHasAttachments()) return;
+        e.CanExecute = true;
+        e.Handled = true;
+    }
+
+    private static bool ClipboardHasAttachments()
+    {
+        try
+        {
+            return Clipboard.ContainsFileDropList() || Clipboard.ContainsImage();
+        }
+        catch (ExternalException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A picture or files on the clipboard, attached; false when there are none (paste the text).</summary>
     private bool PasteAttachments()
     {
         try
@@ -1035,9 +1067,64 @@ public partial class ChatView : UserControl
         }
     }
 
-    private void ToolImage_Click(object sender, MouseButtonEventArgs e)
+    private void ToolImage_Click(object sender, MouseButtonEventArgs e) => OpenToolImage_Click(sender, e);
+
+    private void OpenToolImage_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is BitmapSource image) ImageViewerWindow.Show(Window.GetWindow(this), image);
+    }
+
+    private void CopyToolImage_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is BitmapSource image) ImageClipboard.Copy(image);
+    }
+
+    // MARK: - Pictures in messages and chips
+
+    /// <summary>Where a sent picture is kept with the open chat; null when it is gone.</summary>
+    private string? BadgePicturePath(object sender) =>
+        (sender as FrameworkElement)?.DataContext is AttachmentBadge { HasPreview: true } badge && _session is { } session
+            ? _model.Host.AttachmentStoreFor(session.Id).ImagePath(badge.Preview!)
+            : null;
+
+    /// <summary>A sent picture's thumbnail, decoded off the UI thread; none (just its badge) when the file is gone.</summary>
+    private async void BadgePicture_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Border { Child: Image picture } border || border.DataContext is not AttachmentBadge { HasPreview: true } badge) return;
+        if (picture.Source is not null) return;
+        var image = BadgePicturePath(sender) is { } path ? await ImageThumbnails.LoadAsync(path, ImageThumbnails.MessageEdge) : null;
+        // Its row may have been reused for another message meanwhile.
+        if (!ReferenceEquals(border.DataContext, badge)) return;
+        if (image is null) border.Visibility = Visibility.Collapsed;
+        else picture.Source = image;
+    }
+
+    private void BadgePicture_Click(object sender, MouseButtonEventArgs e) => OpenBadgePicture_Click(sender, e);
+
+    private void OpenBadgePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (BadgePicturePath(sender) is { } path) ImageViewerWindow.Show(Window.GetWindow(this), path);
+    }
+
+    private void CopyBadgePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (BadgePicturePath(sender) is { } path) ImageClipboard.CopyFile(path);
+    }
+
+    private static ComposerChip? PictureChipOf(object sender) =>
+        (sender as FrameworkElement)?.DataContext is ComposerChip { IsImage: true } chip ? chip : null;
+
+    private void ChipPicture_Click(object sender, MouseButtonEventArgs e) => OpenChipPicture_Click(sender, e);
+
+    private void OpenChipPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image)
+            ImageViewerWindow.Show(Window.GetWindow(this), image, chip.Name);
+    }
+
+    private void CopyChipPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image) ImageClipboard.Copy(image);
     }
 
     private static ToolEntryVM? ToolOf(object sender) => (sender as FrameworkElement)?.DataContext as ToolEntryVM;
