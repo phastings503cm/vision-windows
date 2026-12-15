@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -32,6 +33,11 @@ public sealed class MemoriesWindow : Window
     private readonly CheckBox _pinned = new() { Content = "Always include in the system prompt (for a few standing facts)" };
     private readonly TextBlock _problem = Ui.Status("", "SystemFillColorCriticalBrush");
     private readonly TextBlock _meta = Ui.Text("", 11, brushKey: "TextFillColorTertiaryBrush");
+    /// <summary>The list as it is (most recently changed first), or the timeline: what was learned when, and in which chat.</summary>
+    private readonly RadioButton _asList = new() { Content = "List", GroupName = "notes-view", IsChecked = true };
+    private readonly RadioButton _asTimeline = new() { Content = "Timeline", GroupName = "notes-view" };
+    private readonly Button _openChat;
+    private string? _chatToOpen;
     private readonly Button _save;
     private readonly Button _delete;
     private readonly DispatcherTimer _typing = new() { Interval = TimeSpan.FromMilliseconds(180) };
@@ -85,10 +91,22 @@ public sealed class MemoriesWindow : Window
             _typing.Start();
         };
 
+        var views = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var view in new[] { _asList, _asTimeline })
+        {
+            view.SetResourceReference(StyleProperty, "Segment");
+            view.Checked += (_, _) => Reload();
+            views.Children.Add(view);
+        }
+        var viewHost = new Border { Child = views, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(10, 0, 10, 6) };
+        viewHost.SetResourceReference(StyleProperty, "SegmentHost");
+
         var listScroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var listPane = new DockPanel();
         DockPanel.SetDock(_search, Dock.Top);
+        DockPanel.SetDock(viewHost, Dock.Top);
         listPane.Children.Add(_search);
+        listPane.Children.Add(viewHost);
         listPane.Children.Add(listScroll);
         var listBorder = new Border { Child = listPane, BorderThickness = new Thickness(0, 1, 1, 0) };
         listBorder.SetResourceReference(Border.BorderBrushProperty, "DividerStrokeColorDefaultBrush");
@@ -97,6 +115,7 @@ public sealed class MemoriesWindow : Window
 
         _save = Ui.Button("Save", Save, accent: true);
         _delete = Ui.Button("Delete", Delete);
+        _openChat = Ui.LinkButton("Open the chat it came from", OpenChat);
         var editor = BuildEditor();
 
         var body = new Grid();
@@ -129,8 +148,13 @@ public sealed class MemoriesWindow : Window
     {
         var panel = new StackPanel { Margin = new Thickness(20, 12, 20, 16) };
         panel.Children.Add(_detailHeading);
-        _meta.Margin = new Thickness(0, 2, 0, 12);
+        _meta.Margin = new Thickness(0, 2, 0, 0);
         panel.Children.Add(_meta);
+        _openChat.HorizontalAlignment = HorizontalAlignment.Left;
+        _openChat.Margin = new Thickness(-4, 2, 0, 0);
+        _openChat.Visibility = Visibility.Collapsed;
+        panel.Children.Add(_openChat);
+        panel.Children.Add(new Border { Height = 10 });
         panel.Children.Add(Label("Title"));
         panel.Children.Add(_title);
         panel.Children.Add(Label("What to remember"));
@@ -216,6 +240,11 @@ public sealed class MemoriesWindow : Window
         _storage.Visibility = _storage.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var query = _search.Text.Trim();
+        if (_asTimeline.IsChecked == true)
+        {
+            ReloadTimeline(query);
+            return;
+        }
         // (Browsing: every note that mentions the words, however common they are — the pickier rule is for what rides along with a message.)
         IReadOnlyList<MemoryItem> items = query.Length == 0
             ? Store.All().OrderBy(i => i.Source.StartsWith(MemoryInstructions.SourcePrefix, StringComparison.Ordinal) ? 1 : 0).ToList() // copies of files after the notes someone wrote
@@ -238,9 +267,78 @@ public sealed class MemoriesWindow : Window
         }
     }
 
+    /// <summary>The timeline: newest first under day headings, a row each time a note was learned or changed. Copies of a
+    /// project's MEMORY.md are left out — they weren't learned, they were read from the file.</summary>
+    private void ReloadTimeline(string query)
+    {
+        IReadOnlySet<string>? ids = query.Length == 0 ? null
+            : Store.Search(query, new MemoryQueryOptions { AllProjects = true, IncludePinned = true, Limit = 300, Browse = true })
+                .Select(h => h.Item.Id).ToHashSet(StringComparer.Ordinal);
+        var events = Store.Timeline(new MemoryTimelineOptions { AllProjects = true, Ids = ids });
+        _list.Children.Clear();
+        if (events.Count == 0)
+        {
+            var empty = Ui.Text(query.Length > 0 ? $"Nothing matches “{query}”."
+                : "Nothing learned yet. Notes the agent saves, and ones you add, show up here in the order they were learned.",
+                12, brushKey: "TextFillColorTertiaryBrush");
+            empty.Margin = new Thickness(12, 16, 12, 0);
+            _list.Children.Add(empty);
+            return;
+        }
+        const int Shown = 300;
+        var now = DateTimeOffset.Now;
+        var latest = events.Count > Shown ? events.Skip(events.Count - Shown).ToList() : events;
+        foreach (var group in MemoryTimeline.Grouped(latest, now))
+        {
+            _list.Children.Add(PromptRows.DayHeading(group.Title));
+            foreach (var entry in group.Events) _list.Children.Add(TimelineRow(entry));
+        }
+        if (events.Count > Shown)
+        {
+            var more = Ui.Text($"…and {events.Count - Shown} earlier. Search to find them.", 11.5, brushKey: "TextFillColorTertiaryBrush");
+            more.Margin = new Thickness(12, 8, 12, 8);
+            _list.Children.Add(more);
+        }
+    }
+
+    private UIElement TimelineRow(MemoryEvent entry)
+    {
+        var item = entry.Item;
+        var lines = new StackPanel();
+        var head = new DockPanel();
+        var time = Ui.Text(entry.At.ToLocalTime().ToString("t", CultureInfo.CurrentCulture), 11.5, brushKey: "TextFillColorTertiaryBrush", wrap: false);
+        time.MinWidth = 58;
+        time.Margin = new Thickness(0, 1, 6, 0);
+        DockPanel.SetDock(time, Dock.Left);
+        head.Children.Add(time);
+        if (item.Pinned)
+        {
+            var pin = Ui.Glyph(Icons.Pin, 11, "AccentTextFillColorPrimaryBrush");
+            pin.Margin = new Thickness(6, 2, 0, 0);
+            DockPanel.SetDock(pin, Dock.Right);
+            head.Children.Add(pin);
+        }
+        var title = Ui.Text(item.Title, 12.5, entry.Kind == MemoryEventKind.Learned ? FontWeights.SemiBold : FontWeights.Normal, wrap: false);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        head.Children.Add(title);
+        lines.Children.Add(head);
+        var scope = item.Project is null ? "everywhere" : Path.GetFileName(item.Project.TrimEnd('\\', '/'));
+        var what = entry.Kind == MemoryEventKind.Learned ? $"Learned · {item.Kind}" : "Changed";
+        var origin = ChatTitle(item) is { } named ? $"in “{named}”" : item.ChatId is not null ? "in an earlier chat" : SourceLabel(item.Source);
+        var meta = Ui.Text($"{what} · {scope} · {origin}", 11, brushKey: "TextFillColorTertiaryBrush", wrap: false);
+        meta.TextTrimming = TextTrimming.CharacterEllipsis;
+        meta.Margin = new Thickness(64, 0, 0, 0);
+        lines.Children.Add(meta);
+        return Selectable(lines, item.Id);
+    }
+
+    /// <summary>The title of the chat a note was learned in: the chat's own if it is still here (it may have been renamed),
+    /// else the one it had then. Null when it came from no chat, or from one whose title wasn't kept.</summary>
+    private string? ChatTitle(MemoryItem item) =>
+        item.ChatId is null ? null : _model.Host.Session(item.ChatId)?.Title ?? item.ChatTitle;
+
     private UIElement Row(MemoryItem item)
     {
-        var selected = item.Id == _selectedId && !_creating;
         var lines = new StackPanel();
         var head = new DockPanel();
         if (item.Pinned)
@@ -262,10 +360,16 @@ public sealed class MemoriesWindow : Window
         var scope = item.Project is null ? "everywhere" : Path.GetFileName(item.Project.TrimEnd('\\', '/'));
         var meta = Ui.Text($"{item.Kind} · {scope} · {SourceLabel(item.Source)} · {Formatting.Relative(item.UpdatedAt)}", 11, brushKey: "TextFillColorTertiaryBrush", wrap: false);
         lines.Children.Add(meta);
+        return Selectable(lines, item.Id);
+    }
 
+    /// <summary>A row that highlights under the mouse and opens its note when clicked.</summary>
+    private Border Selectable(UIElement content, string id)
+    {
+        var selected = id == _selectedId && !_creating;
         var row = new Border
         {
-            Child = lines,
+            Child = content,
             Padding = new Thickness(10, 7, 10, 7),
             Margin = new Thickness(0, 0, 0, 2),
             CornerRadius = new CornerRadius(6),
@@ -281,7 +385,7 @@ public sealed class MemoriesWindow : Window
         {
             if (!selected) row.Background = Brushes.Transparent;
         };
-        row.MouseLeftButtonUp += (_, _) => Select(item.Id);
+        row.MouseLeftButtonUp += (_, _) => Select(id);
         return row;
     }
 
@@ -304,8 +408,13 @@ public sealed class MemoriesWindow : Window
         _kind.SelectedItem = MemoryKinds.Normalize(item.Kind);
         _scope.SelectedIndex = item.Project is null ? 0 : Math.Max(0, _scope.Items.Cast<ScopeChoice>().ToList().FindIndex(c => string.Equals(c.Project, item.Project, StringComparison.OrdinalIgnoreCase)));
         _pinned.IsChecked = item.Pinned;
-        _meta.Text = $"Saved {item.CreatedAt.LocalDateTime:d} by {SourceLabel(item.Source)}" +
+        var learnedIn = ChatTitle(item) is { } chat ? $" in “{chat}”" : item.ChatId is not null ? " in an earlier chat" : "";
+        var changed = item.UpdatedAt - item.CreatedAt >= MemoryTimeline.UpdateGap ? $" · changed {item.UpdatedAt.LocalDateTime:g}" : "";
+        _meta.Text = $"Saved {item.CreatedAt.LocalDateTime:g} by {SourceLabel(item.Source)}{learnedIn}{changed}" +
                      (item.UseCount > 0 ? $" · used {Formatting.Plural(item.UseCount, "time")}" : " · not used yet") + $" · id {item.Id}";
+        // The chat is still here: one click goes back to where the note was learned.
+        _chatToOpen = item.ChatId is { } chatId && _model.Host.Session(chatId) is not null ? chatId : null;
+        _openChat.Visibility = _chatToOpen is null ? Visibility.Collapsed : Visibility.Visible;
         _problem.Text = "";
         // A note that mirrors a project's MEMORY.md is rebuilt from that file whenever it changes, so an edit
         // here would be lost: point at the file instead.
@@ -330,6 +439,7 @@ public sealed class MemoriesWindow : Window
         if (_model.Project is not null) _scope.SelectedIndex = 1; // a note usually belongs to the folder you are working in
         _pinned.IsChecked = false;
         _meta.Text = "It will come up in chats when it's relevant to what you're asking.";
+        HideOpenChat();
         _problem.Text = "";
         SetEditorEnabled(true);
         _delete.Visibility = Visibility.Collapsed;
@@ -343,12 +453,27 @@ public sealed class MemoriesWindow : Window
         _creating = false;
         _detailHeading.Text = "Select a note";
         _meta.Text = "Pick one on the left to read or change it, or add a new one.";
+        HideOpenChat();
         _title.Text = "";
         _body.Text = "";
         _tags.Text = "";
         _problem.Text = "";
         SetEditorEnabled(false);
         _delete.Visibility = Visibility.Collapsed;
+    }
+
+    private void HideOpenChat()
+    {
+        _chatToOpen = null;
+        _openChat.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>Show the chat the note was learned in, in the main window.</summary>
+    private void OpenChat()
+    {
+        if (_chatToOpen is not { } id || _model.Host.Session(id) is null) return;
+        _model.Select(id);
+        Application.Current?.MainWindow?.Activate();
     }
 
     private void SetEditorEnabled(bool on)

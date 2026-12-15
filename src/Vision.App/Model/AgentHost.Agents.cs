@@ -396,7 +396,7 @@ public sealed partial class AgentHost
             return;
         }
         var project = global ? null : vm.WorkspacePath;
-        var saved = Memory.Save(new MemoryDraft { Body = note, Source = "user", Kind = MemoryKinds.Note, Project = project });
+        var saved = Memory.Save(new MemoryDraft { Body = note, Source = "user", Kind = MemoryKinds.Note, Project = project, ChatId = vm.Id, ChatTitle = vm.Title });
         var where = project is null ? "in every chat" : "in this project";
         var text2 = saved.Kind == MemorySaveKind.Created
             ? $"🧠 Remembered {where}: “{TextUtil.Prefix(saved.Item.Title, 80)}”. " +

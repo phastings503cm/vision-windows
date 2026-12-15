@@ -41,7 +41,7 @@ public sealed record AgentDefinition
 
     /// <summary>Tools that only read: nothing here changes a file or runs a command.</summary>
     public static IReadOnlyList<string> ReadOnlyTools { get; } =
-        ["read_file", "read_many_files", "glob", "grep", "list_directory", "web_fetch", "memory_search"];
+        ["read_file", "read_many_files", "glob", "grep", "list_directory", "web_fetch", "memory_search", "memory_timeline"];
 
     public static IReadOnlyList<AgentDefinition> BuiltIn { get; } =
     [
@@ -176,7 +176,7 @@ public sealed record AgentDefinition
                 "write" or "write_file" or "writefile" => "write_file",
                 "webfetch" or "web_fetch" or "websearch" => "web_fetch",
                 "todowrite" or "todo_write" => "todo_write",
-                "memory_search" or "memory_save" or "memory_forget" or "use_skill" or "vault_search"
+                "memory_search" or "memory_save" or "memory_forget" or "memory_timeline" or "use_skill" or "vault_search"
                     or "process_start" or "process_read" or "process_write" or "process_stop" or "process_list" => key,
                 _ => null,
             };

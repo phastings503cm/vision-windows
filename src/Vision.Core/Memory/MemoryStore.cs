@@ -14,6 +14,9 @@ public sealed record MemoryDraft
     public bool Pinned { get; init; }
     public string Source { get; init; } = "agent";
     public DateTimeOffset? CreatedAt { get; init; }
+    /// <summary>The chat it was learned in, and that chat's title (see <see cref="MemoryItem.ChatId"/>).</summary>
+    public string? ChatId { get; init; }
+    public string? ChatTitle { get; init; }
 }
 
 public enum MemorySaveKind { Created, Updated }
@@ -48,6 +51,7 @@ public sealed class MemoryStore
     public const int MaxTitleLength = 160;
     public const int MaxBodyLength = 6_000;
     public const int MaxTags = 8;
+    public const int MaxChatTitleLength = 120;
     /// <summary>The most terms of a query the store looks at before the index picks the rarest of them.</summary>
     private const int MaxQueryTerms = 512;
     /// <summary>Past this many notes the least valuable unpinned ones are pruned.</summary>
@@ -156,6 +160,12 @@ public sealed class MemoryStore
             return _items.Values.Where(i => i.Pinned && (i.Project is null || SameProject(i.Project, project)))
                 .OrderByDescending(i => i.UpdatedAt).ThenBy(i => i.Id, StringComparer.Ordinal).ToList();
         }
+    }
+
+    /// <summary>The notes in the order they were learned (see <see cref="MemoryTimeline"/>), oldest first.</summary>
+    public IReadOnlyList<MemoryEvent> Timeline(MemoryTimelineOptions? options = null)
+    {
+        lock (_lock) return MemoryTimeline.Build(_items.Values, options);
     }
 
     /// <summary>Notes matching <paramref name="query"/>, best first. Cheap: an index lookup, no scan.</summary>
@@ -358,7 +368,14 @@ public sealed class MemoryStore
         var tags = draft.Tags.Where(t => t is not null).Select(t => t.Trim().ToLowerInvariant().Replace(' ', '-'))
             .Where(t => t.Length > 0).Select(t => MemoryText.Head(t, 30)).Distinct(StringComparer.Ordinal).Take(MaxTags).ToList();
         var project = string.IsNullOrWhiteSpace(draft.Project) ? null : NormalizeProject(draft.Project);
-        return draft with { Title = title, Body = body, Tags = tags, Kind = MemoryKinds.Normalize(draft.Kind), Project = project };
+        var chatId = string.IsNullOrWhiteSpace(draft.ChatId) ? null : draft.ChatId.Trim();
+        var chatTitle = chatId is null || string.IsNullOrWhiteSpace(draft.ChatTitle) ? null : MemoryText.Clip(draft.ChatTitle.Trim(), MaxChatTitleLength);
+        // A chat is titled after its first line, which can be a pasted key: the file is plain text, so such a title is not kept.
+        if (chatTitle is not null && SecretGuard.LooksLikeSecret(chatTitle)) chatTitle = null;
+        return draft with
+        {
+            Title = title, Body = body, Tags = tags, Kind = MemoryKinds.Normalize(draft.Kind), Project = project, ChatId = chatId, ChatTitle = chatTitle,
+        };
     }
 
     public static string NormalizeProject(string path)
@@ -367,7 +384,7 @@ public sealed class MemoryStore
         return trimmed.Length > 1 ? trimmed.TrimEnd('\\', '/') : trimmed;
     }
 
-    private static bool SameProject(string? a, string? b) =>
+    internal static bool SameProject(string? a, string? b) =>
         a is not null && b is not null && string.Equals(NormalizeProject(a), NormalizeProject(b), StringComparison.OrdinalIgnoreCase);
 
     private MemorySaveResult SaveLocked(MemoryDraft draft, bool dedupeBySimilarity)
@@ -385,6 +402,9 @@ public sealed class MemoryStore
                 Pinned = existing.Pinned || draft.Pinned,
                 // Whoever wrote the new words owns the note now (the agent can only ever reach its own).
                 Source = draft.Source,
+                // Where it was first learned stays its origin; a note that had none takes the chat that now restates it.
+                ChatId = existing.ChatId ?? draft.ChatId,
+                ChatTitle = existing.ChatId is null ? draft.ChatTitle : existing.ChatTitle,
                 UpdatedAt = now,
             };
             PutLocked(merged);
@@ -400,6 +420,8 @@ public sealed class MemoryStore
             Project = draft.Project,
             Pinned = draft.Pinned,
             Source = draft.Source,
+            ChatId = draft.ChatId,
+            ChatTitle = draft.ChatTitle,
             CreatedAt = draft.CreatedAt ?? now,
             UpdatedAt = now,
         };

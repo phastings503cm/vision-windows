@@ -636,8 +636,8 @@ a scoped task). On top of those:
   gets just the ones that read.) Several `agent` calls in one turn run at the same time, and
   `delegate` hands a list of independent tasks out and returns every report together. `/agents` shows
   what exists and what is running.
-- **`memory_save`, `memory_search`, `memory_forget`** — the agent's long-term memory (see *Remembered
-  notes*). **`goal_complete`, `goal_blocked`** are offered only while a `/goal` runs.
+- **`memory_save`, `memory_search`, `memory_forget`, `memory_timeline`** — the agent's long-term memory (see
+  *Remembered notes*). **`goal_complete`, `goal_blocked`** are offered only while a `/goal` runs.
 - **A result cache** — a file read again a moment later, or a search repeated before anything has
   changed, is answered from a per-chat cache instead of being redone and sent to the model a second
   time. It only reuses an answer it can prove is still right (a file's timestamp and size are
@@ -825,6 +825,13 @@ standing facts (the window warns when more are pinned than fit). A large `MEMORY
 project is cut to its opening in the prompt and made searchable, so it no longer takes over the window;
 the searchable pieces follow the file (trim the file and they go), and can be deleted in the notes
 window. The switch is at the top of the notes window.
+
+Every note remembers the chat it was learned in. The notes window's **Timeline** view lays them out in the
+order they were learned, newest first under day headings — when each was saved, when it was later changed,
+and in which chat — and a note's details have a link back to that chat while it still exists. The agent
+reads the same timeline with `memory_timeline` ("what did we decide last week", "what came out of that
+chat"): oldest first, narrowed by `since` (today, 7d, 2w, a date), `until`, a topic, or this chat only.
+Pieces of a mirrored `MEMORY.md` are left out — they were read from the file, not learned.
 
 ## Memory, skills and plugins
 
