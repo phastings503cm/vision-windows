@@ -42,6 +42,10 @@ public static class GoalRecall
     public const string PausedPrefix = "⏸ Goal paused";
     public const string StoppedPrefix = "Stopped.";
 
+    /// <summary>How a prompt the model never received reads in the transcript (the app turns its user row into this notice).
+    /// A goal stopped before its first reply leaves its kickoff like that, and it is still the goal's start.</summary>
+    public const string UndeliveredPrefix = "Not delivered to the model: ";
+
     /// <summary>How much of the agent's last reply goes back to it on resume.</summary>
     public const int LastReplyChars = 800;
 
@@ -66,8 +70,12 @@ public static class GoalRecall
     /// <summary>The chat's most recent goal that did not finish, with its progress — or null when the latest goal completed or
     /// there never was one. A dropped goal counts (that is what /goal-resume is for); a resumed goal's earlier runs count
     /// toward its rounds, back to the /goal that started it.</summary>
-    public static GoalProgress? Find(IReadOnlyList<LogItemRow> rows)
+    public static GoalProgress? Find(IReadOnlyList<LogItemRow> stored)
     {
+        // A message the model never received is still what the person sent: read it as their row again.
+        var rows = stored.Select(row => row.Kind == "notice" && (row.Text ?? "").StartsWith(UndeliveredPrefix, StringComparison.Ordinal)
+            ? row with { Kind = "user", Text = row.Text![UndeliveredPrefix.Length..] }
+            : row).ToList();
         // The newest kickoff, unless a completion came after it.
         var last = -1;
         string? goal = null;

@@ -48,6 +48,23 @@ public sealed class GoalRecallTests
     }
 
     [Fact]
+    public void AGoalStoppedBeforeItsFirstReplyIsStillResumable()
+    {
+        // Stopped before the model answered: the app turns the kickoff into a "Not delivered" notice.
+        var progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal do A"),
+            ("notice", "✅ Goal complete after 1 round.\nA done."),
+            ("notice", GoalRecall.UndeliveredPrefix + "🎯 /goal do B"),
+            ("notice", "Stopped. The goal was not finished — send `/goal-resume` to carry on from where it stopped.")));
+
+        Assert.NotNull(progress);
+        Assert.Equal("do B", progress.Goal);
+        Assert.Equal(1, progress.Rounds);
+        Assert.Equal(GoalEnd.Stopped, progress.End);
+        Assert.Empty(progress.Steps);
+    }
+
+    [Fact]
     public void OrdinaryChatAfterTheGoalStoppedIsNotItsProgress()
     {
         var progress = GoalRecall.Find(Rows(

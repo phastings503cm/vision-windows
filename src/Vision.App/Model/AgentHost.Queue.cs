@@ -841,7 +841,7 @@ public sealed partial class AgentHost
     }
 
     /// <summary>How a prompt the model never received reads in the transcript.</summary>
-    public const string UndeliveredPrefix = "Not delivered to the model: ";
+    public const string UndeliveredPrefix = GoalRecall.UndeliveredPrefix;
 
     /// <summary>Turn a user entry the model never received into a notice.</summary>
     private void MarkUndelivered(SessionVM vm, string entryId)
