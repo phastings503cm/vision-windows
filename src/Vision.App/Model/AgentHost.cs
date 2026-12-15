@@ -500,8 +500,9 @@ public sealed partial class AgentHost : ObservableObject
         if (Config.MemoryEnabled)
         {
             // Plan only mode changes nothing — including what is remembered — so there the agent can only look things up.
-            if (vm.Preset == PermissionPreset.Plan) extra.Add(new MemorySearchTool(Memory));
-            else extra.AddRange(MemoryTools.All(Memory));
+            // A note the agent saves records this chat, so the timeline can say where it was learned.
+            if (vm.Preset == PermissionPreset.Plan) extra.AddRange(MemoryTools.ReadOnly(Memory, sessionId));
+            else extra.AddRange(MemoryTools.All(Memory, sessionId, () => vm.Title));
         }
         // While a /goal runs, the model tells the harness it is done (or stuck) with a tool call.
         if (vm.Goal is not null)

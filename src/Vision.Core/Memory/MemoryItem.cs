@@ -48,6 +48,10 @@ public sealed record MemoryItem
     public bool Pinned { get; init; }
     /// <summary>"agent", "user", or "import:…" (where an imported note came from).</summary>
     public string Source { get; init; } = "agent";
+    /// <summary>The chat the note was learned in (its id); null for one added in the notes window, imported, or copied from a file.</summary>
+    public string? ChatId { get; init; }
+    /// <summary>That chat's title when the note was saved, so the timeline can still name it after the chat is renamed or deleted.</summary>
+    public string? ChatTitle { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.Now;
     public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.Now;
     public DateTimeOffset? LastUsedAt { get; init; }
@@ -61,6 +65,7 @@ public sealed record MemoryItem
     public bool Equals(MemoryItem? other) =>
         other is not null && Id == other.Id && Title == other.Title && Body == other.Body && Kind == other.Kind
         && Project == other.Project && Pinned == other.Pinned && Source == other.Source
+        && ChatId == other.ChatId && ChatTitle == other.ChatTitle
         && Tags.SequenceEqual(other.Tags) && CreatedAt == other.CreatedAt && UpdatedAt == other.UpdatedAt
         && LastUsedAt == other.LastUsedAt && UseCount == other.UseCount;
 

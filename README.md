@@ -647,8 +647,8 @@ a scoped task). On top of those:
   gets just the ones that read.) Several `agent` calls in one turn run at the same time, and
   `delegate` hands a list of independent tasks out and returns every report together. `/agents` shows
   what exists and what is running.
-- **`memory_save`, `memory_search`, `memory_forget`** — the agent's long-term memory (see *Remembered
-  notes*). **`goal_complete`, `goal_blocked`** are offered only while a `/goal` runs.
+- **`memory_save`, `memory_search`, `memory_forget`, `memory_timeline`** — the agent's long-term memory (see
+  *Remembered notes*). **`goal_complete`, `goal_blocked`** are offered only while a `/goal` runs.
 - **Staying on task** — the chat and every subagent are told, plainly: saying is not doing (make the call in the same
   reply), keep going until it is done and checked, report as done only what a tool result showed, and change approach after
   two identical failures. With the computer tools on, how to look as well: only the newest capture is current, a blank
@@ -875,6 +875,15 @@ standing facts (the window warns when more are pinned than fit). A large `MEMORY
 project is cut to its opening in the prompt and made searchable, so it no longer takes over the window;
 the searchable pieces follow the file (trim the file and they go), and can be deleted in the notes
 window. The switch is at the top of the notes window.
+
+Every note remembers the chat it was learned in. The notes window's **Timeline** view lays them out in the
+order they were learned, newest first under day headings — when each was saved, when it was last changed,
+and in which chat — and a note's details have a link back to that chat while it still exists. The agent
+reads the same timeline with `memory_timeline` ("what did we decide last week", "what came out of that
+chat"): oldest first, narrowed by `since` (today, 7d, 2w, a date), `until`, a topic, or this chat only.
+Pieces of a mirrored `MEMORY.md` are left out — they were read from the file, not learned.
+Only the latest version of a note is kept, so the timeline shows when it was saved and last changed, not
+how its wording changed along the way.
 
 ## Memory, skills and plugins
 

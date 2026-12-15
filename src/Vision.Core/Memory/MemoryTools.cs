@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -6,7 +7,9 @@ namespace Vision.Core;
 
 // MARK: - memory_save
 
-public sealed class MemorySaveTool(MemoryStore store) : IToolExecutor
+/// <param name="chatId">The chat this tool saves from, so the note records where it was learned (null = none).</param>
+/// <param name="chatTitle">That chat's title at the moment of saving.</param>
+public sealed class MemorySaveTool(MemoryStore store, string? chatId = null, Func<string?>? chatTitle = null) : IToolExecutor
 {
     public const string ToolName = "memory_save";
     public string Name => ToolName;
@@ -38,6 +41,8 @@ public sealed class MemorySaveTool(MemoryStore store) : IToolExecutor
             Kind = kind,
             Project = global ? null : context.Workspace,
             Source = "agent",
+            ChatId = chatId,
+            ChatTitle = chatId is null ? null : chatTitle?.Invoke(),
         });
         var verb = result.Kind == MemorySaveKind.Created ? "Saved" : "Updated";
         var where = result.Item.Project is null ? "everywhere" : "this project";
@@ -110,9 +115,111 @@ public sealed class MemoryForgetTool(MemoryStore store) : IToolExecutor
     }
 }
 
-/// <summary>The three memory tools over one store.</summary>
+// MARK: - memory_timeline
+
+/// <param name="chatId">The chat the tool runs in, so its own notes can be told apart ("this chat").</param>
+public sealed class MemoryTimelineTool(MemoryStore store, string? chatId = null, TimeProvider? clock = null) : IToolExecutor
+{
+    public const string ToolName = "memory_timeline";
+    public const int DefaultLimit = 25;
+    public const int MaxLimit = 60;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    public string Name => ToolName;
+    public ToolSpec Spec { get; } = new(ToolName,
+        "List long-term memory in the order it was learned: when each note was saved and when it was last changed, what kind it is, and the chat it came from. Use it for questions about time and history — what was decided last week, what came out of a particular chat, when the notes on a topic were saved or last changed — where memory_search ranks by relevance instead. Earlier versions of a note are not kept: every line shows the note as it reads now. Lists this project's notes and the global ones, oldest first; when there are many, the latest ones.",
+        """{"type":"object","properties":{"since":{"type":"string","description":"Where to start: today, yesterday, this week, this month, 7d, 2w, 3mo, 1y, or a date (2026-12-01)"},"until":{"type":"string","description":"Where to stop: a date (up to the end of that day), today or yesterday"},"about":{"type":"string","description":"Only notes about this (matched like memory_search)"},"chat":{"type":"string","enum":["any","this"],"description":"this = only notes learned in the current chat"},"limit":{"type":"integer","description":"How many events at most (default 25, max 60); the latest are kept"}}}""");
+
+    public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    {
+        var args = JsonArgs.Object(arguments);
+        var now = _clock.GetUtcNow();
+        var zone = _clock.LocalTimeZone;
+        var sinceText = (JsonArgs.String(args, "since") ?? "").Trim();
+        var untilText = (JsonArgs.String(args, "until") ?? "").Trim();
+        DateTimeOffset? since = null, until = null;
+        if (sinceText.Length > 0)
+        {
+            if (!MemoryTimeline.TryParseStart(sinceText, now, zone, out var start))
+                return Task.FromResult<ToolResult>($"Error: since “{sinceText}” isn't a date. Use today, yesterday, this week, 7d, 2w, 3mo, 1y or 2026-12-01.");
+            since = start;
+        }
+        if (untilText.Length > 0)
+        {
+            if (!MemoryTimeline.TryParseEnd(untilText, now, zone, out var end))
+                return Task.FromResult<ToolResult>($"Error: until “{untilText}” isn't a date. Use today, yesterday or 2026-12-01.");
+            until = end;
+        }
+        var onlyThisChat = string.Equals((JsonArgs.String(args, "chat") ?? "").Trim(), "this", StringComparison.OrdinalIgnoreCase);
+        if (onlyThisChat && chatId is null) return Task.FromResult<ToolResult>("No notes: notes aren't linked to this chat.");
+        var limit = Math.Clamp(JsonArgs.Int(args, "limit", DefaultLimit), 1, MaxLimit);
+
+        IReadOnlySet<string>? ids = null;
+        var about = (JsonArgs.String(args, "about") ?? "").Trim();
+        if (about.Length > 0)
+        {
+            var hits = store.Search(about, new MemoryQueryOptions { Project = context.Workspace, IncludePinned = true, Limit = 200, Browse = true });
+            if (hits.Count == 0) return Task.FromResult<ToolResult>($"No saved notes match “{about}”.");
+            // Only pieces of MEMORY.md matched: they are a copy of the file, not learned, so a wider range would not find them.
+            if (hits.All(h => MemoryTimeline.IsFileCopy(h.Item)))
+                return Task.FromResult<ToolResult>($"Only pieces of the project's MEMORY.md match “{about}”, and those aren't on the timeline (they were read from the file, not learned). memory_search finds them.");
+            ids = hits.Select(h => h.Item.Id).ToHashSet(StringComparer.Ordinal);
+        }
+        var all = store.Timeline(new MemoryTimelineOptions
+        {
+            Project = context.Workspace, Since = since, Until = until, Ids = ids, ChatId = onlyThisChat ? chatId : null,
+        });
+        if (all.Count == 0)
+            return Task.FromResult<ToolResult>("Nothing was remembered " + (since is null && until is null && ids is null && !onlyThisChat ? "yet." : "that matches. Try a wider range."));
+        var events = all.Count > limit ? all.Skip(all.Count - limit).ToList() : all;
+        return Task.FromResult<ToolResult>(Format(events, all.Count, chatId, zone));
+    }
+
+    /// <summary>The timeline as the model reads it: a heading per day, a line per event, and a note's text the first time it appears.</summary>
+    internal static string Format(IReadOnlyList<MemoryEvent> events, int total, string? currentChat, TimeZoneInfo zone)
+    {
+        var text = new StringBuilder();
+        text.Append(total > events.Count
+            ? $"The latest {events.Count} of {total} memory events, oldest first (narrow with since, until or about for earlier ones):\n"
+            : $"{events.Count} memory event{(events.Count == 1 ? "" : "s")}, oldest first:\n");
+        var shown = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var day in MemoryTimeline.ByDay(events, zone))
+        {
+            text.Append(day.Day.ToString("ddd yyyy-MM-dd", CultureInfo.InvariantCulture)).Append('\n');
+            foreach (var entry in day.Events)
+            {
+                var item = entry.Item;
+                var time = TimeZoneInfo.ConvertTime(entry.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
+                var verb = entry.Kind == MemoryEventKind.Learned ? "learned" : "updated";
+                var scope = item.Project is null ? "global" : "this project";
+                var origin = Origin(item, currentChat);
+                text.Append($"- {time} {verb} [{item.Id}] {MemoryRecall.Neutralize(item.Title)} ({item.Kind}, {scope}{(origin.Length > 0 ? ", " + origin : "")})\n");
+                // The text once, the first time the note comes up (a title that is the text's own start says it already).
+                if (shown.Add(item.Id) && item.Body.Length > 0 && !item.Body.StartsWith(item.Title.TrimEnd('…'), StringComparison.OrdinalIgnoreCase))
+                    text.Append("  ").Append(MemoryRecall.Neutralize(MemoryText.Clip(item.Body, 240))).Append('\n');
+            }
+        }
+        return text.ToString().TrimEnd();
+    }
+
+    /// <summary>Where a note came from, in a few words: "in this chat", "in the chat “Fix the deploy”", "added by the user".</summary>
+    internal static string Origin(MemoryItem item, string? currentChat)
+    {
+        if (item.ChatId is not null && string.Equals(item.ChatId, currentChat, StringComparison.Ordinal)) return "in this chat";
+        if (item.ChatId is not null)
+            return item.ChatTitle is { Length: > 0 } title ? $"in the chat “{MemoryRecall.Neutralize(title)}”" : "in an earlier chat";
+        if (item.Source.StartsWith("import:", StringComparison.Ordinal)) return "imported";
+        return item.Source == "user" ? "added by the user" : "";
+    }
+}
+
+/// <summary>The memory tools over one store, for one chat (null = none: a note saved through them records no chat).</summary>
 public static class MemoryTools
 {
-    public static IReadOnlyList<IToolExecutor> All(MemoryStore store) =>
-        [new MemorySaveTool(store), new MemorySearchTool(store), new MemoryForgetTool(store)];
+    public static IReadOnlyList<IToolExecutor> All(MemoryStore store, string? chatId = null, Func<string?>? chatTitle = null) =>
+        [new MemorySaveTool(store, chatId, chatTitle), new MemorySearchTool(store), new MemoryForgetTool(store), new MemoryTimelineTool(store, chatId)];
+
+    /// <summary>The ones that only look: Plan only mode changes nothing, including what is remembered.</summary>
+    public static IReadOnlyList<IToolExecutor> ReadOnly(MemoryStore store, string? chatId = null) =>
+        [new MemorySearchTool(store), new MemoryTimelineTool(store, chatId)];
 }

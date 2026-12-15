@@ -275,7 +275,7 @@ public sealed class Engine
     /// the model asks for several in one turn (read-only lookups and subagents).</summary>
     private static readonly IReadOnlySet<string> ParallelTools = new HashSet<string>(StringComparer.Ordinal)
     {
-        "read_file", "read_many_files", "glob", "grep", "list_directory", "agent", "memory_search", "vault_search",
+        "read_file", "read_many_files", "glob", "grep", "list_directory", "agent", "memory_search", "memory_timeline", "vault_search",
         "todo_write", "use_skill",
     };
 
@@ -1144,6 +1144,7 @@ public sealed class Engine
             case "memory_save": return S("title") ?? "save a memory";
             case "memory_search": return S("query") ?? call.Name;
             case "memory_forget": return S("id") ?? call.Name;
+            case "memory_timeline": return S("about") ?? (S("since") is { } since ? "since " + since : "memory timeline");
             case "goal_complete": return "goal complete";
             case "goal_blocked": return S("reason") is { } why ? TextUtil.Prefix(why, 80) : "goal blocked";
             case "agent":
