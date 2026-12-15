@@ -703,6 +703,11 @@ public partial class MainWindow : Window
                 "command. Existing chats keep the preset they were created with.", "Enable Full Access", destructive: true))
             return;
         Model.Config.SetPresetFor(section, raw);
+        // The thread on screen follows at once: it is the one the user is looking at when they make the choice, and an
+        // Agent thread that kept its older preset would still ask for approval nobody is present to give.
+        if (section == PresetSection.Agent && Model.Host.Selected is { IsAgent: true } agent
+            && PermissionPresets.FromRaw(raw) is { } chosen && agent.Preset != chosen)
+            Model.Host.SetSessionPreset(agent, chosen);
         UpdatePreset();
     }
 
