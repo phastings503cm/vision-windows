@@ -576,6 +576,44 @@ public sealed class AutoContinueTests : IDisposable
     });
 
     [Fact]
+    public void GoalResumeBringsBackADroppedGoalWithItsTaskListAfterARestart() => Run(async host =>
+    {
+        _server.Reset((_, n) => n == 1
+            ? new FakeReply.ToolCall("todo_write",
+                """{"todos":[{"content":"pick the branch","status":"completed"},{"content":"merge it","status":"pending"}]}""")
+            : new FakeReply.Text("Two candidates.\nGOAL_BLOCKED: Which branch should I merge?"));
+        var vm = host.NewSession(Project("main"));
+        host.Send("/goal-resume", vm.Id);
+        Assert.Contains(GoalRecall.NothingToResume, Notes(vm));
+        host.Send("/goal merge the branch", vm.Id);
+        await WaitUntil("paused", () => !vm.Running && vm.BlockedGoal is not null);
+        host.Send("/goal stop", vm.Id);
+        Assert.Contains(Notes(vm), n => n.StartsWith("Dropped the goal") && n.Contains("/goal-resume"));
+
+        // The app starts again: /goal-resume reads the goal, its rounds and its task list back from disk.
+        var again = MakeHost();
+        var loaded = again.Sessions.Single(s => s.Id == vm.Id);
+        again.Hydrate(loaded);
+        _server.Reset((_, _) => new FakeReply.ToolCall("goal_complete", """{"summary":"Merged release."}"""));
+        again.Send("/goal-resume", loaded.Id);
+        await WaitUntil("resumed and done", () => !loaded.Running && _server.Seen.Count == 1);
+
+        var resumed = _server.Seen[0].LastUser;
+        Assert.StartsWith("[Resuming] The user brought this goal back with /goal-resume after it was dropped", resumed);
+        Assert.Contains("✓ pick the branch\n☐ merge it", resumed);
+        Assert.Contains("GOAL: merge the branch", resumed);
+        Assert.Contains(Notes(loaded), n => n.StartsWith("↩ Resuming the goal “merge the branch” where it was dropped — round 2, 1 of 2 steps done."));
+        Assert.Contains(Notes(loaded), n => n.StartsWith("✅ Goal complete after 2 rounds"));
+        Assert.Contains(loaded.Entries.OfType<MessageEntryVM>(), m => m.Role == MessageRole.User && m.Text == "🎯 /goal (resuming) merge the branch");
+
+        // Finished: nothing left to bring back.
+        again.Send("/goal-resume", loaded.Id);
+        Assert.Equal(GoalRecall.NothingToResume, Notes(loaded).Last());
+        Assert.Equal(1, _server.Seen.Count);
+        again.StopAll();
+    });
+
+    [Fact]
     public void AnAnswerThatCouldNotBeDeliveredLeavesTheGoalWaitingForIt() => Run(async host =>
     {
         _server.Reset((_, _) => new FakeReply.ToolCall("goal_blocked", """{"reason":"Which branch should I merge?"}"""));

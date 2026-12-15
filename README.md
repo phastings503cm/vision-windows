@@ -701,6 +701,7 @@ Press Stop to give up. Nothing already done is lost: tool calls that ran stay in
 | Command | What it does |
 |---|---|
 | `/goal <task>` | Works on the task round after round, with no round limit and nobody typing "continue", until the agent calls its `goal_complete` tool (models that can't call tools end a reply with `GOAL_COMPLETE` instead). If it needs you it calls `goal_blocked` and waits: your next message is the answer, and the goal carries on with it (even after a restart); `/goal stop` drops a paused goal instead. Outages are retried; Ctrl+. stops it. A bare `/goal` picks an unfinished goal back up. |
+| `/goal-resume` | Brings back the chat's last unfinished goal — stopped with Ctrl+., dropped with `/goal stop`, paused, or cut off by a failure or a restart — and carries on from where it was: the rounds count on, its task list comes back, and the agent is told which steps it had finished and what it last wrote, so it doesn't start over. (`/goal resume` works too.) |
 | `/queue` | Starts this chat's task list (or says what it is doing). |
 | `/compact [focus]` | Summarizes the conversation now. Long chats also compact automatically at 75% of the window. |
 | `/think off\|low\|medium\|high\|max\|default` | Thinking level for this chat. |

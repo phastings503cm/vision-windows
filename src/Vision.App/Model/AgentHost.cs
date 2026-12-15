@@ -609,7 +609,11 @@ public sealed partial class AgentHost : ObservableObject
         if (Session(sessionId) is not { } vm) return;
         if (vm.Running || _runs.ContainsKey(sessionId))
         {
-            vm.Note("The agent is still working; send again when it is done — or press Add to tasks (Enter while it works) to queue it.");
+            // /goal-resume while that goal still runs: nothing to bring back.
+            if (attachments.Count == 0 && SlashCommand.Parse(text) is SlashCommand.GoalResume && vm.Goal is { } running)
+                vm.Note(GoalRecall.AlreadyRunning(running.Text));
+            else
+                vm.Note("The agent is still working; send again when it is done — or press Add to tasks (Enter while it works) to queue it.");
             return;
         }
         Dispatch(vm, text, attachments);
@@ -820,7 +824,8 @@ public sealed partial class AgentHost : ObservableObject
                     vm.LastGoal = null;
                     var text = dropped is null
                         ? "There is no goal to drop."
-                        : $"Dropped the goal “{TextUtil.Prefix(dropped, 80)}”. What you send next is an ordinary message.";
+                        : $"Dropped the goal “{TextUtil.Prefix(dropped, 80)}”. What you send next is an ordinary message " +
+                          "(`/goal-resume` brings the goal back).";
                     vm.Note(text);
                     if (dropped is not null) Log.RecordItem(vm.Id, "notice", text);
                     UserSpoke(vm.Id);
@@ -849,6 +854,38 @@ public sealed partial class AgentHost : ObservableObject
                 UserSpoke(vm.Id);
                 work = StartRun(vm, ct => RunTurnAsync(vm, goal.Text, [], goal: goal.Text, modelText: null, ct));
                 break;
+
+            case SlashCommand.GoalResume:
+            {
+                if (vm.Goal is { } running)
+                {
+                    vm.Note(GoalRecall.AlreadyRunning(running.Text));
+                    return;
+                }
+                // Read from the stored timeline, so a goal stopped (or dropped) before a restart comes back too.
+                if (GoalRecall.Find(LogRows(vm.Entries, vm.Id)) is not { } progress)
+                {
+                    vm.Note(GoalRecall.NothingToResume);
+                    return;
+                }
+                if (ChatServerSwitching(vm))
+                {
+                    RefuseWhileSwitching(vm, "The Spark is switching models right now — send again once it says it's ready.");
+                    return;
+                }
+                // Claude Code's task list isn't in its tool results: the chat's live list is the best record of it.
+                if (progress.Steps.Count == 0 && vm.Todos.Count > 0) progress = progress with { Steps = vm.Todos };
+                // After a restart the plan panel shows the steps again straight away.
+                else if (vm.Todos.Count == 0 && progress.Steps.Count > 0) vm.SetTodos(progress.Steps);
+                vm.BlockedGoal = null;
+                var resumed = GoalRecall.Notice(progress);
+                vm.Note(resumed);
+                Log.RecordItem(vm.Id, "notice", resumed);
+                UserSpoke(vm.Id);
+                work = StartRun(vm, ct => RunTurnAsync(vm, progress.Goal, [], goal: progress.Goal, modelText: null, ct, resumingGoal: true,
+                    progress: progress));
+                break;
+            }
 
             case SlashCommand.Queue:
             {
@@ -948,7 +985,7 @@ public sealed partial class AgentHost : ObservableObject
     /// Prompts-timeline row and no phases of its own.</param>
     private async Task RunTurnAsync(SessionVM vm, string text, IReadOnlyList<MessageAttachment> attachments,
                                     string? goal, string? modelText, CancellationToken ct, bool resumingGoal = false,
-                                    string? reply = null, bool recall = true, bool automatic = false)
+                                    string? reply = null, bool recall = true, bool automatic = false, GoalProgress? progress = null)
     {
         var sessionId = vm.Id;
         vm.Running = true;
@@ -965,7 +1002,7 @@ public sealed partial class AgentHost : ObservableObject
         {
             if (goal is not null)
             {
-                if (await RunGoalAsync(vm, goal, resumingGoal, ct, reply, attachments) is GoalOutcome.Blocked blocked)
+                if (await RunGoalAsync(vm, goal, resumingGoal, ct, reply, attachments, progress) is GoalOutcome.Blocked blocked)
                 {
                     outcome = PromptOutcome.NeedsYou;
                     reason = blocked.Reason;
@@ -992,7 +1029,7 @@ public sealed partial class AgentHost : ObservableObject
             vm.EndStreaming();
             // A deliberate Stop is not a pause for an answer.
             vm.BlockedGoal = null;
-            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal` to pick it back up." : "Stopped.";
+            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal-resume` to carry on from where it stopped." : "Stopped.";
             vm.Note(note);
             Log.RecordItem(sessionId, "notice", note);
         }
