@@ -10,10 +10,10 @@ using Vision.Core;
 
 namespace Vision.App.Views;
 
-/// <summary>The Credentials Vault (Ctrl+Shift+K): browse and search the API keys, tokens and
-/// passwords the agent can use as <c>{{vault:NAME}}</c>; reveal a value (after Windows Hello or the
-/// Windows password), copy, edit, add and delete. Values show as their SHA-256 fingerprint until
-/// revealed.</summary>
+/// <summary>The Credentials Vault (Ctrl+Shift+K): browse and search the API keys, tokens,
+/// passwords and two-factor codes the agent can use as <c>{{vault:NAME}}</c>; reveal a value (after
+/// Windows Hello or the Windows password), see a one-time code's current code, copy, edit, add,
+/// delete, and import a Keeper export. Values show as their SHA-256 fingerprint until revealed.</summary>
 public sealed class VaultWindow : Window
 {
     private readonly AgentHost _host;
@@ -48,6 +48,10 @@ public sealed class VaultWindow : Window
         var add = Ui.Button("Add", BeginAdd, accent: true, tooltip: "Add a credential");
         DockPanel.SetDock(add, Dock.Right);
         header.Children.Add(add);
+        var import = Ui.Button("Import…", ShowKeeperImport, tooltip: "Bring in passwords, two-factor codes and notes from a Keeper export");
+        import.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(import, Dock.Right);
+        header.Children.Add(import);
         _lock.Content = Icons.Lock;
         _lock.ToolTip = "Values are unlocked for this window — lock them again";
         _lock.SetResourceReference(StyleProperty, "IconButton");
@@ -182,6 +186,7 @@ public sealed class VaultWindow : Window
         {
             VaultKind.Password => Icons.Lock,
             VaultKind.Other => Icons.Document,
+            VaultKind.OneTimeCode => Icons.Stopwatch,
             _ => Icons.Key,
         }, 13);
         icon.Width = 20;
@@ -263,6 +268,10 @@ public sealed class VaultWindow : Window
             add.HorizontalAlignment = HorizontalAlignment.Center;
             add.Margin = new Thickness(0, 16, 0, 0);
             panel.Children.Add(add);
+            var import = Ui.LinkButton("Import from Keeper…", ShowKeeperImport);
+            import.HorizontalAlignment = HorizontalAlignment.Center;
+            import.Margin = new Thickness(0, 8, 0, 0);
+            panel.Children.Add(import);
         }
         return panel;
     }
@@ -274,6 +283,13 @@ public sealed class VaultWindow : Window
         _adding = true;
         _selectedId = null;
         ShowError(null);
+        Refresh();
+    }
+
+    /// <summary>"Import from Keeper", over this window; the list follows the vault when it closes.</summary>
+    private void ShowKeeperImport()
+    {
+        new Import.KeeperImportWindow(Vault) { Owner = this }.ShowDialog();
         Refresh();
     }
 
@@ -336,6 +352,19 @@ public sealed class VaultWindow : Window
         return ok;
     }
 
+    private TotpCode? CodeOf(VaultEntry entry)
+    {
+        try
+        {
+            return Vault.OneTimeCode(entry.Id);
+        }
+        catch (VaultException error)
+        {
+            ShowError(error.Message);
+            return null;
+        }
+    }
+
     private string? ValueOf(VaultEntry entry)
     {
         try
@@ -367,6 +396,9 @@ public sealed class VaultWindow : Window
         private readonly TextBox _valueShown = Ui.Field(mono: true);
         private readonly TextBlock _newFingerprint = Ui.Text("", 11, brushKey: "TextFillColorTertiaryBrush");
         private readonly TextBlock _current = Ui.Text("", 12.5, brushKey: "TextFillColorSecondaryBrush");
+        private readonly TextBlock _code = Ui.Text("••• •••", 20, FontWeights.SemiBold, "TextFillColorSecondaryBrush", wrap: false);
+        private readonly TextBlock _codeLeft = Ui.Text("Hidden until you show it", 11, brushKey: "TextFillColorTertiaryBrush");
+        private DispatcherTimer? _codeTimer;
         private string? _revealed;
         private bool _typingShown;
 
@@ -399,6 +431,7 @@ public sealed class VaultWindow : Window
             Children.Add(Field("Tags", _tags));
             Children.Add(Field("Agent access", _access,
                 "“Ask first” asks once per chat before the agent uses it; “Never” keeps it listed but unusable."));
+            if (entry is { Kind: VaultKind.OneTimeCode }) Children.Add(CodeSection());
             Children.Add(ValueSection());
             if (entry is not null)
             {
@@ -414,6 +447,76 @@ public sealed class VaultWindow : Window
             {
                 if (_entry is null) _name.Focus();
             };
+            Unloaded += (_, _) => _codeTimer?.Stop();
+        }
+
+        /// <summary>A one-time code's current code, shown (after the owner check) with the seconds it has left.</summary>
+        private UIElement CodeSection()
+        {
+            var panel = new StackPanel { Margin = new Thickness(0, 6, 0, 4) };
+            panel.Children.Add(Ui.Text("Current code", 12.5, FontWeights.SemiBold, "TextFillColorSecondaryBrush"));
+            _code.SetResourceReference(FontFamilyProperty, "MonoFont");
+            _code.VerticalAlignment = VerticalAlignment.Center;
+            var show = SmallIcon(Icons.View, "Show the current code", () => _ = ToggleCodeAsync());
+            var copy = SmallIcon(Icons.Copy, "Copy the current code", () => _ = CopyCodeAsync());
+            var row = new DockPanel();
+            DockPanel.SetDock(copy, Dock.Right);
+            row.Children.Add(copy);
+            DockPanel.SetDock(show, Dock.Right);
+            row.Children.Add(show);
+            row.Children.Add(_code);
+            var box = new Border { Child = row, Padding = new Thickness(10, 6, 6, 6), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 6, 0, 2) };
+            box.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
+            panel.Children.Add(box);
+            panel.Children.Add(_codeLeft);
+            return panel;
+        }
+
+        private async Task ToggleCodeAsync()
+        {
+            if (_entry is null) return;
+            if (_codeTimer is { IsEnabled: true })
+            {
+                _codeTimer.Stop();
+                _code.Text = "••• •••";
+                _code.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+                _codeLeft.Text = "Hidden until you show it";
+                return;
+            }
+            if (!await _window.UnlockAsync()) return;
+            _codeTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Normal, (_, _) => ShowCode(), Dispatcher);
+            _codeTimer.Start();
+            ShowCode();
+        }
+
+        private void ShowCode()
+        {
+            if (_entry is null) return;
+            if (_window.CodeOf(_entry) is not { } code)
+            {
+                _codeTimer?.Stop();
+                _code.Text = "—";
+                _codeLeft.Text = "No code can be made from this secret. Paste the otpauth:// link or the key again below.";
+                return;
+            }
+            _code.Text = code.Grouped;
+            _code.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+            var left = code.SecondsLeft(DateTimeOffset.UtcNow);
+            _codeLeft.Text = $"Changes in {left} second{(left == 1 ? "" : "s")}";
+        }
+
+        private async Task CopyCodeAsync()
+        {
+            if (_entry is null || !await _window.UnlockAsync() || _window.CodeOf(_entry) is not { } code) return;
+            try
+            {
+                Clipboard.SetText(code.Code);
+                _window.ShowError(null);
+            }
+            catch (Exception error)
+            {
+                _window.ShowError($"Couldn't copy: {error.Message}");
+            }
         }
 
         private static UIElement Field(string label, FrameworkElement control, string? hint = null)
@@ -480,7 +583,7 @@ public sealed class VaultWindow : Window
             fields.Children.Add(_valueShown);
             input.Children.Add(fields);
             panel.Children.Add(input);
-            var hint = Ui.Text(_entry is null ? "The secret itself. It is encrypted as soon as you add it."
+            var hint = Ui.Text(_entry is null ? "The secret itself (for a One-time code, the otpauth:// link or the key the site showed). It is encrypted as soon as you add it."
                                               : "Type a new value to replace it; leave empty to keep the current one.", 11,
                 brushKey: "TextFillColorTertiaryBrush");
             hint.Margin = new Thickness(0, 3, 0, 0);

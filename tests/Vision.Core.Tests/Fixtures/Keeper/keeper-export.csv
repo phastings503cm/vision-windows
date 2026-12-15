@@ -1,0 +1,6 @@
+Work,GitHub (work),pat@example.com,fake-Gh-pass-0001,https://github.com/login,Recovery codes are in the safe.\nAsk IT before rotating.,,TFC:Keeper,otpauth://totp/GitHub:pat%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub,Recovery Email,pat.backup@example.com
+Finance,"Bank, Old",pat1234,"fake-""quoted""-0002",https://bank.example.com,"Line one
+Line two",Team Shared
+,Wi-Fi at home,,,,Key: fake-wifi-key-0003,
+
+Personal,Mail,pat@mail.example.com,fake-mail-pass-0004,https://mail.example.com,,,$oneTimeCode,JBSW Y3DP EHPK 3PXP

@@ -716,6 +716,25 @@ logs. Each credential is **Agent may use**, **Ask first** (once per chat) or **N
 encrypted for your Windows account with DPAPI; the window shows a fingerprint until you reveal a
 value, which asks for Windows Hello or your Windows password first.
 
+A **One-time code** credential holds the secret behind a two-factor code (the `otpauth://` link in a
+site's QR code, or the key printed under it). The vault works out the current code (RFC 6238: SHA-1,
+SHA-256 or SHA-512, the link's digits and period); the window shows it with the seconds it has left,
+and the agent's `{{vault:NAME}}` becomes that code, never the secret.
+
+**Import from Keeper** (the vault's Import button, Settings › Import & Export, or Session › Import
+Passwords from Keeper) reads a Keeper Security export, JSON or CSV. Each record becomes `TITLE`
+(the password, with its login and website), `TITLE_TOTP` (its two-factor code) and `TITLE_NOTES`
+(notes and custom fields, optional); a second record with the same title becomes `TITLE_2`,
+`TITLE_2_TOTP` and so on. You see every credential first, with what happens to names the vault
+already uses: the same value is never stored twice, and a different one is kept alongside (as
+`TITLE_KEEPER`), replaces yours (keeping the stricter of its access and the import's), or is left
+out, as you choose. It all lands in one save, "Ask first" unless you pick otherwise. Delete the
+export file afterwards: it holds every password in plain text.
+
+Vision builds from before one-time codes can't read a vault that holds one: they show the vault as
+empty (keeping `vault.json` aside as `vault.json.damaged`). Builds from this one on skip only the
+entries they can't read, and keep them.
+
 ## Model outages
 
 When the model server is down, restarting, or switching models, requests are retried automatically
