@@ -80,12 +80,16 @@ public sealed class AutoContinueTests : IDisposable
         }
     });
 
-    private static async Task WaitUntil(string what, Func<bool> condition, double seconds = 15)
+    private static Task WaitUntil(string what, Func<bool> condition, double seconds = 15) =>
+        WaitUntil(() => what, condition, seconds);
+
+    /// <summary>As above, with a description worked out when it times out (what the chat said by then).</summary>
+    private static async Task WaitUntil(Func<string> what, Func<bool> condition, double seconds = 15)
     {
         var deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (!condition())
         {
-            if (DateTime.UtcNow > deadline) Assert.Fail($"timed out waiting for: {what}");
+            if (DateTime.UtcNow > deadline) Assert.Fail($"timed out waiting for: {what()}");
             await Task.Delay(10);
         }
     }
@@ -672,7 +676,10 @@ public sealed class AutoContinueTests : IDisposable
 
         _server.Reset((_, _) => new FakeReply.ToolCall("goal_complete", """{"summary":"B done."}"""));
         host.Send("/goal-resume", vm.Id);
-        await WaitUntil("resumed and done", () => !vm.Running && _server.Seen.Count == 1);
+        // At least the resumed request (validation may send the goal round again); the notes say why if it never went.
+        await WaitUntil(() => $"resumed and done; notes: {string.Join(" | ", Notes(vm))}",
+                        () => !vm.Running && _server.Seen.Count >= 1);
+        Assert.StartsWith("[Resuming]", _server.Seen[0].LastUser);
         Assert.DoesNotContain("Your task list", _server.Seen[0].LastUser);
         Assert.Contains(Notes(vm), n => n == "↩ Resuming the goal “do B” where it was stopped — round 2.");
     });
