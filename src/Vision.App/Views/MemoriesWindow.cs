@@ -271,14 +271,16 @@ public sealed class MemoriesWindow : Window
     /// project's MEMORY.md are left out — they weren't learned, they were read from the file.</summary>
     private void ReloadTimeline(string query)
     {
-        IReadOnlySet<string>? ids = query.Length == 0 ? null
-            : Store.Search(query, new MemoryQueryOptions { AllProjects = true, IncludePinned = true, Limit = 300, Browse = true })
-                .Select(h => h.Item.Id).ToHashSet(StringComparer.Ordinal);
+        var hits = query.Length == 0 ? null
+            : Store.Search(query, new MemoryQueryOptions { AllProjects = true, IncludePinned = true, Limit = 300, Browse = true });
+        IReadOnlySet<string>? ids = hits?.Select(h => h.Item.Id).ToHashSet(StringComparer.Ordinal);
         var events = Store.Timeline(new MemoryTimelineOptions { AllProjects = true, Ids = ids });
         _list.Children.Clear();
         if (events.Count == 0)
         {
-            var empty = Ui.Text(query.Length > 0 ? $"Nothing matches “{query}”."
+            var onlyFileCopies = hits is { Count: > 0 } && hits.All(h => MemoryTimeline.IsFileCopy(h.Item));
+            var empty = Ui.Text(onlyFileCopies ? $"Only pieces of a MEMORY.md match “{query}”. They were read from the file, not learned, so they aren't on the timeline — List shows them."
+                : query.Length > 0 ? $"Nothing matches “{query}”."
                 : "Nothing learned yet. Notes the agent saves, and ones you add, show up here in the order they were learned.",
                 12, brushKey: "TextFillColorTertiaryBrush");
             empty.Margin = new Thickness(12, 16, 12, 0);
@@ -472,7 +474,7 @@ public sealed class MemoriesWindow : Window
     private void OpenChat()
     {
         if (_chatToOpen is not { } id || _model.Host.Session(id) is null) return;
-        _model.Select(id);
+        _model.OpenSession(id);
         Application.Current?.MainWindow?.Activate();
     }
 

@@ -53,6 +53,9 @@ public static class MemoryTimeline
     /// <summary>A change this soon after the save is part of saving it, not a later update.</summary>
     public static readonly TimeSpan UpdateGap = TimeSpan.FromMinutes(1);
 
+    /// <summary>A piece of a project's MEMORY.md, made searchable: read from the file, not learned, so not on the timeline.</summary>
+    public static bool IsFileCopy(MemoryItem item) => item.Source.StartsWith(MemoryInstructions.SourcePrefix, StringComparison.Ordinal);
+
     /// <summary>The notes' events in the order they happened, oldest first.</summary>
     public static IReadOnlyList<MemoryEvent> Build(IEnumerable<MemoryItem> items, MemoryTimelineOptions? options = null)
     {
@@ -60,7 +63,7 @@ public static class MemoryTimeline
         var events = new List<MemoryEvent>();
         foreach (var item in items)
         {
-            if (!options.IncludeFileCopies && item.Source.StartsWith(MemoryInstructions.SourcePrefix, StringComparison.Ordinal)) continue;
+            if (!options.IncludeFileCopies && IsFileCopy(item)) continue;
             if (!options.AllProjects && item.Project is not null && !MemoryStore.SameProject(item.Project, options.Project)) continue;
             if (options.ChatId is not null && !string.Equals(item.ChatId, options.ChatId, StringComparison.Ordinal)) continue;
             if (options.Ids is not null && !options.Ids.Contains(item.Id)) continue;

@@ -52,6 +52,8 @@ public sealed class MemoryStore
     public const int MaxBodyLength = 6_000;
     public const int MaxTags = 8;
     public const int MaxChatTitleLength = 120;
+    /// <summary>The name a chat has until its first message names it.</summary>
+    public const string PlaceholderChatTitle = "New chat";
     /// <summary>The most terms of a query the store looks at before the index picks the rarest of them.</summary>
     private const int MaxQueryTerms = 512;
     /// <summary>Past this many notes the least valuable unpinned ones are pruned.</summary>
@@ -372,6 +374,8 @@ public sealed class MemoryStore
         var chatTitle = chatId is null || string.IsNullOrWhiteSpace(draft.ChatTitle) ? null : MemoryText.Clip(draft.ChatTitle.Trim(), MaxChatTitleLength);
         // A chat is titled after its first line, which can be a pasted key: the file is plain text, so such a title is not kept.
         if (chatTitle is not null && SecretGuard.LooksLikeSecret(chatTitle)) chatTitle = null;
+        // A chat not yet named after its first message (a `/remember` typed first) has only the placeholder: no title to keep.
+        if (string.Equals(chatTitle, PlaceholderChatTitle, StringComparison.Ordinal)) chatTitle = null;
         return draft with
         {
             Title = title, Body = body, Tags = tags, Kind = MemoryKinds.Normalize(draft.Kind), Project = project, ChatId = chatId, ChatTitle = chatTitle,

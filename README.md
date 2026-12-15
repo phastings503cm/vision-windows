@@ -827,11 +827,13 @@ the searchable pieces follow the file (trim the file and they go), and can be de
 window. The switch is at the top of the notes window.
 
 Every note remembers the chat it was learned in. The notes window's **Timeline** view lays them out in the
-order they were learned, newest first under day headings — when each was saved, when it was later changed,
+order they were learned, newest first under day headings — when each was saved, when it was last changed,
 and in which chat — and a note's details have a link back to that chat while it still exists. The agent
 reads the same timeline with `memory_timeline` ("what did we decide last week", "what came out of that
 chat"): oldest first, narrowed by `since` (today, 7d, 2w, a date), `until`, a topic, or this chat only.
 Pieces of a mirrored `MEMORY.md` are left out — they were read from the file, not learned.
+Only the latest version of a note is kept, so the timeline shows when it was saved and last changed, not
+how its wording changed along the way.
 
 ## Memory, skills and plugins
 

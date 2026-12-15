@@ -60,6 +60,18 @@ public sealed class MemoryTimelineTests : IDisposable
     }
 
     [Fact]
+    public async Task AChatNotYetNamedLeavesNoTitle()
+    {
+        // `/remember` typed as a chat's first message: the chat is still "New chat", and is renamed later.
+        var item = Save("Staging host", "The staging host is orion.", chatId: "chat-1", chatTitle: MemoryStore.PlaceholderChatTitle);
+        Assert.Equal("chat-1", item.ChatId);
+        Assert.Null(item.ChatTitle);
+        var output = await _tools.Output(new MemoryTimelineTool(_store, "chat-2", _clock), "{}");
+        Assert.Contains("in an earlier chat", output);
+        Assert.DoesNotContain("New chat", output);
+    }
+
+    [Fact]
     public void RestatingANoteKeepsTheChatItWasFirstLearnedIn()
     {
         var first = Save("Port", "Postgres listens on 5433 in the dev container.", chatId: "chat-1", chatTitle: "Database setup");
@@ -258,6 +270,18 @@ public sealed class MemoryTimelineTests : IDisposable
         Assert.StartsWith("Error: since", await _tools.Output(tool, """{"since":"whenever"}"""));
         Assert.StartsWith("No saved notes match", await _tools.Output(tool, """{"about":"kubernetes"}"""));
         Assert.StartsWith("Nothing was remembered that matches", await _tools.Output(tool, """{"since":"2030-01-01"}"""));
+    }
+
+    [Fact]
+    public async Task ATopicFoundOnlyInMemoryMdSaysSoRatherThanAskingForAWiderRange()
+    {
+        _store.Save(new MemoryDraft
+        {
+            Title = "From MEMORY.md", Body = "The staging host is orion.", Project = Workspace, Source = MemoryInstructions.SourcePrefix + "MEMORY.md",
+        });
+        var output = await _tools.Output(new MemoryTimelineTool(_store, null, _clock), """{"about":"orion"}""");
+        Assert.StartsWith("Only pieces of the project's MEMORY.md match", output);
+        Assert.DoesNotContain("wider range", output);
     }
 
     [Fact]

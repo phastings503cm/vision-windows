@@ -127,7 +127,7 @@ public sealed class MemoryTimelineTool(MemoryStore store, string? chatId = null,
 
     public string Name => ToolName;
     public ToolSpec Spec { get; } = new(ToolName,
-        "List long-term memory in the order it was learned: when each note was saved (and later changed), what kind it is, and the chat it came from. Use it for questions about time and history — what was decided last week, what came out of a particular chat, how the notes on a topic changed — where memory_search ranks by relevance instead. Lists this project's notes and the global ones, oldest first; when there are many, the latest ones.",
+        "List long-term memory in the order it was learned: when each note was saved and when it was last changed, what kind it is, and the chat it came from. Use it for questions about time and history — what was decided last week, what came out of a particular chat, when the notes on a topic were saved or last changed — where memory_search ranks by relevance instead. Earlier versions of a note are not kept: every line shows the note as it reads now. Lists this project's notes and the global ones, oldest first; when there are many, the latest ones.",
         """{"type":"object","properties":{"since":{"type":"string","description":"Where to start: today, yesterday, this week, this month, 7d, 2w, 3mo, 1y, or a date (2026-12-01)"},"until":{"type":"string","description":"Where to stop: a date (up to the end of that day), today or yesterday"},"about":{"type":"string","description":"Only notes about this (matched like memory_search)"},"chat":{"type":"string","enum":["any","this"],"description":"this = only notes learned in the current chat"},"limit":{"type":"integer","description":"How many events at most (default 25, max 60); the latest are kept"}}}""");
 
     public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
@@ -158,9 +158,12 @@ public sealed class MemoryTimelineTool(MemoryStore store, string? chatId = null,
         var about = (JsonArgs.String(args, "about") ?? "").Trim();
         if (about.Length > 0)
         {
-            ids = store.Search(about, new MemoryQueryOptions { Project = context.Workspace, IncludePinned = true, Limit = 200, Browse = true })
-                .Select(h => h.Item.Id).ToHashSet(StringComparer.Ordinal);
-            if (ids.Count == 0) return Task.FromResult<ToolResult>($"No saved notes match “{about}”.");
+            var hits = store.Search(about, new MemoryQueryOptions { Project = context.Workspace, IncludePinned = true, Limit = 200, Browse = true });
+            if (hits.Count == 0) return Task.FromResult<ToolResult>($"No saved notes match “{about}”.");
+            // Only pieces of MEMORY.md matched: they are a copy of the file, not learned, so a wider range would not find them.
+            if (hits.All(h => MemoryTimeline.IsFileCopy(h.Item)))
+                return Task.FromResult<ToolResult>($"Only pieces of the project's MEMORY.md match “{about}”, and those aren't on the timeline (they were read from the file, not learned). memory_search finds them.");
+            ids = hits.Select(h => h.Item.Id).ToHashSet(StringComparer.Ordinal);
         }
         var all = store.Timeline(new MemoryTimelineOptions
         {
