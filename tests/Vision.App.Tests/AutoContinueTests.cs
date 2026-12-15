@@ -614,6 +614,70 @@ public sealed class AutoContinueTests : IDisposable
     });
 
     [Fact]
+    public void GoalResumeAfterStopCarriesOnWithTheGoalsOwnProgress() => Run(async host =>
+    {
+        var never = new TaskCompletionSource();
+        _server.Reset((_, n) => n == 1
+            ? new FakeReply.ToolCall("todo_write",
+                """{"todos":[{"content":"write it","status":"completed"},{"content":"test it","status":"in_progress"}]}""")
+            : new FakeReply.Gated(never.Task, "never"));
+        var vm = host.NewSession(Project("main"));
+        host.Send("/goal ship it", vm.Id);
+        await WaitUntil("the goal is working", () => vm.Running && _server.Seen.Count == 2);
+
+        // Still running: there is nothing to bring back.
+        host.Send("/goal-resume", vm.Id);
+        Assert.Equal(GoalRecall.AlreadyRunning("ship it"), Notes(vm).Last());
+
+        host.StopSession(vm.Id);
+        await WaitUntil("stopped", () => !vm.Running);
+        Assert.Contains(Notes(vm), n => n.StartsWith("Stopped.") && n.Contains("/goal-resume"));
+
+        // A side question after the stop is not the goal's progress.
+        _server.Reset((request, _) => request.LastUser.StartsWith("[Resuming]", StringComparison.Ordinal)
+            ? new FakeReply.ToolCall("goal_complete", """{"summary":"Shipped."}""")
+            : new FakeReply.Text("I touched a.txt."));
+        host.Send("what did you touch?", vm.Id);
+        await WaitUntil("answered", () => !vm.Running && _server.Seen.Count == 1);
+        host.Send("/goal-resume", vm.Id);
+        await WaitUntil("resumed and done", () => !vm.Running && _server.Seen.Count == 2);
+
+        var resumed = _server.Seen[1].LastUser;
+        Assert.StartsWith("[Resuming] The user brought this goal back with /goal-resume after it was stopped", resumed);
+        Assert.Contains("✓ write it\n◐ test it", resumed);
+        Assert.DoesNotContain("I touched a.txt", resumed);
+        Assert.Contains(Notes(vm), n => n.StartsWith("↩ Resuming the goal “ship it” where it was stopped — round 2, 1 of 2 steps done."));
+        Assert.Contains(Notes(vm), n => n.StartsWith("✅ Goal complete"));
+    });
+
+    [Fact]
+    public void AResumedGoalDoesNotTakeAnEarlierGoalsTaskList() => Run(async host =>
+    {
+        _server.Reset((_, n) => n == 1
+            ? new FakeReply.ToolCall("todo_write",
+                """{"todos":[{"content":"one","status":"completed"},{"content":"two","status":"completed"}]}""")
+            : new FakeReply.ToolCall("goal_complete", """{"summary":"A done."}"""));
+        var vm = host.NewSession(Project("main"));
+        host.Send("/goal do A", vm.Id);
+        await WaitUntil("A done", () => !vm.Running && Notes(vm).Any(n => n.StartsWith("✅ Goal complete")));
+        Assert.Equal(2, vm.Todos.Count);
+
+        // Goal B writes no task list and is stopped.
+        var never = new TaskCompletionSource();
+        _server.Reset((_, _) => new FakeReply.Gated(never.Task, "never"));
+        host.Send("/goal do B", vm.Id);
+        await WaitUntil("B is working", () => vm.Running && _server.Seen.Count == 1);
+        host.StopSession(vm.Id);
+        await WaitUntil("stopped", () => !vm.Running);
+
+        _server.Reset((_, _) => new FakeReply.ToolCall("goal_complete", """{"summary":"B done."}"""));
+        host.Send("/goal-resume", vm.Id);
+        await WaitUntil("resumed and done", () => !vm.Running && _server.Seen.Count == 1);
+        Assert.DoesNotContain("Your task list", _server.Seen[0].LastUser);
+        Assert.Contains(Notes(vm), n => n == "↩ Resuming the goal “do B” where it was stopped — round 2.");
+    });
+
+    [Fact]
     public void AnAnswerThatCouldNotBeDeliveredLeavesTheGoalWaitingForIt() => Run(async host =>
     {
         _server.Reset((_, _) => new FakeReply.ToolCall("goal_blocked", """{"reason":"Which branch should I merge?"}"""));

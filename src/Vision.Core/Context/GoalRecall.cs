@@ -98,39 +98,51 @@ public static class GoalRecall
             start = earlier;
         }
 
+        // Walk the goal's runs. A run starts at a kickoff, a "↻" round, or the answer to a pause, and ends at the notice that
+        // closed it (Stopped, Dropped, Paused) or at an ordinary message the person sent instead. Only the runs' own rows
+        // count: what the chat said about something else after the goal stopped is not its progress.
         var rounds = 0;
         IReadOnlyList<TodoItem> steps = [];
         string? lastReply = null;
+        var end = GoalEnd.Interrupted;
+        var inRun = false;
+        var closed = false; // an ordinary message came after the last run: later notices are not about the goal
         for (var i = start; i < rows.Count; i++)
         {
             var row = rows[i];
             var text = row.Text ?? "";
             switch (row.Kind)
             {
-                case "user" when KickoffGoal(text) == goal
-                                 || text.StartsWith("↻ round ", StringComparison.Ordinal)
-                                 || text.StartsWith("↻ validation", StringComparison.Ordinal):
+                case "user" when KickoffGoal(text) == goal:
+                case "user" when !closed && (text.StartsWith("↻ round ", StringComparison.Ordinal)
+                                             || text.StartsWith("↻ validation", StringComparison.Ordinal)):
+                // The answer to a pause carries the goal on: it is a round of its own.
+                case "user" when !inRun && !closed && end == GoalEnd.Paused:
                     rounds++;
+                    (inRun, closed, end) = (true, false, GoalEnd.Interrupted);
                     break;
-                case "tool" when row.ToolName == TodoWriteTool.ToolName && ParseTaskList(row.Output) is { } list:
+                case "user":
+                    inRun = false;
+                    closed = true;
+                    break;
+                case "notice" or "error" when !closed:
+                    var ending = Starts(row, DroppedPrefix) ? GoalEnd.Dropped
+                        : Starts(row, StoppedPrefix) ? GoalEnd.Stopped
+                        : Starts(row, PausedPrefix) ? GoalEnd.Paused
+                        : (GoalEnd?)null;
+                    if (ending is { } how)
+                    {
+                        end = how;
+                        inRun = false;
+                    }
+                    break;
+                case "tool" when inRun && row.ToolName == TodoWriteTool.ToolName && ParseTaskList(row.Output) is { } list:
                     steps = list;
                     break;
-                case "assistant" when GoalProtocol.StripThinking(text).Trim() is { Length: > 0 } reply:
+                case "assistant" when inRun && GoalProtocol.StripThinking(text).Trim() is { Length: > 0 } reply:
                     lastReply = reply;
                     break;
             }
-        }
-
-        // How the latest run ended: the newest of its closing notices.
-        var end = GoalEnd.Interrupted;
-        for (var i = rows.Count - 1; i > last; i--)
-        {
-            if (!IsNotice(rows[i])) continue;
-            if (Starts(rows[i], DroppedPrefix)) end = GoalEnd.Dropped;
-            else if (Starts(rows[i], StoppedPrefix)) end = GoalEnd.Stopped;
-            else if (Starts(rows[i], PausedPrefix)) end = GoalEnd.Paused;
-            else continue;
-            break;
         }
 
         return new GoalProgress(goal, Math.Max(rounds, 1), steps,
@@ -138,7 +150,7 @@ public static class GoalRecall
     }
 
     /// <summary>The task list a todo_write result reports ("Task list updated:\n✓ …\n◐ …\n☐ …"); empty for "Task list
-    /// cleared."; null for anything else (an error, or Claude Code's own wording).</summary>
+    /// cleared."; null for anything else (an error, or an older Claude Code row that kept the CLI's own wording).</summary>
     public static IReadOnlyList<TodoItem>? ParseTaskList(string? output)
     {
         if (output is null) return null;

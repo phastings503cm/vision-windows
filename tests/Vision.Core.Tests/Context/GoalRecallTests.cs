@@ -48,6 +48,52 @@ public sealed class GoalRecallTests
     }
 
     [Fact]
+    public void OrdinaryChatAfterTheGoalStoppedIsNotItsProgress()
+    {
+        var progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal migrate the DB"),
+            ("assistant", "Wrote the first migration."),
+            ("notice", "Dropped the goal “migrate the DB”. What you send next is an ordinary message (`/goal-resume` brings the goal back)."),
+            ("user", "what files did you touch?"),
+            ("assistant", "Only db/001.sql."),
+            ("notice", "Stopped.")));
+        Assert.Equal(GoalEnd.Dropped, progress?.End);
+        Assert.Equal(1, progress?.Rounds);
+        Assert.Equal("Wrote the first migration.", progress?.LastReply);
+
+        // A goal cut off with no notice, then a side question: still interrupted, and its own last words.
+        progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal migrate the DB"),
+            ("assistant", "Wrote the first migration."),
+            ("user", "↻ round 2: keep going"),
+            ("user", "what files did you touch?"),
+            ("assistant", "Only db/001.sql."),
+            ("user", "↻ round 2: keep going"), // a queue task's round, not the goal's
+            ("notice", "Stopped.")));
+        Assert.Equal(GoalEnd.Interrupted, progress?.End);
+        Assert.Equal(2, progress?.Rounds);
+        Assert.Equal("Wrote the first migration.", progress?.LastReply);
+    }
+
+    [Fact]
+    public void TheAnswerToAPauseCountsAsARound()
+    {
+        var progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal merge the branch"),
+            ("user", "↻ round 2: keep going"),
+            ("user", "↻ round 3: keep going"),
+            ("assistant", "Which branch?"),
+            ("notice", "⏸ Goal paused — Which branch?"),
+            ("user", "release"),
+            ("assistant", "Merging release."),
+            ("user", "↻ round 2: keep going"),
+            ("notice", "Stopped. The goal was not finished — send `/goal-resume` to carry on from where it stopped.")));
+        Assert.Equal(5, progress?.Rounds);
+        Assert.Equal(GoalEnd.Stopped, progress?.End);
+        Assert.Equal("Merging release.", progress?.LastReply);
+    }
+
+    [Fact]
     public void ADroppedGoalCanBeBroughtBack()
     {
         var progress = GoalRecall.Find(Rows(

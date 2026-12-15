@@ -168,15 +168,22 @@ public sealed class TodoWriteTool : IToolExecutor
             };
             parsed.Add(new TodoItem(index.ToString(), content, status));
         }
-        var summary = string.Join("\n", parsed.Select(t => t.Status switch
+        return Task.FromResult(new ToolResult(Describe(parsed))
+        {
+            Todos = parsed,
+        });
+    }
+
+    /// <summary>How a task list reads as a tool result. The chat stores it, so /goal-resume reads the list back from it
+    /// (see GoalRecall.ParseTaskList); Claude Code's TodoWrite results are written the same way.</summary>
+    public static string Describe(IReadOnlyList<TodoItem> items)
+    {
+        var summary = string.Join("\n", items.Select(t => t.Status switch
         {
             TodoStatus.InProgress => "◐ ",
             TodoStatus.Completed => "✓ ",
             _ => "☐ ",
         } + t.Content));
-        return Task.FromResult(new ToolResult(summary.Length == 0 ? "Task list cleared." : $"Task list updated:\n{summary}")
-        {
-            Todos = parsed,
-        });
+        return summary.Length == 0 ? "Task list cleared." : $"Task list updated:\n{summary}";
     }
 }

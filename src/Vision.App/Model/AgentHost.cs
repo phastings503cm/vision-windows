@@ -609,8 +609,9 @@ public sealed partial class AgentHost : ObservableObject
         if (Session(sessionId) is not { } vm) return;
         if (vm.Running || _runs.ContainsKey(sessionId))
         {
-            // /goal-resume while that goal still runs: nothing to bring back.
-            if (attachments.Count == 0 && SlashCommand.Parse(text) is SlashCommand.GoalResume && vm.Goal is { } running)
+            // /goal-resume while a /goal still runs: nothing to bring back. (A queue task's rounds set vm.Goal too, but it is not a goal.)
+            if (attachments.Count == 0 && SlashCommand.Parse(text) is SlashCommand.GoalResume && vm.Goal is { } running
+                && !_queueSessions.ContainsKey(vm.Id))
                 vm.Note(GoalRecall.AlreadyRunning(running.Text));
             else
                 vm.Note("The agent is still working; send again when it is done — or press Add to tasks (Enter while it works) to queue it.");
@@ -857,11 +858,6 @@ public sealed partial class AgentHost : ObservableObject
 
             case SlashCommand.GoalResume:
             {
-                if (vm.Goal is { } running)
-                {
-                    vm.Note(GoalRecall.AlreadyRunning(running.Text));
-                    return;
-                }
                 // Read from the stored timeline, so a goal stopped (or dropped) before a restart comes back too.
                 if (GoalRecall.Find(LogRows(vm.Entries, vm.Id)) is not { } progress)
                 {
@@ -873,10 +869,8 @@ public sealed partial class AgentHost : ObservableObject
                     RefuseWhileSwitching(vm, "The Spark is switching models right now — send again once it says it's ready.");
                     return;
                 }
-                // Claude Code's task list isn't in its tool results: the chat's live list is the best record of it.
-                if (progress.Steps.Count == 0 && vm.Todos.Count > 0) progress = progress with { Steps = vm.Todos };
-                // After a restart the plan panel shows the steps again straight away.
-                else if (vm.Todos.Count == 0 && progress.Steps.Count > 0) vm.SetTodos(progress.Steps);
+                // The plan panel shows the goal's own steps again straight away (after a restart, or over a later chat's list).
+                if (progress.Steps.Count > 0) vm.SetTodos(progress.Steps);
                 vm.BlockedGoal = null;
                 var resumed = GoalRecall.Notice(progress);
                 vm.Note(resumed);
