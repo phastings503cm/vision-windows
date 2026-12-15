@@ -14,7 +14,7 @@ public sealed class VaultSearchTool(CredentialVault vault) : IToolExecutor
 
     public string Name => ToolName;
     public ToolSpec Spec { get; } = new(ToolName,
-        "Search the user's credential vault (API keys, tokens, passwords) by name, service, tag or description. Returns names, descriptions and fingerprints — never values. To use a credential, write {{vault:NAME}} where the value goes in any tool call (a shell command, a file you write, a URL or header); the harness substitutes the real value when the tool runs and hides it from results. Never ask the user to paste a secret that is in the vault.",
+        "Search the user's credential vault (API keys, tokens, passwords, two-factor codes) by name, service, tag or description. Returns names, descriptions and fingerprints — never values. To use a credential, write {{vault:NAME}} where the value goes in any tool call (a shell command, a file you write, a URL or header); the harness substitutes the real value when the tool runs and hides it from results. Never ask the user to paste a secret that is in the vault.",
         """{"type":"object","properties":{"query":{"type":"string","description":"Words to match, e.g. 'openai' or 'stripe test'. Empty lists everything."}}}""");
 
     public CredentialVault Vault { get; } = vault;
@@ -52,6 +52,7 @@ public sealed class VaultSearchTool(CredentialVault vault) : IToolExecutor
             lines.Add(line.ToString());
         }
         if (hits.Count > MaxListed) lines.Add($"… {hits.Count - MaxListed} more; narrow the query.");
+        if (hits.Take(MaxListed).Any(e => e.Kind == VaultKind.OneTimeCode)) lines.Add(VaultPrompt.OneTimeCodeNote);
         lines.Add($"Use one by writing its placeholder, e.g. {VaultPrompt.ShellExample(shell, "API_KEY", hits[0].Name)} in a shell command.");
         return string.Join("\n", lines);
     }

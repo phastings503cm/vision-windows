@@ -982,6 +982,8 @@ public partial class MainWindow : Window
     private void TogglePlan_Click(object sender, RoutedEventArgs e) => TogglePlanPanel();
     private void Memories_Click(object sender, RoutedEventArgs e) => ShowMemories();
     private void ImportOpenClaw_Click(object sender, RoutedEventArgs e) => ShowOpenClawImport();
+    private void ImportKeeper_Click(object sender, RoutedEventArgs e) =>
+        new Import.KeeperImportWindow(Model.Host.Vault) { Owner = this }.ShowDialog();
     private void QueueLog_Click(object sender, RoutedEventArgs e)
     {
         if (Model.Host.SelectedId is not { } chatId) return;

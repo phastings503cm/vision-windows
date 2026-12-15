@@ -22,6 +22,8 @@ namespace Vision.Core;
 //   may never use it.
 // - The user opens the vault to browse, search, reveal ("show the value behind the fingerprint"),
 //   copy, edit and delete.
+// - A one-time code credential holds the secret behind a two-factor code (an otpauth:// link). Its
+//   placeholder gives the code current right now, never the secret.
 
 /// <summary>What kind of secret a credential is.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<VaultKind>))]
@@ -31,6 +33,8 @@ public enum VaultKind
     [JsonStringEnumMemberName("token")] Token,
     [JsonStringEnumMemberName("password")] Password,
     [JsonStringEnumMemberName("other")] Other,
+    /// <summary>A two-factor secret (otpauth:// link or base32 key): its placeholder gives the current code.</summary>
+    [JsonStringEnumMemberName("oneTimeCode")] OneTimeCode,
 }
 
 /// <summary>What the agent may do with a credential.</summary>
@@ -52,6 +56,7 @@ public static class VaultLabels
         VaultKind.ApiKey => "API key",
         VaultKind.Token => "Token",
         VaultKind.Password => "Password",
+        VaultKind.OneTimeCode => "One-time code",
         _ => "Other",
     };
 
@@ -110,7 +115,7 @@ public sealed record VaultEntry
 
 // MARK: - Errors
 
-public enum VaultErrorKind { InvalidName, DuplicateName, EmptyValue, NotFound, Storage }
+public enum VaultErrorKind { InvalidName, DuplicateName, EmptyValue, NotFound, Storage, InvalidOneTimeCode }
 
 /// <summary>A vault operation that failed. <see cref="Exception.Message"/> is written for the user;
 /// every failure — including the blob store's and the metadata file's — surfaces as this type.</summary>
@@ -136,6 +141,11 @@ public sealed class VaultException : Exception
     public static VaultException EmptyValue() => new(VaultErrorKind.EmptyValue, "The secret value is empty.");
 
     public static VaultException NotFound(string name) => new(VaultErrorKind.NotFound, $"No credential named {name}.", name);
+
+    /// <summary>A one-time code credential whose value isn't a usable secret. <paramref name="problem"/> never
+    /// repeats the value.</summary>
+    public static VaultException InvalidOneTimeCode(string problem, string? name = null) =>
+        new(VaultErrorKind.InvalidOneTimeCode, problem, name);
 
     /// <summary>The blob store or the metadata file failed (the Mac app's "Keychain refused").</summary>
     public static VaultException Storage(string message, Exception? inner = null) =>
@@ -216,6 +226,10 @@ public sealed class CredentialVault
     private readonly List<VaultEntry> _sessionEntries = [];
     private readonly Dictionary<string, string> _sessionValues = new(StringComparer.Ordinal);
     private int _revision;
+    /// <summary>Inside <see cref="Batch"/>: values and vault.json are written once, when it ends.</summary>
+    private int _batchDepth;
+    private bool _batchValuesDirty;
+    private bool _batchEntriesDirty;
 
     /// <param name="directory">Where vault.json lives; <see cref="AppPaths.Root"/> by default.</param>
     /// <param name="store">Where the values live; a <see cref="DpapiBlobStore"/> writing vault.bin
@@ -230,6 +244,9 @@ public sealed class CredentialVault
 
     public string StorageDirectory { get; }
     public string MetadataPath { get; }
+
+    /// <summary>The time one-time codes are worked out for (tests set it).</summary>
+    public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
 
     /// <summary>Bumped on every change (the UI and the system prompt follow it).</summary>
     public int Revision => Volatile.Read(ref _revision);
@@ -297,32 +314,50 @@ public sealed class CredentialVault
     /// <exception cref="VaultException">The store couldn't be read or decrypted.</exception>
     public string? Value(string id)
     {
-        lock (_lock)
-        {
-            if (_sessionValues.TryGetValue(id, out var held)) return held;
-            LoadValuesLocked();
-            return _values!.GetValueOrDefault(id);
-        }
+        lock (_lock) return ValueLocked(id);
     }
 
-    /// <summary>Look a credential up by the name the agent wrote.</summary>
+    private string? ValueLocked(string id)
+    {
+        if (_sessionValues.TryGetValue(id, out var held)) return held;
+        LoadValuesLocked();
+        return _values!.GetValueOrDefault(id);
+    }
+
+    /// <summary>Look a credential up by the name the agent wrote. A one-time code credential answers with the
+    /// code current right now — the secret behind it never leaves the vault.</summary>
     public VaultLookup Lookup(string name)
     {
         lock (_lock)
         {
             if (EntryLocked(name) is not { } entry) return new VaultLookup.Missing();
-            if (_sessionValues.TryGetValue(entry.Id, out var held)) return new VaultLookup.Value(held, entry.Access);
+            string? value;
             try
             {
-                LoadValuesLocked();
+                value = ValueLocked(entry.Id);
             }
             catch (VaultException)
             {
                 return new VaultLookup.Missing();
             }
-            return _values!.GetValueOrDefault(entry.Id) is { Length: > 0 } value
-                ? new VaultLookup.Value(value, entry.Access)
+            if (value is not { Length: > 0 }) return new VaultLookup.Missing();
+            if (entry.Kind != VaultKind.OneTimeCode) return new VaultLookup.Value(value, entry.Access);
+            return TotpSecret.TryParse(value, out var secret, out _)
+                ? new VaultLookup.Value(secret!.CodeAt(Clock()).Code, entry.Access)
                 : new VaultLookup.Missing();
+        }
+    }
+
+    /// <summary>The code a one-time code credential gives right now (or at <paramref name="at"/>), or null when
+    /// <paramref name="id"/> isn't one or its secret can't be read.</summary>
+    /// <exception cref="VaultException">The store couldn't be read or decrypted.</exception>
+    public TotpCode? OneTimeCode(string id, DateTimeOffset? at = null)
+    {
+        lock (_lock)
+        {
+            var entry = _entries.FirstOrDefault(e => e.Id == id) ?? _sessionEntries.FirstOrDefault(e => e.Id == id);
+            if (entry is not { Kind: VaultKind.OneTimeCode }) return null;
+            return TotpSecret.TryParse(ValueLocked(id), out var secret, out _) ? secret!.CodeAt(at ?? Clock()) : null;
         }
     }
 
@@ -369,6 +404,7 @@ public sealed class CredentialVault
         name = name.Trim();
         if (!IsValidName(name)) throw VaultException.InvalidName(name);
         if (value.Length == 0) throw VaultException.EmptyValue();
+        if (kind == VaultKind.OneTimeCode) CheckOneTimeCode(value, name);
         return Change(() =>
         {
             if (_entries.Concat(_sessionEntries).Any(e => SameName(e.Name, name))) throw VaultException.DuplicateName(name);
@@ -405,6 +441,8 @@ public sealed class CredentialVault
         if (value is { Length: 0 }) throw VaultException.EmptyValue();
         Change(() =>
         {
+            // A one-time code needs a secret it can make codes from: the new value, or the one already stored.
+            if (updated.Kind == VaultKind.OneTimeCode) CheckOneTimeCode(value ?? ValueLocked(updated.Id) ?? "", name);
             var held = _sessionEntries.FindIndex(e => e.Id == updated.Id);
             if (held >= 0)
             {
@@ -499,6 +537,49 @@ public sealed class CredentialVault
         });
     }
 
+    /// <summary>Make many changes with one save: inside <paramref name="body"/>, <see cref="Add"/>, <see cref="Update"/>
+    /// and <see cref="Delete"/> change the vault in memory, and the values and vault.json are written once when it
+    /// returns, so importing a thousand passwords doesn't re-encrypt the vault a thousand times. If
+    /// <paramref name="body"/> throws, or the final save fails, nothing of the batch stays. Observers hear of it once.</summary>
+    /// <exception cref="VaultException">The store failed.</exception>
+    public void Batch(Action body)
+    {
+        Change(() =>
+        {
+            if (_batchDepth > 0)
+            {
+                // Part of a batch already under way.
+                body();
+                return;
+            }
+            LoadValuesLocked();
+            var entries = _entries.ToList();
+            var values = _values!;
+            _batchDepth = 1;
+            try
+            {
+                body();
+                _batchDepth = 0;
+                if (_batchValuesDirty) SaveValuesLocked(_values!);
+                if (_batchEntriesDirty) PersistLocked();
+            }
+            catch
+            {
+                _entries.Clear();
+                _entries.AddRange(entries);
+                _values = values;
+                Interlocked.Increment(ref _revision);
+                throw;
+            }
+            finally
+            {
+                _batchDepth = 0;
+                _batchValuesDirty = false;
+                _batchEntriesDirty = false;
+            }
+        });
+    }
+
     // MARK: For this session only
 
     /// <summary>Hold a secret for this run of the app only — Guardian's opt-in secrets are memory-only on the device. The
@@ -511,6 +592,7 @@ public sealed class CredentialVault
         name = name.Trim();
         if (!IsValidName(name)) throw VaultException.InvalidName(name);
         if (value.Length == 0) throw VaultException.EmptyValue();
+        if (kind == VaultKind.OneTimeCode) CheckOneTimeCode(value, name);
         return Change(() =>
         {
             if (_entries.Any(e => SameName(e.Name, name)))
@@ -587,6 +669,11 @@ public sealed class CredentialVault
 
     private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
+    private static void CheckOneTimeCode(string value, string name)
+    {
+        if (!TotpSecret.TryParse(value, out _, out var problem)) throw VaultException.InvalidOneTimeCode(problem!, name);
+    }
+
     private VaultEntry? EntryLocked(string name) => _entries.FirstOrDefault(e => SameName(e.Name, name)) ?? _sessionEntries.FirstOrDefault(e => SameName(e.Name, name));
 
     private static List<string> Clean(IEnumerable<string> tags)
@@ -606,13 +693,19 @@ public sealed class CredentialVault
     private T Change<T>(Func<T> body)
     {
         var before = Revision;
+        var nested = false;
         try
         {
-            lock (_lock) return body();
+            lock (_lock)
+            {
+                nested = _batchDepth > 0;
+                return body();
+            }
         }
         finally
         {
-            if (Revision != before) Changed?.Invoke(this, EventArgs.Empty);
+            // A change inside a batch is told once, when the batch ends.
+            if (!nested && Revision != before) Changed?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -685,6 +778,12 @@ public sealed class CredentialVault
 
     private void SaveValuesLocked(Dictionary<string, string> values)
     {
+        if (_batchDepth > 0)
+        {
+            _values = values;
+            _batchValuesDirty = true;
+            return;
+        }
         var data = JsonSerializer.SerializeToUtf8Bytes(values);
         try
         {
@@ -700,6 +799,11 @@ public sealed class CredentialVault
     private void PersistLocked()
     {
         Interlocked.Increment(ref _revision);
+        if (_batchDepth > 0)
+        {
+            _batchEntriesDirty = true;
+            return;
+        }
         var data = JsonSerializer.SerializeToUtf8Bytes(_entries, Json);
         try
         {
