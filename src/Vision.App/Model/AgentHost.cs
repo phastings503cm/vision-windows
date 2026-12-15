@@ -73,7 +73,7 @@ public sealed partial class AgentHost : ObservableObject
 
     private sealed record EngineKey(string Profile, int Window, ThinkingLevel? Thinking, PermissionPreset Preset,
                                     int Skills, bool ComputerTools, bool Vision, string Shell, long Vault,
-                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended);
+                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge);
 
     /// <summary>Everything about skills one turn needs: what exists, what's on, and the prompt text.</summary>
     private sealed record SkillState(IReadOnlyList<Skill> All, IReadOnlyList<Skill> Active, SkillPromptResult Result, int Signature);
@@ -420,6 +420,8 @@ public sealed partial class AgentHost : ObservableObject
         if (MemoryPromptFor(vm.WorkspacePath, vm.Preset != PermissionPreset.Plan) is { Length: > 0 } memorySection) prompt += "\n\n" + memorySection;
         // The credentials the agent may use, by name — never a value.
         if (VaultPrompt.Section(Vault.All, shell.Kind) is { Length: > 0 } vaultSection) prompt += "\n\n" + vaultSection;
+        // Auto-merge (the project's switch in code mode): only while it is on does the agent hear about merging.
+        prompt = AutoMerge.AddTo(prompt, AutoMergeOn(vm), vm.Preset);
         if (vm.Preset == PermissionPreset.Plan)
             prompt += "\n\n--- Plan mode ---\nDo not modify anything. Research and produce a plan, then call `exit_plan_mode` with it and stop.";
         // The chat's subagent servers are listed once, in the agent tool's description (cached with the tools), not here.
@@ -501,6 +503,9 @@ public sealed partial class AgentHost : ObservableObject
         _engines[sessionId] = engine;
         return engine;
     }
+
+    /// <summary>The chat's project has Auto-merge on (a chat without a project never does).</summary>
+    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && Config.AutoMerges(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -1104,7 +1109,8 @@ public sealed partial class AgentHost : ObservableObject
         var subagentPool = SubagentPoolFor(vm, profile, IsUnattended(sessionId));
         var key = new EngineKey(ProfileKey(profile), window, thinking, vm.Preset, skillState.Signature,
                                 Config.ComputerToolsEnabled, VisionOn(profile), shell.Executable, Vault.Revision,
-                                vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool), IsUnattended(sessionId));
+                                vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool), IsUnattended(sessionId),
+                                AutoMergeOn(vm));
         if (_engineKeys.TryGetValue(sessionId, out var previous))
         {
             // The chat was moved to another model (its model menu): say which one answers from here on.

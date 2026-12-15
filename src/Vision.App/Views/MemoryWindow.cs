@@ -271,6 +271,8 @@ public sealed class MemoryWindow : Window
         var context = _model.Host.ProjectContext is { } open && string.Equals(open.Root, project, StringComparison.OrdinalIgnoreCase)
             ? open
             : ProjectContext.Load(project, _model.Host.SkillLocations, _model.Config.SkillSources);
-        return AgentHost.DefaultSystemPrompt + "\n\n" + context.PromptSupplement(environment);
+        // The project's Auto-merge switch adds its section, as a chat there sees it.
+        return AutoMerge.AddTo(AgentHost.DefaultSystemPrompt + "\n\n" + context.PromptSupplement(environment),
+                               _model.Config.AutoMerges(project), _model.Config.AsPreset);
     }
 }

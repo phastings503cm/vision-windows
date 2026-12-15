@@ -309,7 +309,10 @@
                                 <TextBlock x:Name="StatusAgent" Style="{StaticResource MetaText}" VerticalAlignment="Center" MaxWidth="360"
                                            TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <TextBlock x:Name="StatusChanges" Style="{StaticResource MetaText}" Margin="0,2,0,2" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StatusChanges" Style="{StaticResource MetaText}" Margin="0,2,14,2" VerticalAlignment="Center" />
+                            <!-- Auto-merge, per project: its chats finish code work by merging it. Shown in a git repository only. -->
+                            <CheckBox x:Name="AutoMergeBox" Content="Auto-merge" FontSize="12" Margin="0,2,0,2" VerticalAlignment="Center"
+                                      Click="AutoMerge_Click" AutomationProperties.Name="Auto-merge" />
                         </WrapPanel>
                     </DockPanel>
                 </Border>

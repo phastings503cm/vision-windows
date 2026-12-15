@@ -198,7 +198,9 @@ public sealed partial class PermissionPolicy
         @"|\bnpm\s+(i|install|uninstall|ci|update|publish)\b|\b(yarn|pnpm)\s+(add|remove|install|up|upgrade)\b" +
         @"|\bpip3?\s+(install|uninstall)\b|\bdotnet\s+(add|remove|new|publish|tool\s+install|workload\s+install)\b" +
         @"|\bgit\s+(push|commit|checkout|reset|rebase|merge|clean|stash|pull|switch|restore|rm|mv|tag|cherry-pick|revert|am|apply)\b" +
-        @"|\bgit\s+branch\s+-[dDmM]\b",
+        @"|\bgit\s+branch\s+-[dDmM]\b" +
+        // GitHub pull requests: opening, merging (auto-merge included) and the rest are outward actions, never only reads.
+        @"|\bgh(\.exe)?\s+pr\s+(create|merge|close|reopen|ready|edit|comment|review)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WindowsMutating();
 

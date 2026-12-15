@@ -264,7 +264,7 @@ public sealed partial class AgentHost
                 ResumeSession = resume,
                 NewSession = fresh,
                 Thinking = vm.Thinking ?? profile.Thinking,
-                AppendSystemPrompt = ClaudeCodeSystemNote,
+                AppendSystemPrompt = AutoMerge.AddTo(ClaudeCodeSystemNote, AutoMergeOn(vm), vm.Preset),
                 AddDirs = addDirs.Select(ForCli).ToList(),
                 Unsupported = unsupported,
                 ProjectSettings = folder.LoadsProjectSettings,
