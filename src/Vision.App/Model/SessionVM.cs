@@ -86,12 +86,47 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
         ? $"Show all {AttachmentFormat.Count(c.Lines, "line", "lines")} · {AttachmentFormat.Bytes(TextUtil.Utf8NoBom.GetByteCount(Text))}"
         : "";
 
+    // Files and folders linked to a prompt (issue #3) travel in its text as full paths, one "@path" per line at its end; the
+    // transcript shows them as chips under what was typed, and everything that recalls the prompt as text (Copy, Up in an
+    // empty box, the Prompts panel) gets the full paths.
+    private PromptPaths.Parts? _parts;
+    private string? _partsFor;
+
+    private PromptPaths.Parts? Parts
+    {
+        get
+        {
+            if (Role != MessageRole.User) return null;
+            if (!ReferenceEquals(_partsFor, Text))
+            {
+                _partsFor = Text;
+                _parts = PromptPaths.Split(Text);
+            }
+            return _parts;
+        }
+    }
+
+    /// <summary>What a prompt's bubble shows as text: what was typed, without the paths of the files and folders linked to it.</summary>
+    public string Typed => Parts?.Typed ?? Text;
+
+    /// <summary>The files and folders linked to a prompt, shown as chips (the full path in each one's tooltip).</summary>
+    public IReadOnlyList<LinkedPath> Linked => Parts?.Linked ?? [];
+
+    public bool HasLinked => Linked.Count > 0;
+
+    /// <summary>False for a prompt that is only linked files and folders: its bubble shows just the chips.</summary>
+    public bool HasTyped => Typed.Length > 0 || !HasLinked;
+
     partial void OnTextChanged(string value)
     {
         if (Role != MessageRole.User) return;
         OnPropertyChanged(nameof(IsLong));
         OnPropertyChanged(nameof(ShownText));
         OnPropertyChanged(nameof(ShowAllLabel));
+        OnPropertyChanged(nameof(Typed));
+        OnPropertyChanged(nameof(Linked));
+        OnPropertyChanged(nameof(HasLinked));
+        OnPropertyChanged(nameof(HasTyped));
     }
 
     public bool IsUser => Role == MessageRole.User;

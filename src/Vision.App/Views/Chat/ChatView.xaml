@@ -33,8 +33,48 @@
                 </Grid>
                 <StackPanel Grid.Row="1" Grid.Column="1">
                     <Border x:Name="Bubble" CornerRadius="8" HorizontalAlignment="Stretch">
-                        <!-- Markdown for replies and notices, plain text for prompts; a very long one collapses (10-19 #14). -->
-                        <chat:MessageBody x:Name="Body" Text="{Binding Text, Mode=OneWay}" Kind="Reply" FontSize="14" />
+                        <StackPanel>
+                            <!-- Markdown for replies and notices, plain text for prompts; a very long one collapses (10-19 #14). -->
+                            <chat:MessageBody x:Name="Body" Text="{Binding Text, Mode=OneWay}" Kind="Reply" FontSize="14" />
+                            <!-- The files and folders a prompt linked (issue #3): an icon and a name each, the whole path in the
+                                 tooltip. The prompt itself keeps the full paths, so Copy and Up in an empty box give them back. -->
+                            <ItemsControl x:Name="LinkedList" ItemsSource="{Binding Linked}" Focusable="False" Margin="0,6,0,-4"
+                                          Visibility="Collapsed">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type core:LinkedPath}">
+                                        <Button Style="{StaticResource SubtleButton}" Padding="0" Margin="0,0,6,4" Click="RevealLinkedPath_Click"
+                                                ToolTip="{Binding Tooltip}" AutomationProperties.Name="{Binding Path}">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Reveal in Explorer" Click="RevealLinkedPath_Click" />
+                                                    <MenuItem Header="Copy Path" Click="CopyLinkedPath_Click" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                            <Border Style="{StaticResource Chip}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock x:Name="LinkGlyph" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,6,0"
+                                                               VerticalAlignment="Center" Text="{x:Static infra:Icons.Page}"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="260"
+                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Button>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsFolder}" Value="True">
+                                                <Setter TargetName="LinkGlyph" Property="Text" Value="{x:Static infra:Icons.Folder}" />
+                                                <Setter TargetName="LinkGlyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </Border>
                     <!-- Beside the body's own Show more: the whole of a long prompt also opens in a window of its own. -->
                     <Button Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Padding="4,2" Margin="0,4,0,0"
@@ -126,6 +166,9 @@
                     <Setter TargetName="Bubble" Property="BorderThickness" Value="1" />
                     <Setter TargetName="Bubble" Property="Padding" Value="12,8" />
                     <Setter TargetName="Body" Property="Kind" Value="{x:Static core:LongTextKind.Prompt}" />
+                    <Setter TargetName="Body" Property="Text" Value="{Binding Typed, Mode=OneWay}" />
+                    <Setter TargetName="Body" Property="Visibility" Value="{Binding HasTyped, Converter={StaticResource BoolToVisibility}}" />
+                    <Setter TargetName="LinkedList" Property="Visibility" Value="{Binding HasLinked, Converter={StaticResource BoolToVisibility}}" />
                     <Setter TargetName="CopyRow" Property="ToolTip" Value="Copy this prompt as you sent it (or Ctrl+C in it with nothing selected)" />
                     <Setter TargetName="Sparkle" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="MarkerGlyph" Property="Visibility" Value="Visible" />
@@ -676,6 +719,35 @@
                     <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <TextBlock x:Name="RunningToolText" Style="{StaticResource MetaText}" TextTrimming="CharacterEllipsis" MaxWidth="700" />
                 </StackPanel>
+                <!-- Linked files and folders (issue #3): sent as their full paths after what is typed, shown here by name. -->
+                <ItemsControl x:Name="LinkList" Margin="0,0,0,6" Visibility="Collapsed" Focusable="False">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type core:LinkedPath}">
+                            <Border Style="{StaticResource Chip}" Margin="0,0,6,4" Padding="8,2,2,2" ToolTip="{Binding Tooltip}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="LinkGlyph" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center"
+                                               Text="{x:Static infra:Icons.Page}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="260"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
+                                            MinWidth="20" MinHeight="20" Padding="3" Margin="6,0,0,0" Click="RemoveLink_Click"
+                                            ToolTip="Remove this link" AutomationProperties.Name="Remove this link" />
+                                </StackPanel>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsFolder}" Value="True">
+                                    <Setter TargetName="LinkGlyph" Property="Text" Value="{x:Static infra:Icons.Folder}" />
+                                    <Setter TargetName="LinkGlyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <!-- Queued attachments -->
                 <ItemsControl x:Name="AttachmentList" Margin="0,0,0,6" Visibility="Collapsed">
                     <ItemsControl.ItemsPanel>
@@ -874,8 +946,12 @@
         <!-- Drop target hint -->
         <Border x:Name="DropHint" Grid.RowSpan="3" Visibility="Collapsed" IsHitTestVisible="False" Margin="12" CornerRadius="12"
                 BorderThickness="2" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" Background="{DynamicResource SmokeFillColorDefaultBrush}">
-            <TextBlock Text="Drop files to attach them" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="Drop files to attach them" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                <TextBlock Text="Folders are linked by their path · hold Alt to link files that way too" FontSize="13" Margin="0,6,0,0"
+                           HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
         </Border>
     </Grid>
 </UserControl>

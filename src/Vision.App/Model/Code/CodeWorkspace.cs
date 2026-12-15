@@ -40,7 +40,7 @@ public sealed partial class CodeWorkspace : ObservableObject
     /// <summary>Raised when a file could not be opened, renamed, or deleted.</summary>
     [ObservableProperty] private string? _errorMessage;
 
-    /// <summary>The user asked to mention a file in chat; the composer inserts it.</summary>
+    /// <summary>The user asked to mention a file or folder in chat; the composer links it by its full path.</summary>
     public event Action<string>? MentionRequested;
     /// <summary>An image file was opened from the tree.</summary>
     public event Action<string>? ImageRequested;
@@ -291,7 +291,7 @@ public sealed partial class CodeWorkspace : ObservableObject
         if (File.Exists(path)) OpenFile(path);
     }
 
-    public void MentionInChat(string path) => MentionRequested?.Invoke(RelativePath(path));
+    public void MentionInChat(string path) => MentionRequested?.Invoke(path);
 
     private FileNode? FindNode(string path) =>
         Tree?.LoadedDescendants().FirstOrDefault(n => SamePath(n.Path, path));
