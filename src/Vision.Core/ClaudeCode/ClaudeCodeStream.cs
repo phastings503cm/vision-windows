@@ -559,8 +559,16 @@ public sealed class ClaudeCodeStream
             }
             if (_finished.Add(id))
             {
+                // A plan update's card shows the list itself, as Vision's own todo_write does: the chat stores it, so the list
+                // survives a restart (/goal-resume reads it back).
+                var output = isError ? content : tool.Name switch
+                {
+                    "TodoWrite" when ClaudeCodeTools.Todos(tool.Input) is { } todos => TodoWriteTool.Describe(todos),
+                    "TaskCreate" or "TaskUpdate" => TodoWriteTool.Describe(_tasks),
+                    _ => content,
+                };
                 _sink(new EngineEvent.ToolFinished(id, ClaudeCodeTools.VisionName(tool.Name), !isError,
-                    ClaudeCodeTools.Summary(tool.Name, tool.Input, result, content, isError, _workingDirectory), TextUtil.Prefix(content, 20_000)));
+                    ClaudeCodeTools.Summary(tool.Name, tool.Input, result, content, isError, _workingDirectory), TextUtil.Prefix(output, 20_000)));
                 if (Images(block?["content"]) is { Count: > 0 } images) _sink(new EngineEvent.ToolImages(id, images));
                 if (!isError && ClaudeCodeTools.Changes(tool.Name, tool.Input, result, _mapPath) is { Count: > 0 } changes)
                     _sink(new EngineEvent.FilesChanged(changes));

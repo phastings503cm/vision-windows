@@ -15,6 +15,9 @@ public abstract record SlashCommand
     public sealed record Compact(string? Focus) : SlashCommand;
     /// <summary>Work on a task in a loop until the model declares it complete.</summary>
     public sealed record Goal(string Text) : SlashCommand;
+    /// <summary>Bring back the chat's last unfinished goal (stopped, dropped, paused or cut off by a restart) and carry on
+    /// from where it was, with the rounds and task list it had.</summary>
+    public sealed record GoalResume : SlashCommand;
     /// <summary>Show or set this chat's thinking level ("default" clears the override).</summary>
     public sealed record Think(string? Argument) : SlashCommand;
     /// <summary>Show the detected context window and usage.</summary>
@@ -48,6 +51,7 @@ public abstract record SlashCommand
     public static IReadOnlyList<Info> Catalog { get; } =
     [
         new("/goal <task>", "Keep working, round after round, until the model signals the goal is complete — no \"continue\" needed (bare /goal resumes; /goal stop drops it)"),
+        new("/goal-resume", "Bring back the last goal you stopped (or that was cut off) and carry on from where it left off, with its task list"),
         new("/compact [focus]", "Summarize the conversation now to free up context"),
         new("/think off|low|medium|high|max|default", "Set how hard the model thinks in this chat"),
         new("/context", "Show the model's context window and how much is used"),
@@ -77,7 +81,9 @@ public abstract record SlashCommand
         return head switch
         {
             "/compact" or "/compress" or "/summarize" => new Compact(arg),
+            "/goal" when rest.Equals("resume", StringComparison.OrdinalIgnoreCase) => new GoalResume(),
             "/goal" => new Goal(rest),
+            "/goal-resume" or "/resume-goal" => new GoalResume(),
             "/think" or "/thinking" or "/effort" or "/reasoning" => new Think(arg),
             "/context" or "/ctx" => new Context(),
             "/swap" or "/model" or "/models" or "/serve" => new Swap(arg),

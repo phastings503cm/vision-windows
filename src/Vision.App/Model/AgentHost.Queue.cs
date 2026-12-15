@@ -558,12 +558,14 @@ public sealed partial class AgentHost
 
     /// <summary>/goal: run rounds until the model writes GOAL_COMPLETE (or GOAL_BLOCKED), re-stating
     /// the goal every round so it survives compaction.</summary>
+    /// <param name="progress">What the goal had done before it stopped (/goal-resume): the model is told, and the rounds
+    /// carry on from there.</param>
     private async Task<GoalOutcome> RunGoalAsync(SessionVM vm, string goal, bool resuming, CancellationToken ct, string? reply = null,
-                                                 IReadOnlyList<MessageAttachment>? attachments = null)
+                                                 IReadOnlyList<MessageAttachment>? attachments = null, GoalProgress? progress = null)
     {
         vm.LastGoal = goal;
         vm.BlockedGoal = null;
-        var outcome = await GoalLoopAsync(vm, goal, auto: false, resuming, ct, reply, attachments);
+        var outcome = await GoalLoopAsync(vm, goal, auto: false, resuming, ct, reply, attachments, progress);
         if (outcome is GoalOutcome.Complete) vm.LastGoal = null;
         // The agent needs the user: their next message is the answer, and the goal picks up from there.
         if (outcome is GoalOutcome.Blocked) vm.BlockedGoal = goal;
@@ -582,14 +584,17 @@ public sealed partial class AgentHost
     /// after a pause; only <see cref="GoalProtocol.MaxConsecutiveErrors"/> of them in a row end the
     /// goal (thrown).</summary>
     private async Task<GoalOutcome> GoalLoopAsync(SessionVM vm, string goal, bool auto, bool resuming, CancellationToken ct,
-                                                  string? reply = null, IReadOnlyList<MessageAttachment>? attachments = null)
+                                                  string? reply = null, IReadOnlyList<MessageAttachment>? attachments = null,
+                                                  GoalProgress? progress = null)
     {
         var started = DateTimeOffset.Now;
-        vm.Goal = new GoalState(goal, 1, started);
+        // A goal brought back with /goal-resume counts on from the rounds it already ran.
+        var round = progress is null ? 1 : progress.Rounds + 1;
+        vm.Goal = new GoalState(goal, round, started);
+        if (round > 1) PromptRound(vm, round);
         var awake = KeepAwake.Begin();
         try
         {
-            var round = 1;
             var kickedOff = false; // the kickoff reached the model's transcript
             var hitLimit = false;
             string? lastError = null;
@@ -628,7 +633,8 @@ public sealed partial class AgentHost
                     }
                     else
                     {
-                        modelText = resuming ? GoalProtocol.Resume(goal) : GoalProtocol.Kickoff(goal);
+                        modelText = progress is not null ? GoalRecall.ResumeMessage(progress)
+                            : resuming ? GoalProtocol.Resume(goal) : GoalProtocol.Kickoff(goal);
                         displayText = resuming ? $"🎯 /goal (resuming) {goal}" : $"🎯 /goal {goal}";
                     }
                 }

@@ -245,6 +245,22 @@ public sealed class ClaudeCodeStreamTests
         Assert.Equal(2, lists.Count);
         Assert.Equal(("Write the test", TodoStatus.Pending), (lists[0].Items[0].Content, lists[0].Items[0].Status));
         Assert.Equal(TodoStatus.InProgress, lists[1].Items[0].Status);
+        // The card keeps the list in Vision's own words, so /goal-resume can read it back after a restart.
+        Assert.Equal("Task list updated:\n☐ Write the test", r.Single<EngineEvent.ToolFinished>().Output);
+    }
+
+    [Fact]
+    public void ATodoWriteCardKeepsTheListItWrote()
+    {
+        var r = new Recorder();
+        r.Feed([
+            """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Write it","status":"completed"},{"content":"Check it","status":"pending"}]}}]},"parent_tool_use_id":null,"uuid":"a","session_id":"s"}""",
+            """{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Todos have been modified successfully."}]},"parent_tool_use_id":null,"uuid":"b","session_id":"s"}""",
+        ]);
+        var finished = r.Single<EngineEvent.ToolFinished>();
+        Assert.Equal(("todo_write", "Plan updated"), (finished.Name, finished.Summary));
+        var steps = GoalRecall.ParseTaskList(finished.Output);
+        Assert.Equal([("Write it", TodoStatus.Completed), ("Check it", TodoStatus.Pending)], steps!.Select(s => (s.Content, s.Status)));
     }
 
     [Fact]
