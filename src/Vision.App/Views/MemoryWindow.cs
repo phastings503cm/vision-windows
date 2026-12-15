@@ -271,8 +271,13 @@ public sealed class MemoryWindow : Window
         var context = _model.Host.ProjectContext is { } open && string.Equals(open.Root, project, StringComparison.OrdinalIgnoreCase)
             ? open
             : ProjectContext.Load(project, _model.Host.SkillLocations, _model.Config.SkillSources);
-        // The project's Auto-merge switch adds its section, as a chat there sees it.
+        // The project's Auto-merge switch adds its section, as a chat there sees it: the selected chat's mode when it is in
+        // this project (Plan leaves the section out), otherwise the default mode a new chat starts in.
+        var preset = _model.Host.Selected is { WorkspacePath: { } chatProject } selected
+                     && string.Equals(AppConfig.ProjectKey(chatProject), AppConfig.ProjectKey(project), StringComparison.OrdinalIgnoreCase)
+            ? selected.Preset
+            : _model.Config.AsPreset;
         return AutoMerge.AddTo(AgentHost.DefaultSystemPrompt + "\n\n" + context.PromptSupplement(environment),
-                               _model.Config.AutoMerges(project), _model.Config.AsPreset);
+                               _model.Config.AutoMerges(project), preset);
     }
 }
