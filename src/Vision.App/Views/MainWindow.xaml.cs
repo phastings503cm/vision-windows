@@ -393,7 +393,7 @@ public partial class MainWindow : Window
         // Its pictures and files come with it as "Attached image:" / "Attached file:" lines: cards in the composer, attached
         // again when it is sent.
         var quote = PromptTimeline.Quote(record);
-        var withFiles = AttachedLines.RecallText(quote.TrimEnd(), record.AttachmentFiles);
+        var withFiles = AttachedLines.RecallText(quote.TrimEnd(), record.AttachmentFiles, AttachedLines.StillKept);
         if (withFiles != quote.TrimEnd()) quote = withFiles + "\n\n";
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(quote));
     }

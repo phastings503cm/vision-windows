@@ -30,6 +30,20 @@ public sealed record AttachedPath(bool IsImage, string Path)
     public override int GetHashCode() => HashCode.Combine(IsImage, StringComparer.OrdinalIgnoreCase.GetHashCode(Path));
 }
 
+/// <summary>Why the picture or file a line names doesn't go with the prompt (the line still goes, as text).</summary>
+public enum AttachedProblem
+{
+    /// <summary>Nothing is at its path.</summary>
+    NotFound,
+    /// <summary>Larger than an attachment may be (25 MB).</summary>
+    TooLarge,
+    /// <summary>It couldn't be read: not a picture Vision can send (by its header, or it won't decode), or not readable.</summary>
+    Unreadable,
+}
+
+/// <summary>A line whose picture or file didn't go with the prompt, and why.</summary>
+public sealed record SkippedLine(AttachedPath Link, AttachedProblem Problem);
+
 /// <summary>A picture or file a sent prompt carried, where it is on disk — kept with the prompt's record as
 /// <c>"attachmentFiles": [{"name", "kind", "bytes", "path"}]</c>, the shape Vision for macOS writes.</summary>
 public sealed record KeptAttachment(string Name, bool IsImage, long Bytes, string? Path);
@@ -90,33 +104,54 @@ public static class AttachedLines
         return parts.Linked.Count > 0 ? PromptPaths.Compose(body, parts.Linked.Select(l => l.Path)) : body;
     }
 
-    /// <summary>A prompt as it comes back into the box: its words, then a line for every picture and file it carried that
-    /// is still kept on disk. A line the text already has isn't written twice — nor is the kept copy of a picture a typed
-    /// line named (see <see cref="Covers"/>) — so a prompt that was sent with its lines comes back the same.</summary>
-    public static string RecallText(string text, IEnumerable<KeptAttachment>? attachments)
+    /// <summary>
+    /// A prompt as it comes back into the box: its words, then a line for every picture and file it carried. A line the
+    /// text already has isn't written twice — nor is the kept copy of a picture a typed line named (see <see cref="Covers"/>)
+    /// — so a prompt that was sent with its lines comes back the same. A line naming the same picture kept with another chat
+    /// (a prompt recalled from there with Ctrl+Up and sent here) is written with this message's copy instead, which stays
+    /// when that chat is deleted.
+    /// </summary>
+    /// <param name="stillKept">Whether a picture's kept copy is still on disk (<see cref="StillKept"/>); one that went with
+    /// its chat isn't written out. Null takes each one as there. Files aren't looked up: one on a network share is only
+    /// read when the prompt is sent.</param>
+    public static string RecallText(string text, IEnumerable<KeptAttachment>? attachments, Func<string, bool>? stillKept = null)
     {
         if (attachments is null) return text;
-        var named = Referenced(text);
         var links = new List<AttachedPath>();
         foreach (var file in attachments)
         {
-            if (file.Path is not { } path || !PromptPaths.IsAbsolute(path) || named.Any(n => Covers(n, file))) continue;
-            links.Add(new AttachedPath(file.IsImage, path));
+            if (file.Path is not { } path || !PromptPaths.IsAbsolute(path)) continue;
+            if (file.IsImage && stillKept is not null && !stillKept(path)) continue;
+            var own = new AttachedPath(file.IsImage, path);
+            var named = Referenced(text);
+            if (named.Contains(own)) continue;
+            if (named.FirstOrDefault(n => SameKeptPicture(n, own)) is { } elsewhere)
+            {
+                text = Replacing(elsewhere, own, text);
+                continue;
+            }
+            if (named.Any(n => Covers(n, file))) continue;
+            links.Add(own);
         }
         return links.Count == 0 ? text : Compose(text, links);
     }
 
+    /// <summary>Whether a picture kept with a chat is still there: what <see cref="RecallText"/> asks before writing its
+    /// line. One on a network share (an AppData redirected to a server) is taken as there rather than looked up.</summary>
+    public static bool StillKept(string path) => PromptPaths.IsNetwork(path) || System.IO.File.Exists(path);
+
     /// <summary>
-    /// Whether <paramref name="file"/>, kept with a message, is what <paramref name="link"/> names: the same path, or — for a
-    /// picture line whose path is outside the chat's kept pictures (typed or pasted) — the copy sending it made (kept under
-    /// the file's own name, or with ".png" when it was re-encoded). A line that names a kept picture matches by path only,
-    /// so two pictures that only share a name stay two.
+    /// Whether <paramref name="file"/>, kept with a message, is what <paramref name="link"/> names: the same path; the same
+    /// picture kept with another chat (each chat keeps its own copies, in a folder named after the picture's content); or —
+    /// for a picture line whose path is outside the kept pictures (typed or pasted) — the copy sending it made (kept under
+    /// the file's own name, or with ".png" when it was re-encoded). Two kept pictures that only share a name stay two.
     /// </summary>
     public static bool Covers(AttachedPath link, KeptAttachment file)
     {
         if (file.Path is not { } path) return false;
         if (string.Equals(path, link.Path, StringComparison.OrdinalIgnoreCase)) return true;
-        if (!link.IsImage || !file.IsImage || IsKeptPicture(link.Path) || !IsKeptPicture(path)) return false;
+        if (!link.IsImage || !file.IsImage || !IsKeptPicture(path)) return false;
+        if (IsKeptPicture(link.Path)) return SameKeptPicture(link, AttachedPath.Image(path));
         var own = LastPart(link.Path);
         var dot = own.LastIndexOf('.');
         var png = (dot > 0 ? own[..dot] : own) + ".png";
@@ -136,13 +171,44 @@ public static class AttachedLines
             && hash.Length == 16 && hash.All(char.IsAsciiHexDigit) && parts[^1].Length > 0;
     }
 
+    /// <summary>Whether two picture lines name copies of one picture kept at different places — with two chats: both kept
+    /// pictures whose hash folders (taken from the content) match.</summary>
+    private static bool SameKeptPicture(AttachedPath a, AttachedPath b) =>
+        a.IsImage && b.IsImage && !a.Equals(b) && IsKeptPicture(a.Path) && IsKeptPicture(b.Path)
+        && string.Equals(KeptHash(a.Path), KeptHash(b.Path), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The hash folder of a kept picture's path (…\images\&lt;hash&gt;\name).</summary>
+    private static string KeptHash(string path)
+    {
+        var parts = path.Split('\\', '/');
+        return parts[^2];
+    }
+
+    /// <summary><paramref name="text"/> with each line that names <paramref name="from"/> naming <paramref name="to"/>
+    /// instead, in its place.</summary>
+    private static string Replacing(AttachedPath from, AttachedPath to, string text)
+    {
+        var output = new StringBuilder(text.Length);
+        var last = 0;
+        foreach (var (start, end) in Lines(text))
+        {
+            if (!Equals(Parse(text[start..end]), from)) continue;
+            output.Append(text, last, start - last).Append(to.Line);
+            last = end;
+        }
+        return output.Append(text, last, text.Length - last).ToString();
+    }
+
     /// <summary><paramref name="text"/> without the lines that name <paramref name="link"/> (a card's × in the composer). When
-    /// what's left ends in blank lines only because the line went, they go too.</summary>
+    /// what's left ends in blank lines only because the line went, they go too; a line that sat between two blank lines
+    /// (or between the start and one) leaves one.</summary>
     public static string Removing(AttachedPath link, string text)
     {
         var all = Lines(text);
         var output = new StringBuilder(text.Length);
         var keptAny = false;
+        var lastKeptBlank = false;
+        var afterRemoved = false;
         var removed = false;
         var removedAtEnd = false;
         for (var index = 0; index < all.Count; index++)
@@ -151,14 +217,19 @@ public static class AttachedLines
             if (Equals(Parse(text[start..end]), link))
             {
                 removed = true;
+                afterRemoved = true;
                 removedAtEnd = all.Skip(index + 1).All(l =>
                     string.IsNullOrWhiteSpace(text[l.Start..l.End]) || Equals(Parse(text[l.Start..l.End]), link));
                 continue;
             }
+            var blank = string.IsNullOrWhiteSpace(text[start..end]);
+            if (afterRemoved && blank && (!keptAny || lastKeptBlank)) continue;
+            afterRemoved = false;
             // The break before this line, as the text had it ("\n" or a pasted "\r\n").
             if (keptAny) output.Append(text, all[index - 1].End, start - all[index - 1].End);
             output.Append(text, start, end - start);
             keptAny = true;
+            lastKeptBlank = blank;
         }
         if (!removed) return text;
         return removedAtEnd ? output.ToString().TrimEnd() : output.ToString();
@@ -206,46 +277,134 @@ public static class AttachedLines
 
     // MARK: Reading what the lines name
 
-    /// <summary>What sending a prompt's lines found on disk.</summary>
-    public sealed record Loaded(IReadOnlyList<(AttachedPath Link, byte[] Data)> Found, IReadOnlyList<AttachedPath> Missing);
+    /// <summary>A look at what a line names, without reading it whole: its size, and why it can't go, if it can't. The
+    /// composer's card says the same as the note sending it would.</summary>
+    public sealed record Probed(long Bytes, AttachedProblem? Problem);
+
+    /// <summary>Look at what <paramref name="link"/> names: there, at most <paramref name="maxBytes"/>, and — for a picture —
+    /// a picture by its header. Touches the disk, so call it off the UI thread.</summary>
+    public static Probed Probe(AttachedPath link, long maxBytes)
+    {
+        try
+        {
+            var info = new FileInfo(link.Path);
+            if (!info.Exists) return new Probed(0, AttachedProblem.NotFound);
+            if (info.Length > maxBytes) return new Probed(info.Length, AttachedProblem.TooLarge);
+            if (link.IsImage && !LooksLikePicture(link.Path)) return new Probed(info.Length, AttachedProblem.Unreadable);
+            return new Probed(info.Length, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return new Probed(0, ProblemOf(ex));
+        }
+    }
+
+    /// <summary>What sending a prompt's lines read off the disk, and the lines whose picture or file doesn't go.</summary>
+    public sealed record Loaded(IReadOnlyList<(AttachedPath Link, byte[] Data)> Found, IReadOnlyList<SkippedLine> Skipped);
 
     /// <summary>Read the pictures and files <paramref name="links"/> name, to send them again: a picture only when its
     /// header says it is one (checked before reading the file whole), anything only up to <paramref name="maxBytes"/>.
-    /// Whatever isn't there, isn't a picture, or is too large is <see cref="Loaded.Missing"/> (its line goes as text).
-    /// Reads files, so call it off the UI thread.</summary>
+    /// Whatever isn't there, isn't a picture, or is too large is <see cref="Loaded.Skipped"/>, with why (its line goes as
+    /// text). Reads files, so call it off the UI thread.</summary>
     public static Loaded Load(IEnumerable<AttachedPath> links, long maxBytes)
     {
         var found = new List<(AttachedPath, byte[])>();
-        var missing = new List<AttachedPath>();
+        var skipped = new List<SkippedLine>();
         foreach (var link in links.Distinct())
         {
+            if (Probe(link, maxBytes).Problem is { } problem)
+            {
+                skipped.Add(new SkippedLine(link, problem));
+                continue;
+            }
             try
             {
-                var info = new FileInfo(link.Path);
-                if (!info.Exists || info.Length > maxBytes || (link.IsImage && !LooksLikePicture(link.Path)))
-                {
-                    missing.Add(link);
-                    continue;
-                }
-                found.Add((link, System.IO.File.ReadAllBytes(link.Path)));
+                var data = System.IO.File.ReadAllBytes(link.Path);
+                // It may have grown since it was looked at.
+                if (data.LongLength > maxBytes) skipped.Add(new SkippedLine(link, AttachedProblem.TooLarge));
+                else found.Add((link, data));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                missing.Add(link);
+                skipped.Add(new SkippedLine(link, ProblemOf(ex)));
             }
         }
-        return new Loaded(found, missing);
+        return new Loaded(found, skipped);
     }
 
-    /// <summary>The chat's note when lines named what wasn't there to attach.</summary>
-    public static string MissingNote(IReadOnlyList<AttachedPath> missing)
+    private static AttachedProblem ProblemOf(Exception ex) =>
+        ex is FileNotFoundException or DirectoryNotFoundException or ArgumentException or NotSupportedException
+            ? AttachedProblem.NotFound
+            : AttachedProblem.Unreadable;
+
+    /// <summary>What goes with a prompt: <see cref="Attachments"/>, and the lines whose picture or file doesn't
+    /// (<see cref="Skipped"/>, for the chat's note).</summary>
+    public sealed record Outgoing(IReadOnlyList<MessageAttachment> Attachments, IReadOnlyList<SkippedLine> Skipped);
+
+    /// <summary>
+    /// The attachments that go with a prompt: <paramref name="chips"/> (the composer's), then what its lines named and
+    /// <see cref="Load"/> read — each picture once, even when it is also a chip or named by two paths. A file keeps its path
+    /// (<see cref="MessageAttachment.Source"/>), so the prompt recalled again names it again. A picture kept with a chat goes
+    /// as it is, so it is kept under the same hash again (its line comes back once); any other picture goes as one dropped
+    /// in does, as PNG (<paramref name="toPng"/>; null when it won't decode, and then its line is skipped as unreadable).
+    /// </summary>
+    public static Outgoing Attach(IReadOnlyList<MessageAttachment> chips, Loaded? loaded, Func<byte[], byte[]?> toPng)
     {
-        var names = string.Join(", ", missing.Select(m => $"`{m.Path}`"));
-        var what = missing.All(m => m.IsImage) ? "Picture" : missing.Any(m => m.IsImage) ? "Picture and file" : "File";
-        return missing.Count == 1
-            ? $"{what} not found, so its line went as plain text: {names}"
-            : $"{(what == "Picture and file" ? "Pictures and files" : what + "s")} not found, so their lines went as plain text: {names}";
+        var output = chips.ToList();
+        var skipped = (loaded?.Skipped ?? []).ToList();
+        foreach (var (link, data) in loaded?.Found ?? [])
+        {
+            MessageAttachment attachment;
+            if (!link.IsImage)
+            {
+                attachment = new MessageAttachment(AttachmentKind.File, link.Name, data) { Source = link.Path };
+            }
+            else if (IsKeptPicture(link.Path))
+            {
+                attachment = new MessageAttachment(AttachmentKind.Image, link.Name, data);
+            }
+            else if (toPng(data) is { } png)
+            {
+                attachment = new MessageAttachment(AttachmentKind.Image, System.IO.Path.ChangeExtension(link.Name, ".png"), png);
+            }
+            else
+            {
+                skipped.Add(new SkippedLine(link, AttachedProblem.Unreadable));
+                continue;
+            }
+            if (output.Any(a => a.Data.AsSpan().SequenceEqual(attachment.Data))) continue;
+            output.Add(attachment);
+        }
+        return new Outgoing(output, skipped);
     }
+
+    /// <summary>The chat's note when lines named what couldn't go along (<paramref name="maxBytes"/> is the size limit): one
+    /// sentence for each reason, naming the paths.</summary>
+    public static string SkippedNote(IReadOnlyList<SkippedLine> skipped, long maxBytes)
+    {
+        var sentences = new List<string>();
+        foreach (var group in skipped.GroupBy(s => s.Problem).OrderBy(g => g.Key))
+        {
+            var links = group.Select(s => s.Link).Distinct().ToList();
+            var one = links.Count == 1;
+            var subject = links.All(l => l.IsImage) ? (one ? "Picture" : "Pictures")
+                : links.Any(l => l.IsImage) ? "Pictures and files"
+                : one ? "File" : "Files";
+            var why = group.Key switch
+            {
+                AttachedProblem.NotFound => "not found",
+                AttachedProblem.TooLarge => $"too large to attach (over {Limit(maxBytes)})",
+                _ => "couldn't be read",
+            };
+            var names = string.Join(", ", links.Select(l => $"`{l.Path}`"));
+            sentences.Add($"{subject} {why}, so {(one ? "its line" : "their lines")} went as plain text: {names}");
+        }
+        return string.Join("\n", sentences);
+    }
+
+    /// <summary>"25 MB" for the limit (a whole number of megabytes), else as <see cref="AttachmentFormat.Bytes"/> says it.</summary>
+    public static string Limit(long maxBytes) =>
+        maxBytes >= 1024 * 1024 && maxBytes % (1024 * 1024) == 0 ? $"{maxBytes / (1024 * 1024)} MB" : AttachmentFormat.Bytes(maxBytes);
 
     /// <summary>Whether a file starts like a picture Vision can send: PNG, JPEG, GIF, BMP, WebP or TIFF.</summary>
     public static bool LooksLikePicture(string path)

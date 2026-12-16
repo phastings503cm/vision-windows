@@ -122,6 +122,10 @@ public sealed record QueueLogLine(DateTimeOffset At, QueueLogKind Kind, string T
 /// where its bytes are saved (relative to the chat's attachments folder).</summary>
 public sealed record QueuedAttachment(string Kind, string Name, string File)
 {
+    /// <summary>The full path a file was attached from (<see cref="MessageAttachment.Source"/>), so the prompt recalled after
+    /// its task ran names it again ("Attached file: C:\…"); null for pictures, pastes and tasks queued before it was kept.</summary>
+    public string? Source { get; init; }
+
     public const string FileKind = "file";
     public const string ImageKind = "image";
     /// <summary>A large paste the composer turned into a chip (it goes as "Pasted text", not as a file).</summary>

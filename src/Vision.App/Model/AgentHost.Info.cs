@@ -47,8 +47,9 @@ public sealed partial class AgentHost
         {
             foreach (var record in records)
             {
-                // The pictures and files it carried come back as their lines: cards in the composer, attached again on send.
-                var text = AttachedLines.RecallText(record.Text, record.AttachmentFiles).Trim();
+                // The pictures and files it carried come back as their lines: cards in the composer, attached again on send
+                // (not a picture that went with its deleted chat).
+                var text = AttachedLines.RecallText(record.Text, record.AttachmentFiles, AttachedLines.StillKept).Trim();
                 if (text.Length > 0 && seen.Add(text)) output.Add(text);
             }
         }

@@ -78,10 +78,46 @@ public sealed class AttachedLinesTests
         Assert.False(AttachedLines.Covers(AttachedPath.Image(Kept), other));
         Assert.Equal($"x\n\nAttached image: {Kept}\nAttached image: {other.Path}",
                      AttachedLines.RecallText($"x\n\nAttached image: {Kept}", [other]));
+        // The same picture kept with another chat (its hash folder comes from the content) is the same picture.
+        Assert.True(AttachedLines.Covers(AttachedPath.Image(Kept),
+                                         new KeptAttachment("shot.png", true, 9, @"C:\v\attachments\chat-2\images\0123456789abcdef\shot.png")));
         // A picture not kept with a chat is only ever its own path.
         Assert.False(AttachedLines.Covers(AttachedPath.Image(@"C:\a\shot.png"), new KeptAttachment("shot.png", true, 1, @"C:\b\shot.png")));
         // A file is its own path.
         Assert.True(AttachedLines.Covers(AttachedPath.File(@"C:\n\Plan.md"), new KeptAttachment("plan.md", false, 1, @"c:\n\plan.md")));
+    }
+
+    [Fact]
+    public void APictureKeptWithAnotherChatComesBackOnceAsThisChatsCopy()
+    {
+        // Chat A's prompt, recalled with Ctrl+Up and sent in chat B: B keeps its own copy, in a folder of the same hash.
+        var inB = @"C:\Users\pat\AppData\Roaming\Vision\attachments\chat-2\images\0123456789abcdef\shot.png";
+        var sent = $"Look\n\nAttached image: {Kept}\n\n@C:\\src\\";
+        var copy = new KeptAttachment("shot.png", true, 9, inB);
+        // Its line names B's copy now (still there when chat A is deleted), once — and again the same the next time.
+        var back = AttachedLines.RecallText(sent, [copy]);
+        Assert.Equal($"Look\n\nAttached image: {inB}\n\n@C:\\src\\", back);
+        Assert.Equal(back, AttachedLines.RecallText(back, [copy]));
+        // B's copy gone too: the line stays as it was sent, and nothing is added.
+        Assert.Equal(sent, AttachedLines.RecallText(sent, [copy], stillKept: _ => false));
+    }
+
+    [Fact]
+    public void APictureThatWentWithItsChatIsntWrittenOut()
+    {
+        var shot = new KeptAttachment("shot.png", true, 10, Kept);
+        var log = new KeptAttachment("build log.txt", false, 4, @"C:\logs\build log.txt");
+        var asked = new List<string>();
+        var back = AttachedLines.RecallText("Fix this", [shot, log], path =>
+        {
+            asked.Add(path);
+            return false;
+        });
+        // Files aren't looked up (one on a share is read when it is sent); the deleted chat's picture isn't written.
+        Assert.Equal("Fix this\n\nAttached file: C:\\logs\\build log.txt", back);
+        Assert.Equal([Kept], asked);
+        Assert.True(AttachedLines.StillKept(@"\\server\profiles\pat\Vision\attachments\c\images\0123456789abcdef\a.png"));
+        Assert.False(AttachedLines.StillKept(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "a.png")));
     }
 
     [Fact]
@@ -104,6 +140,9 @@ public sealed class AttachedLinesTests
         // In the middle, the rest stays as it was.
         Assert.Equal("one\r\ntwo", AttachedLines.Removing(AttachedPath.Image(@"C:\a.png"), "one\r\nAttached image: C:\\a.png\r\ntwo"));
         Assert.Equal("rest", AttachedLines.Removing(AttachedPath.Image(@"C:\a.png"), "Attached image: C:\\a.png\nrest"));
+        // A line between two blank lines leaves one (the linked paths below it stay their own block).
+        Assert.Equal("Look\n\n@C:\\src\\", AttachedLines.Removing(AttachedPath.Image(@"C:\a.png"), "Look\n\nAttached image: C:\\a.png\n\n@C:\\src\\"));
+        Assert.Equal("rest", AttachedLines.Removing(AttachedPath.Image(@"C:\a.png"), "Attached image: C:\\a.png\n\nrest"));
         // A line it doesn't name: nothing changes.
         Assert.Equal(text, AttachedLines.Removing(AttachedPath.Image(@"C:\z.png"), text));
     }
@@ -164,17 +203,75 @@ public sealed class AttachedLinesTests
                                              AttachedPath.File(notes), AttachedPath.File(big), AttachedPath.Image(picture)], maxBytes: 1024);
             Assert.Equal([AttachedPath.Image(picture), AttachedPath.File(notes)], loaded.Found.Select(f => f.Link));
             Assert.Equal(png, loaded.Found[0].Data);
-            Assert.Equal([AttachedPath.Image(gone), AttachedPath.Image(notPicture), AttachedPath.File(big)], loaded.Missing);
-            Assert.Equal($"Pictures and files not found, so their lines went as plain text: `{gone}`, `{notPicture}`, `{big}`",
-                         AttachedLines.MissingNote(loaded.Missing));
-            Assert.Equal($"Picture not found, so its line went as plain text: `{gone}`", AttachedLines.MissingNote([AttachedPath.Image(gone)]));
-            Assert.Equal($"Files not found, so their lines went as plain text: `{big}`, `{notes}`",
-                         AttachedLines.MissingNote([AttachedPath.File(big), AttachedPath.File(notes)]));
+            // Each with why: the note says so, rather than "not found" for a file that is there.
+            Assert.Equal([new SkippedLine(AttachedPath.Image(gone), AttachedProblem.NotFound),
+                          new SkippedLine(AttachedPath.Image(notPicture), AttachedProblem.Unreadable),
+                          new SkippedLine(AttachedPath.File(big), AttachedProblem.TooLarge)], loaded.Skipped);
+            Assert.Equal($"Picture not found, so its line went as plain text: `{gone}`\n" +
+                         $"File too large to attach (over 1 KB), so its line went as plain text: `{big}`\n" +
+                         $"Picture couldn't be read, so its line went as plain text: `{notPicture}`",
+                         AttachedLines.SkippedNote(loaded.Skipped, 1024));
+            Assert.Equal($"Pictures and files not found, so their lines went as plain text: `{gone}`, `{notes}`",
+                         AttachedLines.SkippedNote([new(AttachedPath.Image(gone), AttachedProblem.NotFound),
+                                                    new(AttachedPath.File(notes), AttachedProblem.NotFound)], 1024));
+            Assert.Equal($"Files too large to attach (over 25 MB), so their lines went as plain text: `{big}`, `{notes}`",
+                         AttachedLines.SkippedNote([new(AttachedPath.File(big), AttachedProblem.TooLarge),
+                                                    new(AttachedPath.File(notes), AttachedProblem.TooLarge)], 25L * 1024 * 1024));
+
+            // The composer's card takes the same look, without reading the file whole.
+            Assert.Equal(new AttachedLines.Probed(png.Length, null), AttachedLines.Probe(AttachedPath.Image(picture), 1024));
+            Assert.Equal(new AttachedLines.Probed(2048, AttachedProblem.TooLarge), AttachedLines.Probe(AttachedPath.File(big), 1024));
+            Assert.Equal(AttachedProblem.Unreadable, AttachedLines.Probe(AttachedPath.Image(notPicture), 1024).Problem);
+            Assert.Equal(AttachedProblem.NotFound, AttachedLines.Probe(AttachedPath.File(gone), 1024).Problem);
         }
         finally
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Fact]
+    public void WhatTheLinesAddToThePrompt()
+    {
+        byte[] kept = [0x89, 0x50, 0x4E, 0x47, 1];
+        byte[] jpeg = [0xFF, 0xD8, 0xFF, 2];
+        byte[] cut = [0x89, 0x50, 0x4E, 0x47, 3];
+        byte[] chip = [0x89, 0x50, 0x4E, 0x47, 4];
+        byte[] md = "# Plan"u8.ToArray();
+        var keptLine = AttachedPath.Image(Kept);
+        var loaded = new AttachedLines.Loaded(
+        [
+            (keptLine, kept),
+            (AttachedPath.Image(@"C:\Users\pat\Desktop\photo 1.jpg"), jpeg),
+            (AttachedPath.Image(@"C:\shots\cut.png"), cut),
+            (AttachedPath.File(@"C:\n\plan.md"), md),
+            // The same picture by a second path, and one that is also a chip: each goes once.
+            (AttachedPath.Image(@"C:\v\attachments\chat-2\images\0123456789abcdef\shot.png"), kept),
+            (AttachedPath.Image(@"C:\Desktop\again.png"), chip),
+        ], [new SkippedLine(AttachedPath.File(@"C:\gone.md"), AttachedProblem.NotFound)]);
+        var converted = new List<byte[]>();
+        byte[]? ToPng(byte[] data)
+        {
+            converted.Add(data);
+            return data == cut ? null : data == jpeg ? [0x89, 0x50, 0x4E, 0x47, 9] : data;
+        }
+        var chips = new List<MessageAttachment> { new(AttachmentKind.Image, "pasted-image-1.png", chip) };
+
+        var outgoing = AttachedLines.Attach(chips, loaded, ToPng);
+        Assert.Equal([("pasted-image-1.png", AttachmentKind.Image), ("shot.png", AttachmentKind.Image), ("photo 1.png", AttachmentKind.Image),
+                      ("plan.md", AttachmentKind.File)], outgoing.Attachments.Select(a => (a.Name, a.Kind)));
+        // A kept picture goes as it is (kept under the same hash again), never re-encoded; any other goes as PNG.
+        Assert.Same(kept, outgoing.Attachments[1].Data);
+        Assert.DoesNotContain(kept, converted);
+        Assert.Equal([0x89, 0x50, 0x4E, 0x47, 9], outgoing.Attachments[2].Data);
+        // A file keeps its path, so the prompt recalled again names it again.
+        Assert.Equal(@"C:\n\plan.md", outgoing.Attachments[3].Source);
+        Assert.Null(outgoing.Attachments[1].Source);
+        // A picture that won't decode is skipped with what Load skipped, so the chat's note names it.
+        Assert.Equal([new SkippedLine(AttachedPath.File(@"C:\gone.md"), AttachedProblem.NotFound),
+                      new SkippedLine(AttachedPath.Image(@"C:\shots\cut.png"), AttachedProblem.Unreadable)], outgoing.Skipped);
+        // No lines: the chips alone.
+        Assert.Equal(chips, AttachedLines.Attach(chips, null, ToPng).Attachments);
     }
 
     [Fact]

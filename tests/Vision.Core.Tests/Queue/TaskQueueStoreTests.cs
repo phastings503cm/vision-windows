@@ -69,14 +69,18 @@ public sealed class TaskQueueStoreTests : IDisposable
     {
         var q = Open();
         var a = q.Add("📎 Pasted text", "", chatId: "chat-1", asPrompt: true,
-            attachments: [new QueuedAttachment("pasted", "Pasted text", "queued/abc/1-0123456789ab.bin"), new QueuedAttachment("file", "report.pdf", "queued/abc/2-ba9876543210.bin")]);
+            attachments: [new QueuedAttachment("pasted", "Pasted text", "queued/abc/1-0123456789ab.bin"),
+                          new QueuedAttachment("file", "report.pdf", "queued/abc/2-ba9876543210.bin") { Source = @"C:\work\report.pdf" }]);
         var json = File.ReadAllText(QueueFile);
         Assert.Contains("\"attachments\": [", json);
         Assert.Contains("\"kind\": \"pasted\"", json);
         Assert.Contains("\"file\": \"queued/abc/2-ba9876543210.bin\"", json);
+        // A file keeps where it was attached from (the paste has none, and writes no key).
+        Assert.Single(Regex.Matches(json, "\"source\": "));
         var reloaded = Open().Find(a.Id)!;
         Assert.Equal(a, reloaded);
         Assert.Equal(["Pasted text", "report.pdf"], reloaded.Attachments.Select(x => x.Name));
+        Assert.Equal([null, @"C:\work\report.pdf"], reloaded.Attachments.Select(x => x.Source));
         // A task without any writes no "attachments" key; an unreadable entry is left out, an unknown kind reads as a file.
         q.Add("plain", chatId: "chat-1", asPrompt: true);
         Assert.Single(Regex.Matches(File.ReadAllText(QueueFile), "\"attachments\""));

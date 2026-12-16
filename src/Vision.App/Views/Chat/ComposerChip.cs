@@ -14,7 +14,7 @@ public sealed partial class ComposerChip : ObservableObject
     /// <summary>The attachment, read (its digest filled in) once reading finishes.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Name), nameof(IsReading), nameof(IsPasted), nameof(ShowsName), nameof(Summary), nameof(Label),
-        nameof(Glyph), nameof(Tooltip), nameof(TypeLabel), nameof(Size), nameof(Detail))]
+        nameof(Glyph), nameof(Tooltip), nameof(TypeLabel), nameof(Size), nameof(Detail), nameof(Source), nameof(HasSource))]
     private MessageAttachment _attachment;
 
     /// <summary>A picture's small preview, shown in place of its glyph (click it for the whole picture); null until it is
@@ -47,6 +47,12 @@ public sealed partial class ComposerChip : ObservableObject
 
     /// <summary>"412 KB".</summary>
     public string Size => AttachmentFormat.Bytes(Attachment.Data.LongLength);
+
+    /// <summary>The full path a file was attached from (picked, dropped or named by a line); null for a paste or a picture.</summary>
+    public string? Source => IsImage || IsPasted ? null : Attachment.Source;
+
+    /// <summary>A file from the disk: its card's right-click menu copies its path or shows it in Explorer.</summary>
+    public bool HasSource => Source is not null;
 
     /// <summary>The card's second line: its size, then what it is and how it goes (a paste's summary has its size already).</summary>
     public string Detail => IsPasted ? Label : $"{Size} · {Label}";
@@ -101,14 +107,27 @@ public sealed partial class ReferenceCard(AttachedPath link) : ObservableObject
 
     public bool HasThumbnail => Thumbnail is not null;
 
-    /// <summary>"412 KB" once read off the disk; "Not found" when nothing is there; empty while it is read.</summary>
+    /// <summary>"412 KB" once read off the disk; empty while it is read, and when nothing is there.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Detail), nameof(Tooltip))] private string _size = "";
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Detail), nameof(Tooltip))] private bool _missing;
+    /// <summary>Why it won't go along when the prompt is sent (the same look sending takes); null when it will.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Detail), nameof(Tooltip), nameof(Unsendable))] private AttachedProblem? _problem;
 
-    public string Detail => Missing ? "Not found: goes as its path only"
-        : Size.Length == 0 ? (IsImage ? "Picture" : "File")
-        : $"{Size} · attached again when sent";
+    /// <summary>On a network share: not looked up until the prompt is sent.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Detail), nameof(Tooltip))] private bool _onNetwork;
+
+    /// <summary>Shown in the caution colour: sending will leave it out.</summary>
+    public bool Unsendable => Problem is not null;
+
+    public string Detail => Problem switch
+    {
+        AttachedProblem.NotFound => "Not found: goes as its path only",
+        AttachedProblem.TooLarge => $"{Size} · too large: goes as its path only",
+        AttachedProblem.Unreadable => IsImage ? "Not a picture Vision can read: goes as its path only" : "Can't be read: goes as its path only",
+        _ when OnNetwork => "Network path: read when sent",
+        _ when Size.Length == 0 => IsImage ? "Picture" : "File",
+        _ => $"{Size} · attached again when sent",
+    };
 
     public string Tooltip => $"{Link.Path}\n{Detail}\nNamed by a line in the prompt; × takes the line out.";
 }
