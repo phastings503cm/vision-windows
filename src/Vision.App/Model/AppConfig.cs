@@ -336,6 +336,31 @@ public sealed partial class AppConfig : ObservableObject
         return copy;
     }
 
+    /// <summary>Save a route from the model editor (<paramref name="original"/> as it was opened, <paramref name="edited"/> as
+    /// saved). An existing route keeps its place in the list and what it was — the primary, a spare or a subagent server
+    /// (<see cref="ReplaceProvider"/>); a new one becomes the primary. A route is known by its name and model, so one that
+    /// another route already has is refused rather than overwriting that route. Returns null when saved, else what to tell
+    /// the user.</summary>
+    public string? SaveEditedRoute(ProviderProfile original, ProviderProfile edited, string apiKey)
+    {
+        var existed = Providers.Any(p => p.RouteId == original.RouteId);
+        if ((edited.RouteId != original.RouteId || !existed) && Providers.FirstOrDefault(p => p.RouteId == edited.RouteId) is { } clash)
+        {
+            var free = UniqueRouteName(edited.Name, edited.Model, original.RouteId);
+            return $"“{clash.Name}” already serves {clash.Model}. Give this route a different name (for example “{free}”).";
+        }
+        if (existed)
+        {
+            ReplaceProvider(original.RouteId, edited, apiKey);
+        }
+        else
+        {
+            Activate(edited);
+            SetApiKey(apiKey, edited);
+        }
+        return null;
+    }
+
     /// <summary>Add or replace a route without changing which one is active (editing a spare or a subagent server must not make it the main model).</summary>
     public void Store(ProviderProfile provider)
     {
@@ -344,6 +369,24 @@ public sealed partial class AppConfig : ObservableObject
         var index = Providers.ToList().FindIndex(p => p.RouteId == copy.RouteId);
         if (index >= 0) Providers[index] = copy; else Providers.Add(copy);
         OnPropertyChanged(nameof(ActiveProvider));
+    }
+
+    /// <summary>Duplicate a route (Settings › AI Models › Duplicate): the copy goes right below the original, named "NAME copy",
+    /// switched on and with no role, and gets its own Credential Manager entry holding the original's API key — written before
+    /// the route appears, so nothing that rebuilds on the change finds it without one. Nothing else changes: the original
+    /// keeps its key, its roles and its place, and stays the primary if it was. Returns the copy, or null when the route
+    /// isn't in the list.</summary>
+    public ProviderProfile? DuplicateRoute(ProviderProfile original)
+    {
+        var list = Providers.ToList();
+        var index = list.FindIndex(p => p.RouteId == original.RouteId);
+        if (index < 0) return null;
+        var source = list[index];
+        var copy = source.Duplicate(list);
+        // Always written: with no key to copy, this clears anything a removed route of that name left behind.
+        SetApiKey(ApiKey(source), copy);
+        Providers.Insert(index + 1, copy);
+        return copy;
     }
 
     /// <summary>Remove a route. When it was the primary, the first route that is on takes over — or none (and the setup

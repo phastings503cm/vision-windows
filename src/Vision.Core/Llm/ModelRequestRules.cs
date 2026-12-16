@@ -214,7 +214,7 @@ public sealed partial record ModelRequestRules
         var id = Normalized(string.IsNullOrEmpty(model) ? profile.Model : model);
         // An Anthropic route talks the Messages API wherever it points (a proxy too): its own client shapes thinking.
         if (profile.Kind == ProviderKind.Anthropic) return AnthropicRules(id);
-        return KnownProviders.Of(profile) switch
+        var rules = KnownProviders.Of(profile) switch
         {
             KnownProvider.Moonshot => MoonshotRules(id),
             KnownProvider.KimiCode => KimiCodeRules(id),
@@ -223,13 +223,21 @@ public sealed partial record ModelRequestRules
             KnownProvider.DeepSeek => DeepSeekRules(id),
             _ => OtherRules(profile, id),
         };
+        return ModelFamilies.IsKimiK31Pro(id) ? NeverThinkingOff(rules) : rules;
     }
 
-    /// <summary>"moonshotai/Kimi-K2.6" → "kimi-k2.6"; "glm-5.3:latest" → "glm-5.3".</summary>
-    public static string Normalized(string? model)
+    /// <summary>"moonshotai/Kimi-K2.6" → "kimi-k2.6"; "glm-5.3:latest" → "glm-5.3"; Fireworks AI's
+    /// "accounts/fireworks/models/glm-5p3" → "glm-5.3" (see <see cref="ModelFamilies.Normalize"/>).</summary>
+    public static string Normalized(string? model) => ModelFamilies.Normalize(model);
+
+    /// <summary>Kimi K3.1 Pro refuses a request with thinking disabled (HTTP 400), whoever serves it: whatever a provider's
+    /// rules would offer, it always thinks — low/high/max, no Off, and never a "disabled" toggle.</summary>
+    private static ModelRequestRules NeverThinkingOff(ModelRequestRules rules)
     {
-        var last = (model ?? "").Split('/')[^1].ToLowerInvariant();
-        return last.Split(':')[0];
+        if (rules.Thinking.Kind == ThinkingControlKind.Effort && rules.Thinking.Words is { } words && !words.ContainsKey(ThinkingLevel.Off))
+            return rules;
+        var inTemplate = rules.Thinking.Kind == ThinkingControlKind.Template || rules.Thinking.InTemplate;
+        return rules with { Thinking = ThinkingControl.Effort(LowHighMax, inTemplate) };
     }
 
     /// <summary>low / high / max, no Off: GLM-5.3, Kimi K3 (and GLM-5 elsewhere).</summary>
@@ -353,11 +361,12 @@ public sealed partial record ModelRequestRules
 
     /// <summary>Anything else: a server you run gets the chat-template controls, a hosted one the top-level effort. A GLM-5
     /// model anywhere always thinks and has its own words for how hard (the Qwen Coding Plan serves glm-5; a vLLM box may
-    /// serve GLM-5.3).</summary>
+    /// serve GLM-5.3; Fireworks AI serves glm-5p3 and glm-5p3-flash). Kimi K3.1 Pro on a host is the same (see
+    /// <see cref="NeverThinkingOff"/>).</summary>
     private static ModelRequestRules OtherRules(ProviderProfile profile, string id)
     {
         var selfHosted = profile.IsSelfHosted;
-        if (id.StartsWith("glm-5", StringComparison.Ordinal))
+        if (ModelFamilies.IsGlm5(id) || ModelFamilies.IsKimiK31Pro(id))
         {
             var template = selfHosted && profile.Kind is not (ProviderKind.Ollama or ProviderKind.LmStudio);
             return new() { Provider = KnownProvider.Other, Thinking = ThinkingControl.Effort(LowHighMax, template) };

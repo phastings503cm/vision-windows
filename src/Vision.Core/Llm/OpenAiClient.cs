@@ -1105,6 +1105,9 @@ public static class FallbackContextWindow
         ["kimi-k3"] = 1_000_000, ["kimi-k2.7-code"] = 262_144, ["kimi-k2.7-code-highspeed"] = 262_144, ["kimi-k2.6"] = 262_144,
         // DeepSeek's API (api-docs.deepseek.com, 2026-10-19): both 1M.
         ["deepseek-v4-pro"] = 1_048_576, ["deepseek-flash"] = 1_048_576, ["deepseek-v4-flash"] = 1_048_576,
+        // Fireworks AI ("accounts/fireworks/models/<name>") and DigitalOcean serverless inference (December 2026).
+        ["glm-5p3"] = 1_048_576, ["kimi-k3p1-pro"] = 1_048_576, ["gpt-oss-120b"] = 131_072,
+        ["openai-gpt-oss-120b"] = 128_000, ["qwen3.8-max"] = 1_000_000,
     };
 
     /// <summary>Prefix rules on the base name, checked after the exact table.</summary>

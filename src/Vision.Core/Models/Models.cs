@@ -213,6 +213,8 @@ public sealed record ProviderProfile
         "cerebras.ai", "perplexity.ai", "amazonaws.com", "api.aws",
         // Subscription and pay-as-you-go plans: Z.ai / BigModel (GLM), Kimi and Moonshot, Alibaba Cloud (Qwen).
         "z.ai", "bigmodel.cn", "kimi.ai", "kimi.com", "moonshot.ai", "moonshot.cn", "aliyuncs.com", "alibabacloud.com",
+        // DigitalOcean's Gradient AI serverless inference (Fireworks AI is listed above).
+        "do-ai.run", "digitalocean.com",
     ];
 
     /// <summary>True for a server you run yourself (vLLM, SGLang, llama.cpp, Ollama, LM Studio ...) as
