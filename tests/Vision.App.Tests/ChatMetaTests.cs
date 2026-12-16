@@ -109,6 +109,104 @@ public sealed class ChatMetaTests : IDisposable
     });
 
     [Fact]
+    public void ARunThatWritesNoReplyLeavesTheEarlierRepliesFooterWhereItWas() => UiThread.Run(async () =>
+    {
+        File.WriteAllText(Path.Combine(ProjectPath, "notes.md"), "v1\n");
+        _server.Reset((_, _) => new FakeReply.Text("First answer."));
+        var host = MakeHost();
+        host.AdoptProject(ProjectPath);
+        string id;
+        GenerationStats first;
+        try
+        {
+            var vm = host.NewSession(ProjectPath);
+            id = vm.Id;
+            host.Send("hello", vm.Id);
+            await WaitUntil("the first footer", () => !vm.Running && Replies(vm).Any(r => r.HasStats));
+            var answer = Replies(vm).Single(r => r.HasStats);
+            first = answer.Stats!;
+
+            // The second prompt's run only reads a file and ends with an empty reply: it has no reply to put a footer on.
+            _server.Reset((_, n) => n == 1 ? new FakeReply.ToolCall("read_file", """{"file_path":"notes.md"}""") : new FakeReply.Text(""));
+            host.Send("look at the notes", vm.Id);
+            await WaitUntil("second turn done", () => !vm.Running && _server.Seen.Count >= 2);
+
+            Assert.Same(first, answer.Stats);
+            Assert.Single(Replies(vm), r => r.HasStats);
+            // The log agrees with the screen: the footer is on the first reply's row and no other.
+            var rows = AgentHost.LogRows(vm.Entries, vm.Id).Where(r => r.Kind == "assistant").ToList();
+            Assert.Equal(first, Assert.Single(rows, r => r.Stats is not null).Stats);
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+
+        // Reopened, the chat shows the one footer, on the first reply.
+        var reopened = MakeHost();
+        var again = reopened.Session(id)!;
+        reopened.Hydrate(again);
+        var footed = Assert.Single(Replies(again), r => r.HasStats);
+        Assert.Equal(("First answer.", first), (footed.Text, footed.Stats));
+    });
+
+    [Fact]
+    public void TheChangedFilesPanelKeepsTheSelectedFileWhileTheAgentWrites() => UiThread.Run(async () =>
+    {
+        var notes = Path.GetFullPath(Path.Combine(ProjectPath, "notes.md"));
+        var todo = Path.GetFullPath(Path.Combine(ProjectPath, "todo.md"));
+        File.WriteAllText(notes, "v1\n");
+        FakeReply Write(string file, string content) => new FakeReply.ToolCall("write_file", JsonSerializer.Serialize(new { file_path = file, content }));
+        _server.Reset((_, n) => n == 1 ? Write("notes.md", "v2\n") : new FakeReply.Text("Updated."));
+        var host = MakeHost();
+        host.AdoptProject(ProjectPath);
+        try
+        {
+            var vm = host.NewSession(ProjectPath);
+            host.SelectedId = vm.Id;
+            async Task Turn(string prompt)
+            {
+                host.Send(prompt, vm.Id);
+                await WaitUntil("turn done", () => !vm.Running && _server.Seen.Count >= 2);
+            }
+            await Turn("update the notes");
+            var model = new AppModel(host.Config, host.Log, Dispatcher.CurrentDispatcher, host);
+            model.Config.ChangedFilesWholeChat = true;
+            var panel = new Vision.App.Views.ChangedFilesPanel(model);
+            async Task Refreshed(Func<IReadOnlyList<ChangedFile>, bool> done)
+            {
+                panel.Refresh();
+                await WaitUntil("the panel's rows", () => done(panel.SelfTestRows));
+            }
+            await Refreshed(rows => rows.Count == 1);
+            panel.SelectForTesting(notes);
+            var selected = panel.SelectedForTesting;
+            Assert.NotNull(selected);
+            await WaitUntil("the diff", () => panel.DiffStampForTesting.StartsWith(notes + "|", StringComparison.Ordinal));
+
+            // The agent writes the same file again: its row is filled in where it stands — still selected, diff and all.
+            _server.Reset((_, n) => n == 1 ? Write("notes.md", "v3\n") : new FakeReply.Text("Again."));
+            await Turn("once more");
+            await Refreshed(rows => rows.Single().Turns == 2);
+            Assert.Same(selected, panel.SelectedForTesting);
+
+            // Another file: the list is filled again, and notes.md stays selected.
+            _server.Reset((_, n) => n == 1 ? Write("todo.md", "- a\n") : new FakeReply.Text("Added."));
+            await Turn("add a todo");
+            await Refreshed(rows => rows.Count == 2);
+            Assert.Equal(notes, Assert.IsType<ChangedFile>(panel.SelectedForTesting?.Tag).Path);
+            Assert.StartsWith(notes + "|", panel.DiffStampForTesting, StringComparison.Ordinal);
+            Assert.Contains(panel.SelfTestRows, r => r.Path == todo);
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
+    [Fact]
     public void TheChangedFilesPanelAddsUpTheLatestPromptOrTheWholeChat() => UiThread.Run(async () =>
     {
         var file = Path.Combine(ProjectPath, "notes.md");

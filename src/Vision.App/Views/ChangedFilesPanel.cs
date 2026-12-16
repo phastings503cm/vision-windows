@@ -17,7 +17,9 @@ namespace Vision.App.Views;
 // Every file the open chat's agent created, edited or deleted — for the latest prompt or the whole chat — with the lines added
 // and removed, and the selected file's diff below. The rows come from the chat's checkpoints (ChangedFiles), the running turn
 // measured as it goes; they are worked out again when a tool changes files, a turn ends or is rewound, or a prompt is sent —
-// never per streamed token. Double-click (or Enter) opens a file in code mode when it is in the project, otherwise in Explorer.
+// never per streamed token, and one pass at a time (a change during a pass runs one more after it). A pass that finds the same
+// files fills their rows in where they stand, so the selection, the keyboard focus and the diff's scroll position stay while the
+// agent works. Double-click (or Enter) opens a file in code mode when it is in the project, otherwise in Explorer.
 // The Mac's panel is ChatMeta.swift (⇧⌘E there; Ctrl+Shift+E is Toggle Sidebar here).
 
 /// <summary>The Files tab: the open chat's changed files, their +/− counts, and the selected one's diff.</summary>
@@ -40,6 +42,11 @@ public sealed class ChangedFilesPanel : UserControl
     private string _diffStamp = "";
     private bool _queued;
     private int _generation;
+    /// <summary>A pass is reading the checkpoints; <see cref="_again"/>: something changed meanwhile, so one more follows it.</summary>
+    private bool _inFlight;
+    private bool _again;
+    /// <summary>The list is being filled again: its selection events are the rebuild's, not the person's.</summary>
+    private bool _rebuilding;
 
     public ChangedFilesPanel(AppModel model)
     {
@@ -68,6 +75,7 @@ public sealed class ChangedFilesPanel : UserControl
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
         _list.SelectionChanged += (_, _) =>
         {
+            if (_rebuilding) return;
             if (_list.SelectedItem is ListBoxItem { Tag: ChangedFile file }) _selectedPath = file.Path;
             ShowDiff();
         };
@@ -168,25 +176,38 @@ public sealed class ChangedFilesPanel : UserControl
         });
     }
 
-    /// <summary>Read the chat's checkpoints (and measure the running turn) off the UI thread, then show the rows.</summary>
+    /// <summary>Read the chat's checkpoints (and measure the running turn) off the UI thread, then show the rows. One pass at a time:
+    /// asked again while one runs, another follows it.</summary>
     public void Refresh()
     {
         ShowScope();
-        var generation = ++_generation;
         if (_watched is not { } vm)
         {
+            ++_generation;
             _subtitle.Text = "No chat open";
             Show([], null);
             return;
         }
         _subtitle.Text = vm.Title;
         _subtitle.ToolTip = vm.Title;
+        if (_inFlight)
+        {
+            _again = true;
+            return;
+        }
+        _inFlight = true;
+        var generation = ++_generation;
         var scope = Scope;
         Host.ChangedFilesAsync(vm, scope).ContinueWith(t =>
         {
-            // A newer refresh (another chat, another scope) wins.
-            if (generation != _generation || !ReferenceEquals(vm, _watched)) return;
-            Show(t.IsCompletedSuccessfully ? t.Result : [], vm);
+            _inFlight = false;
+            // What was read is shown unless the panel moved on meanwhile (another chat, another scope); then, or when something
+            // changed during the pass, it is read again.
+            var current = generation == _generation && ReferenceEquals(vm, _watched) && scope == Scope;
+            if (current) Show(t.IsCompletedSuccessfully ? t.Result : [], vm);
+            if (!_again && current) return;
+            _again = false;
+            if (IsVisible) Refresh();
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -211,27 +232,59 @@ public sealed class ChangedFilesPanel : UserControl
             _empty.Children.Add(note);
         }
         var root = vm is null ? null : Root(vm);
-        _list.Items.Clear();
-        ListBoxItem? keep = null;
-        foreach (var file in rows)
+        var items = _list.Items.OfType<ListBoxItem>().ToList();
+        if (items.Count == rows.Count && items.Zip(rows).All(pair => pair.First.Tag is ChangedFile old && SamePath(old.Path, pair.Second.Path)))
         {
-            var item = Row(file, root);
-            _list.Items.Add(item);
-            if (string.Equals(file.Path, _selectedPath, StringComparison.OrdinalIgnoreCase)) keep = item;
-        }
-        // The selection (and the diff it shows) survives a refresh while its file is still listed.
-        if (keep is not null) _list.SelectedItem = keep;
-        else
-        {
-            _selectedPath = null;
+            // The same files in the same order (the agent wrote one of them again): each row is filled in where it stands.
+            for (var i = 0; i < rows.Count; i++) Fill(items[i], rows[i], root);
             ShowDiff();
+            return;
         }
+        // Other files: the list is filled again, and the selected file stays selected (with its diff, and the keyboard focus)
+        // while it is still listed.
+        var focused = _list.IsKeyboardFocusWithin;
+        ListBoxItem? keep = null;
+        _rebuilding = true;
+        try
+        {
+            _list.Items.Clear();
+            foreach (var file in rows)
+            {
+                var item = Row();
+                Fill(item, file, root);
+                _list.Items.Add(item);
+                if (SamePath(file.Path, _selectedPath)) keep = item;
+            }
+            if (keep is not null) _list.SelectedItem = keep;
+            else _selectedPath = null;
+        }
+        finally
+        {
+            _rebuilding = false;
+        }
+        ShowDiff();
+        if (focused && keep is not null) keep.Focus();
     }
+
+    private static bool SamePath(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Where the chat works: paths are shown relative to it.</summary>
     private static string Root(SessionVM vm) => vm.WorkspacePath ?? vm.WorkingFolder;
 
-    private ListBoxItem Row(ChangedFile file, string? root)
+    /// <summary>An empty row: <see cref="Fill"/> puts a file in it (and again, in place, when the file changes).</summary>
+    private ListBoxItem Row()
+    {
+        var item = new ListBoxItem { Padding = new Thickness(8, 4, 8, 4) };
+        item.MouseDoubleClick += (_, e) =>
+        {
+            if (item.Tag is not ChangedFile file) return;
+            e.Handled = true;
+            Open(file);
+        };
+        return item;
+    }
+
+    private void Fill(ListBoxItem item, ChangedFile file, string? root)
     {
         var (key, fallback) = file.Change switch
         {
@@ -267,7 +320,7 @@ public sealed class ChangedFilesPanel : UserControl
         }
         var counts = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         if (file.Binary) counts.Children.Add(Ui.Text("binary", 11, brushKey: "TextFillColorTertiaryBrush", wrap: false));
-        else
+        else if (file.Counted)
         {
             var added = Ui.Text($"+{file.Added}", 11, brushKey: "SystemFillColorSuccessBrush", wrap: false);
             var removed = Ui.Text($"−{file.Removed}", 11, brushKey: "SystemFillColorCriticalBrush", wrap: false);
@@ -283,17 +336,12 @@ public sealed class ChangedFilesPanel : UserControl
         dock.Children.Add(counts);
         dock.Children.Add(lines);
 
-        var item = new ListBoxItem
-        {
-            Content = dock, Tag = file, Padding = new Thickness(8, 4, 8, 4),
-            ToolTip = $"{file.Path}\n{file.Label}{(file.Turns > 1 ? $" in {file.Turns} turns" : "")} · last {Formatting.Stamp(file.LastAt)}" +
-                      "\nDouble-click to open it",
-        };
-        item.MouseDoubleClick += (_, e) =>
-        {
-            e.Handled = true;
-            Open(file);
-        };
+        item.Content = dock;
+        item.Tag = file;
+        // (Lines not counted: what it held before wasn't kept — the reason says why.)
+        item.ToolTip = $"{file.Path}\n{file.Label}{(file.Turns > 1 ? $" in {file.Turns} turns" : "")} · last {Formatting.Stamp(file.LastAt)}" +
+                       (!file.Counted && !file.Binary && file.Skipped is { } why ? $"\nLines not counted: {why}" : "") +
+                       "\nDouble-click to open it";
         var menu = new ContextMenu();
         menu.Items.Add(MenuItem(file.Change == CheckpointChange.Deleted ? "Show Folder in Explorer" : "Open", () => Open(file)));
         var reveal = MenuItem("Reveal in Explorer", () => ShellIntegration.RevealInExplorer(file.Path));
@@ -305,7 +353,6 @@ public sealed class ChangedFilesPanel : UserControl
             try { Clipboard.SetText(file.Path); } catch (Exception) { } // a clipboard another app holds: nothing to do
         }));
         item.ContextMenu = menu;
-        return item;
     }
 
     private static MenuItem MenuItem(string header, Action click)
@@ -328,17 +375,25 @@ public sealed class ChangedFilesPanel : UserControl
         _diffRow.Height = new GridLength(1.4, GridUnitType.Star);
         _diffHost.Visibility = Visibility.Visible;
         // Rebuilt only when what it shows changed, so a refresh doesn't lose the scroll position or the text selected in it.
-        var stamp = $"{file.Path}|{file.Before}|{file.After}|{file.Added}|{file.Removed}|{file.Late}";
+        var stamp = $"{file.Path}|{file.Before}|{file.After}|{file.Added}|{file.Removed}|{file.Late}|{file.Live}";
         if (stamp == _diffStamp) return;
+        // The same file changed again: the old diff stays up until the new one is ready, which then opens where it was.
+        var samePath = _diffStamp.StartsWith(file.Path + "|", StringComparison.Ordinal);
         _diffStamp = stamp;
         var store = Host.Checkpoints;
         var root = Root(vm);
-        _diff.Document = RewindWindow.Render("…");
+        if (!samePath) _diff.Document = RewindWindow.Render("…");
         _ = Task.Run(() => ChangedFiles.Diff(store, file, root)).ContinueWith(t =>
         {
-            if (stamp == _diffStamp) _diff.Document = RewindWindow.Render(t.IsCompletedSuccessfully ? t.Result : "The diff couldn't be worked out.");
+            if (stamp != _diffStamp) return;
+            var offset = samePath ? DiffScroller?.VerticalOffset : null;
+            _diff.Document = RewindWindow.Render(t.IsCompletedSuccessfully ? t.Result : "The diff couldn't be worked out.");
+            if (offset is { } y) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => DiffScroller?.ScrollToVerticalOffset(y));
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
+
+    /// <summary>The diff viewer's own scroller (its template's content host).</summary>
+    private ScrollViewer? DiffScroller => _diff.Template?.FindName("PART_ContentHost", _diff) as ScrollViewer;
 
     /// <summary>Into code mode's editor when the file is in the open project or the chat's; otherwise Explorer shows it (a deleted
     /// file's folder).</summary>
@@ -380,4 +435,12 @@ public sealed class ChangedFilesPanel : UserControl
 
     /// <summary>The rows showing now (the self-test reads them).</summary>
     internal IReadOnlyList<ChangedFile> SelfTestRows => _rows;
+
+    /// <summary>Select the row of <paramref name="path"/> (tests).</summary>
+    internal void SelectForTesting(string path) =>
+        _list.SelectedItem = _list.Items.OfType<ListBoxItem>().FirstOrDefault(i => i.Tag is ChangedFile file && SamePath(file.Path, path));
+
+    /// <summary>The selected row itself (tests check a refresh keeps it), and what its diff shows.</summary>
+    internal ListBoxItem? SelectedForTesting => _list.SelectedItem as ListBoxItem;
+    internal string DiffStampForTesting => _diffStamp;
 }

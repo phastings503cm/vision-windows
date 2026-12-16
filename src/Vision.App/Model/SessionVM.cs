@@ -659,9 +659,7 @@ public sealed partial class SessionVM : ObservableObject
 
     // MARK: - Changed files (the panel; Ctrl+Shift+G)
 
-    /// <summary>Raised when a tool changed files (a turn's record being saved or rewound raises <see cref="AgentHost.CheckpointsChanged"/>).
-    /// The changed-files panel works its rows out again.</summary>
+    /// <summary>Raised by <see cref="RecordFileChanges"/> when a tool changed files (a turn's record being saved or rewound raises
+    /// <see cref="AgentHost.CheckpointsChanged"/>). The changed-files panel works its rows out again.</summary>
     public event Action? FileEditsChanged;
-
-    public void NotifyFileEditsChanged() => FileEditsChanged?.Invoke();
 }

@@ -291,4 +291,65 @@ public sealed class ClaudeCodeStreamTests
         Assert.Equal(@"C:\Users\pat\proj\a.txt", Assert.Single(events.OfType<EngineEvent.FilesChanged>()).Changes[0].Path);
         Assert.Equal("/home/pat/x", ClaudeCodeCli.FromWslPath("/home/pat/x"));
     }
+
+    [Fact]
+    public void TheTurnsFooterTakesTheResultsTokensDurationAndTimeToFirstToken()
+    {
+        var stats = Replay("write-partial.jsonl").Single<EngineEvent.Finished>().Stats!;
+        // usage.output_tokens, duration_ms and ttft_ms of the CLI's result line.
+        Assert.Equal((84, true), (stats.OutputTokens, stats.TokensReported));
+        Assert.Equal(0.09, stats.Duration, 3);
+        Assert.Equal(0.049, stats.TimeToFirstToken!.Value, 3);
+        Assert.StartsWith("84 tokens · ", stats.Summary(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WithoutUsageTheFooterEstimatesTheTokensAndMarksThem()
+    {
+        var r = new Recorder().Feed([
+            """{"type":"assistant","message":{"content":[{"type":"text","text":"Forty characters of a reply, near enough."}]},"parent_tool_use_id":null,"uuid":"a","session_id":"s"}""",
+            """{"type":"result","subtype":"success","is_error":false,"result":"Forty characters of a reply, near enough.","session_id":"s"}""",
+        ]);
+        var stats = r.Single<EngineEvent.Finished>().Stats!;
+        Assert.False(stats.TokensReported);
+        Assert.Equal("Forty characters of a reply, near enough.".Length / 4, stats.OutputTokens);
+        Assert.Null(stats.TokensPerSecond); // nothing streamed: no speed, and no first token
+        Assert.Null(stats.TimeToFirstToken);
+        Assert.True(stats.Duration >= 0);
+        Assert.StartsWith("~", stats.Summary(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AStreamedTurnIsTimedFromTheStream()
+    {
+        var r = new Recorder();
+        static string Event(string json) => $$"""{"type":"stream_event","event":{{json}},"parent_tool_use_id":null,"session_id":"s"}""";
+        r.Feed([
+            """{"type":"system","subtype":"status","status":"requesting","session_id":"s"}""",
+            Event("""{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}"""),
+            Event("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}"""),
+        ]);
+        Thread.Sleep(120);
+        r.Feed([
+            Event("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" there."}}"""),
+            Event("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":30}}"""),
+            Event("""{"type":"message_stop"}"""),
+            """{"type":"assistant","message":{"content":[{"type":"text","text":"Hello there."}]},"parent_tool_use_id":null,"uuid":"a","session_id":"s"}""",
+            """{"type":"result","subtype":"success","is_error":false,"result":"Hello there.","session_id":"s"}""",
+        ]);
+        var stats = r.Single<EngineEvent.Finished>().Stats!;
+        // The call's own count (its message_delta), its speed after the first token, and the wait for that token.
+        Assert.Equal((30, true), (stats.OutputTokens, stats.TokensReported));
+        Assert.InRange(stats.TokensPerSecond!.Value, 1, 29 / 0.1);
+        Assert.NotNull(stats.TimeToFirstToken);
+    }
+
+    [Fact]
+    public void ACommandTheCliRanItselfHasNoFooter()
+    {
+        var r = new Recorder().Feed([
+            """{"type":"result","subtype":"success","is_error":false,"result":"Compacted.","local_command":"/compact","duration_ms":800,"usage":{"input_tokens":1,"output_tokens":5},"session_id":"s"}""",
+        ]);
+        Assert.Null(r.Single<EngineEvent.Finished>().Stats);
+    }
 }

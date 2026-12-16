@@ -4,9 +4,13 @@ namespace Vision.Core;
 //
 // Vision for macOS works the files out from the tool calls (ChatMeta.swift / FileEdits.swift). Windows already records them
 // exactly, turn by turn, in its checkpoints (see TurnRecorder): each turn's record lists the files it changed with their content
-// before and after and the lines added and removed, and a shell command's changes are found through git. So the panel is the
-// chat's checkpoints added up — for the latest prompt's turn or for the whole chat — and a row's diff runs from what the file held
-// before the first of those turns to what the last one left.
+// before and after and the lines added and removed. A shell command's changes are the files it names (ShellTargets, the Mac's
+// reading) and, in a git repository, its tracked files' changes; Claude Code's are what its permission questions and tool
+// results say (ClaudeCodeCheckpoints). So the panel is the chat's checkpoints added up — for the latest prompt's turn or for the
+// whole chat — and a row's diff runs from what the file held before the first of those turns to what the last one left.
+//
+// A rewind is the person's doing, not the agent's: rewinds are never rows, and a turn that was rewound is left out (its changes
+// were put back) — unless its rewind was rewound in turn.
 
 /// <summary>Which turns the panel adds up.</summary>
 public enum ChangedFilesScope { LatestPrompt, WholeChat }
@@ -21,11 +25,15 @@ public enum ChangedFilesScope { LatestPrompt, WholeChat }
 /// <param name="After">Hash of what the last turn left (null: deleted).</param>
 /// <param name="Skipped">Why its content wasn't kept, when it wasn't (too large, unreadable): no diff then.</param>
 /// <param name="Late">The last change came after its turn had ended: what is on disk now stands for what it left.</param>
+/// <param name="Live">The last change is the running turn's (<see cref="TurnCheckpoint.Running"/>): what is on disk now is what it
+/// left so far — <paramref name="After"/> names no kept object.</param>
+/// <param name="Counted">Some turn counted its lines; false when none could (what it held before wasn't kept).</param>
 public sealed record ChangedFile(string Path, CheckpointChange Change, int Added, int Removed, bool Binary, int Turns,
-                                 DateTimeOffset LastAt, string? Before, string? After, string? Skipped = null, bool Late = false)
+                                 DateTimeOffset LastAt, string? Before, string? After, string? Skipped = null, bool Late = false,
+                                 bool Live = false, bool Counted = true)
 {
-    /// <summary>"+12 −3", or "binary".</summary>
-    public string Counts => Binary ? "binary" : $"+{Added} −{Removed}";
+    /// <summary>"+12 −3", "binary", or nothing when the lines weren't counted.</summary>
+    public string Counts => Binary ? "binary" : Counted ? $"+{Added} −{Removed}" : "";
 
     /// <summary>"A", "M" or "D" — the badge.</summary>
     public string Letter => Change switch { CheckpointChange.Created => "A", CheckpointChange.Deleted => "D", _ => "M" };
@@ -45,7 +53,9 @@ public static class ChangedFiles
     public static IReadOnlyList<TurnCheckpoint> Turns(CheckpointStore store, string chatId, TurnRecorder? running = null)
     {
         var turns = store.List(chatId).ToList();
-        if (running?.Measure() is { Changed.Count: > 0 } live) turns.Add(live);
+        // Read after the records: a turn that has ended by now is either among them or about to be (its own refresh follows), so
+        // it never counts twice.
+        if (running is { IsFinished: false } && running.Measure() is { Changed.Count: > 0 } live) turns.Add(live);
         return turns;
     }
 
@@ -54,21 +64,38 @@ public static class ChangedFiles
                                                  string? latestPromptId, DateTimeOffset? latestPromptAt) =>
         Summarize(InScope(Turns(store, chatId, running), scope, latestPromptId, latestPromptAt));
 
-    /// <summary>The turns <paramref name="scope"/> covers. The latest prompt's are its own turn (a turn's id is its prompt's) and the
-    /// turns of no prompt that began after it was sent (the harness's own, "auto-…", and rewinds); the whole chat's are all of them.</summary>
+    /// <summary>The agent's turns <paramref name="scope"/> covers. The latest prompt's are its own turn (a turn's id is its prompt's)
+    /// and the harness's own turns ("auto-…") that began after it was sent; the whole chat's are all of them. Rewinds are the
+    /// person's doing and never count, and a turn that was rewound is left out — its changes were put back — unless the rewind was
+    /// rewound in turn.</summary>
     public static IReadOnlyList<TurnCheckpoint> InScope(IEnumerable<TurnCheckpoint> turns, ChangedFilesScope scope,
                                                         string? latestPromptId, DateTimeOffset? latestPromptAt)
     {
-        if (scope == ChangedFilesScope.WholeChat) return turns.ToList();
+        var all = turns.ToList();
+        var rewinds = all.Where(IsRewind).ToList();
+        var agents = all.Where(t => !IsRewind(t) && !StillRewound(t, rewinds)).ToList();
+        if (scope == ChangedFilesScope.WholeChat) return agents;
         if (latestPromptId is null && latestPromptAt is null) return [];
         // (A second's slack: a record keeps its times to the whole second.)
-        return turns.Where(t => t.Id == latestPromptId
-                                || (latestPromptAt is { } at && IsPromptless(t) && t.StartedAt >= at.AddSeconds(-1))).ToList();
+        return agents.Where(t => t.Id == latestPromptId
+                                 || (latestPromptAt is { } at && IsAutomatic(t) && t.StartedAt >= at.AddSeconds(-1))).ToList();
     }
 
-    /// <summary>A turn no prompt of the person's started: the harness's own, or a rewind.</summary>
-    private static bool IsPromptless(TurnCheckpoint turn) =>
-        turn.Id.StartsWith("auto-", StringComparison.Ordinal) || turn.Id.StartsWith("rewind-", StringComparison.Ordinal);
+    /// <summary>A rewind, recorded as a turn of its own.</summary>
+    public static bool IsRewind(TurnCheckpoint turn) => turn.Id.StartsWith("rewind-", StringComparison.Ordinal);
+
+    /// <summary>A turn the harness started by itself (background agents finished).</summary>
+    private static bool IsAutomatic(TurnCheckpoint turn) => turn.Id.StartsWith("auto-", StringComparison.Ordinal);
+
+    /// <summary>The turn was rewound and its rewind still stands: the rewind recorded when it was marked rewound (within a couple
+    /// of seconds: records keep whole seconds) wasn't itself rewound since. Without the rewind's record (it changed nothing, or was
+    /// pruned), the mark stands.</summary>
+    private static bool StillRewound(TurnCheckpoint turn, IReadOnlyList<TurnCheckpoint> rewinds)
+    {
+        if (turn.RewoundAt is not { } at) return false;
+        var rewind = rewinds.Where(r => Math.Abs((r.StartedAt - at).TotalSeconds) <= 2).MinBy(r => Math.Abs((r.StartedAt - at).TotalSeconds));
+        return rewind?.RewoundAt is null || rewind.RewoundAt < at;
+    }
 
     /// <summary>One row per file, the most recently touched first. Turns may come in any order; they are added up oldest first.</summary>
     public static IReadOnlyList<ChangedFile> Summarize(IEnumerable<TurnCheckpoint> turns)
@@ -81,7 +108,7 @@ public static class ChangedFiles
                 if (!rows.TryGetValue(file.Path, out var row))
                 {
                     rows[file.Path] = new ChangedFile(file.Path, file.Change, file.Added, file.Removed, file.Binary, 1, turn.UpdatedAt,
-                        file.Before, file.After, file.Skipped, file.IsLate);
+                        file.Before, file.After, file.Skipped, file.IsLate, turn.Running, file.Counted);
                     continue;
                 }
                 rows[file.Path] = row with
@@ -95,6 +122,8 @@ public static class ChangedFiles
                     After = file.After,
                     Skipped = file.Skipped ?? row.Skipped,
                     Late = file.IsLate,
+                    Live = turn.Running,
+                    Counted = row.Counted || file.Counted,
                 };
             }
         }
@@ -109,11 +138,12 @@ public static class ChangedFiles
         _ => CheckpointChange.Modified,                            // edited; or deleted and written again: replaced
     };
 
-    /// <summary>"4 files · +120 −35" — the panel's totals line (binary files count as files, not lines).</summary>
+    /// <summary>"4 files · +120 −35" — the panel's totals line (binary files, and files whose lines weren't counted, count as files,
+    /// not lines).</summary>
     public static string Totals(IReadOnlyList<ChangedFile> rows)
     {
         var text = $"{rows.Count} file{(rows.Count == 1 ? "" : "s")}";
-        var counted = rows.Where(r => !r.Binary).ToList();
+        var counted = rows.Where(r => !r.Binary && r.Counted).ToList();
         if (counted.Count > 0) text += $" · +{counted.Sum(r => r.Added)} −{counted.Sum(r => r.Removed)}";
         return text;
     }
@@ -126,9 +156,11 @@ public static class ChangedFiles
 
     /// <summary>The empty panel's second line: what shows up here.</summary>
     public const string Explanation =
-        "Files the agent writes, edits or deletes — with its file tools, or with commands it runs in a git repository — appear here.";
+        "Files the agent writes, edits or deletes appear here — with its file tools, with commands that name the file, and with any " +
+        "command in a git repository.";
 
-    /// <summary>The row's unified diff across its turns, or a sentence saying why there is none.</summary>
+    /// <summary>The row's unified diff across its turns, or a sentence saying why there is none. A row the running turn changed
+    /// last is compared with what the file holds now.</summary>
     public static string Diff(CheckpointStore store, ChangedFile row, string? root = null) =>
-        CheckpointRewind.Diff(store, row.AsCheckpointFile(), root);
+        CheckpointRewind.Diff(store, row.AsCheckpointFile(), root, current: row.Live);
 }

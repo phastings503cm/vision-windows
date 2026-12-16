@@ -67,11 +67,11 @@ public sealed class ChangedFilesTests : IDisposable
     }
 
     [Fact]
-    public void TheLatestPromptIsItsOwnTurnAndAnyThatBeganAfterIt()
+    public void TheLatestPromptIsItsOwnTurnAndTheHarnesssOwnThatBeganAfterIt()
     {
         var turns = new[] { Turn("p1", 0), Turn("auto-0", 1), Turn("p2", 5), Turn("auto-1", 7), Turn("rewind-1", 8) };
 
-        Assert.Equal(["p2", "auto-1", "rewind-1"],
+        Assert.Equal(["p2", "auto-1"],
             ChangedFiles.InScope(turns, ChangedFilesScope.LatestPrompt, "p2", T0.AddMinutes(5)).Select(t => t.Id));
         // Another prompt's turn never counts as the latest one's, however close in time (records keep whole seconds).
         var close = new[] { Turn("p1", 0), Turn("auto-2", 0) };
@@ -79,7 +79,59 @@ public sealed class ChangedFilesTests : IDisposable
         // A prompt that changed nothing: nothing, not an older prompt's files.
         Assert.Empty(ChangedFiles.InScope(turns, ChangedFilesScope.LatestPrompt, "p3", T0.AddMinutes(10)));
         Assert.Empty(ChangedFiles.InScope(turns, ChangedFilesScope.LatestPrompt, null, null));
-        Assert.Equal(5, ChangedFiles.InScope(turns, ChangedFilesScope.WholeChat, "p3", T0.AddMinutes(10)).Count);
+        Assert.Equal(4, ChangedFiles.InScope(turns, ChangedFilesScope.WholeChat, "p3", T0.AddMinutes(10)).Count); // (not the rewind)
+    }
+
+    [Fact]
+    public void ARewindIsThePersonsDoingNotTheAgents()
+    {
+        // Prompt 1 created Notes.md; prompt 2 asked a question; then the person rewound prompt 1.
+        var p1 = Turn("p1", 0, File("/w/Notes.md", null, "n1", added: 10));
+        p1.RewoundAt = T0.AddMinutes(6);
+        var p2 = Turn("p2", 5);
+        var rewind = Turn("rewind-1", 6, File("/w/Notes.md", "n1", null, removed: 10));
+        TurnCheckpoint[] turns = [p1, p2, rewind];
+
+        // Not the agent deleting it in prompt 2, nor the agent's file still standing: nothing.
+        Assert.Equal(["p2"], ChangedFiles.InScope(turns, ChangedFilesScope.LatestPrompt, "p2", T0.AddMinutes(5)).Select(t => t.Id));
+        Assert.Empty(ChangedFiles.Summarize(ChangedFiles.InScope(turns, ChangedFilesScope.LatestPrompt, "p2", T0.AddMinutes(5))));
+        Assert.Equal(["p2"], ChangedFiles.InScope(turns, ChangedFilesScope.WholeChat, "p2", T0.AddMinutes(5)).Select(t => t.Id));
+        Assert.Empty(ChangedFiles.Summarize(ChangedFiles.InScope(turns, ChangedFilesScope.WholeChat, "p2", T0.AddMinutes(5))));
+
+        // The rewind rewound in turn: the agent's file is back, as it made it.
+        rewind.RewoundAt = T0.AddMinutes(8);
+        var undo = Turn("rewind-2", 8, File("/w/Notes.md", null, "n1", added: 10));
+        var row = Assert.Single(ChangedFiles.Summarize(ChangedFiles.InScope([p1, p2, rewind, undo], ChangedFilesScope.WholeChat, "p2", T0.AddMinutes(5))));
+        Assert.Equal(("/w/Notes.md", "A", "+10 −0", 1), (row.Path, row.Letter, row.Counts, row.Turns));
+    }
+
+    [Fact]
+    public void AFileWhoseLinesWerentCountedShowsNoCounts()
+    {
+        var notebook = File("/w/a.ipynb", CheckpointFile.NotSeen, "h2");
+        notebook.Skipped = TurnRecorder.ClaudeCodeEdited;
+        var rows = ChangedFiles.Summarize([Turn("p1", 0, notebook, File("/w/b.cs", "b0", "b1", added: 2, removed: 1))]);
+
+        var row = rows.Single(r => r.Path == "/w/a.ipynb");
+        Assert.Equal(("M", false, ""), (row.Letter, row.Counted, row.Counts));
+        Assert.Equal("2 files · +2 −1", ChangedFiles.Totals(rows));
+        Assert.Equal($"No diff: {TurnRecorder.ClaudeCodeEdited}.", ChangedFiles.Diff(Store, row));
+    }
+
+    [Fact]
+    public void ATurnThatEndsWhileTheRowsAreReadCountsOnce()
+    {
+        var store = Store;
+        var file = _work.Write("a.txt", "1\n");
+        var running = new TurnRecorder(store, "chat-1", "p1", _work.Path, "Now", T0);
+        running.BeforeChange(file, "edit");
+        System.IO.File.WriteAllText(file, "1\n2\n");
+        // The panel took the running turn on the UI thread; the turn ended and was saved before its pass read the records.
+        Assert.NotNull(running.Finish(T0.AddMinutes(1)));
+
+        var row = Assert.Single(ChangedFiles.For(store, "chat-1", running, ChangedFilesScope.WholeChat, "p1", T0));
+        Assert.Equal((1, 1, 0), (row.Turns, row.Added, row.Removed));
+        Assert.False(row.Live);
     }
 
     [Fact]
@@ -109,10 +161,13 @@ public sealed class ChangedFilesTests : IDisposable
 
         var latest = ChangedFiles.For(store, "chat-1", running, ChangedFilesScope.LatestPrompt, "p2", T0.AddMinutes(5));
         var created = latest.Single(r => r.Path == fresh);
-        Assert.Equal((CheckpointChange.Created, 3, 0), (created.Change, created.Added, created.Removed));
+        Assert.Equal((CheckpointChange.Created, 3, 0, true), (created.Change, created.Added, created.Removed, created.Live));
         var edited = latest.Single(r => r.Path == old);
         Assert.Equal((CheckpointChange.Modified, 1, 1), (edited.Change, edited.Added, edited.Removed));
         Assert.Null(store.Load("chat-1", "p2")); // measured, not saved
+        // Nor is what the files hold now kept: each pass would leave another copy behind.
+        Assert.False(store.Has(CheckpointStore.Hash(System.IO.File.ReadAllBytes(fresh))));
+        Assert.False(store.Has(CheckpointStore.Hash(System.IO.File.ReadAllBytes(old))));
 
         var whole = ChangedFiles.For(store, "chat-1", running, ChangedFilesScope.WholeChat, "p2", T0.AddMinutes(5));
         var both = whole.Single(r => r.Path == old);
@@ -123,6 +178,9 @@ public sealed class ChangedFilesTests : IDisposable
         Assert.Contains("+2", diff, StringComparison.Ordinal);
         Assert.DoesNotContain("+two", diff, StringComparison.Ordinal);
         Assert.Contains("--- /dev/null", ChangedFiles.Diff(store, whole.Single(r => r.Path == fresh), _work.Path), StringComparison.Ordinal);
+        // The diff is read from the file as it is when it is shown.
+        System.IO.File.WriteAllText(old, "one\nthree\n");
+        Assert.Contains("+three", ChangedFiles.Diff(store, both, _work.Path), StringComparison.Ordinal);
     }
 
     [Fact]
