@@ -11,11 +11,16 @@ namespace Vision.App.Model;
 /// and hands it to <see cref="ActiveAgents.Collect"/>. A change to any of it — a turn starting or stopping, its phase, the tool in
 /// flight, a subagent, a background agent, the task lists — schedules the next refresh; no timer polls. Refreshes come at most
 /// one per <see cref="RefreshThrottle.Interval"/> whatever streams in between, and <see cref="Changed"/> is raised only when the
-/// list really changed, so a chat streaming its answer doesn't redraw the sidebar on every token. UI thread only.</summary>
+/// list really changed, so a chat streaming its answer doesn't redraw the sidebar on every token. UI thread only.
+///
+/// It follows the chats only between <see cref="Start"/> and <see cref="Stop"/> (while the sidebar shows). Each Start looks
+/// afresh: the first-seen times are forgotten (a chat may have finished and started again unseen meanwhile) and the list is
+/// announced even when it is what it was, so whoever shows it picks up again.</summary>
 public sealed class ActiveAgentsRegistry
 {
     private readonly AgentHost _host;
-    private readonly RunningClock _clock = new();
+    private readonly Func<DateTimeOffset> _now;
+    private readonly RunningClock _clock;
     private readonly RefreshThrottle _throttle;
     private readonly DispatcherTimer _timer;
     private readonly HashSet<SessionVM> _watched = [];
@@ -31,9 +36,12 @@ public sealed class ActiveAgentsRegistry
         nameof(SessionVM.RunningBackgroundJobs),
     ];
 
-    public ActiveAgentsRegistry(AgentHost host, TimeSpan? interval = null)
+    /// <param name="now">The wall clock for first sightings (tests pass their own).</param>
+    public ActiveAgentsRegistry(AgentHost host, TimeSpan? interval = null, Func<DateTimeOffset>? now = null)
     {
         _host = host;
+        _now = now ?? (() => DateTimeOffset.Now);
+        _clock = new RunningClock(_now);
         _throttle = new RefreshThrottle(interval ?? TimeSpan.FromMilliseconds(500));
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = _throttle.Interval };
         _timer.Tick += (_, _) =>
@@ -49,17 +57,21 @@ public sealed class ActiveAgentsRegistry
     /// <summary>Raised (on the UI thread) when <see cref="Agents"/> changed.</summary>
     public event Action? Changed;
 
-    /// <summary>Follow the chats until <see cref="Stop"/>.</summary>
+    /// <summary>Follow the chats until <see cref="Stop"/>. <see cref="Changed"/> is raised at once, changed or not.</summary>
     public void Start()
     {
         if (_running) return;
         _running = true;
-        _watchingSince = DateTimeOffset.Now;
+        _watchingSince = _now();
+        // A chat seen running before the last Stop may have finished and started again unseen since (Mac 319ee89).
+        _clock.Clear();
         _host.Sessions.CollectionChanged += OnSessionsChanged;
         _host.QueueChanged += Schedule;
         _host.AutomationStarted += OnAutomationStarted;
         foreach (var vm in _host.Sessions) Watch(vm);
-        Refresh();
+        // Nobody followed the list while it was stopped (a hidden sidebar's clock stood still too): announce it even
+        // when it is what it was.
+        if (!Refresh()) Changed?.Invoke();
     }
 
     public void Stop()
@@ -74,17 +86,18 @@ public sealed class ActiveAgentsRegistry
         _timer.Stop();
     }
 
-    /// <summary>Read the chats now.</summary>
-    public void Refresh()
+    /// <summary>Read the chats now. True when the list changed (and <see cref="Changed"/> was raised).</summary>
+    public bool Refresh()
     {
-        if (!_running) return;
+        if (!_running) return false;
         _throttle.Refreshed();
         _timer.Stop();
         _clock.Keep(_host.Sessions.Select(s => s.Id));
         var next = ActiveAgents.Collect(_host.ActiveAgentSources(_clock.Seen), _watchingSince);
-        if (ActiveAgents.Same(next, Agents)) return;
+        if (ActiveAgents.Same(next, Agents)) return false;
         Agents = next;
         Changed?.Invoke();
+        return true;
     }
 
     /// <summary>Something that can change the list changed: refresh soon, but not sooner than the interval after the last one,

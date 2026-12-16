@@ -49,7 +49,8 @@ public sealed record ActiveAgent(string Id, ActiveAgentGroup Group, string Title
     public DateTimeOffset? StartedAt { get; init; }
     /// <summary>What it is doing right now ("Execution · Running grep", "Waiting for your permission").</summary>
     public string? Phase { get; init; }
-    /// <summary>Null when it can't be stopped on its own (a foreground subagent stops with its chat's turn).</summary>
+    /// <summary>What the row's stop does. A foreground subagent runs inside its chat's turn, so its stop is the chat's own (the
+    /// turn, or the task list working it). Null when nothing here can stop it.</summary>
     public ActiveAgentStop? Stop { get; init; }
     /// <summary>It is waiting for a yes or no.</summary>
     public bool NeedsAttention { get; init; }
@@ -130,8 +131,14 @@ public static class ActiveAgents
         foreach (var source in sources)
         {
             if (!source.HasActivity) continue;
-            if (source.Running) agents.Add(ChatAgent(source, watchingSince ?? DateTimeOffset.MinValue, slack ?? DefaultSlack));
-            agents.AddRange(Subagents(source));
+            ActiveAgentStop? turnStop = null;
+            if (source.Running)
+            {
+                var chat = ChatAgent(source, watchingSince ?? DateTimeOffset.MinValue, slack ?? DefaultSlack);
+                agents.Add(chat);
+                turnStop = chat.Stop;
+            }
+            agents.AddRange(Subagents(source, turnStop));
         }
         return agents
             .Select((agent, index) => (agent, index))
@@ -223,14 +230,15 @@ public static class ActiveAgents
 
     /// <summary>The chat's running subagents, then any running background agent the roster doesn't know about. A background
     /// subagent is in both the roster (which knows its server and what it is doing) and the background pool (which can stop
-    /// it); they share the description, so each pool job is matched once.</summary>
-    private static IEnumerable<ActiveAgent> Subagents(ActiveAgentSource source)
+    /// it); they share the description, so each pool job is matched once. A foreground subagent is part of its chat's turn
+    /// and stops with it: its row stops the turn (<paramref name="turnStop"/>), as the activity list's does.</summary>
+    private static IEnumerable<ActiveAgent> Subagents(ActiveAgentSource source, ActiveAgentStop? turnStop)
     {
         var unmatched = source.BackgroundJobs.Where(j => j.Status == BackgroundAgentStatus.Running).ToList();
         var agents = new List<ActiveAgent>();
         foreach (var run in source.Runs.Where(r => r.IsRunning))
         {
-            ActiveAgentStop? stop = null;
+            var stop = run.Background ? null : turnStop;
             if (run.Background && unmatched.FindIndex(j => j.Description == run.Description) is var index and >= 0)
             {
                 stop = new ActiveAgentStop(ActiveAgentStopKind.BackgroundJob, source.Id, unmatched[index].Id);
@@ -280,6 +288,10 @@ public sealed class RunningClock(Func<DateTimeOffset>? now = null)
         _since[id] = at;
         return at;
     }
+
+    /// <summary>Forget every chat: watching starts again, and a chat seen running before may have finished and started again
+    /// unseen since (Mac 319ee89).</summary>
+    public void Clear() => _since.Clear();
 
     /// <summary>Forget every chat not in <paramref name="ids"/> (deleted ones).</summary>
     public void Keep(IEnumerable<string> ids)

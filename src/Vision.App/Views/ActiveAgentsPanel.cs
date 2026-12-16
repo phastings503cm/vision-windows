@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Vision.App.Infrastructure;
@@ -100,6 +99,7 @@ public sealed class ActiveAgentsPanel : UserControl
 
     private bool Collapsed => _model.Config.ActiveAgentsCollapsed;
 
+    /// <summary>Starting again redraws (the registry announces its list on Start), which restarts the elapsed clock.</summary>
     private void Follow()
     {
         if (IsVisible && IsLoaded) _registry.Start();
@@ -233,7 +233,8 @@ public sealed class ActiveAgentsPanel : UserControl
         return button;
     }
 
-    /// <summary>One working agent: what it is, on which model, what it is doing, for how long; a click opens its chat.</summary>
+    /// <summary>One working agent: what it is, on which model, what it is doing, for how long; a click opens its chat. The row is
+    /// a button, so the keyboard and screen readers reach it by name and can invoke it; its stop is a button of its own.</summary>
     private sealed class AgentRow
     {
         private readonly ActiveAgentsPanel _panel;
@@ -244,7 +245,7 @@ public sealed class ActiveAgentsPanel : UserControl
         private bool? _attention;
         private ActiveAgent _agent = null!;
 
-        public Border Element { get; }
+        public Button Element { get; }
 
         public AgentRow(ActiveAgentsPanel panel)
         {
@@ -266,30 +267,15 @@ public sealed class ActiveAgentsPanel : UserControl
             grid.Children.Add(_icon);
             grid.Children.Add(lines);
             grid.Children.Add(_elapsed);
-            Element = new Border
+            // (The stop button inside marks its click handled, so it doesn't open the chat too.)
+            Element = new Button
             {
-                Child = grid, Padding = new Thickness(8, 3, 4, 3), CornerRadius = new CornerRadius(5), Background = Brushes.Transparent,
-                Cursor = Cursors.Hand, Focusable = true, FocusVisualStyle = null,
+                Content = grid, Padding = new Thickness(8, 3, 4, 3), HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Top,
             };
-            Element.MouseEnter += (_, _) => Element.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-            Element.MouseLeave += (_, _) => Element.Background = Brushes.Transparent;
-            Element.GotKeyboardFocus += (_, _) => Element.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-            Element.LostKeyboardFocus += (_, _) => Element.Background = Brushes.Transparent;
-            Element.MouseLeftButtonUp += (_, e) =>
-            {
-                if (e.Handled) return;
-                _panel.Open(_agent);
-                e.Handled = true;
-            };
-            Element.KeyDown += (_, e) =>
-            {
-                if (e.Key is Key.Enter or Key.Space)
-                {
-                    _panel.Open(_agent);
-                    e.Handled = true;
-                }
-            };
-            // The stop is also on the row's menu, for the keyboard and screen readers.
+            Element.SetResourceReference(StyleProperty, "SubtleButton");
+            Element.Click += (_, _) => _panel.Open(_agent);
+            // The stop is also on the row's menu.
             var menu = new ContextMenu();
             var open = new MenuItem { Header = "Open Chat" };
             open.Click += (_, _) => _panel.Open(_agent);
@@ -306,7 +292,7 @@ public sealed class ActiveAgentsPanel : UserControl
 
         private readonly MenuItem _stopItem;
         private readonly Grid _grid;
-        /// <summary>Only while the agent can be stopped on its own (a foreground subagent stops with its chat's turn).</summary>
+        /// <summary>Only while something here can stop the agent.</summary>
         private Button? _stopButton;
 
         public void Update(ActiveAgent agent)
@@ -324,10 +310,13 @@ public sealed class ActiveAgentsPanel : UserControl
                     ? Ui.Glyph(Icons.Shield, 11, "SystemFillColorCautionBrush")
                     : new Spinner { Width = 11, Height = 11, HorizontalAlignment = HorizontalAlignment.Left }.WithBrush("AccentTextFillColorPrimaryBrush");
             }
-            var stopHelp = agent.Stop?.Kind switch
+            // A foreground subagent's stop is its chat's own: say so, since the chat's turn stops with it.
+            var stopHelp = (agent.Group, agent.Stop?.Kind) switch
             {
-                ActiveAgentStopKind.Queue => "Stop this task list (its task goes back in line)",
-                ActiveAgentStopKind.BackgroundJob => "Stop this background agent",
+                (_, ActiveAgentStopKind.BackgroundJob) => "Stop this background agent",
+                (ActiveAgentGroup.Subagents, ActiveAgentStopKind.Queue) => "Stop this subagent and its chat's task list (the task goes back in line)",
+                (ActiveAgentGroup.Subagents, _) => "Stop this subagent and its chat's turn",
+                (_, ActiveAgentStopKind.Queue) => "Stop this task list (its task goes back in line)",
                 _ => "Stop this agent",
             };
             if (agent.Stop is not null && _stopButton is null)
@@ -347,7 +336,7 @@ public sealed class ActiveAgentsPanel : UserControl
                 _stopButton.ToolTip = stopHelp;
                 AutomationProperties.SetName(_stopButton, stopHelp);
             }
-            _stopItem.Header = agent.Stop is null ? "Stops with its chat's turn" : stopHelp;
+            _stopItem.Header = agent.Stop is null ? "Can't be stopped from here yet" : stopHelp;
             _stopItem.IsEnabled = agent.Stop is not null;
             var tooltip = new List<string> { agent.Title };
             if (agent.Detail is { } detail) tooltip.Add(detail);

@@ -78,20 +78,26 @@ public sealed partial class AgentHost
     /// <summary>Come back to the thread that was last open, or start one.</summary>
     public SessionVM EnterAgentMode()
     {
-        if (Selected is { IsAgent: false } plain) _lastChatBeforeAgent = plain.Id;
         var threads = AgentThreads;
         var existing = threads.FirstOrDefault(s => s.Id == _lastAgentThread) ?? threads.FirstOrDefault();
-        if (existing is not null)
-        {
-            // An Agent thread outlives the visit: it is the same thread the user comes back to, so it carries the Agent
-            // mode preset rather than whatever it was created with. Without this a thread made before full access was
-            // granted would keep asking for approval that nobody is present to give.
-            var wanted = Config.PresetFor(PresetSection.Agent);
-            if (existing.Preset != wanted) SetSessionPreset(existing, wanted);
-            SelectedId = existing.Id;
-            return existing;
-        }
+        if (existing is not null) return EnterAgentMode(existing);
+        if (Selected is { IsAgent: false } plain) _lastChatBeforeAgent = plain.Id;
         return NewAgentThread();
+    }
+
+    /// <summary>Come into Agent mode on <paramref name="thread"/> (the Active Agents list opens one): the way the mode's button
+    /// comes in, so leaving goes back to the chat that was open, and the thread carries the mode's preset.</summary>
+    public SessionVM EnterAgentMode(SessionVM thread)
+    {
+        if (Selected is { IsAgent: false } plain) _lastChatBeforeAgent = plain.Id;
+        // An Agent thread outlives the visit: it is the same thread the user comes back to, so it carries the Agent
+        // mode preset rather than whatever it was created with. Without this a thread made before full access was
+        // granted would keep asking for approval that nobody is present to give.
+        var wanted = Config.PresetFor(PresetSection.Agent);
+        if (thread.Preset != wanted) SetSessionPreset(thread, wanted);
+        _lastAgentThread = thread.Id;
+        SelectedId = thread.Id;
+        return thread;
     }
 
     private string? _lastAgentThread;

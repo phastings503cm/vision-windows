@@ -482,6 +482,132 @@ public sealed class RunsTests : IDisposable
         return Task.CompletedTask;
     });
 
+    /// <summary>The sidebar hidden and shown again: the list is announced even when it is what it was (the panel's elapsed
+    /// clock starts again with it), and a chat that finished and started again unseen gets a fresh clock (Mac 319ee89).</summary>
+    [Fact]
+    public void TheActiveAgentsListStartsAfreshEachTimeItIsShown() => Run(host =>
+    {
+        var now = new DateTimeOffset(2026, 12, 15, 10, 0, 0, TimeSpan.Zero);
+        var registry = new ActiveAgentsRegistry(host, TimeSpan.FromMilliseconds(20), () => now);
+        var changes = 0;
+        registry.Changed += () => changes++;
+        var chat = Chat(host);
+        chat.Running = true;
+        try
+        {
+            registry.Start();
+            Assert.Equal(1, changes);
+            Assert.Equal(now, registry.Agents.Single().StartedAt);
+
+            // Hidden, then shown with nothing changed: told all the same.
+            registry.Stop();
+            registry.Start();
+            Assert.Equal(2, changes);
+            Assert.Equal(now, registry.Agents.Single().StartedAt);
+
+            // Hidden at 10:01; the turn ends and another starts at 10:20, unseen; shown at 10:21.
+            now = now.AddMinutes(1);
+            registry.Stop();
+            chat.Running = false;
+            now = now.AddMinutes(19);
+            chat.Running = true;
+            now = now.AddMinutes(1);
+            registry.Start();
+            Assert.Equal(3, changes);
+            Assert.Equal(now, registry.Agents.Single().StartedAt); // not 10:00
+        }
+        finally
+        {
+            registry.Stop();
+            chat.Running = false;
+        }
+        return Task.CompletedTask;
+    });
+
+    /// <summary>A task list's row stops the list (as its own Stop does): the task goes back in line and the chat stops.</summary>
+    [Fact]
+    public void ATaskListsRowStopsTheListAndPutsItsTaskBackInLine() => Run(async host =>
+    {
+        var gate = new TaskCompletionSource();
+        _server.Reset((_, _) => new FakeReply.Gated(gate.Task, "ok"));
+        var registry = new ActiveAgentsRegistry(host, TimeSpan.FromMilliseconds(20));
+        registry.Start();
+        try
+        {
+            var chat = Chat(host);
+            var task = host.QueueAdd(chat.Id, "Write the README");
+            host.StartQueue(chat.Id);
+            await WaitUntil("out", () => _server.Seen.Count == 1);
+            await WaitUntil("listed as the list's task", () =>
+            {
+                registry.Refresh();
+                return registry.Agents.Any(a => a.Id == chat.Id && a.Group == ActiveAgentGroup.Unattended);
+            });
+            var agent = registry.Agents.Single(a => a.Id == chat.Id);
+            Assert.Equal(new ActiveAgentStop(ActiveAgentStopKind.Queue, chat.Id), agent.Stop);
+
+            host.StopActiveAgent(agent);
+            Assert.False(host.IsQueueRunning(chat.Id));
+            await WaitUntil("stopped", () => !host.IsQueueStopping(chat.Id) && !chat.Running);
+            Assert.Equal(QueueTaskStatus.Queued, host.Queue.Find(task.Id)?.Status);
+            await WaitUntil("gone from the list", () => registry.Agents.Count == 0);
+        }
+        finally
+        {
+            registry.Stop();
+            gate.TrySetResult();
+        }
+    });
+
+    /// <summary>A background agent's row stops that agent alone, through its chat's background pool.</summary>
+    [Fact]
+    public void ABackgroundAgentsRowStopsThatAgent() => Run(async host =>
+    {
+        var neverFinishes = new TaskCompletionSource();
+        _server.Reset((request, _) =>
+        {
+            if (request.System.StartsWith("You are a focused subagent", StringComparison.Ordinal)) return new FakeReply.Gated(neverFinishes.Task, "Report.");
+            if (request.LastUser.Contains("Your background agents finished")) return new FakeReply.Text("Noted.");
+            if (request.Fresh) return new FakeReply.ToolCall("agent", """{"description":"Audit the tests","prompt":"look","run_in_background":true}""");
+            return new FakeReply.Text("Launched.");
+        });
+        var registry = new ActiveAgentsRegistry(host, TimeSpan.FromMilliseconds(20));
+        registry.Start();
+        try
+        {
+            var chat = Chat(host);
+            host.Send("audit the tests in the background", chat.Id);
+            await WaitUntil("launched", () => !chat.Running && chat.RunningBackgroundJobs.Count == 1);
+            await WaitUntil("listed", () => registry.Agents.Any(a => a.Stop?.Kind == ActiveAgentStopKind.BackgroundJob));
+            var agent = registry.Agents.Single(a => a.Stop?.Kind == ActiveAgentStopKind.BackgroundJob);
+            var job = chat.RunningBackgroundJobs.Single();
+            Assert.Equal((ActiveAgentGroup.Subagents, chat.Id, "Audit the tests"), (agent.Group, agent.SessionId, agent.Title));
+            Assert.Equal(new ActiveAgentStop(ActiveAgentStopKind.BackgroundJob, chat.Id, job.Id), agent.Stop);
+
+            host.StopActiveAgent(agent);
+            await WaitUntil("stopped", () => chat.RunningBackgroundJobs.Count == 0);
+            await WaitUntil("gone from the list", () => registry.Agents.All(a => a.Stop?.Kind != ActiveAgentStopKind.BackgroundJob));
+        }
+        finally
+        {
+            registry.Stop();
+            neverFinishes.TrySetResult();
+        }
+    });
+
+    /// <summary>Which mode a row opens its chat in: an Agent thread in Agent mode; an ordinary chat where it is listed.</summary>
+    [Fact]
+    public void ARowOpensItsChatInTheModeThatListsIt()
+    {
+        Assert.Equal(WorkspaceMode.Agent, AppModel.RevealMode(WorkspaceMode.Chat, agentThread: true));
+        Assert.Equal(WorkspaceMode.Agent, AppModel.RevealMode(WorkspaceMode.Automations, agentThread: true));
+        Assert.Equal(WorkspaceMode.Agent, AppModel.RevealMode(WorkspaceMode.Agent, agentThread: true));
+        Assert.Equal(WorkspaceMode.Chat, AppModel.RevealMode(WorkspaceMode.Chat, agentThread: false));
+        Assert.Equal(WorkspaceMode.Code, AppModel.RevealMode(WorkspaceMode.Code, agentThread: false));
+        Assert.Equal(WorkspaceMode.Chat, AppModel.RevealMode(WorkspaceMode.Agent, agentThread: false));
+        Assert.Equal(WorkspaceMode.Chat, AppModel.RevealMode(WorkspaceMode.Automations, agentThread: false));
+    }
+
     // MARK: Subagents on their route
 
     /// <summary>The fake server, with a hosted worker (api.kimi.com) whose key can't list models — and every request body kept.</summary>

@@ -70,11 +70,30 @@ public sealed class ActiveAgentsTests
         Assert.All(agents, a => Assert.Equal((ActiveAgentGroup.Subagents, "c"), (a.Group, a.SessionId)));
         var foreground = agents[0];
         Assert.Equal(("Spark 2", "grep: Remove", "explore · from “Ship it”"), (foreground.Model, foreground.Phase, foreground.Detail));
-        Assert.Null(foreground.Stop); // it stops with its chat's turn
+        Assert.Null(foreground.Stop); // it stops with its chat's turn, and there is none here
         Assert.Equal(new ActiveAgentStop(ActiveAgentStopKind.BackgroundJob, "c", "j1"), agents[1].Stop);
         Assert.Equal("review, in the background · from “Ship it”", agents[1].Detail);
         Assert.Equal(("Background agent · from “Ship it”", "Working"), (agents[2].Detail, agents[2].Phase));
         Assert.Equal(new ActiveAgentStop(ActiveAgentStopKind.BackgroundJob, "c", "j2"), agents[2].Stop);
+    }
+
+    /// <summary>A foreground subagent runs inside its chat's turn: its stop is the chat row's own, whatever that stops.</summary>
+    [Fact]
+    public void AForegroundSubagentsStopIsItsChatsOwn()
+    {
+        AgentRunInfo[] runs =
+        [
+            new AgentRunInfo("r1", "Find callers", "explore", false, T0),
+            new AgentRunInfo("r2", "Review", "review", true, T0),
+        ];
+        var chat = new ActiveAgentSource("c", "Ship it") { Running = true, SeenRunningAt = T0, Runs = runs };
+        var agents = ActiveAgents.Collect([chat]);
+        Assert.Equal(["c", "c/r1", "c/r2"], agents.Select(a => a.Id));
+        Assert.Equal(new ActiveAgentStop(ActiveAgentStopKind.Session, "c"), agents[1].Stop);
+        Assert.Null(agents[2].Stop); // a background one stops through its pool job, and this one has none yet
+
+        var task = ActiveAgents.Collect([chat with { QueueTaskTitle = "Write the README" }]);
+        Assert.Equal(new ActiveAgentStop(ActiveAgentStopKind.Queue, "c"), task.Single(a => a.Id == "c/r1").Stop);
     }
 
     [Fact]
@@ -155,6 +174,11 @@ public sealed class ActiveAgentsTests
         clock.Keep([]);
         now = T0.AddMinutes(5);
         Assert.Equal(now, clock.Seen("c", true)); // a deleted chat was forgotten
+
+        // Watching again: what was seen before the pause may have ended and started again unseen.
+        now = T0.AddMinutes(20);
+        clock.Clear();
+        Assert.Equal(now, clock.Seen("c", true));
     }
 
     [Fact]

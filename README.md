@@ -591,8 +591,8 @@ subagent's: the server it runs on), what it is doing (*Execution · Running grep
 permission*) and how long it has been at it. Click a row (or press Enter on it) to open its chat, switching to
 Chat or Agent mode if it lives there; a subagent opens the chat that started it. The stop button (also on the
 row's right-click menu) stops a chat's turn, a background agent on its own, or a task list (its task goes back in
-line); a foreground subagent stops with its chat. **Stop All** is at the bottom — folded, a stop beside the
-button — and asks first. The list reads what the chats already track and refreshes at most twice a second, so a
+line); a foreground subagent runs inside its chat's turn, so its stop stops that turn. **Stop All** is at the
+bottom — folded, a stop beside the button — and asks first. The list reads what the chats already track and refreshes at most twice a second, so a
 streaming answer doesn't redraw the sidebar on every token (`ActiveAgents` in the core, `ActiveAgentsRegistry`
 in the app).
 
