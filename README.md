@@ -88,7 +88,7 @@ pin a permission preset, and optionally open a project folder.
 | Backend | Address | Notes |
 |---|---|---|
 | Spark Swapper (DGX Spark or Strix Halo) | a connection code | **My Spark Swapper** — see *Connecting a Spark Swapper* |
-| Z.ai GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic plans | hosted | **A subscription or API plan** (DeepSeek and the Anthropic API also have their own cards) — see *Subscription plans* |
+| Z.ai GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic plans | hosted | **A subscription or API plan** (Kimi Code, DeepSeek and the Anthropic API also have their own cards) — see *Subscription plans* |
 | DGX Spark / vLLM / SGLang / llama.cpp | `http://<host>:<port>/v1` | Port `8002` on a Spark set up with the guide |
 | Ollama | `http://127.0.0.1:11434/v1` | Start the Ollama app or `ollama serve` |
 | LM Studio | `http://127.0.0.1:1234/v1` | Developer › Start Server |
@@ -206,11 +206,11 @@ screenshots in them are from its repository (MIT, see `SWAPPER-SCREENSHOTS-LICEN
 
 A route that is off is never used and stays in the list, greyed; the primary can't be switched off
 until another route is primary. **Add** offers a Spark Swapper (connection code), a subscription plan,
-DeepSeek, the Anthropic API (key), Fireworks AI, DigitalOcean, Amazon Bedrock, or any other OpenAI-compatible
-server; **Test All** checks every route that is on and shows the result as a dot beside it. **Duplicate** (the
-copy button on a row, or right-click it) copies a route — server, headers, model, context window, thinking,
-privacy, certificate and plan terms — as "NAME copy", switched on with no role and with its own copy of the
-API key in Credential Manager, and opens the copy in the editor to change its model or anything else. The model menu under the composer
+Kimi Code (Plus, Pro, Max or Ultra), the Kimi Platform (pay-as-you-go), DeepSeek, the Anthropic API (key), Fireworks AI,
+DigitalOcean, Amazon Bedrock, or any other OpenAI-compatible server; **Test All** checks every route that is on and shows the
+result as a dot beside it. **Duplicate** (the copy button on a row, or right-click it) copies a route — server, headers, model,
+context window, thinking, privacy, certificate and plan terms — as "NAME copy", switched on with no role and with its own copy of
+the API key in Credential Manager, and opens the copy in the editor to change its model or anything else. The model menu under the composer
 groups routes the same way (Primary, Subagents, Backups, Other), with a lock or a shield beside each, and —
 while you are signed in to Guardian — Guardian's models under **Guardian** (see *Guardian*).
 
@@ -220,7 +220,8 @@ at once. A new chat starts with what its project's chats last chose, else the pr
 what new chats and projects start with, and leads nothing else. Everything a chat does — its turns,
 retries, `/goal`, its task list, compaction, its subagents when no subagent server is free — uses that
 chat's model. The thinking menu offers only the levels the chat's model takes (GLM-5.3: Low,
-High, Max; Kimi K2.6: Off, On; Kimi K2.7 Code: none — it always thinks).
+High, Max; Kimi K3.1 Pro: Low, High, Max — it always thinks, and Vision never asks it not to; Kimi K2.6: Off, On;
+Kimi K2.7 Code: none — it always thinks).
 
 When a server refuses a setting it doesn't take ("invalid temperature: only 1 is allowed for this
 model"), Vision leaves that setting out, tries once more, remembers it for that server and model
@@ -325,10 +326,10 @@ reply, a command or a tool's output, even run together with other text (`-phunte
 | Plan | Notes |
 |---|---|
 | Z.ai (GLM) | One provider, four endpoints: Coding Plan, General API, and both in China (BigModel). A Coding Plan key works only on the Coding Plan endpoint; if a key is on the wrong one, the check says which endpoint it belongs to and switches with one click. GLM-5.3 always thinks; Vision never asks it not to. Also in **Settings › AI Models › Add › Z.ai (GLM)…**, with an endpoint picker and a **Test** button. |
-| Kimi Code (subscription), and Moonshot pay-as-you-go API | Overseas or China. Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
+| Kimi Code — Plus, Pro, Max or Ultra membership, and the Kimi Platform pay-as-you-go API (formerly Moonshot) | Overseas or China. Every Kimi membership includes Kimi Code with the same key and address; the guide asks which one you have — Plus ($19 a month), Pro ($39, 2× Plus's agent credits), Max ($99, 5×) or Ultra ($199, 10×) — and offers only the models it includes: K3.1 Pro (`k3.1-pro`; 1M context from Pro up, 262,144 on Plus) and K2.8 Preview (`kimi-for-coding`) on every tier, and the HighSpeed models (`k3.1-pro-highspeed`, `kimi-for-coding-highspeed`) from Pro. The membership is remembered on the route, so running the guide again (for a new key, say) starts on it. Kimi retires K3 (`k3`, `k3-256k`) on Kimi Code on 18 December 2026: Vision moves saved routes on it to `k3.1-pro` once — key, chats and window kept — and says so. The Kimi Platform (`api.moonshot.ai`, keys at platform.kimi.ai) is billed per token: `kimi-k3.1-pro` (recommended) and `kimi-k3`. Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Kimi Platform. Also **Add › Kimi Code (Plus, Pro, Max or Ultra)…** and **Add › Kimi Platform (pay-as-you-go)…**. |
 | OpenAI API | A ChatGPT Plus or Pro subscription doesn't include API access — the API is billed separately. |
 | Qwen — Alibaba Cloud Coding Plan, and Model Studio pay-as-you-go | International or China. Coding Plan keys start with `sk-sp-`. |
-| DeepSeek API | `deepseek-v4-pro` (1M context, text) and `deepseek-flash` (V4.1 Flash, 1M, reads images). Also its own card on the wizard's first page and **Add › DeepSeek…**. |
+| DeepSeek API | `deepseek-v4-pro` (V4 Pro, 1M context, up to 384K output, text) and `deepseek-flash` (V4.1 Flash, 1M, up to 384K output, reads images; it also answers the retired `deepseek-v4-flash` names). DeepSeek has no subscription or coding plan: the API is pay-as-you-go from a prepaid balance (per million tokens at peak, Flash $0.30 in / $1.20 out, V4 Pro $1.32 in / $3.96 out; off-peak costs half). Fireworks AI and DigitalOcean also serve DeepSeek models per token. Also its own card on the wizard's first page and **Add › DeepSeek…**. |
 | Anthropic API (Claude, with an API key) | `claude-opus-5-5` (recommended), `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5` — what the key's `/v1/models` lists. Also its own card and **Add › Anthropic API (key)…**. |
 | Fireworks AI — pay-as-you-go API | Open models on serverless inference, billed per token (keys usually start `fw_`): Kimi K3.1 Pro (recommended, 1M, reads images), GLM-5.3, GLM-5.3 Flash, Kimi K3, gpt-oss-120b — or whatever chat models its `/models` lists today (Fireworks retires serverless models from time to time). Also **Add › Fireworks AI…**. |
 | DigitalOcean — Gradient AI serverless inference | Open models and hosted OpenAI and Anthropic models through one endpoint, billed per token, with a model access key (`sk-do-…`) that can be limited to some models; `/models` lists the ones it may use. Also **Add › DigitalOcean…**. |

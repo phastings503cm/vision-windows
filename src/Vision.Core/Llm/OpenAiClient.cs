@@ -1100,10 +1100,15 @@ public static class FallbackContextWindow
         ["llama3.3-70b-instruct"] = 131_072, ["llama3.1-8b-instruct"] = 131_072,
         ["glm-4.5"] = 131_072, ["glm-4.5-air"] = 131_072, ["glm-4.6"] = 131_072,
         // The subscription plans' models (see SubscriptionPlans).
-        ["glm-5.3"] = 1_000_000, ["kimi-for-coding"] = 1_000_000, ["k3-256k"] = 262_144, ["k3"] = 1_000_000,
-        // Moonshot's platform (platform.kimi.ai/docs/models, 2026-10-18).
-        ["kimi-k3"] = 1_000_000, ["kimi-k2.7-code"] = 262_144, ["kimi-k2.7-code-highspeed"] = 262_144, ["kimi-k2.6"] = 262_144,
-        // DeepSeek's API (api-docs.deepseek.com, 2026-10-19): both 1M.
+        ["glm-5.3"] = 1_000_000,
+        // Kimi Code (kimi.com/code/docs, 2026-12-15). K3.1 Pro has 1M on Pro and above (262,144 on Plus, which the plan's tier
+        // sets on the route); k3 and k3-256k retire on 2026-12-18.
+        ["k3.1-pro"] = 1_048_576, ["k3.1-pro-highspeed"] = 1_048_576, ["kimi-for-coding"] = 1_048_576,
+        ["kimi-for-coding-highspeed"] = 262_144, ["k3-256k"] = 262_144, ["k3"] = 1_000_000,
+        // The Kimi Platform (platform.kimi.ai/docs/models, 2026-12-15).
+        ["kimi-k3.1-pro"] = 1_048_576, ["kimi-k3"] = 1_048_576, ["kimi-k2.7-code"] = 262_144, ["kimi-k2.7-code-highspeed"] = 262_144,
+        ["kimi-k2.6"] = 262_144,
+        // DeepSeek's API (api-docs.deepseek.com, 2026-12-15): both 1M; deepseek-v4-flash is retired and served by Flash.
         ["deepseek-v4-pro"] = 1_048_576, ["deepseek-flash"] = 1_048_576, ["deepseek-v4-flash"] = 1_048_576,
         // Fireworks AI ("accounts/fireworks/models/<name>") and DigitalOcean serverless inference (December 2026).
         ["glm-5p3"] = 1_048_576, ["kimi-k3p1-pro"] = 1_048_576, ["gpt-oss-120b"] = 131_072,
@@ -1126,7 +1131,7 @@ public static class FallbackContextWindow
         ("mistral-large", 131_072), ("mistral-small", 131_072),
         ("mixtral", 32_768), ("llama", 131_072), ("smollm", 131_072),
         ("glm-4.5", 131_072), ("glm-4.6", 131_072), ("glm-4", 131_072),
-        ("kimi-k3", 1_000_000), ("kimi-k2.", 262_144),
+        ("kimi-k3", 1_048_576), ("k3.1-pro", 1_048_576), ("kimi-k2.", 262_144),
     ];
 
     /// <summary>A context window for a model name, or null if unknown.</summary>

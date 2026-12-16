@@ -9,7 +9,7 @@ public sealed class SubscriptionPlansTests
     {
         Assert.Equal(["zai", "kimi-code", "moonshot-api", "openai", "qwen-coding", "qwen-api", "deepseek", "anthropic", "fireworks", "digitalocean"],
             SubscriptionPlans.All.Select(p => p.Id));
-        Assert.Equal(["Z.ai (GLM)", "Kimi Code (subscription)", "Moonshot (Kimi) — pay-as-you-go API",
+        Assert.Equal(["Z.ai (GLM)", "Kimi Code — Plus, Pro, Max or Ultra membership", "Kimi Platform — pay-as-you-go API",
                       "OpenAI API", "Qwen — Alibaba Cloud Coding Plan", "Qwen — Model Studio pay-as-you-go",
                       "DeepSeek API", "Anthropic API (Claude, with an API key)", "Fireworks AI — pay-as-you-go API",
                       "DigitalOcean — Gradient AI serverless inference"],
@@ -29,10 +29,10 @@ public sealed class SubscriptionPlansTests
     [InlineData("zai", "chinaCoding", "https://open.bigmodel.cn/api/coding/paas/v4", "https://open.bigmodel.cn/usercenter/apikeys", "glm-5.3")]
     [InlineData("zai", "general", "https://api.z.ai/api/paas/v4", "https://z.ai/manage-apikey/apikey-list", "glm-5.3")]
     [InlineData("zai", "chinaGeneral", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/usercenter/apikeys", "glm-5.3")]
-    [InlineData("kimi-code", "intl", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console", "kimi-for-coding")]
-    [InlineData("kimi-code", "china", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", "kimi-for-coding")]
-    [InlineData("moonshot-api", "intl", "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys", "kimi-k2.7-code")]
-    [InlineData("moonshot-api", "china", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", "kimi-k2.7-code")]
+    [InlineData("kimi-code", "intl", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console", "k3.1-pro")]
+    [InlineData("kimi-code", "china", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", "k3.1-pro")]
+    [InlineData("moonshot-api", "intl", "https://api.moonshot.ai/v1", "https://platform.kimi.ai/console/api-keys", "kimi-k3.1-pro")]
+    [InlineData("moonshot-api", "china", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", "kimi-k3.1-pro")]
     [InlineData("openai", "intl", "https://api.openai.com/v1", "https://platform.openai.com/api-keys", "gpt-5")]
     [InlineData("qwen-coding", "intl", "https://coding-intl.dashscope.aliyuncs.com/v1", "https://modelstudio.console.alibabacloud.com/", "qwen3.7-plus")]
     [InlineData("qwen-coding", "china", "https://coding.dashscope.aliyuncs.com/v1", "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan", "qwen3.7-plus")]
@@ -54,7 +54,8 @@ public sealed class SubscriptionPlansTests
     [Fact]
     public void ThePresetModelListsMatchTheResearch()
     {
-        Assert.Equal(["kimi-for-coding", "k3", "k3-256k", "kimi-for-coding-highspeed"], SubscriptionPlans.Find("kimi-code")!.Models.Select(m => m.Id));
+        Assert.Equal(["k3.1-pro", "k3.1-pro-highspeed", "kimi-for-coding", "kimi-for-coding-highspeed"], SubscriptionPlans.Find("kimi-code")!.Models.Select(m => m.Id));
+        Assert.Equal(["kimi-k3.1-pro", "kimi-k3"], SubscriptionPlans.Find("moonshot-api")!.Models.Select(m => m.Id));
         Assert.Equal(["qwen3.7-plus", "qwen3.6-plus", "qwen3-coder-plus", "qwen3-coder-next", "qwen3.5-plus", "kimi-k2.5", "glm-5", "MiniMax-M2.5"],
             SubscriptionPlans.Find("qwen-coding")!.Models.Select(m => m.Id));
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Recommended.Context);
@@ -103,8 +104,9 @@ public sealed class SubscriptionPlansTests
     public void ARouteKeepsAKnownContextWindow()
     {
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Route("coding", "glm-5.3").ContextWindow);
-        Assert.Equal(262_144, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3-256k").ContextWindow);
-        Assert.Null(SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3").ContextWindow);
+        Assert.Equal(1_048_576, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3.1-pro").ContextWindow);
+        Assert.Equal(262_144, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3.1-pro", "plus").ContextWindow);
+        Assert.Null(SubscriptionPlans.Find("openai")!.Route("intl", "gpt-5").ContextWindow);
     }
 
     [Theory]
@@ -267,6 +269,6 @@ public sealed class SubscriptionPlansTests
             SubscriptionPlans.ExplainError(zai, zai.DefaultRegion, 429, ""));
         var agents = SubscriptionPlans.ExplainError(kimi, kimi.DefaultRegion, 403, """{"error":{"message":"Kimi For Coding is only available for Coding Agents"}}""");
         Assert.Contains("only works with certain coding agents", agents);
-        Assert.Contains("Moonshot (Kimi) pay-as-you-go API", agents);
+        Assert.Contains("Kimi Platform pay-as-you-go API", agents);
     }
 }

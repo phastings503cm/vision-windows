@@ -55,8 +55,9 @@ public sealed partial class SelfTest
                 ZaiEndpoint.General.BaseUrl(), "glm-5.3") { ContextWindow = 1_000_000, ReasoningEffort = "medium" }) { Owner = window, Height = 900 };
             zai.Loaded += (_, _) => zai.ShowZaiDemo();
             await ShowAndCapture(zai, "route-editor-zai");
-            await ShowAndCapture(new ProviderEditorWindow(model, new ProviderProfile(ProviderKind.OpenAICompat, "Moonshot",
-                "https://api.moonshot.ai/v1", "kimi-k2.7-code") { Temperature = 0.6 }) { Owner = window, Height = 1200 }, "route-editor-kimi");
+            // The Kimi Platform's K3.1 Pro: it always thinks, so the editor offers Low, High and Max and no Off.
+            await ShowAndCapture(new ProviderEditorWindow(model, new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Platform",
+                "https://api.moonshot.ai/v1", "kimi-k3.1-pro") { ContextWindow = 1_048_576, ReasoningEffort = "high" }) { Owner = window, Height = 1200 }, "route-editor-kimi");
         }
         catch (Exception error)
         {

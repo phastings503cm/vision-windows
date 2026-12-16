@@ -21,6 +21,12 @@ public sealed record SessionSkillSelection(IReadOnlyList<string> Pinned, bool Au
 /// <summary>A chat's model choice: the route it talks to and its thinking level (a <see cref="ThinkingLevel"/> raw value).</summary>
 public sealed record ChatChoice(string? Route, string? Thinking);
 
+/// <summary>A route the settings moved to a new id as they loaded (a retired model replaced).</summary>
+public sealed record RouteMove(string Old, string New);
+
+/// <summary>Routes the settings moved to a new id as they loaded, and the notice saying why.</summary>
+public sealed record RouteMoves(IReadOnlyList<RouteMove> Renamed, string Notice);
+
 /// <summary>What code mode reopens with for one project. <paramref name="Editor"/>: whether the editor showed in the
 /// centre (null in layouts saved before it had a switch: shown when files were open).</summary>
 public sealed record CodeState(IReadOnlyList<string> Files, string? Active, bool Terminal, bool Tree, bool Chat = true, bool? Editor = null);
@@ -731,6 +737,13 @@ public sealed partial class AppConfig : ObservableObject
         /// <summary>Legacy: Bedrock routes DSH saved without a profile have been given DSH's profile by name
         /// (<see cref="AwsSignIn.PinLegacyDefaultProfile"/>); done once.</summary>
         public bool? LegacyAwsProfilePinned { get; set; }
+        /// <summary>Kimi Code routes on the retiring k3 and k3-256k have been moved to k3.1-pro
+        /// (<see cref="KimiCodeRetirement"/>); done once.</summary>
+        public bool? KimiK3Moved { get; set; }
+        /// <summary>Routes moved that no agent host has taken yet (<c>Vision.exe --migrate-only</c> loads the settings with no
+        /// chats open): the chats on them still name the old id, and the notice hasn't been shown.</summary>
+        public List<RouteMove>? PendingRouteMoves { get; set; }
+        public string? PendingRouteNotice { get; set; }
     }
 
     private void Load()
@@ -738,6 +751,7 @@ public sealed partial class AppConfig : ObservableObject
         var migrateSwapper = false;
         var migratePrivacy = false;
         var pinAwsProfile = false;
+        var moveKimiK3 = false;
         _loading = true;
         try
         {
@@ -805,6 +819,8 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
             pinAwsProfile = stored is not null && stored.LegacyAwsProfilePinned != true;
+            moveKimiK3 = stored is not null && stored.KimiK3Moved != true;
+            if (stored?.PendingRouteMoves is { Count: > 0 } pending) _routeMoves = new RouteMoves(pending, stored.PendingRouteNotice ?? "");
             if (stored?.SwapperConnections is { } connections)
                 foreach (var connection in connections) SwapperConnections.Add(connection);
             else
@@ -826,6 +842,54 @@ public sealed partial class AppConfig : ObservableObject
             AwsSignIn.PinLegacyDefaultProfile(Providers, p => ApiKey(p).Length > 0);
             SaveNow(); // also records that it was done
         }
+        if (moveKimiK3 && MoveRetiredKimiRoutes()) SaveNow();
+    }
+
+    /// <summary>Routes moved off a retired model when settings loaded, and what to tell the user — taken once by the agent
+    /// host (<see cref="TakeRouteMoves"/>), which moves the chats on them along. Saved with the settings until then, so a
+    /// load with no agent host (<c>--migrate-only</c>) leaves them for the next start.</summary>
+    private RouteMoves? _routeMoves;
+
+    /// <summary>Routes the settings moved (old id → new id) and the notice saying why; null when none did. Handed out once:
+    /// the settings stop carrying them straight away.</summary>
+    public RouteMoves? TakeRouteMoves()
+    {
+        var moves = _routeMoves;
+        if (moves is null) return null;
+        _routeMoves = null;
+        SaveNow();
+        return moves;
+    }
+
+    /// <summary>Kimi Code routes on k3 or k3-256k (retiring 2026-12-18) move to k3.1-pro: the same place in the list, still the
+    /// primary if they were, their key moved along, and project choices following them. Returns whether any moved.</summary>
+    private bool MoveRetiredKimiRoutes()
+    {
+        var renamed = new List<RouteMove>();
+        var told = new List<(string Name, string Model, int? Window)>();
+        for (var i = 0; i < Providers.Count; i++)
+        {
+            var old = Providers[i];
+            if (KimiCodeRetirement.Moved(old) is not { } moved) continue;
+            moved.Name = UniqueRouteName(moved.Name, moved.Model, old.RouteId);
+            var key = ApiKey(old);
+            Providers[i] = moved;
+            if (key.Length > 0) SetApiKey(key, moved);
+            lock (_keyLock) _keyCache.Remove(old.RouteId);
+            try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
+            if (ActiveRoute == old.RouteId) ActiveRoute = moved.RouteId;
+            foreach (var (project, choice) in ProjectChoices.ToList())
+                if (choice.Route == old.RouteId) ProjectChoices[project] = choice with { Route = moved.RouteId };
+            renamed.Add(new RouteMove(old.RouteId, moved.RouteId));
+            told.Add((moved.Name, old.Model, moved.ContextWindow));
+        }
+        if (renamed.Count == 0) return false;
+        var notice = KimiCodeRetirement.Notice(told);
+        // Moves an earlier load left for the agent host stay, ahead of these.
+        _routeMoves = _routeMoves is { } earlier
+            ? new RouteMoves([.. earlier.Renamed, .. renamed], $"{earlier.Notice} {notice}".Trim())
+            : new RouteMoves(renamed, notice);
+        return true;
     }
 
     // MARK: - The shield's custom terms (encrypted)
@@ -982,6 +1046,9 @@ public sealed partial class AppConfig : ObservableObject
             Privacy = WritePrivacy(Privacy),
             SensitiveProjects = SensitiveProjects.Count == 0 ? null : SensitiveProjects.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             LegacyAwsProfilePinned = true,
+            KimiK3Moved = true,
+            PendingRouteMoves = _routeMoves?.Renamed.ToList(),
+            PendingRouteNotice = _routeMoves?.Notice,
         };
         try
         {

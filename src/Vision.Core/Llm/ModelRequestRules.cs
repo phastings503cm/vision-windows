@@ -15,6 +15,9 @@ namespace Vision.Core;
 //     fixed; K2.7 Code: always thinks, no `thinking`, temperature fixed; K2.6: thinking enabled|disabled, temperature fixed;
 //     kimi-k2.5, moonshot-v1, the kimi-k2 previews, kimi-k2-thinking and kimi-latest are discontinued)
 //   - Kimi Code: kimi.com/code/docs (models k3, k3-256k, kimi-for-coding, kimi-for-coding-highspeed; error reference)
+//   - Kimi K3.1 Pro (2026-12-15: kimi.com/code/docs, platform.kimi.ai): k3.1-pro and k3.1-pro-highspeed on Kimi Code,
+//     kimi-k3.1-pro on the Kimi Platform — always thinks, reasoning_effort low/high/max (default high); a request with
+//     thinking disabled is refused (400). k3 and k3-256k retire on 2026-12-18 (see KimiCodeRetirement)
 //   - Z.ai: docs.z.ai/api-reference/llm/chat-completion (GLM-5.3: thinking only enabled, reasoning_effort low/high/max;
 //     GLM-5.2: none/minimal skip thinking, low/medium → high, xhigh → max; reasoning_effort is GLM-5.2 and later only;
 //     temperature [0, 1]; max_tokens ≤ 131072; tool_choice "auto" only; text models take string content), /api-code
@@ -28,9 +31,9 @@ namespace Vision.Core;
 /// <summary>The services whose rules Vision knows, recognised by address.</summary>
 public enum KnownProvider
 {
-    /// <summary>Moonshot's open platform (api.moonshot.ai / api.moonshot.cn): kimi-k3, kimi-k2.7-code, kimi-k2.6, …</summary>
+    /// <summary>The Kimi Platform, formerly Moonshot's open platform (api.moonshot.ai / api.moonshot.cn): kimi-k3.1-pro, kimi-k3, …</summary>
     Moonshot,
-    /// <summary>The Kimi Code membership API (api.kimi.com/coding, api.kimi.ai/coding): k3, kimi-for-coding, …</summary>
+    /// <summary>The Kimi Code membership API (api.kimi.com/coding, api.kimi.ai/coding): k3.1-pro, kimi-for-coding, …</summary>
     KimiCode,
     /// <summary>Z.ai / BigModel (api.z.ai, open.bigmodel.cn): GLM models, general and Coding Plan endpoints.</summary>
     Zai,
@@ -44,10 +47,10 @@ public enum KnownProvider
 
 public static class KnownProviders
 {
-    /// <summary>How the provider is named in a notice ("Moonshot", "Z.ai").</summary>
+    /// <summary>How the provider is named in a notice ("Kimi Platform", "Z.ai").</summary>
     public static string Label(this KnownProvider provider) => provider switch
     {
-        KnownProvider.Moonshot => "Moonshot",
+        KnownProvider.Moonshot => "Kimi Platform",
         KnownProvider.KimiCode => "Kimi Code",
         KnownProvider.Zai => "Z.ai",
         KnownProvider.OpenAI => "OpenAI",
@@ -240,7 +243,20 @@ public sealed partial record ModelRequestRules
         return rules with { Thinking = ThinkingControl.Effort(LowHighMax, inTemplate) };
     }
 
-    /// <summary>low / high / max, no Off: GLM-5.3, Kimi K3 (and GLM-5 elsewhere).</summary>
+    /// <summary>Kimi K3.1 Pro, under any of its ids: k3.1-pro and k3.1-pro-highspeed (Kimi Code), kimi-k3.1-pro (the Kimi
+    /// Platform). It always thinks, and a request with thinking disabled is refused (400): wherever it is served, it gets
+    /// <see cref="KimiK31ProRules"/>. Which ids are K3.1 Pro (a host's own spelling too) is <see cref="ModelFamilies.IsKimiK31Pro"/>.</summary>
+    public static bool IsKimiK31Pro(string? model) => ModelFamilies.IsKimiK31Pro(model);
+
+    /// <summary>Kimi K3.1 Pro: always thinks, reasoning_effort low/high/max (Off and Low ask for low, Medium and High for high,
+    /// Max for max), never <c>thinking: disabled</c>; temperature and top_p fixed; its reasoning goes back with tool calls.</summary>
+    private static ModelRequestRules KimiK31ProRules(KnownProvider provider) => new()
+    {
+        Provider = provider, Thinking = ThinkingControl.Effort(LowHighMax), SendsTemperature = false, SendsTopP = false,
+        ForcedToolChoice = false, EchoReasoning = true,
+    };
+
+    /// <summary>low / high / max, no Off: GLM-5.3, Kimi K3 and K3.1 Pro (and GLM-5 elsewhere).</summary>
     public static IReadOnlyDictionary<ThinkingLevel, string> LowHighMax { get; } = new Dictionary<ThinkingLevel, string>
     {
         [ThinkingLevel.Low] = "low", [ThinkingLevel.High] = "high", [ThinkingLevel.Max] = "max",
@@ -252,6 +268,7 @@ public sealed partial record ModelRequestRules
     /// and no thinking setting.</summary>
     private static ModelRequestRules MoonshotRules(string id)
     {
+        if (IsKimiK31Pro(id)) return KimiK31ProRules(KnownProvider.Moonshot);
         if (id.StartsWith("kimi-k3", StringComparison.Ordinal))
             return new() { Provider = KnownProvider.Moonshot, Thinking = ThinkingControl.Effort(LowHighMax), SendsTemperature = false, SendsTopP = false, EchoReasoning = true };
         if (id.StartsWith("kimi-k2.7", StringComparison.Ordinal) || id.StartsWith("kimi-k2-thinking", StringComparison.Ordinal)
@@ -270,11 +287,12 @@ public sealed partial record ModelRequestRules
         return new() { Provider = KnownProvider.Moonshot, Thinking = ThinkingControl.None, TemperatureRange = (0, 1) };
     }
 
-    /// <summary>The Kimi Code membership API. k3, k3-256k and kimi-for-coding take reasoning_effort low/high/max, and "none"
-    /// turns thinking off; the HighSpeed model always thinks. The temperature isn't documented: like the platform's Kimi
-    /// models, it isn't sent.</summary>
+    /// <summary>The Kimi Code membership API. K3.1 Pro (and its HighSpeed) always thinks, effort low/high/max. kimi-for-coding
+    /// (and the retiring k3, k3-256k) take reasoning_effort low/high/max, and "none" turns thinking off; kimi-for-coding-highspeed
+    /// always thinks and takes no setting. The temperature isn't documented: like the platform's Kimi models, it isn't sent.</summary>
     private static ModelRequestRules KimiCodeRules(string id)
     {
+        if (IsKimiK31Pro(id)) return KimiK31ProRules(KnownProvider.KimiCode);
         if (id.Contains("highspeed", StringComparison.Ordinal))
             return new()
             {
@@ -361,12 +379,13 @@ public sealed partial record ModelRequestRules
 
     /// <summary>Anything else: a server you run gets the chat-template controls, a hosted one the top-level effort. A GLM-5
     /// model anywhere always thinks and has its own words for how hard (the Qwen Coding Plan serves glm-5; a vLLM box may
-    /// serve GLM-5.3; Fireworks AI serves glm-5p3 and glm-5p3-flash). Kimi K3.1 Pro on a host is the same (see
-    /// <see cref="NeverThinkingOff"/>).</summary>
+    /// serve GLM-5.3; Fireworks AI serves glm-5p3 and glm-5p3-flash), and so does Kimi K3.1 Pro on any host.</summary>
     private static ModelRequestRules OtherRules(ProviderProfile profile, string id)
     {
         var selfHosted = profile.IsSelfHosted;
-        if (ModelFamilies.IsGlm5(id) || ModelFamilies.IsKimiK31Pro(id))
+        // K3.1 Pro served by someone else (a router, an inference host such as Fireworks): it always thinks there too.
+        if (IsKimiK31Pro(id)) return KimiK31ProRules(KnownProvider.Other);
+        if (ModelFamilies.IsGlm5(id))
         {
             var template = selfHosted && profile.Kind is not (ProviderKind.Ollama or ProviderKind.LmStudio);
             return new() { Provider = KnownProvider.Other, Thinking = ThinkingControl.Effort(LowHighMax, template) };
