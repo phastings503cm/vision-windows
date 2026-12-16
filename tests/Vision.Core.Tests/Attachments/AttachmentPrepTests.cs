@@ -162,10 +162,12 @@ public sealed class AttachmentPrepTests : IDisposable
         var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3 };
         var kept = store.SaveQueued([
             PastedText.Attachment(paste),
-            new MessageAttachment(AttachmentKind.File, "notes.md", "# Notes\nhello"u8.ToArray()),
-            new MessageAttachment(AttachmentKind.Image, "shot.png", png),
+            new MessageAttachment(AttachmentKind.File, "notes.md", "# Notes\nhello"u8.ToArray()) { Source = @"C:\n\notes.md" },
+            new MessageAttachment(AttachmentKind.Image, "shot.png", png) { Source = @"C:\shots\shot.png" },
         ]);
         Assert.Equal(["pasted", "file", "image"], kept.Select(k => k.Kind));
+        // A file keeps where it was attached from, so the prompt recalled after its task ran names it again.
+        Assert.Equal([null, @"C:\n\notes.md", null], kept.Select(k => k.Source));
         Assert.All(kept, k => Assert.StartsWith("queued/", k.File));
         // The chat's long-attachment index doesn't list them (they aren't sent yet).
         Assert.Empty(store.Entries());
@@ -178,6 +180,7 @@ public sealed class AttachmentPrepTests : IDisposable
         Assert.Equal("pasted-text.txt", loaded[0].Name);
         Assert.Equal((AttachmentKind.File, "notes.md", "# Notes\nhello"), (loaded[1].Kind, loaded[1].Name, Encoding.UTF8.GetString(loaded[1].Data)));
         Assert.Null(loaded[1].Digest); // read again when the task runs, like a fresh attachment
+        Assert.Equal(@"C:\n\notes.md", loaded[1].Source);
         Assert.Equal(png, loaded[2].Data);
 
         // A path that would leave the chat's folder is never read.

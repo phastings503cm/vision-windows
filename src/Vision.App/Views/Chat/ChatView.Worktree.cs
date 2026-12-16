@@ -92,7 +92,7 @@ public partial class ChatView
     private void WorktreeCheckout_Click(object sender, RoutedEventArgs e)
     {
         if (_session is not { } session) return;
-        _pinned = true;
+        FollowLatest(TranscriptFollow.Event.Sent);
         _model.Host.SendInMainCheckout(session);
         ScrollIfPinned();
     }

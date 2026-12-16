@@ -6,7 +6,7 @@ namespace Vision.Core;
 // MARK: - Task queue file format
 //
 // {"tasks": [{"id", "title", "details", "status", "enteredAt", "startedAt", "finishedAt", "rounds",
-// "promptTokens", "completionTokens", "sessionId", "cwd", "asPrompt", "attachments": [{"kind", "name", "file"}],
+// "promptTokens", "completionTokens", "sessionId", "cwd", "asPrompt", "attachments": [{"kind", "name", "file", "source"}],
 // "log": [{"id", "at", "kind", "text"}]}]}
 //
 // Camel-case keys, statuses and log kinds as their lower-case names, ISO-8601 dates. Decoding is
@@ -43,7 +43,7 @@ internal static class TaskQueueFile
             Cwd = t.Cwd,
             AsPrompt = t.AsPrompt ? true : null,
             Attachments = t.Attachments.Count == 0 ? null
-                : t.Attachments.Select(a => new StoredAttachment { Kind = a.Kind, Name = a.Name, File = a.File }).ToList<StoredAttachment?>(),
+                : t.Attachments.Select(a => new StoredAttachment { Kind = a.Kind, Name = a.Name, File = a.File, Source = a.Source }).ToList<StoredAttachment?>(),
             Log = JsonSerializer.SerializeToElement(
                 t.Log.Select(l => new StoredLine { Id = l.Id, At = l.At, Kind = l.Kind.RawValue(), Text = l.Text }).ToList(), Json),
         }).ToList<StoredTask?>(),
@@ -73,7 +73,10 @@ internal static class TaskQueueFile
             // An attachment that can't be read is left out (the task still runs; WorkPromptAsync says what's missing).
             Attachments = (t.Attachments ?? []).OfType<StoredAttachment>()
                 .Where(a => a is { Name.Length: > 0, File.Length: > 0 })
-                .Select(a => new QueuedAttachment(a.Kind is QueuedAttachment.ImageKind or QueuedAttachment.PastedKind ? a.Kind : QueuedAttachment.FileKind, a.Name!, a.File!))
+                .Select(a => new QueuedAttachment(a.Kind is QueuedAttachment.ImageKind or QueuedAttachment.PastedKind ? a.Kind : QueuedAttachment.FileKind, a.Name!, a.File!)
+                {
+                    Source = a.Source is { Length: > 0 } source ? source : null,
+                })
                 .ToList(),
             Log = DecodeLog(t.Log),
         }).ToList();
@@ -128,6 +131,8 @@ internal static class TaskQueueFile
         public string? Kind { get; set; }
         public string? Name { get; set; }
         public string? File { get; set; }
+        /// <summary>Where a file was attached from; absent in files written before it was kept.</summary>
+        public string? Source { get; set; }
     }
 
     private sealed class StoredLine

@@ -89,6 +89,14 @@ public sealed partial class SelfTest
             }
             Capture(window, "attachments-composer");
 
+            // A recalled prompt names its picture and file by path: the composer shows them as dashed cards (Vision for macOS 0.22).
+            var shot = Write(folder, "recalled shot.png", picture);
+            view.SelfTestComposer.Text = $"Compare the chart with the notes\n\n{AttachedPath.Image(shot).Line}\n{AttachedPath.File(files[1]).Line}";
+            await Settle(1200);
+            Note($"recalled lines: {view.SelfTestReferenceCards.Count} card(s): {string.Join("; ", view.SelfTestReferenceCards)}");
+            if (view.SelfTestReferenceCards.Count != 2) throw new InvalidOperationException("The recalled prompt's lines show no cards");
+            Capture(window, "attachments-recalled");
+
             await ShowAndCapture(TextViewerWindow.ForSelfTest("Pasted text", ProbeText(400), editable: true), "pasted-text-viewer");
 
             // As sent: the files prepared for the route (read, split, saved with the chat), and the badges under the message.

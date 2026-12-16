@@ -158,7 +158,11 @@ public sealed class AttachmentStore
                 System.IO.File.Move(path + ".tmp", path, overwrite: true);
                 var kind = pasted ? QueuedAttachment.PastedKind
                     : attachment.Kind == AttachmentKind.Image ? QueuedAttachment.ImageKind : QueuedAttachment.FileKind;
-                output.Add(new QueuedAttachment(kind, attachment.Name, $"{QueuedFolder}/{batch}/{file}"));
+                // A file's path goes with it, so the prompt recalled after its task ran names it again.
+                output.Add(new QueuedAttachment(kind, attachment.Name, $"{QueuedFolder}/{batch}/{file}")
+                {
+                    Source = kind == QueuedAttachment.FileKind ? attachment.Source : null,
+                });
             }
         }
         return output;
@@ -186,7 +190,7 @@ public sealed class AttachmentStore
             {
                 QueuedAttachment.PastedKind => AttachmentReader.Pasted(TextUtil.Utf8NoBom.GetString(bytes), item.Name),
                 QueuedAttachment.ImageKind => new MessageAttachment(AttachmentKind.Image, item.Name, bytes),
-                _ => new MessageAttachment(AttachmentKind.File, item.Name, bytes),
+                _ => new MessageAttachment(AttachmentKind.File, item.Name, bytes) { Source = item.Source },
             });
         }
         return output;

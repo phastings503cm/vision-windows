@@ -497,8 +497,20 @@ turns a picture down is asked again with the text. Bedrock keeps a short PDF as 
 than a quarter of the model's context window goes as a contents list and its first parts; the rest is saved
 with the chat (`%APPDATA%\Vision\attachments`) and the model reads it with the `read_attachment` tool.
 A paste of more than 400 lines or 20,000 characters becomes a *Pasted text · 10,214 lines · 412 KB*
-attachment instead of text in the box (the pencil views and edits it), and a very long message in an older
+attachment instead of text in the box (*View or edit*), and a very long message in an older
 chat shows its first 40 lines, with *Show more* and *Show all* (in a window).
+
+**Attachments sit above the prompt as cards**: a picture as a thumbnail (click to enlarge; right-click for *Copy Image*,
+*Save Image As…* and *Open Image*), a file as a tile with its type (*PDF*, *DOCX*), its name and its size (right-click for
+*Copy Path* and *Show in Explorer*); × on hover takes it off. Ctrl+V and the box's right-click *Paste* take pictures and
+copied files. A prompt recalled into the box — Up in an empty box, Ctrl+Up / Ctrl+Down, the Prompts panel's *Add to
+composer* — writes the pictures and files it carried as lines with their full paths
+(`Attached image: C:\…\images\…\shot.png`, `Attached file: C:\…\plan.pdf`), a prompt added to the tasks with Ctrl+Enter
+included. While a line is in the box it shows as a dashed card (× takes the line out), and sending the prompt attaches
+each one still on disk again, so the model gets the picture as well as its path; one that is gone, over 25 MB or can't be
+read goes as its line only — the card says so first, and the chat says why. A path on a network share isn't looked up
+until the prompt is sent. A picture path typed into the prompt comes back once, not twice, and so does a picture recalled
+from another chat.
 
 **Linked files and folders** go by their path, not their contents: a dropped folder, files dropped with
 **Alt** held, a file too large to attach, a paste of several full paths (Explorer's *Copy as path*) and

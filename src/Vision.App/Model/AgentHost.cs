@@ -1428,6 +1428,7 @@ public sealed partial class AgentHost : ObservableObject
             (badge, delivery) => badge with { Label = badge.Label + " · " + delivery.Label() }).ToList();
         vm.SetAttachments(entryId, badges);
         Log.SetAttachments(vm.Id, badges);
+        KeepPromptAttachments(vm, badges, prepared.Attachments.Select(a => (long)a.Data.Length).ToList(), store);
         return prepared.Attachments;
     }
 

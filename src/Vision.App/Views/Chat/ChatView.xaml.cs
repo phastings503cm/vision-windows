@@ -33,6 +33,13 @@ public partial class ChatView : UserControl
     /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
     private readonly ObservableCollection<LinkedPath> _links = [];
     private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
+    /// <summary>Pictures and files the prompt's text names by path ("Attached image: C:\…" — a recalled prompt), shown as
+    /// cards beside the attachments; sending the prompt attaches them again.</summary>
+    private readonly ObservableCollection<ReferenceCard> _referenced = [];
+    private readonly DispatcherTimer _referenceTimer;
+    /// <summary>The chats whose prompt's pictures and files are being read for sending, so Enter twice sends once (and a
+    /// slow read in one chat doesn't hold another's).</summary>
+    private readonly HashSet<string> _readingReferenced = [];
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
     private readonly FilesFooter _files = new();
@@ -60,6 +67,16 @@ public partial class ChatView : UserControl
             UpdateSendState();
             RefreshChipDeliveries();
         };
+        ReferenceList.ItemsSource = _referenced;
+        _referenced.CollectionChanged += (_, _) =>
+            ReferenceList.Visibility = _referenced.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // The cards follow the text a moment after typing stops (and at once when a prompt is recalled or a chat opens).
+        _referenceTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Background, (_, _) =>
+        {
+            _referenceTimer!.Stop();
+            UpdateReferences();
+        }, Dispatcher);
+        _referenceTimer.Stop();
         LinkList.ItemsSource = _links;
         _links.CollectionChanged += (_, _) =>
         {
@@ -190,6 +207,7 @@ public partial class ChatView : UserControl
         TakeReturnedMessage();
         ResolveWorktreeRepository();
         UpdateWorktreeBar();
+        UpdateReferences();
 
         UpdateStarter();
         UpdateTodoCards();
@@ -359,6 +377,11 @@ public partial class ChatView : UserControl
 
     /// <summary>The composer's picture chips whose small preview is showing, for the self-test.</summary>
     internal int SelfTestChipThumbnails => _attachments.Count(c => c.HasThumbnail);
+
+    /// <summary>The cards for pictures and files the prompt names by path ("shot.png — 12 KB · attached again when sent"),
+    /// for the self-test.</summary>
+    internal IReadOnlyList<string> SelfTestReferenceCards =>
+        _referenced.Select(c => $"{c.Name} — {c.Detail}{(c.HasThumbnail ? " (picture showing)" : "")}").ToList();
 
     /// <summary>Attach a file the way a drop does, for the self-test.</summary>
     internal void SelfTestStage(string path) => Stage(path);
@@ -615,6 +638,8 @@ public partial class ChatView : UserControl
         if (!_recalling && _recall is not null) EndRecall();
         UpdateSendState();
         UpdateSlashHints();
+        _referenceTimer.Stop();
+        _referenceTimer.Start();
         // Fix spelling and grammar in what was typed, once the user pauses (never mid-word, never while undoing).
         ScheduleAutoCorrect();
         _gaugeTimer.Stop();
@@ -804,10 +829,12 @@ public partial class ChatView : UserControl
                 break;
             case Key.Up when modifiers == ModifierKeys.None && Composer.Text.Length == 0 && _links.Count == 0:
                 // Recall the last thing you sent, like a shell (not a huge one: that is what the chip is for). Its linked files
-                // and folders come back as their full paths, so not while chips wait: they would go twice.
+                // and folders come back as their full paths, so not while chips wait: they would go twice. Its pictures and
+                // files come back as "Attached image:" / "Attached file:" lines — cards here, attached again when it is sent.
                 if (_session?.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m.IsUser) is { } last && !PastedText.IsLarge(last.Text))
                 {
-                    Composer.Text = last.Text;
+                    var store = _model.Host.AttachmentStoreFor(_session!.Id);
+                    Composer.Text = AttachedLines.RecallText(last.Text, AttachedLines.Kept(last.Attachments, store.ImagePath));
                     Composer.CaretIndex = Composer.Text.Length;
                     e.Handled = true;
                 }
@@ -823,21 +850,75 @@ public partial class ChatView : UserControl
         // A last correction on the way out, so a prompt typed fast enough to beat the pause is still corrected.
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
-        var text = ComposedText();
+        WithReferenced(session, (text, named) => Deliver(session, text, named));
+    }
+
+    /// <summary>
+    /// Go on with the prompt and, when its text names pictures and files by path ("Attached image: C:\…", a recalled
+    /// prompt), with each one still on disk read to go along as an attachment again (off the UI thread; the lines stay in
+    /// the text, so the model has the paths too). A send that waited doesn't go to another chat, or take a prompt edited
+    /// meanwhile: the chat says so, and Enter sends it again.
+    /// </summary>
+    private async void WithReferenced(SessionVM session, Action<string, AttachedLines.Loaded?> go)
+    {
+        var links = AttachedLines.Referenced(Composer.Text);
+        if (links.Count == 0)
+        {
+            go(ComposedText(), null);
+            return;
+        }
+        if (!_readingReferenced.Add(session.Id)) return;
+        var typed = Composer.Text;
+        AttachedLines.Loaded loaded;
+        try
+        {
+            loaded = await Task.Run(() => AttachedLines.Load(links, MaxAttachmentBytes));
+        }
+        finally
+        {
+            _readingReferenced.Remove(session.Id);
+        }
+        if (!ReferenceEquals(_session, session))
+        {
+            session.Note("Not sent: the chat changed while its pictures and files were read. It is still in the box; press Enter to send it.");
+            return;
+        }
+        if (Composer.Text != typed)
+        {
+            session.Note("Not sent: the prompt changed while its pictures and files were read. Press Enter to send it as it is now.");
+            return;
+        }
+        go(ComposedText(), loaded);
+    }
+
+    /// <summary>The attachments that go with the prompt: the chips, then what its lines named (<see cref="WithReferenced"/>,
+    /// <see cref="AttachedLines.Attach"/>).</summary>
+    private AttachedLines.Outgoing Outgoing(AttachedLines.Loaded? named) =>
+        AttachedLines.Attach(_attachments.Select(c => c.Attachment).ToList(), named, ImageTools.ToAttachmentPng);
+
+    /// <summary>After a send that took them: say which lines named nothing that could go, and why.</summary>
+    private static void NoteSkipped(SessionVM session, AttachedLines.Outgoing outgoing)
+    {
+        if (outgoing.Skipped.Count > 0) session.Note(AttachedLines.SkippedNote(outgoing.Skipped, MaxAttachmentBytes));
+    }
+
+    private void Deliver(SessionVM session, string text, AttachedLines.Loaded? named)
+    {
+        var outgoing = Outgoing(named);
+        var attachments = outgoing.Attachments;
         // Sending stops a reply being read aloud.
-        if (text.Length > 0 || _attachments.Count > 0) SpeechReader.Shared.Stop();
+        if (text.Length > 0 || attachments.Count > 0) SpeechReader.Shared.Stop();
         // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
         // 0.21). One that lands after the run ended goes as the next prompt.
-        if (session.Running && (text.Length > 0 || _attachments.Count > 0))
+        if (session.Running && (text.Length > 0 || attachments.Count > 0))
         {
             if (!_model.Host.AcceptsSteering(session.Id))
             {
                 session.Note("The agent is working on a task from its list, which doesn't take messages — press Ctrl+Enter to queue this after it.");
-                AddToTasks();
+                QueueComposed(session, text, named);
                 return;
             }
-            var steering = _attachments.Select(c => c.Attachment).ToList();
-            if (_model.Host.Steer(session.Id, text, steering) is null)
+            if (_model.Host.Steer(session.Id, text, attachments) is null)
             {
                 session.Note("The agent is still working; what you typed stays in the box.");
                 return;
@@ -846,10 +927,11 @@ public partial class ChatView : UserControl
             _links.Clear();
             Composer.Clear();
             SlashPopup.IsOpen = false;
+            NoteSkipped(session, outgoing);
             FollowLatest(TranscriptFollow.Event.Sent);
             return;
         }
-        if (text.Length == 0 && _attachments.Count == 0) return;
+        if (text.Length == 0 && attachments.Count == 0) return;
         // The chat's first message is waiting on its worktree: what was typed stays in the box.
         if (AgentHost.WorktreeHold(session) is { } hold)
         {
@@ -865,14 +947,14 @@ public partial class ChatView : UserControl
             ScrollIfPinned();
             return;
         }
-        var payload = _attachments.Select(c => c.Attachment).ToList();
         Composer.Clear();
         _attachments.Clear();
         _links.Clear();
         SlashPopup.IsOpen = false;
         EndRecall();
         FollowLatest(TranscriptFollow.Event.Sent);
-        _model.Send(text, session, payload);
+        _model.Send(text, session, attachments);
+        NoteSkipped(session, outgoing);
         ScrollIfPinned();
     }
 
@@ -902,21 +984,27 @@ public partial class ChatView : UserControl
         if (_session is not { } session) return;
         // Corrected the same way a sent prompt is.
         RunAutoCorrect();
-        var text = ComposedText();
-        if (text.Length == 0 && _attachments.Count == 0) return;
-        // An empty "Use worktree" code chat's first message makes the chat's worktree first however it is sent: on a free chat
-        // the task would run at once, in the checkout, so it goes the way Enter sends it.
-        if (_model.Host.FirstTaskMakesWorktree(session, text, _attachments.Count > 0, _model.IsCodeMode))
+        WithReferenced(session, (text, named) => QueueComposed(session, text, named));
+    }
+
+    /// <summary>Put the prompt and what goes with it on the chat's tasks, and clear the box. An empty "Use worktree" code chat's
+    /// first message makes the chat's worktree first however it is sent: on a free chat the task would run at once, in the
+    /// checkout, so it goes the way Enter sends it.</summary>
+    private void QueueComposed(SessionVM session, string text, AttachedLines.Loaded? named)
+    {
+        if (_model.Host.FirstTaskMakesWorktree(session, text, _attachments.Count > 0 || named is { }, _model.IsCodeMode))
         {
-            Send();
+            Deliver(session, text, named);
             return;
         }
-        var payload = _attachments.Select(c => c.Attachment).ToList();
-        if (_model.Host.AddToTasks(session.Id, text, attachments: payload) is null) return;
+        var outgoing = Outgoing(named);
+        if (text.Length == 0 && outgoing.Attachments.Count == 0) return;
+        if (_model.Host.AddToTasks(session.Id, text, attachments: outgoing.Attachments) is null) return;
         _attachments.Clear();
         _links.Clear();
         Composer.Clear();
         SlashPopup.IsOpen = false;
+        NoteSkipped(session, outgoing);
         FollowLatest(TranscriptFollow.Event.Sent);
     }
 
@@ -943,6 +1031,7 @@ public partial class ChatView : UserControl
         Composer.Text = _recall.Current;
         Composer.CaretIndex = Composer.Text.Length;
         _recalling = false;
+        UpdateReferences();
         RecallLabel.Text = _recall.Label ?? "";
         RecallLabel.Visibility = _recall.Label is null ? Visibility.Collapsed : Visibility.Visible;
         UpdateSendState();
@@ -1026,6 +1115,85 @@ public partial class ChatView : UserControl
     }
 
     private void CopyLinkedPath_Click(object sender, RoutedEventArgs e) => Copy(LinkOf(sender)?.Path);
+
+    // MARK: - Pictures and files the prompt names by path (Vision for macOS 0.22)
+
+    /// <summary>The cards follow the "Attached image:" / "Attached file:" lines in the box: a card for each one named, in
+    /// order; one already showing keeps what it read.</summary>
+    private void UpdateReferences()
+    {
+        _referenceTimer.Stop();
+        var links = AttachedLines.Referenced(Composer.Text);
+        if (links.Count == _referenced.Count && links.Zip(_referenced).All(p => p.First.Equals(p.Second.Link))) return;
+        var keep = _referenced.ToDictionary(c => c.Link);
+        _referenced.Clear();
+        foreach (var link in links)
+        {
+            if (keep.TryGetValue(link, out var card))
+            {
+                _referenced.Add(card);
+                continue;
+            }
+            card = new ReferenceCard(link);
+            _referenced.Add(card);
+            _ = ReadReferenceAsync(card);
+        }
+    }
+
+    /// <summary>A card's size and whether it can go (the same look sending takes, <see cref="AttachedLines.Probe"/>), and a
+    /// picture's thumbnail, read off the UI thread. A path on a network share is not looked up while it only sits in the
+    /// box — text pasted from anywhere would otherwise reach any server it names (as <see cref="LinkPath"/>): it is read
+    /// when the prompt is sent.</summary>
+    private static async Task ReadReferenceAsync(ReferenceCard card)
+    {
+        if (PromptPaths.IsNetwork(card.Link.Path))
+        {
+            card.OnNetwork = true;
+            return;
+        }
+        var probed = await Task.Run(() => AttachedLines.Probe(card.Link, MaxAttachmentBytes));
+        if (probed.Problem != AttachedProblem.NotFound) card.Size = AttachmentFormat.Bytes(probed.Bytes);
+        card.Problem = probed.Problem;
+        // Only a picture that would go is decoded: its header checked, and no larger than an attachment may be.
+        if (card.IsImage && probed.Problem is null) card.Thumbnail = await ImageThumbnails.LoadAsync(card.Link.Path, ImageThumbnails.ChipEdge);
+    }
+
+    private static ReferenceCard? ReferenceOf(object sender) => (sender as FrameworkElement)?.DataContext as ReferenceCard;
+
+    /// <summary>A card's ×: its line comes out of the prompt.</summary>
+    private void RemoveReference_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is not { } card) return;
+        Composer.Text = AttachedLines.Removing(card.Link, Composer.Text);
+        Composer.CaretIndex = Composer.Text.Length;
+        UpdateReferences();
+    }
+
+    private void ReferencePicture_Click(object sender, MouseButtonEventArgs e) => OpenReference_Click(sender, e);
+
+    private void OpenReference_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is not { Problem: not AttachedProblem.NotFound } card) return;
+        if (card.IsImage) ImageViewerWindow.Show(Window.GetWindow(this), card.Link.Path);
+        else ShellIntegration.RevealInExplorer(card.Link.Path);
+    }
+
+    private void CopyReferencePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is { IsImage: true } card) ImageClipboard.CopyFile(card.Link.Path);
+    }
+
+    private void SaveReferencePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is { IsImage: true } card) ImageFiles.SaveCopy(Window.GetWindow(this), card.Link.Path);
+    }
+
+    private void CopyReferencePath_Click(object sender, RoutedEventArgs e) => Copy(ReferenceOf(sender)?.Link.Path);
+
+    private void RevealReference_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is { } card) ShellIntegration.RevealInExplorer(card.Link.Path);
+    }
 
     // MARK: - Slash hints
 
@@ -1157,7 +1325,8 @@ public partial class ChatView : UserControl
             }
             else
             {
-                Add(new MessageAttachment(AttachmentKind.File, info.Name, data));
+                // Its path goes with it, so a recalled prompt can name it again ("Attached file: C:\…").
+                Add(new MessageAttachment(AttachmentKind.File, info.Name, data) { Source = info.FullName });
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1554,6 +1723,11 @@ public partial class ChatView : UserControl
         if (BadgePicturePath(sender) is { } path) ImageClipboard.CopyFile(path);
     }
 
+    private void SaveBadgePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (BadgePicturePath(sender) is { } path) ImageFiles.SaveCopy(Window.GetWindow(this), path);
+    }
+
     private static ComposerChip? PictureChipOf(object sender) =>
         (sender as FrameworkElement)?.DataContext is ComposerChip { IsImage: true } chip ? chip : null;
 
@@ -1568,6 +1742,21 @@ public partial class ChatView : UserControl
     private void CopyChipPicture_Click(object sender, RoutedEventArgs e)
     {
         if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image) ImageClipboard.Copy(image);
+    }
+
+    private void SaveChipPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (PictureChipOf(sender) is { } chip) ImageFiles.Save(Window.GetWindow(this), chip.Name, chip.Attachment.Data);
+    }
+
+    /// <summary>A file card's right-click (one attached from the disk): its full path.</summary>
+    private static string? ChipSourceOf(object sender) => ((sender as FrameworkElement)?.DataContext as ComposerChip)?.Source;
+
+    private void CopyChipPath_Click(object sender, RoutedEventArgs e) => Copy(ChipSourceOf(sender));
+
+    private void RevealChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChipSourceOf(sender) is { } path) ShellIntegration.RevealInExplorer(path);
     }
 
     private static ToolEntryVM? ToolOf(object sender) => (sender as FrameworkElement)?.DataContext as ToolEntryVM;
