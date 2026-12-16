@@ -16,8 +16,8 @@ public abstract record FakeReply
     public sealed record Slow(TimeSpan Delay, string Content) : FakeReply;
     /// <summary>Answer once the test lets it (so a test decides what happens while the model is still "talking").</summary>
     public sealed record Gated(Task Gate, string Content) : FakeReply;
-    /// <summary>Call one tool.</summary>
-    public sealed record ToolCall(string Name, string Arguments) : FakeReply;
+    /// <summary>Call one tool (saying <paramref name="Content"/> first, when given, as a model that explains as it works does).</summary>
+    public sealed record ToolCall(string Name, string Arguments, string? Content = null) : FakeReply;
 }
 
 /// <summary>One chat request as the fake server saw it. <paramref name="Host"/> is the server it was sent to
@@ -136,7 +136,10 @@ public sealed class FakeModelServer : HttpMessageHandler
                         },
                     }),
                 };
-                return Respond(200, $"data: {delta.ToJsonString()}\n\n"
+                var said = call.Content is null
+                    ? ""
+                    : $"data: {new JsonObject { ["choices"] = new JsonArray(new JsonObject { ["delta"] = new JsonObject { ["content"] = call.Content } }) }.ToJsonString()}\n\n";
+                return Respond(200, said + $"data: {delta.ToJsonString()}\n\n"
                                     + """data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""" + "\n\ndata: [DONE]\n\n");
             default:
                 throw new InvalidOperationException("unknown reply");

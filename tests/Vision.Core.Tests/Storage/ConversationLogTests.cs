@@ -196,4 +196,27 @@ public sealed class ConversationLogTests : IDisposable
         reloaded.SetChoice("s1", null, null);
         Assert.Null(NewLog().List().Single(s => s.Id == "s1").Route);
     }
+
+    [Fact]
+    public void AChatsWorktreeAndItsWaitingFirstMessageSurviveAReload()
+    {
+        var log = NewLog();
+        log.Upsert("s1", _dir["app"], "New chat", "workspaceWrite");
+        var worktree = new WorktreeRef(_dir["app"], _dir["app-worktrees/fix-login-bug"], "vision/fix-login-bug", "main");
+        log.SetWorktree("s1", worktree);
+        log.SetPendingSend("s1", new PendingFirstMessage("Fix the login bug", [new QueuedAttachment("image", "shot.png", "queued/abc/1-def.bin")]));
+
+        var row = NewLog().List().Single();
+        Assert.Equal(worktree, row.Worktree);
+        Assert.Equal("Fix the login bug", row.PendingSend!.Text);
+        Assert.Equal("shot.png", Assert.Single(row.PendingSend.Attachments!).Name);
+
+        log.SetWorktree("s1", null);
+        log.SetPendingSend("s1", null);
+        var cleared = NewLog().List().Single();
+        Assert.Null(cleared.Worktree);
+        Assert.Null(cleared.PendingSend);
+        // Nothing waiting: nothing written.
+        Assert.DoesNotContain("pendingSend", File.ReadAllText(Path.Combine(_dir.Path, "s1.json")), StringComparison.Ordinal);
+    }
 }

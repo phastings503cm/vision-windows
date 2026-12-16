@@ -50,6 +50,7 @@ public sealed partial class AgentHost
         var vm = NewSession(reference.WorktreePath, PermissionPreset.WorkspaceWrite);
         RenameSession(vm.Id, title ?? $"Worktree · {Path.GetFileName(reference.WorktreePath)}");
         lock (_chatWorktrees) _chatWorktrees[vm.Id] = reference;
+        Log.SetWorktree(vm.Id, reference);
         var text = $"🌿 This chat works in its own worktree: {reference.WorktreePath}, on branch “{reference.Branch}” cut from " +
                    $"“{reference.BaseBranch}”. Nothing here touches the main checkout until you merge it back. When the work is done, " +
                    "Merge back (in the chat's menu) puts the branch in and removes the worktree.";
@@ -73,8 +74,25 @@ public sealed partial class AgentHost
     /// </summary>
     public async Task MergeWorktreeAsync(SessionVM vm)
     {
+        // One merge at a time: the worktree chats of a repository (and their automatic merges) share its main checkout.
+        await _mergeGate.WaitAsync();
+        try
+        {
+            await MergeWorktreeNowAsync(vm);
+        }
+        finally
+        {
+            _mergeGate.Release();
+        }
+    }
+
+    private async Task MergeWorktreeNowAsync(SessionVM vm)
+    {
         if (WorktreeFor(vm.Id) is not { } reference) return;
+        if (WorkingInWorktree(vm)) return;
         var status = await _worktrees.Status(reference);
+        // A message sent while git looked (or the chat deleted): the chat is working in that folder now, so it stays.
+        if (Session(vm.Id) is null || WorktreeFor(vm.Id) != reference || WorkingInWorktree(vm)) return;
         if (status.Exists && status.IsDirty)
         {
             // Commit what the chat changed first, so the merge has something to carry.
@@ -96,7 +114,7 @@ public sealed partial class AgentHost
                 try
                 {
                     await _worktrees.CleanUp(reference);
-                    lock (_chatWorktrees) _chatWorktrees.Remove(vm.Id);
+                    Unrecord(vm.Id);
                 }
                 catch (WorktreeException error)
                 {
@@ -108,8 +126,16 @@ public sealed partial class AgentHost
                 WorktreesChanged?.Invoke();
                 return;
             case WorktreeMergeOutcome.NothingToMerge:
-                await _worktrees.CleanUp(reference);
-                lock (_chatWorktrees) _chatWorktrees.Remove(vm.Id);
+                try
+                {
+                    await _worktrees.CleanUp(reference);
+                }
+                catch (WorktreeException error)
+                {
+                    Report(vm, "Nothing to merge, but the worktree stayed: " + error.Message, error: true);
+                    return;
+                }
+                Unrecord(vm.Id);
                 Report(vm, $"🌿 “{reference.Branch}” had nothing “{reference.BaseBranch}” doesn't already have, so the worktree was removed.");
                 WorktreesChanged?.Invoke();
                 return;
@@ -127,11 +153,14 @@ public sealed partial class AgentHost
     /// <summary>Throw the worktree away (the work in its branch too), on an explicit, confirmed discard.</summary>
     public async Task DiscardWorktreeAsync(SessionVM vm)
     {
-        if (WorktreeFor(vm.Id) is not { } reference) return;
+        if (WorktreeFor(vm.Id) is not { } reference || WorkingInWorktree(vm)) return;
+        await _mergeGate.WaitAsync();
         try
         {
+            // Asked again once it's this one's turn: a message may have been sent meanwhile.
+            if (Session(vm.Id) is null || WorktreeFor(vm.Id) != reference || WorkingInWorktree(vm)) return;
             await _worktrees.Discard(reference);
-            lock (_chatWorktrees) _chatWorktrees.Remove(vm.Id);
+            Unrecord(vm.Id);
             Report(vm, $"🌿 Discarded the worktree and branch “{reference.Branch}”. The main checkout was never touched.");
             WorktreesChanged?.Invoke();
         }
@@ -139,6 +168,26 @@ public sealed partial class AgentHost
         {
             Report(vm, "Couldn't discard the worktree: " + error.Message, error: true);
         }
+        finally
+        {
+            _mergeGate.Release();
+        }
+    }
+
+    /// <summary>The chat is working in its worktree right now: its folder isn't merged away or removed under it (said in the
+    /// chat).</summary>
+    private bool WorkingInWorktree(SessionVM vm)
+    {
+        if (!vm.Running && !_runs.ContainsKey(vm.Id)) return false;
+        Report(vm, "This chat is working in its worktree right now. Merge or discard it once the turn is done.", error: true);
+        return true;
+    }
+
+    /// <summary>The chat no longer has a worktree (merged away or discarded): in memory and in its stored record.</summary>
+    private void Unrecord(string sessionId)
+    {
+        lock (_chatWorktrees) _chatWorktrees.Remove(sessionId);
+        Log.SetWorktree(sessionId, null);
     }
 
     /// <summary>Forget a worktree chat's record (its chat was deleted): the folder stays, so nothing in it is lost.</summary>

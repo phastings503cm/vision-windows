@@ -116,6 +116,7 @@ public partial class ChatView : UserControl
             if (e.PropertyName == nameof(AppModel.PlanPanelVisible)) UpdateTodoCards();
         };
         _model.Code.MentionRequested += MentionInChat;
+        HookWorktreeBar();
         _thinking.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) ScrollIfPinned();
@@ -184,6 +185,10 @@ public partial class ChatView : UserControl
             Composer.Text = "";
         }
         Composer.CaretIndex = Composer.Text.Length;
+        // A message the chat handed back while it wasn't on screen (or kept across a quit) goes back in the box.
+        TakeReturnedMessage();
+        ResolveWorktreeRepository();
+        UpdateWorktreeBar();
 
         UpdateStarter();
         UpdateTodoCards();
@@ -217,8 +222,19 @@ public partial class ChatView : UserControl
                 break;
             case nameof(SessionVM.Preset):
             case nameof(SessionVM.Thinking):
+                UpdateMeta();
+                break;
             case nameof(SessionVM.Cwd):
                 UpdateMeta();
+                ResolveWorktreeRepository();
+                UpdateWorktreeBar();
+                break;
+            case nameof(SessionVM.WorktreeSetup):
+            case nameof(SessionVM.WorktreeOptOut):
+                UpdateWorktreeBar();
+                break;
+            case nameof(SessionVM.ReturnedMessage):
+                TakeReturnedMessage();
                 break;
             case nameof(SessionVM.Sensitive):
                 UpdateSensitiveStrip();
@@ -252,6 +268,8 @@ public partial class ChatView : UserControl
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UpdateStarter();
+        // The checkbox is for a chat that hasn't begun.
+        if (WorktreeChoice.Visibility == Visibility.Visible) UpdateWorktreeBar();
         if (e.NewItems is { } added && added.OfType<TodosEntryVM>().Any()) UpdateTodoCards();
         PageOnEntriesChanged();
         ScrollIfPinned();
@@ -862,6 +880,13 @@ public partial class ChatView : UserControl
             return;
         }
         if (text.Length == 0 && _attachments.Count == 0) return;
+        // The chat's first message is waiting on its worktree: what was typed stays in the box.
+        if (AgentHost.WorktreeHold(session) is { } hold)
+        {
+            session.Note(hold);
+            ScrollIfPinned();
+            return;
+        }
         // A Sensitive chat on a model it may not use: say why, and keep what was typed (a command still runs — /sensitive off —
         // but not what sends the conversation to the model: a message, /goal, /compact, /skill new …).
         if (GoesToModel(text) && _model.Host.SensitiveRefusal(session) is { } refusal)
@@ -909,6 +934,13 @@ public partial class ChatView : UserControl
         RunAutoCorrect();
         var text = ComposedText();
         if (text.Length == 0 && _attachments.Count == 0) return;
+        // An empty "Use worktree" code chat's first message makes the chat's worktree first however it is sent: on a free chat
+        // the task would run at once, in the checkout, so it goes the way Enter sends it.
+        if (_model.Host.FirstTaskMakesWorktree(session, text, _attachments.Count > 0, _model.IsCodeMode))
+        {
+            Send();
+            return;
+        }
         var payload = _attachments.Select(c => c.Attachment).ToList();
         if (_model.Host.AddToTasks(session.Id, text, attachments: payload) is null) return;
         _attachments.Clear();

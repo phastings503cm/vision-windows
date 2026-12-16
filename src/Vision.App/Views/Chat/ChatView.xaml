@@ -722,6 +722,50 @@
                     <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <TextBlock x:Name="RunningToolText" Style="{StaticResource MetaText}" TextTrimming="CharacterEllipsis" MaxWidth="700" />
                 </StackPanel>
+                <!-- "Use worktree" (code mode, an empty chat in a git repository): each new code chat gets its own branch and folder,
+                     named from its first message. Then "Creating worktree…" while git makes it, or why it couldn't. -->
+                <DockPanel x:Name="WorktreeChoice" Margin="2,0,0,6" Visibility="Collapsed">
+                    <CheckBox x:Name="UseWorktreeBox" Content="Use worktree" FontSize="12" VerticalAlignment="Center" Click="UseWorktree_Click"
+                              AutomationProperties.Name="Use worktree"
+                              ToolTip="Each new code chat in this repository works in its own git worktree, on a branch named after its first message (vision/…), so chats running side by side never touch each other's files or your checkout. Remembered for this repository." />
+                    <TextBlock x:Name="WorktreeChoiceText" Style="{StaticResource MetaText}" Margin="8,0,0,0" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <Border x:Name="WorktreeCreating" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                    <DockPanel>
+                        <!-- Stop (Ctrl+.) while git works: once it is done the message goes back to the box instead of running. -->
+                        <Button x:Name="WorktreeStopButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="8,1"
+                                Margin="8,0,0,0" VerticalAlignment="Center" Click="WorktreeStop_Click"
+                                ToolTip="Don't run the message: it comes back to the box once git is done (Ctrl+.)">
+                            <TextBlock Text="Stop" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        </Button>
+                        <StackPanel Orientation="Horizontal">
+                            <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Creating worktree…" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="WorktreeCreatingText" Text="Your message runs in its own branch once it's ready."
+                                       Style="{StaticResource MetaText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border x:Name="WorktreeFailed" CornerRadius="8" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Warning}" Margin="0,1,8,0"
+                                       VerticalAlignment="Top" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                            <TextBlock x:Name="WorktreeFailedText" FontSize="12" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                            <Button Content="Edit Message" Padding="10,2" Margin="0,0,6,0" Click="WorktreeEdit_Click"
+                                    ToolTip="Put the message back in the box to change it" />
+                            <Button Content="Try Again" Padding="10,2" Margin="0,0,6,0" Click="WorktreeRetry_Click"
+                                    ToolTip="Ask git for the worktree again" />
+                            <Button Content="Send in My Checkout" Padding="10,2" Style="{DynamicResource AccentButtonStyle}" Click="WorktreeCheckout_Click"
+                                    ToolTip="Run this chat in the project folder itself, without a worktree" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
                 <!-- Linked files and folders (issue #3): sent as their full paths after what is typed, shown here by name. -->
                 <ItemsControl x:Name="LinkList" Margin="0,0,0,6" Visibility="Collapsed" Focusable="False">
                     <ItemsControl.ItemsPanel>

@@ -18,13 +18,16 @@
                 Background="{DynamicResource LayerFillColorAltBrush}">
             <DockPanel Margin="6,4,8,4" LastChildFill="True">
                 <Menu x:Name="MainMenu" DockPanel.Dock="Left" VerticalAlignment="Center" Background="Transparent">
-                    <MenuItem Header="_File">
+                    <MenuItem Header="_File" SubmenuOpened="FileMenu_Opened">
                         <MenuItem Header="_New Chat" InputGestureText="Ctrl+N" Click="NewChat_Click" />
                         <MenuItem Header="New Chat _Without a Project" InputGestureText="Ctrl+Shift+N" Click="NewPlainChat_Click" />
                         <MenuItem Header="New _Agent Thread" InputGestureText="Ctrl+3" Click="NewAgentThread_Click"
                                   ToolTip="A fresh persistent thread in the agent's own folder" />
                         <MenuItem Header="New Chat in a _Worktree…" Click="NewWorktreeChat_Click"
                                   ToolTip="An isolated copy of the repository on its own branch, cut from the one the project is on; merge it back when the work is done" />
+                        <MenuItem x:Name="UseWorktreesMenu" Header="_Use Worktrees for New Code Chats" IsCheckable="True" IsEnabled="False"
+                                  Click="UseWorktrees_Click"
+                                  ToolTip="Each new code chat in this repository works in its own git worktree, on a branch named after its first message (vision/…). Remembered for this repository; the same as “Use worktree” above an empty code chat's box." />
                         <MenuItem Header="_Open Folder…" InputGestureText="Ctrl+O" Click="OpenFolder_Click" />
                         <MenuItem x:Name="RecentMenu" Header="Open _Recent" SubmenuOpened="RecentMenu_Opened">
                             <MenuItem Header="(none)" IsEnabled="False" />

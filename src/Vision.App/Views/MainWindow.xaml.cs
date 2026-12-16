@@ -1198,6 +1198,31 @@ public partial class MainWindow : Window
         if (chat is not null) FocusComposer();
     }
 
+    /// <summary>File ▸ Use Worktrees for New Code Chats: shown for the open project once git says it is a repository.</summary>
+    private async void FileMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, sender)) return;
+        UpdateUseWorktreesMenu();
+        if (Model.Project is { } project && Model.Host.IsRepository(project) is null)
+        {
+            await Model.Host.ResolveRepositoryAsync(project);
+            UpdateUseWorktreesMenu();
+        }
+    }
+
+    private void UpdateUseWorktreesMenu()
+    {
+        var project = Model.Project;
+        var repository = project is not null && Model.Host.IsRepository(project) == true;
+        UseWorktreesMenu.IsEnabled = repository;
+        UseWorktreesMenu.IsChecked = repository && Model.Host.UsesWorktrees(project!);
+    }
+
+    private void UseWorktrees_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Project is { } project) Model.Host.SetUsesWorktrees(project, UseWorktreesMenu.IsChecked);
+    }
+
     /// <summary>An extra folder for this chat: its instructions and skills load, and its writes are inside the project.</summary>
     private void AddExtraFolder_Click(object sender, RoutedEventArgs e)
     {

@@ -84,9 +84,9 @@ public sealed class GitWorktreeTests : IDisposable
         var fake = new Fake
         {
             Answer = args => args.Contains("--git-common-dir") ? (0, Path.Combine(repo, ".git"))
-                : args.Contains("--verify") && !args.Contains("refs/heads") ? (0, "abc123")
-                : args.Contains("--verify") && args.Contains("refs/heads/dsh/fix-2") ? (1, "")
-                : args.Contains("--verify") && args.Contains("refs/heads/dsh/fix") ? (0, "exists")
+                : args.Contains("--verify") ? (0, "abc123")
+                // Every branch under the prefix, listed at once.
+                : args.StartsWith("for-each-ref") && args.EndsWith("refs/heads/dsh/") ? (0, "refs/heads/dsh/fix\nrefs/heads/dsh/other\n")
                 : args.Contains("symbolic-ref") ? (0, "main")
                 : (0, ""),
         };

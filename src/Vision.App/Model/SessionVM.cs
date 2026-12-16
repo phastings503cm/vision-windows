@@ -147,6 +147,19 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
     public bool IsError => Role == MessageRole.Error;
 }
 
+/// <summary>A message held back from the chat: its text as sent (linked paths included) and its attachments.</summary>
+public sealed record HeldMessage(string Text, IReadOnlyList<MessageAttachment> Attachments);
+
+/// <summary>Where a "Use worktree" chat's own worktree is, before its first message runs.</summary>
+public abstract record WorktreeSetup
+{
+    /// <summary>Git is making it; the message waits. <paramref name="Stopping"/>: Stop was pressed, so the message goes back
+    /// to the box once git is done.</summary>
+    public sealed record Creating(HeldMessage Pending, bool Stopping = false) : WorktreeSetup;
+    /// <summary>It couldn't be made; the message waits for the user's choice (send in the checkout, try again, edit).</summary>
+    public sealed record Failed(string Reason, HeldMessage Pending) : WorktreeSetup;
+}
+
 /// <summary>One tool call, from "started" through to its result.</summary>
 public sealed partial class ToolEntryVM(string name, string preview, string? id = null, DateTimeOffset? at = null)
     : ChatEntryVM(id, at)
@@ -314,6 +327,17 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>An Agent mode thread rather than an ordinary chat: it carries on indefinitely in the agent's own folder, with
     /// the agent's memory and skill habits in its prompt (the same flag Vision for macOS keeps on a session).</summary>
     [ObservableProperty] private bool _isAgent;
+    /// <summary>The worktree being made for this chat's first message, or why it couldn't be (see
+    /// <see cref="AgentHost.SendInNewWorktree"/>); null otherwise. Not persisted (the message itself is).</summary>
+    [ObservableProperty] private WorktreeSetup? _worktreeSetup;
+    /// <summary>The user chose to run this chat in the main checkout although its repository uses worktrees.</summary>
+    [ObservableProperty] private bool _worktreeOptOut;
+    /// <summary>Vision is merging this worktree chat's branch back by itself (Auto-merge, after a finished turn): nothing new
+    /// starts in the chat until it is done, so nothing is written into the worktree while git commits it.</summary>
+    [ObservableProperty] private bool _autoMerging;
+    /// <summary>A message handed back to the composer (a first message whose worktree was stopped or failed, or one kept
+    /// across a quit): the chat's composer takes it with <see cref="AgentHost.TakeReturnedMessage"/>.</summary>
+    [ObservableProperty] private HeldMessage? _returnedMessage;
     /// <summary>The model's live reasoning for the current step (not persisted).</summary>
     [ObservableProperty] private string _reasoning = "";
     [ObservableProperty] private DateTimeOffset? _reasoningStarted;

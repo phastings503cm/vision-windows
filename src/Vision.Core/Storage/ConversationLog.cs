@@ -47,7 +47,16 @@ public sealed record LogSession
     public List<string>? ExtraFolders { get; set; }
     /// <summary>"agent" for an Agent mode thread; null for an ordinary chat (the same field Vision for macOS keeps).</summary>
     public string? Kind { get; set; }
+    /// <summary>The worktree this chat works in (see <see cref="GitWorktrees"/>); null for a chat in its project folder.</summary>
+    public WorktreeRef? Worktree { get; set; }
+    /// <summary>The first message of a "Use worktree" chat while its worktree is made, or after making it failed: kept until it
+    /// runs or goes back to the composer, so a quit in between doesn't lose it (see <see cref="AutoWorktree"/>).</summary>
+    public PendingFirstMessage? PendingSend { get; set; }
 }
+
+/// <summary>A first message waiting on its worktree: the text as sent, and its attachments' bytes kept in the chat's
+/// attachment folder (<see cref="AttachmentStore.SaveQueued"/>).</summary>
+public sealed record PendingFirstMessage(string Text, List<QueuedAttachment>? Attachments = null);
 
 /// <summary>Per-session conversation store: one JSON file per session under
 /// %APPDATA%\Vision\conversations. Plain files, so a search tool (or grep) works on them directly.
@@ -145,6 +154,22 @@ public sealed class ConversationLog
             if (row.ExtraFolders is { } existing && existing.SequenceEqual(clean, StringComparer.OrdinalIgnoreCase)) return;
             row.ExtraFolders = clean;
         }
+        Persist(id);
+    }
+
+    /// <summary>Store the worktree the chat works in (null: none).</summary>
+    public void SetWorktree(string id, WorktreeRef? worktree)
+    {
+        if (!_rows.TryGetValue(id, out var row) || row.Worktree == worktree) return;
+        row.Worktree = worktree;
+        Persist(id);
+    }
+
+    /// <summary>Keep (or, with null, let go of) the first message waiting on the chat's worktree.</summary>
+    public void SetPendingSend(string id, PendingFirstMessage? pending)
+    {
+        if (!_rows.TryGetValue(id, out var row) || (row.PendingSend is null && pending is null)) return;
+        row.PendingSend = pending;
         Persist(id);
     }
 

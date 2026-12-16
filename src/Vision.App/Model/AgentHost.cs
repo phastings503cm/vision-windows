@@ -278,7 +278,9 @@ public sealed partial class AgentHost : ObservableObject
         // A chat without a project takes its scratch folder with it, to the Recycle Bin: its task list, which worked in the
         // chat (and so in that folder), has just gone too.
         ForgetScratch(id);
-        // A worktree chat's record goes with it; its folder stays, so nothing in it is lost.
+        // A worktree chat's record goes with it; its folder stays, so nothing in it is lost. One still being made is removed
+        // once git is done (it holds nothing yet).
+        StopWorktreeSetup(id);
         ForgetWorktree(id);
         if (SelectedId == id) SelectedId = Sessions.FirstOrDefault()?.Id;
     }
@@ -327,6 +329,8 @@ public sealed partial class AgentHost : ObservableObject
                 IsAgent = string.Equals(row.Kind, "agent", StringComparison.OrdinalIgnoreCase),
                 PinnedRoute = row.PinnedRoute,
             };
+            if (row.Worktree is { } worktree) lock (_chatWorktrees) _chatWorktrees[row.Id] = worktree;
+            RestorePendingSend(vm, row);
             Sessions.Add(vm);
         }
         SortSessions();
@@ -473,7 +477,8 @@ public sealed partial class AgentHost : ObservableObject
         // The credentials the agent may use, by name — never a value.
         if (VaultPrompt.Section(Vault.All, shell.Kind) is { Length: > 0 } vaultSection) prompt += "\n\n" + vaultSection;
         // Auto-merge (the project's switch in code mode): only while it is on does the agent hear about merging.
-        prompt = AutoMerge.AddTo(prompt, AutoMergeOn(vm), vm.Preset);
+        // In a worktree chat the app merges by itself, so the agent hears that instead.
+        prompt = AutoMerge.AddTo(prompt, AutoMergeOn(vm), vm.Preset, inWorktree: WorktreeFor(vm.Id) is not null);
         if (vm.Preset == PermissionPreset.Plan)
             prompt += "\n\n--- Plan mode ---\nDo not modify anything. Research and produce a plan, then call `exit_plan_mode` with it and stop.";
         // The chat's subagent servers are listed once, in the agent tool's description (cached with the tools), not here.
@@ -598,8 +603,10 @@ public sealed partial class AgentHost : ObservableObject
         return engine;
     }
 
-    /// <summary>The chat's project has Auto-merge on (a chat without a project never does).</summary>
-    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && Config.AutoMerges(project);
+    /// <summary>The chat's project has Auto-merge on (a chat without a project never does). A worktree chat goes by the
+    /// repository it was cut from, any other by its folder's repository (see <see cref="AutoMergesFolder"/>).</summary>
+    public bool AutoMergeOn(SessionVM vm) =>
+        WorktreeFor(vm.Id) is { } worktree ? Config.AutoMerges(worktree.RepoPath) : vm.WorkspacePath is { } project && AutoMergesFolder(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -702,10 +709,17 @@ public sealed partial class AgentHost : ObservableObject
 
     // MARK: - Sending
 
-    public void Send(string text, string sessionId, IReadOnlyList<MessageAttachment>? attachments = null)
+    /// <param name="codeChat">Sent from Code mode: a new chat's first message there may get a worktree of its own ("Use
+    /// worktree", see AgentHost.AutoWorktree.cs).</param>
+    public void Send(string text, string sessionId, IReadOnlyList<MessageAttachment>? attachments = null, bool codeChat = false)
     {
         attachments ??= [];
         if (Session(sessionId) is not { } vm) return;
+        if (WorktreeHold(vm) is { } hold)
+        {
+            vm.Note(hold);
+            return;
+        }
         if (vm.Running || _runs.ContainsKey(sessionId))
         {
             // /goal-resume while a /goal still runs: nothing to bring back. (A queue task's rounds set vm.Goal too, but it is not a goal.)
@@ -714,6 +728,12 @@ public sealed partial class AgentHost : ObservableObject
                 vm.Note(GoalRecall.AlreadyRunning(running.Text));
             else
                 vm.Note("The agent is still working; send again when it is done — or press Add to tasks (Enter while it works) to queue it.");
+            return;
+        }
+        // A code chat's first message in a repository that uses worktrees: the worktree first, then the message, there.
+        if (AutoWorktree.MessageMakesWorktree(text, attachments.Count > 0) && NeedsNewWorktree(vm, codeChat))
+        {
+            SendInNewWorktree(vm, new HeldMessage(text, attachments));
             return;
         }
         Dispatch(vm, text, attachments);
@@ -1117,6 +1137,9 @@ public sealed partial class AgentHost : ObservableObject
         // How it ended, for its timeline row and the chat's task list.
         var outcome = PromptOutcome.Completed;
         string? reason = null;
+        // Whether the work got to its end, for Auto-merge: a goal the model declared complete, or a turn not cut off by the
+        // step limit or stopped for repeating itself (see WorktreeAutoMerge.Finished).
+        var finished = false;
         try
         {
             if (goal is not null)
@@ -1126,8 +1149,13 @@ public sealed partial class AgentHost : ObservableObject
                     outcome = PromptOutcome.NeedsYou;
                     reason = blocked.Reason;
                 }
+                finished = true;
             }
-            else await TurnAsync(vm, modelText ?? text, text, attachments, ct, recall ? text : null);
+            else
+            {
+                var result = await TurnAsync(vm, modelText ?? text, text, attachments, ct, recall ? text : null);
+                finished = WorktreeAutoMerge.Finished(result, validated: !automatic);
+            }
             // The engine run ended: validate what happened (a goal validated itself before it was accepted).
             if (!automatic)
             {
@@ -1187,6 +1215,9 @@ public sealed partial class AgentHost : ObservableObject
             SortSessions();
             FinishCheckpoint(vm);
             if (!automatic) FinishPrompt(vm, outcome, reason);
+            // A worktree chat with Auto-merge on: finished work goes back into the branch it came from. First, so what the
+            // chat has queued waits for the merge rather than writing into the worktree while git commits it.
+            AutoMergeAfterTurn(vm, outcome, finished);
             AfterWork(vm, outcome);
         }
     }
@@ -1796,6 +1827,8 @@ public sealed partial class AgentHost : ObservableObject
         if (Session(id) is { } vm && vm.Running) vm.Stopping = true;
         ResolveAllGates(id, false);
         if (_runs.TryGetValue(id, out var cts)) cts.Cancel();
+        // A first message waiting on its worktree goes back to the box instead of running.
+        StopWorktreeSetup(id);
         // Stop in a chat stops what it launched in the background too.
         if (_backgroundPools.TryGetValue(id, out var pool)) pool.StopAll();
     }
