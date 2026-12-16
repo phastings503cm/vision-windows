@@ -257,7 +257,8 @@ public sealed class KimiPlansTests
     [InlineData(KimiCodeIntl, "k3.1-pro")]
     [InlineData(KimiCodeChina, "k3.1-pro-highspeed")]
     [InlineData(Platform, "kimi-k3.1-pro")]
-    [InlineData("https://router.example.com/v1", "kimi-k3.1-pro")]
+    // A hosted router: no chat-template controls (a server you run gets them too: ModelFamiliesTests).
+    [InlineData("https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/kimi-k3p1-pro")]
     public void K31ProTakesLowHighMaxAndNeverOff(string baseUrl, string model)
     {
         var route = Route(baseUrl, model, temperature: 0.6);

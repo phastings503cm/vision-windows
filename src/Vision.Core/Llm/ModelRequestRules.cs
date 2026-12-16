@@ -249,10 +249,11 @@ public sealed partial record ModelRequestRules
     public static bool IsKimiK31Pro(string? model) => ModelFamilies.IsKimiK31Pro(model);
 
     /// <summary>Kimi K3.1 Pro: always thinks, reasoning_effort low/high/max (Off and Low ask for low, Medium and High for high,
-    /// Max for max), never <c>thinking: disabled</c>; temperature and top_p fixed; its reasoning goes back with tool calls.</summary>
-    private static ModelRequestRules KimiK31ProRules(KnownProvider provider) => new()
+    /// Max for max), never <c>thinking: disabled</c>; temperature and top_p fixed; its reasoning goes back with tool calls. On a
+    /// server you run (<paramref name="template"/>) the word goes to the chat template as well, as for GLM-5.</summary>
+    private static ModelRequestRules KimiK31ProRules(KnownProvider provider, bool template = false) => new()
     {
-        Provider = provider, Thinking = ThinkingControl.Effort(LowHighMax), SendsTemperature = false, SendsTopP = false,
+        Provider = provider, Thinking = ThinkingControl.Effort(LowHighMax, template), SendsTemperature = false, SendsTopP = false,
         ForcedToolChoice = false, EchoReasoning = true,
     };
 
@@ -383,13 +384,12 @@ public sealed partial record ModelRequestRules
     private static ModelRequestRules OtherRules(ProviderProfile profile, string id)
     {
         var selfHosted = profile.IsSelfHosted;
-        // K3.1 Pro served by someone else (a router, an inference host such as Fireworks): it always thinks there too.
-        if (IsKimiK31Pro(id)) return KimiK31ProRules(KnownProvider.Other);
+        var template = selfHosted && profile.Kind is not (ProviderKind.Ollama or ProviderKind.LmStudio);
+        // K3.1 Pro served by someone else (a router, an inference host such as Fireworks, a server you run): it always thinks
+        // there too.
+        if (IsKimiK31Pro(id)) return KimiK31ProRules(KnownProvider.Other, template);
         if (ModelFamilies.IsGlm5(id))
-        {
-            var template = selfHosted && profile.Kind is not (ProviderKind.Ollama or ProviderKind.LmStudio);
             return new() { Provider = KnownProvider.Other, Thinking = ThinkingControl.Effort(LowHighMax, template) };
-        }
         return new() { Provider = KnownProvider.Other, Thinking = selfHosted ? ThinkingControl.Template : ThinkingControl.EffortField };
     }
 }
