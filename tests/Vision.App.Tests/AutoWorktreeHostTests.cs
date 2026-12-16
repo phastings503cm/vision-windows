@@ -280,7 +280,8 @@ public sealed class AutoWorktreeHostTests : IDisposable
             host.Send("Add search", deleted.Id, codeChat: true);
             host.DeleteSession(deleted.Id);
             var folder = Path.Combine(GitWorktrees.Container(host.WorktreeFor(stopped.Id)!.RepoPath), "add-search");
-            await WaitUntil("the unused worktree removed", () =>
+            // Only once git is done: before it starts, there is no folder or branch to see yet.
+            await WaitUntil("the unused worktree removed", () => !host.MakingWorktree(deleted.Id) &&
                 !Directory.Exists(folder) && Git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/vision/add-search") != 0);
             await Task.Delay(200);
             Assert.False(Directory.Exists(folder));

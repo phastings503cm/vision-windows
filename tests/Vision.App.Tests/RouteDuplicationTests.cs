@@ -55,6 +55,8 @@ public sealed class RouteDuplicationTests : IDisposable
     {
         var config = new AppConfig(Path.Combine(_dir, "settings.json"));
         _configs.Add(config);
+        // A new settings file starts with the preset routes (Ollama, LM Studio …): these tests list only their own.
+        config.Providers.Clear();
         if (routes.Length > 0) config.Activate(routes[0]);
         foreach (var route in routes.Skip(1)) config.Store(route);
         return config;

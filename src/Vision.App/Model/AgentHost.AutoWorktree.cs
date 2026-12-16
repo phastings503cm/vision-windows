@@ -366,6 +366,9 @@ public sealed partial class AgentHost
         if (row.PendingSend is { } pending) vm.ReturnedMessage = new HeldMessage(pending.Text, []);
     }
 
+    /// <summary>Git is still making this chat's worktree (for tests: what happens next waits on it).</summary>
+    internal bool MakingWorktree(string sessionId) => _worktreeSetups.ContainsKey(sessionId);
+
     /// <summary>Stop pressed (or the chat deleted) while git makes the chat's worktree: once git is done, the message goes back
     /// to the box rather than running.</summary>
     private void StopWorktreeSetup(string sessionId)
