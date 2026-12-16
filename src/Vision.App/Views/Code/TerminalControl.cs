@@ -517,6 +517,9 @@ public sealed class TerminalControl : FrameworkElement
             e.Handled = true;
             return;
         }
+        // Ctrl+Shift+Space is voice input wherever the keyboard is: the window's shortcut, not ^@ for the shell (Ctrl+Space
+        // still sends that).
+        if (ctrl && shift && !alt && key == Key.Space) return;
         if (shift && !ctrl && key is Key.PageUp or Key.PageDown)
         {
             ScrollBy(key == Key.PageUp ? -VisibleRows + 1 : VisibleRows - 1);

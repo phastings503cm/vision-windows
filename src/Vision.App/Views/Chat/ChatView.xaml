@@ -76,6 +76,9 @@
                             </ItemsControl>
                         </StackPanel>
                     </Border>
+                    <!-- Under a finished reply: read it aloud (Settings › General › Voice). -->
+                    <chat:ReadAloudButton HorizontalAlignment="Left" Height="22" Margin="-6,2,0,-6"
+                                          Visibility="{Binding CanReadAloud, Converter={StaticResource BoolToVisibility}}" />
                     <!-- Beside the body's own Show more: the whole of a long prompt also opens in a window of its own. -->
                     <Button Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Padding="4,2" Margin="0,4,0,0"
                             Click="ShowAllText_Click" Visibility="{Binding IsLong, Converter={StaticResource BoolToVisibility}}"
@@ -825,6 +828,32 @@
                     </DockPanel>
                 </Border>
 
+                <!-- Voice input (Ctrl+Shift+Space) listening, or why it couldn't. -->
+                <Border x:Name="VoiceBar" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                    <DockPanel>
+                        <Button x:Name="VoiceStopButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="8,1" FontSize="11.5"
+                                Margin="8,0,0,0" Click="VoiceStop_Click" ToolTip="Stop listening (Ctrl+Shift+Space or Esc)"
+                                AutomationProperties.Name="Stop listening">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="{x:Static infra:Icons.Stop}" Margin="0,0,5,0"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="Stop" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="VoiceDismissButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}"
+                                FontSize="8" MinWidth="20" MinHeight="20" Padding="3" Margin="4,0,0,0" Click="VoiceDismiss_Click"
+                                ToolTip="Dismiss" AutomationProperties.Name="Dismiss" />
+                        <Button x:Name="VoiceSettingsButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="8,1" FontSize="11.5"
+                                Margin="8,0,0,0" Click="VoiceSettings_Click" Content="Open Settings"
+                                ToolTip="Open the Windows Settings page that fixes this" />
+                        <TextBlock x:Name="VoiceHint" DockPanel.Dock="Right" Style="{StaticResource MetaText}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="VoiceGlyph" Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Microphone}" Margin="0,0,8,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        <TextBlock x:Name="VoiceStatus" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
+
                 <!-- Input row -->
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -832,8 +861,13 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="AttachButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Add}" VerticalAlignment="Bottom"
-                            Margin="0,0,6,3" Click="Attach_Click" ToolTip="Attach an image or file" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <Button x:Name="AttachButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Add}" VerticalAlignment="Bottom"
+                                Margin="0,0,2,3" Click="Attach_Click" ToolTip="Attach an image or file" />
+                        <Button x:Name="MicButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Microphone}" VerticalAlignment="Bottom"
+                                Margin="0,0,6,3" Click="Mic_Click" ToolTip="Voice input: type by talking (Ctrl+Shift+Space)"
+                                AutomationProperties.Name="Start voice input" />
+                    </StackPanel>
                     <Border x:Name="ComposerBorder" Grid.Column="1" CornerRadius="8" BorderThickness="1"
                             Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
                         <!-- At most 200 px tall, scrolling inside itself; a paste over 400 lines or 20,000 characters becomes a chip

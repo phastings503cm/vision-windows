@@ -120,6 +120,7 @@ public partial class ChatView : UserControl
         {
             if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) ScrollIfPinned();
         };
+        InitVoice();
     }
 
     // MARK: - Session
@@ -130,6 +131,8 @@ public partial class ChatView : UserControl
         set
         {
             if (ReferenceEquals(value, _session)) return;
+            // Voice input belongs to the chat it started in: another chat on screen stops it (nothing is sent).
+            if (VoiceInput.Shared.IsActive) VoiceInput.Shared.Stop();
             Detach();
             _session = value;
             Attach();
@@ -150,6 +153,7 @@ public partial class ChatView : UserControl
 
     private void Attach()
     {
+        _wasRunning = _session?.Running == true;
         _thinking.Session = _session;
         _phase.Session = _session;
         _files.Session = _session;
@@ -209,6 +213,7 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.Running):
             case nameof(SessionVM.Stopping):
                 UpdateComposerState();
+                NoticeTurnEnd();
                 break;
             case nameof(SessionVM.Preset):
             case nameof(SessionVM.Thinking):
@@ -217,6 +222,8 @@ public partial class ChatView : UserControl
                 break;
             case nameof(SessionVM.Sensitive):
                 UpdateSensitiveStrip();
+                // Dictation is heard by Microsoft's speech service: a chat that turns Sensitive stops it.
+                if (_session?.Sensitive == true && VoiceInput.Shared.IsActive) VoiceInput.Shared.Stop();
                 break;
             case nameof(SessionVM.RouteId):
                 UpdateSensitiveStrip();
@@ -648,7 +655,8 @@ public partial class ChatView : UserControl
         if (_correcting) return;
         // Any edit the user makes ends the offer to undo the last correction.
         HideCorrectionNotice();
-        if (!_model.Config.AutoCorrectPrompts) return;
+        // Not while voice input types: the recognizer's words are spelled already, and a fix underneath would move them.
+        if (!_model.Config.AutoCorrectPrompts || VoiceInput.Shared.IsActive) return;
         _autoCorrectTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
         _autoCorrectTimer.Interval = AutoCorrectPause;
         _autoCorrectTimer.Stop();
@@ -659,6 +667,8 @@ public partial class ChatView : UserControl
     private void AutoCorrectTimer_Tick(object? sender, EventArgs e)
     {
         _autoCorrectTimer?.Stop();
+        // A pass scheduled just before voice input started would rewrite the box under the words about to go in.
+        if (VoiceInput.Shared.IsActive) return;
         RunAutoCorrect();
     }
 
@@ -825,6 +835,8 @@ public partial class ChatView : UserControl
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
         var text = ComposedText();
+        // Sending stops a reply being read aloud.
+        if (text.Length > 0 || _attachments.Count > 0) SpeechReader.Shared.Stop();
         // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
         // 0.21). One that lands after the run ended goes as the next prompt.
         if (session.Running && (text.Length > 0 || _attachments.Count > 0))
@@ -879,7 +891,10 @@ public partial class ChatView : UserControl
 
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
-        if (_session is { } session) _model.Host.StopSession(session.Id);
+        if (_session is not { } session) return;
+        // Quiet, and the reply that stopping cuts short isn't read out (said first: the turn may end at once).
+        SpeechReader.Shared.Stop(hushing: session.Id);
+        _model.Host.StopSession(session.Id);
     }
 
     private void AddTask_Click(object sender, RoutedEventArgs e) => AddToTasks();

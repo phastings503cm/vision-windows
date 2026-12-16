@@ -106,6 +106,14 @@ public sealed partial class AppConfig : ObservableObject
     [ObservableProperty] private bool _autoCorrectPrompts = true;
     /// <summary>Let a pasted picture or file attach straight to the prompt (Ctrl+V with a picture on the clipboard).</summary>
     [ObservableProperty] private bool _pasteAttachmentsEnabled = true;
+    /// <summary>Settings › General › Voice › "Send when I stop talking": a pause ends voice input and sends the prompt.</summary>
+    [ObservableProperty] private bool _voiceSendOnSilence;
+    /// <summary>Settings › General › Voice › "Say “send it” to send".</summary>
+    [ObservableProperty] private bool _voiceSendPhrase;
+    /// <summary>Settings › General › Voice › "Read replies aloud": each reply in the chat on screen, when its turn ends.</summary>
+    [ObservableProperty] private bool _readRepliesAloud;
+    /// <summary>How fast replies are read: 1 is Windows' normal pace.</summary>
+    [ObservableProperty] private double _readAloudRate = 1.0;
     /// <summary>Each chat may click and type only in apps it started itself (and what those started).</summary>
     [ObservableProperty] private bool _machineOwnAppsOnly;
     /// <summary>Settings › Guardian › "Send my prompts to the notebook" (on by default; masked either way).</summary>
@@ -703,6 +711,10 @@ public sealed partial class AppConfig : ObservableObject
         public bool? AutoCorrectPrompts { get; set; }
         /// <summary>Ctrl+V with a picture or files on the clipboard attaches them to the prompt.</summary>
         public bool? PasteAttachmentsEnabled { get; set; }
+        public bool? VoiceSendOnSilence { get; set; }
+        public bool? VoiceSendPhrase { get; set; }
+        public bool? ReadRepliesAloud { get; set; }
+        public double? ReadAloudRate { get; set; }
         public bool? MachineOwnAppsOnly { get; set; }
         public bool? GuardianPromptSync { get; set; }
         public int? SkillSources { get; set; }
@@ -788,6 +800,10 @@ public sealed partial class AppConfig : ObservableObject
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
             PasteAttachmentsEnabled = stored?.PasteAttachmentsEnabled ?? true;
+            VoiceSendOnSilence = stored?.VoiceSendOnSilence ?? false;
+            VoiceSendPhrase = stored?.VoiceSendPhrase ?? false;
+            ReadRepliesAloud = stored?.ReadRepliesAloud ?? false;
+            ReadAloudRate = stored?.ReadAloudRate is { } rate and >= 0.5 and <= 2 ? rate : 1.0;
             MachineOwnAppsOnly = stored?.MachineOwnAppsOnly ?? false;
             GuardianPromptSync = stored?.GuardianPromptSync ?? true;
             SkillSourcesRaw = stored?.SkillSources ?? (int)SkillSources.All;
@@ -1016,6 +1032,11 @@ public sealed partial class AppConfig : ObservableObject
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
             AutoCorrectPrompts = AutoCorrectPrompts ? null : false,
             PasteAttachmentsEnabled = PasteAttachmentsEnabled ? null : false,
+            // Voice options are off by default: only a "yes" is written.
+            VoiceSendOnSilence = VoiceSendOnSilence ? true : null,
+            VoiceSendPhrase = VoiceSendPhrase ? true : null,
+            ReadRepliesAloud = ReadRepliesAloud ? true : null,
+            ReadAloudRate = ReadAloudRate == 1.0 ? null : ReadAloudRate,
             MachineOwnAppsOnly = MachineOwnAppsOnly ? true : null,
             GuardianPromptSync = GuardianPromptSync ? null : false,
             SkillSources = SkillSourcesRaw,

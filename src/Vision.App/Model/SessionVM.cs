@@ -43,6 +43,12 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
 
     public bool HasAttachments => Attachments.Count > 0;
 
+    /// <summary>An assistant reply still receiving streamed text.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanReadAloud))] private bool _isStreaming;
+
+    /// <summary>Whether the speaker under it shows: a finished reply with words in it.</summary>
+    public bool CanReadAloud => Role == MessageRole.Assistant && !IsStreaming && !string.IsNullOrWhiteSpace(Text);
+
     /// <summary>A message sent while the agent was working: null for an ordinary one; "sent" until the agent reads it at
     /// its next step ("read"), or "returned" when the run ended first and it went back to the composer.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSteering), nameof(SteeringNote))] private string? _steering;
@@ -119,6 +125,12 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
 
     partial void OnTextChanged(string value)
     {
+        if (Role == MessageRole.Assistant)
+        {
+            // Not on every streamed chunk: a streaming reply can't be read aloud yet anyway.
+            if (!IsStreaming) OnPropertyChanged(nameof(CanReadAloud));
+            return;
+        }
         if (Role != MessageRole.User) return;
         OnPropertyChanged(nameof(IsLong));
         OnPropertyChanged(nameof(ShownText));
@@ -467,6 +479,7 @@ public sealed partial class SessionVM : ObservableObject
         else
         {
             StreamingId = AppendMessage(MessageRole.Assistant, chunk);
+            if (Entries[^1] is MessageEntryVM fresh) fresh.IsStreaming = true;
         }
         UpdatedAt = DateTimeOffset.Now;
     }
@@ -524,11 +537,10 @@ public sealed partial class SessionVM : ObservableObject
     /// between is what makes this matter). An empty bubble left by a tool-only turn is dropped.</summary>
     public void EndStreaming()
     {
-        if (StreamingId is not null
-            && Entries.LastOrDefault(e => e.Id == StreamingId) is MessageEntryVM message
-            && message.Text.Trim().Length == 0)
+        if (StreamingId is not null && Entries.LastOrDefault(e => e.Id == StreamingId) is MessageEntryVM message)
         {
-            Entries.Remove(message);
+            message.IsStreaming = false;
+            if (message.Text.Trim().Length == 0) Entries.Remove(message);
         }
         StreamingId = null;
     }

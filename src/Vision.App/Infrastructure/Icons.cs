@@ -87,6 +87,8 @@ public static class Icons
     public const string Next = "\uE893";
     public const string Undo = "\uE7A7";
     public const string Tray = "\uE7B8";
+    public const string Microphone = "\uE720";
+    public const string Speaker = "\uE767";
 
     /// <summary>Glyph for a tool call, so a transcript is scannable at a glance.</summary>
     public static string ForTool(string name) => name switch

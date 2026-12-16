@@ -49,6 +49,20 @@
                         <Separator />
                         <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="Exit_Click" />
                     </MenuItem>
+                    <MenuItem Header="_Edit" SubmenuOpened="EditMenu_Opened">
+                        <!-- The usual commands, for whatever has the keyboard (the prompt, a file, a search box). -->
+                        <MenuItem Header="_Undo" Command="ApplicationCommands.Undo" />
+                        <MenuItem Header="_Redo" Command="ApplicationCommands.Redo" />
+                        <Separator />
+                        <MenuItem Header="Cu_t" Command="ApplicationCommands.Cut" />
+                        <MenuItem Header="_Copy" Command="ApplicationCommands.Copy" />
+                        <MenuItem Header="_Paste" Command="ApplicationCommands.Paste" />
+                        <MenuItem Header="Select _All" Command="ApplicationCommands.SelectAll" />
+                        <Separator />
+                        <MenuItem x:Name="VoiceMenuItem" Header="Start _Voice Input" InputGestureText="Ctrl+Shift+Space" Click="VoiceInput_Click"
+                                  ToolTip="Type the prompt by talking: what you say goes in at the caret" />
+                        <MenuItem x:Name="StopSpeakingMenuItem" Header="Stop _Speaking" InputGestureText="Ctrl+." Click="StopSpeaking_Click" />
+                    </MenuItem>
                     <MenuItem Header="_View">
                         <MenuItem Header="_Chat" InputGestureText="Ctrl+1" Click="ChatMode_Click" />
                         <MenuItem Header="C_ode" InputGestureText="Ctrl+2" Click="CodeMode_Click" />

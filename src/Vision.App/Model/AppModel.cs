@@ -238,7 +238,11 @@ public sealed partial class AppModel : ObservableObject
 
     public void StopSelected()
     {
-        if (SelectedSession is { Running: true } session) Host.StopSession(session.Id);
+        var running = SelectedSession is { Running: true } session ? session.Id : null;
+        // Ctrl+. also quiets a reply being read aloud, and the reply that stopping cuts short isn't read out (said first:
+        // the turn may end at once).
+        SpeechReader.Shared.Stop(hushing: running);
+        if (running is not null) Host.StopSession(running);
     }
 
     public void StopAll() => Host.StopAll();
