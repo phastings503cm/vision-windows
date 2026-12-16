@@ -263,6 +263,49 @@ public sealed class ChatRouteTests : IDisposable
         await Task.CompletedTask;
     });
 
+    /// <summary><c>Vision.exe --migrate-only</c> loads and saves the settings with no chats open: the k3 route moves there, and
+    /// the chats on it and the notice wait in the settings for the next start, which moves them and shows it — once.</summary>
+    [Fact]
+    public void AK3MoveMadeWithNoChatsOpenReachesThemAtTheNextStart() => UiThread.Run(async () =>
+    {
+        var path = Path.Combine(_dir, "settings.json");
+        var name = $"Kimi Code {Guid.NewGuid():N}"; // unique, so no real Credential Manager entry can match
+        var k3 = new ProviderProfile(ProviderKind.OpenAICompat, name, "https://api.kimi.ai/coding/v1", "k3-256k");
+        var config = NewConfig(); // Spark A stays the primary
+        config.Store(k3);
+        var host = MakeHost(config);
+        var chat = host.NewSession(Project("two"));
+        host.SetChatRoute(chat, k3.RouteId);
+        host.StopAll();
+        config.SaveNow();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.True(json.Remove("kimiK3Moved"));
+        File.WriteAllText(path, json.ToJsonString());
+
+        var routeId = $"{name}|k3.1-pro";
+        try
+        {
+            // --migrate-only: the settings load (the route moves) and are saved, and no agent host takes the moves.
+            var migrated = new AppConfig(path);
+            Assert.Contains(migrated.Providers, p => p.RouteId == routeId && p.ContextWindow == 262_144);
+            migrated.SaveNow();
+
+            var started = new AppConfig(path);
+            Assert.Equal(RouteA.RouteId, started.ActiveRoute);
+            var reloaded = MakeHost(started);
+            Assert.Equal(routeId, reloaded.Session(chat.Id)!.RouteId);
+            Assert.Contains($"“{name}” (was k3-256k, and keeps its 256K context window)", reloaded.Banner);
+            reloaded.StopAll();
+
+            Assert.Null(new AppConfig(path).TakeRouteMoves());
+        }
+        finally
+        {
+            try { SecretStore.Delete(SecretStore.ProviderTarget(routeId)); } catch (Exception) { }
+        }
+        await Task.CompletedTask;
+    });
+
     /// <summary>A parameter a server refuses is dropped, and the chat gets one line instead of an error.</summary>
     [Fact]
     public void ARefusedParameterIsAnnouncedInTheChat() => Run(async (host, config) =>

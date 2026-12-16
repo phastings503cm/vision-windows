@@ -13,9 +13,11 @@ namespace Vision.Core;
 
 /// <summary>Where a plan is served: its API address and the page that hands out keys. For Z.ai the "regions" are its four
 /// endpoints: <paramref name="RouteName"/> names the saved route, <paramref name="Detail"/> is the line under the picker, and
-/// <paramref name="IsSubscription"/> says whether a subscription is needed there.</summary>
+/// <paramref name="IsSubscription"/> says whether a subscription is needed there. <paramref name="FormerRouteNames"/>: what
+/// earlier versions named the route (Kimi Code's "Kimi Code (subscription)"), so running the guide again still replaces it.</summary>
 public sealed record PlanRegion(string Id, string Label, string BaseUrl, string KeyPage, string? KeyPageLabel = null,
-                                string? RouteName = null, string? Detail = null, bool? IsSubscription = null);
+                                string? RouteName = null, string? Detail = null, bool? IsSubscription = null,
+                                IReadOnlyList<string>? FormerRouteNames = null);
 
 /// <summary>A model a plan offers, with its context window when known.</summary>
 public sealed record PlanModel(string Id, string? Note = null, int? Context = null);
@@ -37,6 +39,10 @@ public sealed record SubscriptionPlan
     public required string Provider { get; init; }
     /// <summary>What the guide calls it: "Z.ai — GLM Coding Plan".</summary>
     public required string Name { get; init; }
+    /// <summary>What a sentence calls it ("Your Kimi Code key"): <see cref="Name"/>, unless that is a card title that would
+    /// read badly in one.</summary>
+    public string ShortName { get => _shortName ?? Name; init => _shortName = value; }
+    private readonly string? _shortName;
     /// <summary>One line under the name on the plan's card.</summary>
     public required string Summary { get; init; }
     public required IReadOnlyList<PlanRegion> Regions { get; init; }
@@ -89,20 +95,48 @@ public sealed record SubscriptionPlan
     /// <summary>The models <paramref name="tier"/> can use (the recommended first); every preset when the tier isn't known.</summary>
     public IReadOnlyList<PlanModel> ModelsFor(string? tier) => Tier(tier)?.Models ?? Models;
 
+    /// <summary>The name of the route the guide saves for this plan in <paramref name="region"/>.</summary>
+    public string RouteName(string? region)
+    {
+        var where = Region(region);
+        return where.RouteName ?? (HasRegions && where.Id != DefaultRegion.Id ? $"{Name} ({where.Label})" : Name);
+    }
+
     /// <summary>The route the guide saves for this plan in <paramref name="region"/> with <paramref name="model"/> (and, on a
     /// tiered plan, <paramref name="tier"/>, remembered on the route). Hosted, so not private (the user may change that); a
     /// known context window — the tier's, when it has one — is set so long chats are budgeted against the real window.</summary>
     public ProviderProfile Route(string? region, string model, string? tier = null)
     {
         var where = Region(region);
-        var name = where.RouteName ?? (HasRegions && where.Id != DefaultRegion.Id ? $"{Name} ({where.Label})" : Name);
         var chosenTier = Tier(tier);
-        return new ProviderProfile(Kind, name, where.BaseUrl, model)
+        return new ProviderProfile(Kind, RouteName(region), where.BaseUrl, model)
         {
             ContextWindow = (ModelsFor(chosenTier?.Id).FirstOrDefault(m => m.Id == model) ?? Models.FirstOrDefault(m => m.Id == model))?.Context,
             InteractiveOnly = InteractiveOnly ? true : null,
             PlanTier = chosenTier?.Id,
         };
+    }
+
+    /// <summary>The saved route that a new one for <paramref name="model"/> in <paramref name="region"/> takes the place of (a
+    /// new key for the same plan and model, say): the one with the same id, else one saved under a name the region's route
+    /// had before (<see cref="PlanRegion.FormerRouteNames"/>). Null when there is none.</summary>
+    public ProviderProfile? SavedRoute(IEnumerable<ProviderProfile> routes, string? region, string model)
+    {
+        var list = routes.ToList();
+        var id = $"{RouteName(region)}|{model}";
+        if (list.FirstOrDefault(p => p.RouteId == id) is { } same) return same;
+        var former = Region(region).FormerRouteNames ?? [];
+        return list.FirstOrDefault(p => p.Model == model && former.Contains(p.Name, StringComparer.Ordinal));
+    }
+
+    /// <summary>The tier the user's saved routes on this plan were set up for — the primary's when it is on this plan, else
+    /// the first one that says — so running the guide again starts on the membership they have, not the cheapest. Null on a
+    /// plan without tiers, or when no saved route says.</summary>
+    public string? SavedTier(IEnumerable<ProviderProfile> routes, string? primaryRouteId)
+    {
+        if (!HasTiers) return null;
+        var mine = routes.Where(p => Tier(p.PlanTier) is not null && Regions.Any(r => SwapperConnection.SameBase(r.BaseUrl, p.BaseUrl))).ToList();
+        return Tier((mine.FirstOrDefault(p => p.RouteId == primaryRouteId) ?? mine.FirstOrDefault())?.PlanTier)?.Id;
     }
 
     /// <summary>A mistake in a pasted key that can be named: the wrong kind of key for this plan. Null when it looks fine.</summary>
@@ -202,12 +236,14 @@ public static partial class SubscriptionPlans
         // mistyped model id isn't refused: Kimi Code answers with K2.8 Preview, without thinking — so only known ids are offered.
         new()
         {
-            Id = KimiCode, IsSubscription = true, Provider = "Kimi", Name = "Kimi Code — Plus, Pro, Max or Ultra membership",
+            Id = KimiCode, IsSubscription = true, Provider = "Kimi", Name = "Kimi Code — Plus, Pro, Max or Ultra membership", ShortName = "Kimi Code",
             Summary = "Kimi's coding membership: K3.1 Pro (1M context from Pro up) and K2.8 Preview. Ultra has 10× Plus's quota.",
             Regions =
             [
-                new(International, "International", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console", RouteName: "Kimi Code"),
-                new(China, "China", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", RouteName: "Kimi Code (China)"),
+                new(International, "International", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console", RouteName: "Kimi Code",
+                    FormerRouteNames: ["Kimi Code (subscription)"]),
+                new(China, "China", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", RouteName: "Kimi Code (China)",
+                    FormerRouteNames: ["Kimi Code (subscription) (China)"]),
             ],
             SubscribeUrl = "https://www.kimi.com/code/console",
             KeySteps =
@@ -235,12 +271,14 @@ public static partial class SubscriptionPlans
         // by the end of December 2026.
         new()
         {
-            Id = MoonshotApi, Provider = "Kimi", Name = "Kimi Platform — pay-as-you-go API",
+            Id = MoonshotApi, Provider = "Kimi", Name = "Kimi Platform — pay-as-you-go API", ShortName = "Kimi Platform",
             Summary = "Kimi K3.1 Pro and K3 billed per token from prepaid credit, with no subscription (formerly the Moonshot platform).",
             Regions =
             [
-                new(International, "International", "https://api.moonshot.ai/v1", "https://platform.kimi.ai/console/api-keys", RouteName: "Kimi Platform"),
-                new(China, "China", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", RouteName: "Kimi Platform (China)"),
+                new(International, "International", "https://api.moonshot.ai/v1", "https://platform.kimi.ai/console/api-keys", RouteName: "Kimi Platform",
+                    FormerRouteNames: ["Moonshot (Kimi) — pay-as-you-go API"]),
+                new(China, "China", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", RouteName: "Kimi Platform (China)",
+                    FormerRouteNames: ["Moonshot (Kimi) — pay-as-you-go API (China)"]),
             ],
             KeySteps =
             [
@@ -479,7 +517,7 @@ public static partial class SubscriptionPlans
         switch (status)
         {
             case 401:
-                return $"The key wasn't accepted — check it's a {plan.Name} key for the {region.Label} region.";
+                return $"The key wasn't accepted — check it's a {plan.ShortName} key for the {region.Label} region.";
             case 403 when plan.Id == KimiCode:
                 return lower.Contains("coding agent") || lower.Contains("only") || lower.Contains("not allowed") || lower.Contains("client")
                     ? "Kimi says this plan only works with certain coding agents, and Vision identifies itself honestly rather than pretending to be one of them. Use the Kimi Platform pay-as-you-go API instead: it works with any app."

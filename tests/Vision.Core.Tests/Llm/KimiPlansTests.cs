@@ -75,6 +75,68 @@ public sealed class KimiPlansTests
         Assert.Equal("max", route.DeepCopy().PlanTier);
     }
 
+    /// <summary>Running the guide again starts on the membership the saved routes were set up for — the primary's first — so a
+    /// new key doesn't quietly drop a Pro route to Plus's models and 262,144 window.</summary>
+    [Fact]
+    public void TheGuideStartsOnTheSavedTier()
+    {
+        var pro = KimiCode.Route(SubscriptionPlans.International, "k3.1-pro", "pro");
+        var ultra = KimiCode.Route(SubscriptionPlans.China, "kimi-for-coding", "ultra");
+        var glm = new ProviderProfile(ProviderKind.OpenAICompat, "GLM", "https://api.z.ai/api/coding/paas/v4", "glm-5.3") { PlanTier = "max" };
+        var untold = Route(KimiCodeIntl, "kimi-for-coding"); // saved before tiers: says nothing
+
+        Assert.Equal("pro", KimiCode.SavedTier([untold, pro, ultra], pro.RouteId));
+        Assert.Equal("ultra", KimiCode.SavedTier([untold, pro, ultra], ultra.RouteId));
+        Assert.Equal("pro", KimiCode.SavedTier([glm, untold, pro, ultra], glm.RouteId)); // the primary isn't on Kimi Code
+        Assert.Equal("max", KimiCode.SavedTier([Route(KimiCodeIntl, "k3.1-pro") with { PlanTier = "MAX" }], null));
+        Assert.Null(KimiCode.SavedTier([glm, untold, Route(KimiCodeIntl, "k3.1-pro") with { PlanTier = "gold" }], null));
+        Assert.Null(KimiCode.SavedTier([], null));
+        Assert.Null(SubscriptionPlans.Find(SubscriptionPlans.Zai)!.SavedTier([glm], glm.RouteId)); // no tiers there
+    }
+
+    /// <summary>Routes saved before 0.22 are named "Kimi Code (subscription)" and "Moonshot (Kimi) — pay-as-you-go API": the guide
+    /// still finds them to replace (a new key), the same id first.</summary>
+    [Fact]
+    public void ARouteSavedUnderTheFormerNameIsStillReplaced()
+    {
+        var old = new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Code (subscription)", KimiCodeIntl, "kimi-for-coding");
+        var oldChina = new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Code (subscription) (China)", KimiCodeChina, "k3.1-pro");
+        var current = KimiCode.Route(SubscriptionPlans.International, "kimi-for-coding", "pro");
+
+        Assert.Same(old, KimiCode.SavedRoute([old, oldChina], SubscriptionPlans.International, "kimi-for-coding"));
+        Assert.Same(current, KimiCode.SavedRoute([old, current], SubscriptionPlans.International, "kimi-for-coding"));
+        Assert.Same(oldChina, KimiCode.SavedRoute([old, oldChina], SubscriptionPlans.China, "k3.1-pro"));
+        Assert.Null(KimiCode.SavedRoute([old, oldChina], SubscriptionPlans.International, "k3.1-pro")); // another model
+        Assert.Null(KimiCode.SavedRoute([oldChina], SubscriptionPlans.International, "k3.1-pro")); // the other region's
+
+        var platform = SubscriptionPlans.Find(SubscriptionPlans.MoonshotApi)!;
+        var moonshot = new ProviderProfile(ProviderKind.OpenAICompat, "Moonshot (Kimi) — pay-as-you-go API", Platform, "kimi-k3");
+        var moonshotChina = new ProviderProfile(ProviderKind.OpenAICompat, "Moonshot (Kimi) — pay-as-you-go API (China)", "https://api.moonshot.cn/v1", "kimi-k3");
+        Assert.Same(moonshot, platform.SavedRoute([moonshotChina, moonshot], SubscriptionPlans.International, "kimi-k3"));
+        Assert.Same(moonshotChina, platform.SavedRoute([moonshot, moonshotChina], SubscriptionPlans.China, "kimi-k3"));
+        Assert.Equal("Kimi Platform (China)", platform.RouteName(SubscriptionPlans.China));
+        // A plan that never changed its route's name only matches the same id.
+        var deepSeek = SubscriptionPlans.Find(SubscriptionPlans.DeepSeek)!;
+        Assert.Null(deepSeek.SavedRoute([new ProviderProfile(ProviderKind.OpenAICompat, "DeepSeek API", "https://api.deepseek.com", "deepseek-flash")], null, "deepseek-flash"));
+        Assert.NotNull(deepSeek.SavedRoute([deepSeek.Route(null, "deepseek-flash")], null, "deepseek-flash"));
+    }
+
+    /// <summary>Sentences use the plan's short name: "check it's a Kimi Code key", not the card's title.</summary>
+    [Fact]
+    public void SentencesNameThePlanShortly()
+    {
+        Assert.Equal("Kimi Code", KimiCode.ShortName);
+        Assert.Equal("Kimi Platform", SubscriptionPlans.Find(SubscriptionPlans.MoonshotApi)!.ShortName);
+        Assert.Equal("DeepSeek API", SubscriptionPlans.Find(SubscriptionPlans.DeepSeek)!.ShortName); // the name, where it reads well
+        Assert.Equal("The key wasn't accepted — check it's a Kimi Code key for the China region.",
+            SubscriptionPlans.ExplainError(KimiCode, KimiCode.Region(SubscriptionPlans.China), 401, "{}"));
+        var qwen = SubscriptionPlans.Find(SubscriptionPlans.QwenCoding)!;
+        Assert.Equal("The key wasn't accepted — check it's a Qwen — Alibaba Cloud Coding Plan key for the International region.",
+            SubscriptionPlans.ExplainError(qwen, qwen.DefaultRegion, 401, "{}"));
+        Assert.All(SubscriptionPlans.All.Select(p => SubscriptionPlans.ExplainError(p, p.DefaultRegion, 401, "{}")),
+            message => Assert.DoesNotContain("membership key", message));
+    }
+
     // MARK: K3 retires
 
     [Theory]
@@ -108,9 +170,23 @@ public sealed class KimiPlansTests
     public void TheNoticeSaysWhatMovedAndWhy()
     {
         Assert.Equal("Kimi retires K3 on Kimi Code on 18 December 2026 at 20:00 Beijing time, so Vision moved the route “Kimi Code” (was k3) to its successor, K3.1 Pro (k3.1-pro). K3.1 Pro always thinks: the thinking setting picks how much.",
-            KimiCodeRetirement.Notice([("Kimi Code", "k3")]));
+            KimiCodeRetirement.Notice([("Kimi Code", "k3", null)]));
         Assert.Contains("the routes “Kimi Code” (was k3); “Kimi Code 256K” (was k3-256k, and keeps its 256K context window)",
-            KimiCodeRetirement.Notice([("Kimi Code", "k3"), ("Kimi Code 256K", "k3-256k")]));
+            KimiCodeRetirement.Notice([("Kimi Code", "k3", null), ("Kimi Code 256K", "k3-256k", 262_144)]));
+    }
+
+    /// <summary>The notice says the window the moved route really has: a k3-256k route the user gave its own window keeps that
+    /// one, and a k3 route with a window set says so too.</summary>
+    [Fact]
+    public void TheNoticeSaysTheWindowTheRouteKept()
+    {
+        var custom = KimiCodeRetirement.Moved(Route(KimiCodeChina, "k3-256k") with { ContextWindow = 131_072 })!;
+        var notice = KimiCodeRetirement.Notice([(custom.Name, "k3-256k", custom.ContextWindow)]);
+        Assert.Contains("(was k3-256k, and keeps its 128K context window)", notice);
+        Assert.DoesNotContain("256K", notice);
+        var plain = KimiCodeRetirement.Moved(Route(KimiCodeChina, "k3-256k"))!;
+        Assert.Contains("keeps its 256K context window", KimiCodeRetirement.Notice([(plain.Name, "k3-256k", plain.ContextWindow)]));
+        Assert.Contains("(was k3, and keeps its 512K context window)", KimiCodeRetirement.Notice([("Kimi Code", "k3", 524_288)]));
     }
 
     [Fact]

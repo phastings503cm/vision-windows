@@ -30,7 +30,7 @@ public sealed class PlanGuide : IWizardGuide
         _dispatcher = host.Window.Dispatcher;
         _plan = SubscriptionPlans.Find(plan);
         _region = _plan?.DefaultRegion.Id ?? SubscriptionPlans.International;
-        _tier = _plan?.DefaultTier?.Id;
+        _tier = StartTier(_plan);
         _use = model.Config.ActiveProvider is null ? RouteUse.Primary : RouteUse.JustAdd;
     }
 
@@ -162,7 +162,7 @@ public sealed class PlanGuide : IWizardGuide
                     {
                         _plan = chosen;
                         _region = chosen.DefaultRegion.Id;
-                        _tier = chosen.DefaultTier?.Id;
+                        _tier = StartTier(chosen);
                         Forget();
                     }
                     _host.Render();
@@ -234,10 +234,15 @@ public sealed class PlanGuide : IWizardGuide
         return panel;
     }
 
-    /// <summary>"Kimi Code, Pro membership" on a tiered plan; the plan's name otherwise.</summary>
+    /// <summary>The tier a tiered plan starts on: the one the user's saved routes on it were set up for (running the guide
+    /// again for a new key must not drop a Pro route to Plus's models and windows), else the cheapest.</summary>
+    private string? StartTier(SubscriptionPlan? plan) =>
+        plan?.SavedTier(_model.Config.Providers, _model.Config.ActiveRoute) ?? plan?.DefaultTier?.Id;
+
+    /// <summary>"Kimi Code (Pro membership)" on a tiered plan; the plan's short name otherwise.</summary>
     private string PlanAndTier => _plan!.Tier(_tier) is { } tier
-        ? $"{_plan.DefaultRegion.RouteName ?? _plan.Provider}, {tier.Label} {_plan.TierLabel.ToLowerInvariant()}"
-        : _plan.Name;
+        ? $"{_plan.ShortName} ({tier.Label} {_plan.TierLabel.ToLowerInvariant()})"
+        : _plan.ShortName;
 
     /// <summary>A different plan or region: what was checked no longer applies.</summary>
     private void Forget()
@@ -294,7 +299,7 @@ public sealed class PlanGuide : IWizardGuide
         }
         var panel = Ui.Stack(
             Heading("Paste your key"),
-            Lead($"Your {plan.Name} key. Vision keeps it in Windows Credential Manager and sends it only to {new Uri(Region.BaseUrl).Host}."),
+            Lead($"Your {plan.ShortName} key. Vision keeps it in Windows Credential Manager and sends it only to {new Uri(Region.BaseUrl).Host}."),
             Field("API key", Detach(_keyBox), plan.KeyHint));
         panel.Children.Add(Detach(_keyNote)); // reused from one rendering of the page to the next
         UpdateKeyNote();
@@ -564,15 +569,26 @@ public sealed class PlanGuide : IWizardGuide
             if (_use == RouteUse.Subagent) route.SubagentWorker = true;
             if (_use == RouteUse.Backup) route.Backup = true;
             // The same plan and model again (a new key, say) replaces the old route rather than adding a second.
-            if (config.Providers.FirstOrDefault(p => p.RouteId == route.RouteId) is { } existing)
+            var existing = plan.SavedRoute(config.Providers, _region, model);
+            if (existing is not null)
             {
                 route.SubagentWorker |= existing.SubagentWorker;
                 route.Backup ??= existing.Backup;
                 route.IsPrivate ??= existing.IsPrivate;
             }
-            if (_use == RouteUse.Primary || config.ActiveRoute is null) config.Activate(route);
-            else config.Store(route);
-            config.SetApiKey(Key, route);
+            if (existing is not null && existing.RouteId != route.RouteId)
+            {
+                // Saved under the plan's former name ("Kimi Code (subscription)"): it takes the new name where it was — still
+                // the primary if it was, its chats following — with the new key.
+                route = config.ReplaceProvider(existing.RouteId, route, Key);
+                if (_use == RouteUse.Primary || config.ActiveRoute is null) config.MakePrimary(route.RouteId);
+            }
+            else
+            {
+                if (_use == RouteUse.Primary || config.ActiveRoute is null) config.Activate(route);
+                else config.Store(route);
+                config.SetApiKey(Key, route);
+            }
             _model.Host.ResetRouteCache();
             _route = route;
             _saved = true;
@@ -580,7 +596,7 @@ public sealed class PlanGuide : IWizardGuide
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             _hello = await SparkSetup.SayHelloAsync(ProviderClients.Create(Probe(model)), model,
-                $"Say hello to someone who just connected Vision to their {plan.Name}, in one short, friendly sentence.", timeout.Token);
+                $"Say hello to someone who just connected Vision to their {PlanAndTier}, in one short, friendly sentence.", timeout.Token);
         }
         catch (LlmException error) when (error.Kind == LlmErrorKind.Http)
         {
@@ -624,7 +640,7 @@ public sealed class PlanGuide : IWizardGuide
         if (_saveError is { } error)
             panel.Children.Add(Note(Tone.Warning, error, _saved ? "Saved, but the hello didn't go through" : "It didn't save",
                 Ui.Buttons(Ui.Button("Try again", () => _ = SaveAsync()))));
-        panel.Children.Add(Aside($"Vision saved a model route named \"{_route?.Name ?? plan.Name}\" at {Region.BaseUrl}, with your key in Windows Credential Manager. It isn't private, so Vision masks sensitive details before sending — change what is masked in Settings › AI Models › Sensitive data."));
+        panel.Children.Add(Aside($"Vision saved a model route named \"{_route?.Name ?? plan.RouteName(_region)}\" at {Region.BaseUrl}, with your key in Windows Credential Manager. It isn't private, so Vision masks sensitive details before sending — change what is masked in Settings › AI Models › Sensitive data."));
         return panel;
     }
 

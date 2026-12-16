@@ -21,8 +21,11 @@ public sealed record SessionSkillSelection(IReadOnlyList<string> Pinned, bool Au
 /// <summary>A chat's model choice: the route it talks to and its thinking level (a <see cref="ThinkingLevel"/> raw value).</summary>
 public sealed record ChatChoice(string? Route, string? Thinking);
 
-/// <summary>Routes the settings moved to a new id as they loaded (a retired model replaced), and the notice saying why.</summary>
-public sealed record RouteMoves(IReadOnlyList<(string Old, string New)> Renamed, string Notice);
+/// <summary>A route the settings moved to a new id as they loaded (a retired model replaced).</summary>
+public sealed record RouteMove(string Old, string New);
+
+/// <summary>Routes the settings moved to a new id as they loaded, and the notice saying why.</summary>
+public sealed record RouteMoves(IReadOnlyList<RouteMove> Renamed, string Notice);
 
 /// <summary>What code mode reopens with for one project. <paramref name="Editor"/>: whether the editor showed in the
 /// centre (null in layouts saved before it had a switch: shown when files were open).</summary>
@@ -694,6 +697,10 @@ public sealed partial class AppConfig : ObservableObject
         /// <summary>Kimi Code routes on the retiring k3 and k3-256k have been moved to k3.1-pro
         /// (<see cref="KimiCodeRetirement"/>); done once.</summary>
         public bool? KimiK3Moved { get; set; }
+        /// <summary>Routes moved that no agent host has taken yet (<c>Vision.exe --migrate-only</c> loads the settings with no
+        /// chats open): the chats on them still name the old id, and the notice hasn't been shown.</summary>
+        public List<RouteMove>? PendingRouteMoves { get; set; }
+        public string? PendingRouteNotice { get; set; }
     }
 
     private void Load()
@@ -770,6 +777,7 @@ public sealed partial class AppConfig : ObservableObject
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
             pinAwsProfile = stored is not null && stored.LegacyAwsProfilePinned != true;
             moveKimiK3 = stored is not null && stored.KimiK3Moved != true;
+            if (stored?.PendingRouteMoves is { Count: > 0 } pending) _routeMoves = new RouteMoves(pending, stored.PendingRouteNotice ?? "");
             if (stored?.SwapperConnections is { } connections)
                 foreach (var connection in connections) SwapperConnections.Add(connection);
             else
@@ -795,15 +803,18 @@ public sealed partial class AppConfig : ObservableObject
     }
 
     /// <summary>Routes moved off a retired model when settings loaded, and what to tell the user — taken once by the agent
-    /// host (<see cref="TakeRouteMoves"/>), which moves the chats on them along.</summary>
+    /// host (<see cref="TakeRouteMoves"/>), which moves the chats on them along. Saved with the settings until then, so a
+    /// load with no agent host (<c>--migrate-only</c>) leaves them for the next start.</summary>
     private RouteMoves? _routeMoves;
 
-    /// <summary>Routes the settings moved when they loaded (old id → new id) and the notice saying why; null when none did.
-    /// Handed out once.</summary>
+    /// <summary>Routes the settings moved (old id → new id) and the notice saying why; null when none did. Handed out once:
+    /// the settings stop carrying them straight away.</summary>
     public RouteMoves? TakeRouteMoves()
     {
         var moves = _routeMoves;
+        if (moves is null) return null;
         _routeMoves = null;
+        SaveNow();
         return moves;
     }
 
@@ -811,8 +822,8 @@ public sealed partial class AppConfig : ObservableObject
     /// primary if they were, their key moved along, and project choices following them. Returns whether any moved.</summary>
     private bool MoveRetiredKimiRoutes()
     {
-        var renamed = new List<(string Old, string New)>();
-        var told = new List<(string Name, string Model)>();
+        var renamed = new List<RouteMove>();
+        var told = new List<(string Name, string Model, int? Window)>();
         for (var i = 0; i < Providers.Count; i++)
         {
             var old = Providers[i];
@@ -826,11 +837,15 @@ public sealed partial class AppConfig : ObservableObject
             if (ActiveRoute == old.RouteId) ActiveRoute = moved.RouteId;
             foreach (var (project, choice) in ProjectChoices.ToList())
                 if (choice.Route == old.RouteId) ProjectChoices[project] = choice with { Route = moved.RouteId };
-            renamed.Add((old.RouteId, moved.RouteId));
-            told.Add((moved.Name, old.Model));
+            renamed.Add(new RouteMove(old.RouteId, moved.RouteId));
+            told.Add((moved.Name, old.Model, moved.ContextWindow));
         }
         if (renamed.Count == 0) return false;
-        _routeMoves = new RouteMoves(renamed, KimiCodeRetirement.Notice(told));
+        var notice = KimiCodeRetirement.Notice(told);
+        // Moves an earlier load left for the agent host stay, ahead of these.
+        _routeMoves = _routeMoves is { } earlier
+            ? new RouteMoves([.. earlier.Renamed, .. renamed], $"{earlier.Notice} {notice}".Trim())
+            : new RouteMoves(renamed, notice);
         return true;
     }
 
@@ -989,6 +1004,8 @@ public sealed partial class AppConfig : ObservableObject
             SensitiveProjects = SensitiveProjects.Count == 0 ? null : SensitiveProjects.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             LegacyAwsProfilePinned = true,
             KimiK3Moved = true,
+            PendingRouteMoves = _routeMoves?.Renamed.ToList(),
+            PendingRouteNotice = _routeMoves?.Notice,
         };
         try
         {

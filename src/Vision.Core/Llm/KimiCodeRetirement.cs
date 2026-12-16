@@ -36,11 +36,11 @@ public static class KimiCodeRetirement
     }
 
     /// <summary>What the app says once it has moved routes: which, from what, and why. <paramref name="moved"/> holds each
-    /// route's name and the model it was on.</summary>
-    public static string Notice(IReadOnlyList<(string Name, string Model)> moved)
+    /// route's name, the model it was on, and the context window it has now (said when set: k3-256k's 256K, or the user's own).</summary>
+    public static string Notice(IReadOnlyList<(string Name, string Model, int? Window)> moved)
     {
         var routes = string.Join("; ", moved.Select(m =>
-            $"“{m.Name}” (was {m.Model}{(m.Model.Equals("k3-256k", StringComparison.OrdinalIgnoreCase) ? ", and keeps its 256K context window" : "")})"));
+            $"“{m.Name}” (was {m.Model}{(m.Window is { } window ? $", and keeps its {Fmt.Short(window)} context window" : "")})"));
         var which = moved.Count == 1 ? "the route" : "the routes";
         return $"Kimi retires K3 on Kimi Code on 18 December 2026 at 20:00 Beijing time, so Vision moved {which} {routes} to its successor, K3.1 Pro (k3.1-pro). K3.1 Pro always thinks: the thinking setting picks how much.";
     }
