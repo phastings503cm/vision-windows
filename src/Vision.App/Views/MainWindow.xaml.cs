@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private VaultWindow? _vault;
     private readonly QueuePanel _queuePanel;
     private readonly PromptsPanel _promptsPanel;
+    private readonly ChangedFilesPanel _changedFilesPanel;
     private readonly RunPanelHost _runPanel;
     private readonly PlanPanel _planPanel;
     private readonly ActivityMenu _activityMenu;
@@ -55,8 +56,9 @@ public partial class MainWindow : Window
         _queuePanel = new QueuePanel(model) { ShowsCloseButton = false };
         _queuePanel.CloseRequested += () => SetQueuePanel(false);
         _promptsPanel = new PromptsPanel(model, PromptActions);
-        // The right column: the task list and the Prompts timeline, one tab each.
-        _runPanel = new RunPanelHost(_queuePanel, _promptsPanel);
+        _changedFilesPanel = new ChangedFilesPanel(model);
+        // The right column: the task list, the Prompts timeline and the changed files, one tab each.
+        _runPanel = new RunPanelHost(_queuePanel, _promptsPanel, _changedFilesPanel);
         _runPanel.CloseRequested += () => SetQueuePanel(false);
         QueueHost.Content = _runPanel;
         _activityMenu = new ActivityMenu(model);
@@ -356,6 +358,19 @@ public partial class MainWindow : Window
         if (ActivityPopup.IsOpen) _activityMenu.Refresh();
     }
 
+    /// <summary>"What is Vision working on" (the tray icon, a vision://status link): the window forward with the activity menu
+    /// open.</summary>
+    public void ShowActivity()
+    {
+        BringToFront();
+        // Once the window has the focus: a popup opened while it is still coming forward closes again.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            ActivityPopup.IsOpen = true;
+            _activityMenu.Refresh();
+        });
+    }
+
     /// <summary>The self-test renders the menu as it would show.</summary>
     public ActivityMenu SelfTestActivityMenu()
     {
@@ -365,6 +380,9 @@ public partial class MainWindow : Window
 
     /// <summary>The self-test hands the menu back after rendering it elsewhere.</summary>
     public void RestoreActivityMenu(ActivityMenu menu) => ActivityPopup.Child = menu;
+
+    /// <summary>The sidebar's Active Agents list, for the self-test.</summary>
+    public ActiveAgentsPanel? SelfTestActiveAgents => Sidebar.AgentsPanel;
 
     /// <summary>What the Prompts panel and All prompts do with a prompt: jump to it in its chat, or quote it in the composer.</summary>
     private PromptActions PromptActions => new(JumpToPrompt, AddPromptToComposer);
@@ -390,7 +408,12 @@ public partial class MainWindow : Window
         if (Model.Host.Session(record.ChatId) is { } vm && vm.Id != Model.Host.SelectedId) Model.OpenSession(vm.Id);
         if (Model.Host.Selected is null) return;
         Activate();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(PromptTimeline.Quote(record)));
+        // Its pictures and files come with it as "Attached image:" / "Attached file:" lines: cards in the composer, attached
+        // again when it is sent.
+        var quote = PromptTimeline.Quote(record);
+        var withFiles = AttachedLines.RecallText(quote.TrimEnd(), record.AttachmentFiles, AttachedLines.StillKept);
+        if (withFiles != quote.TrimEnd()) quote = withFiles + "\n\n";
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(quote));
     }
 
     /// <summary>Show the right column on a tab; the same shortcut again hides it.</summary>
@@ -412,6 +435,17 @@ public partial class MainWindow : Window
         SetQueuePanel(true);
         _promptsPanel.Select(select);
     }
+
+    /// <summary>Show the changed-files tab (the self-test drives it).</summary>
+    public void ShowChangedFilesPanel()
+    {
+        _runPanel.Show(RunTab.Files);
+        SetQueuePanel(true);
+        _changedFilesPanel.Refresh();
+    }
+
+    /// <summary>The changed-files panel, for the self-test.</summary>
+    internal ChangedFilesPanel SelfTestChangedFiles => _changedFilesPanel;
 
     private void ShowAllPrompts() => AllPromptsWindow.Show(this, Model, PromptActions);
 
@@ -819,6 +853,8 @@ public partial class MainWindow : Window
         Bind(Key.M, ModifierKeys.Control | ModifierKeys.Shift, ShowMemory);
         Bind(Key.Q, ModifierKeys.Control | ModifierKeys.Shift, ToggleQueuePanel);
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Shift, () => ToggleRunTab(RunTab.Prompts));
+        // (The Mac's ⇧⌘E; Ctrl+Shift+E is Toggle Sidebar here, so G — as in Visual Studio Code's source control view.)
+        Bind(Key.G, ModifierKeys.Control | ModifierKeys.Shift, () => ToggleRunTab(RunTab.Files));
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Alt, ShowAllPrompts);
         Bind(Key.F, ModifierKeys.Control | ModifierKeys.Alt, () => Model.ShowChatSearch());
         Bind(Key.A, ModifierKeys.Control | ModifierKeys.Shift, ToggleActivity);
@@ -838,6 +874,32 @@ public partial class MainWindow : Window
         Bind(Key.L, ModifierKeys.Control, FocusComposer);
         Bind(Key.P, ModifierKeys.Control, GoToFile);
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
+        // Voice input. (Vision for macOS uses ⇧⌘S; here Ctrl+Shift+S is Save All.)
+        Bind(Key.Space, ModifierKeys.Control | ModifierKeys.Shift, ToggleVoiceInput);
+        // Esc stops listening, wherever the keyboard is.
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+            if (VoiceInput.Shared.Phase is not (VoiceInput.VoicePhase.Starting or VoiceInput.VoicePhase.Listening)) return;
+            VoiceInput.Shared.Stop();
+            e.Handled = true;
+        };
+    }
+
+    /// <summary>Ctrl+Shift+Space: listen into the prompt of the chat on screen (opening one, and the chat panel in code
+    /// mode, when needed), or stop.</summary>
+    private void ToggleVoiceInput()
+    {
+        if (VoiceInput.Shared.IsActive)
+        {
+            VoiceInput.Shared.Stop();
+            return;
+        }
+        if (Model.Mode == WorkspaceMode.Automations) Model.Mode = WorkspaceMode.Chat;
+        if (Model.Host.Selected is null) Model.NewChat();
+        if (Model.IsCodeMode) Model.Code.ShowChat = true;
+        // Once the prompt is on screen.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, _chatView.ToggleVoiceInput);
     }
 
     private void NewChat()
@@ -928,10 +990,11 @@ public partial class MainWindow : Window
         "Ctrl+Shift+N\tNew chat without a project",
         "Ctrl+O\tOpen folder",
         "Ctrl+L\tFocus the chat input",
+        "Ctrl+Shift+Space\tVoice input: type the prompt by talking (again, or Esc, stops)",
         "Enter\tSend  ·  Shift+Enter: new line  ·  while the agent works, Enter sends into the turn (it reads it at its next step)",
         "Ctrl+Up / Ctrl+Down\tEarlier prompts, this chat's then every chat's (Alt+Up/Down too)",
         "Ctrl+Enter\tAdd to tasks: it starts by itself when the work before it finishes",
-        "Ctrl+.\tStop the agent  ·  Ctrl+Shift+.: stop all",
+        "Ctrl+.\tStop the agent (and reading aloud)  ·  Ctrl+Shift+.: stop all",
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4\tChat / Code / Agent / Automations",
         "Ctrl+P\tGo to file",
         "Ctrl+B\tToggle file tree",
@@ -945,12 +1008,14 @@ public partial class MainWindow : Window
         "Ctrl+Shift+M\tMemory & skills",
         "Ctrl+Shift+Q\tTask list (this chat's): what it is doing now, and what is queued",
         "Ctrl+Shift+H\tPrompts (this chat's): every prompt it sent, and how it ended",
+        "Ctrl+Shift+G\tChanged files (this chat's): every file the agent created, edited or deleted, with its diff",
         "Ctrl+Alt+H\tAll prompts, across chats",
         "Ctrl+Alt+F\tSearch all chats: every chat on this PC, imported or not",
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
         "Ctrl+,\tSettings",
+        "Ctrl+Alt+Space\tFrom any app: the tray's New agent launcher (turn it on in Settings › General)",
         "",
         "In the chat: Ctrl+F finds text anywhere in it (Enter: older match, Shift+Enter: newer); Ctrl+C in a message with nothing selected copies the whole message.",
         "In the terminal: Ctrl+Shift+C / Ctrl+Shift+V copy and paste; Ctrl+C copies when text is selected.",
@@ -1154,6 +1219,31 @@ public partial class MainWindow : Window
         if (chat is not null) FocusComposer();
     }
 
+    /// <summary>File ▸ Use Worktrees for New Code Chats: shown for the open project once git says it is a repository.</summary>
+    private async void FileMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, sender)) return;
+        UpdateUseWorktreesMenu();
+        if (Model.Project is { } project && Model.Host.IsRepository(project) is null)
+        {
+            await Model.Host.ResolveRepositoryAsync(project);
+            UpdateUseWorktreesMenu();
+        }
+    }
+
+    private void UpdateUseWorktreesMenu()
+    {
+        var project = Model.Project;
+        var repository = project is not null && Model.Host.IsRepository(project) == true;
+        UseWorktreesMenu.IsEnabled = repository;
+        UseWorktreesMenu.IsChecked = repository && Model.Host.UsesWorktrees(project!);
+    }
+
+    private void UseWorktrees_Click(object sender, RoutedEventArgs e)
+    {
+        if (Model.Project is { } project) Model.Host.SetUsesWorktrees(project, UseWorktreesMenu.IsChecked);
+    }
+
     /// <summary>An extra folder for this chat: its instructions and skills load, and its writes are inside the project.</summary>
     private void AddExtraFolder_Click(object sender, RoutedEventArgs e)
     {
@@ -1227,10 +1317,19 @@ public partial class MainWindow : Window
     private void FocusComposer_Click(object sender, RoutedEventArgs e) => FocusComposer();
     private void Stop_Click(object sender, RoutedEventArgs e) => Model.StopSelected();
     private void StopAll_Click(object sender, RoutedEventArgs e) => Model.StopAll();
+    private void VoiceInput_Click(object sender, RoutedEventArgs e) => ToggleVoiceInput();
+    private void StopSpeaking_Click(object sender, RoutedEventArgs e) => SpeechReader.Shared.Stop();
+
+    private void EditMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        VoiceMenuItem.Header = VoiceInput.Shared.IsActive ? "Stop _Voice Input" : "Start _Voice Input";
+        StopSpeakingMenuItem.IsEnabled = SpeechReader.Shared.IsSpeaking;
+    }
     private void Memory_Click(object sender, RoutedEventArgs e) => ShowMemory();
     private void Vault_Click(object sender, RoutedEventArgs e) => ShowVault();
     private void ToggleQueue_Click(object sender, RoutedEventArgs e) => ToggleQueuePanel();
     private void TogglePrompts_Click(object sender, RoutedEventArgs e) => ToggleRunTab(RunTab.Prompts);
+    private void ToggleChangedFiles_Click(object sender, RoutedEventArgs e) => ToggleRunTab(RunTab.Files);
     private void AllPrompts_Click(object sender, RoutedEventArgs e) => ShowAllPrompts();
     private void Activity_Click(object sender, RoutedEventArgs e) => ToggleActivity();
     private void TogglePlan_Click(object sender, RoutedEventArgs e) => TogglePlanPanel();
@@ -1390,6 +1489,8 @@ public partial class MainWindow : Window
         }
         _closingConfirmed = true;
         SavePlacement();
+        VoiceInput.Shared.Stop();
+        SpeechReader.Shared.Stop();
         foreach (var terminal in Model.Code.Terminals.ToList()) terminal.Dispose();
     }
 

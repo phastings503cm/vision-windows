@@ -10,6 +10,8 @@ public sealed record LogItemRow(string SessionId, int Seq, string Kind, string? 
     public string Id => $"{SessionId}:{Seq}";
     /// <summary>A user row's attachments (names and summaries, not content); null for none.</summary>
     public IReadOnlyList<AttachmentBadge>? Attachments { get; init; }
+    /// <summary>On an assistant row: its turn's tokens, speed and timing (the footer under the reply); null for none.</summary>
+    public GenerationStats? Stats { get; init; }
 }
 
 /// <summary>Stored session metadata.</summary>
@@ -47,7 +49,16 @@ public sealed record LogSession
     public List<string>? ExtraFolders { get; set; }
     /// <summary>"agent" for an Agent mode thread; null for an ordinary chat (the same field Vision for macOS keeps).</summary>
     public string? Kind { get; set; }
+    /// <summary>The worktree this chat works in (see <see cref="GitWorktrees"/>); null for a chat in its project folder.</summary>
+    public WorktreeRef? Worktree { get; set; }
+    /// <summary>The first message of a "Use worktree" chat while its worktree is made, or after making it failed: kept until it
+    /// runs or goes back to the composer, so a quit in between doesn't lose it (see <see cref="AutoWorktree"/>).</summary>
+    public PendingFirstMessage? PendingSend { get; set; }
 }
+
+/// <summary>A first message waiting on its worktree: the text as sent, and its attachments' bytes kept in the chat's
+/// attachment folder (<see cref="AttachmentStore.SaveQueued"/>).</summary>
+public sealed record PendingFirstMessage(string Text, List<QueuedAttachment>? Attachments = null);
 
 /// <summary>Per-session conversation store: one JSON file per session under
 /// %APPDATA%\Vision\conversations. Plain files, so a search tool (or grep) works on them directly.
@@ -80,7 +91,7 @@ public sealed class ConversationLog
                     _rows[stored.Session.Id] = stored.Session;
                     _items[stored.Session.Id] = (stored.Items ?? [])
                         .Select(i => new LogItemRow(stored.Session.Id, i.Seq, i.Kind, i.Text, i.ToolName, i.ArgSummary,
-                            i.Output, i.IsError, i.At) { Attachments = i.Attachments is { Count: > 0 } badges ? badges : null })
+                            i.Output, i.IsError, i.At) { Attachments = i.Attachments is { Count: > 0 } badges ? badges : null, Stats = i.Stats })
                         .ToList();
                 }
                 catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -145,6 +156,22 @@ public sealed class ConversationLog
             if (row.ExtraFolders is { } existing && existing.SequenceEqual(clean, StringComparer.OrdinalIgnoreCase)) return;
             row.ExtraFolders = clean;
         }
+        Persist(id);
+    }
+
+    /// <summary>Store the worktree the chat works in (null: none).</summary>
+    public void SetWorktree(string id, WorktreeRef? worktree)
+    {
+        if (!_rows.TryGetValue(id, out var row) || row.Worktree == worktree) return;
+        row.Worktree = worktree;
+        Persist(id);
+    }
+
+    /// <summary>Keep (or, with null, let go of) the first message waiting on the chat's worktree.</summary>
+    public void SetPendingSend(string id, PendingFirstMessage? pending)
+    {
+        if (!_rows.TryGetValue(id, out var row) || (row.PendingSend is null && pending is null)) return;
+        row.PendingSend = pending;
         Persist(id);
     }
 
@@ -219,6 +246,16 @@ public sealed class ConversationLog
         Persist(id);
     }
 
+    /// <summary>Put a turn's tokens, speed and timing on the session's last assistant row (the reply that just ended the turn).</summary>
+    public void SetLastStats(string id, GenerationStats stats)
+    {
+        if (!_items.TryGetValue(id, out var list)) return;
+        var index = list.FindLastIndex(i => i.Kind == "assistant");
+        if (index < 0) return;
+        list[index] = list[index] with { Stats = stats };
+        Persist(id);
+    }
+
     public void Delete(string id)
     {
         _rows.Remove(id);
@@ -259,6 +296,7 @@ public sealed class ConversationLog
                 IsError = i.IsError,
                 At = i.At,
                 Attachments = i.Attachments is { Count: > 0 } badges ? badges.ToList() : null,
+                Stats = i.Stats,
             }).ToList(),
         };
         try
@@ -292,5 +330,8 @@ public sealed class ConversationLog
         public DateTimeOffset At { get; set; }
         /// <summary>A user row's attachments: <c>[{"name", "label", "image", "stored"}]</c>, as Vision for macOS writes them.</summary>
         public List<AttachmentBadge>? Attachments { get; set; }
+        /// <summary>An assistant row's footer: <c>{"outputTokens", "tokensReported", "tokensPerSecond", "timeToFirstToken", "duration"}</c>,
+        /// as Vision for macOS writes it.</summary>
+        public GenerationStats? Stats { get; set; }
     }
 }

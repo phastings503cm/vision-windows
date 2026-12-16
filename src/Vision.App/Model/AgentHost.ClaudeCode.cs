@@ -243,14 +243,22 @@ public sealed partial class AgentHost
             live.Note(text);
             Log.RecordItem(sessionId, "notice", text);
         });
+        // What Claude Code's tools change goes into the turn's checkpoint, as Vision's own tools' changes do (the changed-files
+        // panel, "Files changed (N)", rewind).
+        var checkpoints = new ClaudeCodeCheckpoints(CheckpointSlotFor(sessionId), workspace, mapPath);
         async Task<ClaudeCodePermissionDecision> Decide(ClaudeCodePermissionRequest request, CancellationToken token)
         {
             var decision = ClaudeCodePermissions.Decide(request, policy, addDirs, mapPath);
-            if (decision is not ClaudeCodePermissionDecision.Ask ask) return decision;
-            // The card comes down (answered no) once the answer can't reach Claude Code any more.
-            var allowed = await _dispatcher.InvokeAsync(() => AskGateAsync(sessionId, request.ToolUseId ?? request.RequestId, ask.Name, ask.Detail, token))
-                .Task.Unwrap().ConfigureAwait(false);
-            return allowed ? new ClaudeCodePermissionDecision.Allow() : new ClaudeCodePermissionDecision.Deny(ClaudeCodePermissions.Declined);
+            if (decision is ClaudeCodePermissionDecision.Ask ask)
+            {
+                // The card comes down (answered no) once the answer can't reach Claude Code any more.
+                var allowed = await _dispatcher.InvokeAsync(() => AskGateAsync(sessionId, request.ToolUseId ?? request.RequestId, ask.Name, ask.Detail, token))
+                    .Task.Unwrap().ConfigureAwait(false);
+                decision = allowed ? new ClaudeCodePermissionDecision.Allow() : new ClaudeCodePermissionDecision.Deny(ClaudeCodePermissions.Declined);
+            }
+            // The call runs as soon as it hears yes: what it is about to change is kept now.
+            if (decision is ClaudeCodePermissionDecision.Allow) checkpoints.Allowed(request);
+            return decision;
         }
 
         ClaudeCodeTurnResult outcome;
@@ -265,12 +273,12 @@ public sealed partial class AgentHost
                 ResumeSession = resume,
                 NewSession = fresh,
                 Thinking = vm.Thinking ?? profile.Thinking,
-                AppendSystemPrompt = AutoMerge.AddTo(ClaudeCodeSystemNote, AutoMergeOn(vm), vm.Preset),
+                AppendSystemPrompt = AutoMerge.AddTo(ClaudeCodeSystemNote, AutoMergeOn(vm), vm.Preset, inWorktree: WorktreeFor(vm.Id) is not null),
                 AddDirs = addDirs.Select(ForCli).ToList(),
                 Unsupported = unsupported,
                 ProjectSettings = folder.LoadsProjectSettings,
             };
-            var stream = new ClaudeCodeStream(Sink, workspace, Activity, Notice, mapPath);
+            var stream = new ClaudeCodeStream(Sink, workspace, Activity, Notice, mapPath) { Checkpoints = checkpoints };
             var message = ClaudeCodeCommand.UserMessage(prompt, parts);
             var starter = ClaudeCodeStarterForTesting;
             try

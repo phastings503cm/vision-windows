@@ -66,6 +66,7 @@ public sealed partial class AgentHost
         }
         PruneCheckpointsOnce();
         if (turn is not null) AddCheckpointRow(vm, turn);
+        else CheckpointsChanged?.Invoke(vm.Id); // (the changed-files panel showed the turn live: it changed nothing in the end)
     }
 
     private void AddCheckpointRow(SessionVM vm, TurnCheckpoint turn)
@@ -100,6 +101,19 @@ public sealed partial class AgentHost
     public IReadOnlyList<TurnCheckpoint> CheckpointsOf(SessionVM vm, int limit = 30) => Checkpoints.List(vm.Id).Take(limit).ToList();
 
     public TurnCheckpoint? CheckpointOf(SessionVM vm, string turnId) => Checkpoints.Load(vm.Id, turnId);
+
+    /// <summary>The changed-files panel's rows for a chat (Ctrl+Shift+G): its turns' checkpoints added up for the latest prompt or
+    /// the whole chat, the running turn measured as it is now. What it needs from the chat is taken here, on the UI thread; the
+    /// records and files are read off it.</summary>
+    public Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(SessionVM vm, ChangedFilesScope scope)
+    {
+        var store = Checkpoints;
+        var chatId = vm.Id;
+        var latest = vm.CurrentPrompt ?? PromptsOf(vm).LastOrDefault();
+        var (promptId, promptAt) = (latest?.Id, latest?.At);
+        var running = _checkpointSlots.TryGetValue(vm.Id, out var slot) ? slot.Current : null;
+        return Task.Run(() => ChangedFiles.For(store, chatId, running, scope, promptId, promptAt));
+    }
 
     /// <summary>What rewinding a turn would do now (null when its record is gone).</summary>
     public RewindPlan? PlanRewind(SessionVM vm, string turnId) =>

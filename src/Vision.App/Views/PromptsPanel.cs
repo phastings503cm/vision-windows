@@ -10,22 +10,25 @@ using Vision.Core;
 
 namespace Vision.App.Views;
 
-// MARK: - The right column's two tabs: Tasks and Prompts
+// MARK: - The right column's tabs: Tasks, Prompts and Files
 //
-// The task list panel and the Prompts panel share the right-hand column, one at a time, switched by the tabs at its top
-// (Ctrl+Shift+Q shows Tasks, Ctrl+Shift+H shows Prompts). Tasks: what the chat is doing now — the running prompt's or
-// /goal's plan first — and what is queued after it. Prompts: every prompt the chat has sent, with how it ended.
+// The task list panel, the Prompts panel and the changed-files panel share the right-hand column, one at a time, switched by the
+// tabs at its top (Ctrl+Shift+Q shows Tasks, Ctrl+Shift+H shows Prompts, Ctrl+Shift+G shows Files). Tasks: what the chat is doing
+// now — the running prompt's or /goal's plan first — and what is queued after it. Prompts: every prompt the chat has sent, with
+// how it ended. Files: every file the chat's agent created, edited or deleted (see ChangedFilesPanel).
 
-public enum RunTab { Tasks, Prompts }
+public enum RunTab { Tasks, Prompts, Files }
 
-/// <summary>The column's frame: the Tasks | Prompts tabs and the close button, over whichever panel is showing.</summary>
+/// <summary>The column's frame: the Tasks | Prompts | Files tabs and the close button, over whichever panel is showing.</summary>
 public sealed class RunPanelHost : UserControl
 {
     private readonly ContentControl _content = new() { Focusable = false };
     private readonly ToggleButton2 _tasks;
     private readonly ToggleButton2 _prompts;
+    private readonly ToggleButton2 _files;
     private readonly UIElement _tasksPanel;
     private readonly UIElement _promptsPanel;
+    private readonly UIElement _filesPanel;
 
     public RunTab Tab { get; private set; } = RunTab.Tasks;
 
@@ -34,13 +37,15 @@ public sealed class RunPanelHost : UserControl
     /// <summary>Raised when the tab changes (the window keeps the shortcut's toggle right).</summary>
     public event Action? TabChanged;
 
-    public RunPanelHost(UIElement tasks, UIElement prompts)
+    public RunPanelHost(UIElement tasks, UIElement prompts, UIElement files)
     {
         _tasksPanel = tasks;
         _promptsPanel = prompts;
+        _filesPanel = files;
         SetResourceReference(BackgroundProperty, "LayerFillColorDefaultBrush");
         _tasks = new ToggleButton2("Tasks", Icons.Queue, "Tasks (Ctrl+Shift+Q) — what this chat is doing now and what is queued after it", () => Show(RunTab.Tasks));
         _prompts = new ToggleButton2("Prompts", Icons.History, "Prompts (Ctrl+Shift+H) — every prompt this chat has sent, and how it ended", () => Show(RunTab.Prompts));
+        _files = new ToggleButton2("Files", Icons.Document, "Changed files (Ctrl+Shift+G) — every file the agent created, edited or deleted in this chat", () => Show(RunTab.Files));
         var strip = new DockPanel { Margin = new Thickness(8, 6, 6, 4) };
         var close = new Button { Content = Icons.Close, ToolTip = "Hide this column", Margin = new Thickness(2, 0, 0, 0) };
         close.SetResourceReference(StyleProperty, "IconButton");
@@ -50,7 +55,7 @@ public sealed class RunPanelHost : UserControl
         strip.Children.Add(close);
         var tabs = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left };
         tabs.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-        tabs.Child = Ui.Stack(Orientation.Horizontal, _tasks, _prompts);
+        tabs.Child = Ui.Stack(Orientation.Horizontal, _tasks, _prompts, _files);
         strip.Children.Add(tabs);
 
         var grid = new Grid();
@@ -73,9 +78,10 @@ public sealed class RunPanelHost : UserControl
     public void Show(RunTab tab)
     {
         Tab = tab;
-        _content.Content = tab == RunTab.Tasks ? _tasksPanel : _promptsPanel;
+        _content.Content = tab switch { RunTab.Tasks => _tasksPanel, RunTab.Prompts => _promptsPanel, _ => _filesPanel };
         _tasks.IsOn = tab == RunTab.Tasks;
         _prompts.IsOn = tab == RunTab.Prompts;
+        _files.IsOn = tab == RunTab.Files;
         TabChanged?.Invoke();
     }
 

@@ -364,9 +364,9 @@ public sealed partial class AgentHost
         }
     }
 
-    /// <summary>Something else is using this chat (a turn the user started, a command): the list waits
-    /// rather than run two things in one chat.</summary>
-    private bool IsBusy(SessionVM vm) => vm.Running || _runs.ContainsKey(vm.Id);
+    /// <summary>Something else is using this chat (a turn the user started, a command, Vision merging its worktree back): the
+    /// list waits rather than run two things in one chat.</summary>
+    private bool IsBusy(SessionVM vm) => vm.Running || _runs.ContainsKey(vm.Id) || vm.AutoMerging;
 
     /// <summary>Wait for the chat to be free, then run one prompt task (see <see cref="WorkPromptAsync"/>).</summary>
     private async Task<(WorkOutcome, string?)> WorkPromptTaskAsync(string chatId, string taskId, ChatQueueRun run)
@@ -910,8 +910,10 @@ public sealed partial class AgentHost
     private void ContinueAfterBackgroundAgents(SessionVM vm)
     {
         // Not while the chat is busy, waiting on the user (a paused goal, a Stop) or on a server that is switching models: the
-        // reports stay unread and go to the model with whatever happens next.
+        // reports stay unread and go to the model with whatever happens next. Not while Vision merges the chat's worktree back
+        // either: it carries on once the merge is done.
         if (vm.Running || _runs.ContainsKey(vm.Id) || _queueSessions.ContainsKey(vm.Id) || vm.RunningBackgroundJobs.Count > 0
+            || vm.AutoMerging
             || vm.BlockedGoal is not null || _stoppedChats.Contains(vm.Id)
             || !_backgroundPools.TryGetValue(vm.Id, out var pool) || !pool.HasUnreported
             || !pool.All.Any(j => j.Status is BackgroundAgentStatus.Done or BackgroundAgentStatus.Failed)

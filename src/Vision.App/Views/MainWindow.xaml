@@ -18,13 +18,16 @@
                 Background="{DynamicResource LayerFillColorAltBrush}">
             <DockPanel Margin="6,4,8,4" LastChildFill="True">
                 <Menu x:Name="MainMenu" DockPanel.Dock="Left" VerticalAlignment="Center" Background="Transparent">
-                    <MenuItem Header="_File">
+                    <MenuItem Header="_File" SubmenuOpened="FileMenu_Opened">
                         <MenuItem Header="_New Chat" InputGestureText="Ctrl+N" Click="NewChat_Click" />
                         <MenuItem Header="New Chat _Without a Project" InputGestureText="Ctrl+Shift+N" Click="NewPlainChat_Click" />
                         <MenuItem Header="New _Agent Thread" InputGestureText="Ctrl+3" Click="NewAgentThread_Click"
                                   ToolTip="A fresh persistent thread in the agent's own folder" />
                         <MenuItem Header="New Chat in a _Worktree…" Click="NewWorktreeChat_Click"
                                   ToolTip="An isolated copy of the repository on its own branch, cut from the one the project is on; merge it back when the work is done" />
+                        <MenuItem x:Name="UseWorktreesMenu" Header="_Use Worktrees for New Code Chats" IsCheckable="True" IsEnabled="False"
+                                  Click="UseWorktrees_Click"
+                                  ToolTip="Each new code chat in this repository works in its own git worktree, on a branch named after its first message (vision/…). Remembered for this repository; the same as “Use worktree” above an empty code chat's box." />
                         <MenuItem Header="_Open Folder…" InputGestureText="Ctrl+O" Click="OpenFolder_Click" />
                         <MenuItem x:Name="RecentMenu" Header="Open _Recent" SubmenuOpened="RecentMenu_Opened">
                             <MenuItem Header="(none)" IsEnabled="False" />
@@ -49,6 +52,20 @@
                         <Separator />
                         <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="Exit_Click" />
                     </MenuItem>
+                    <MenuItem Header="_Edit" SubmenuOpened="EditMenu_Opened">
+                        <!-- The usual commands, for whatever has the keyboard (the prompt, a file, a search box). -->
+                        <MenuItem Header="_Undo" Command="ApplicationCommands.Undo" />
+                        <MenuItem Header="_Redo" Command="ApplicationCommands.Redo" />
+                        <Separator />
+                        <MenuItem Header="Cu_t" Command="ApplicationCommands.Cut" />
+                        <MenuItem Header="_Copy" Command="ApplicationCommands.Copy" />
+                        <MenuItem Header="_Paste" Command="ApplicationCommands.Paste" />
+                        <MenuItem Header="Select _All" Command="ApplicationCommands.SelectAll" />
+                        <Separator />
+                        <MenuItem x:Name="VoiceMenuItem" Header="Start _Voice Input" InputGestureText="Ctrl+Shift+Space" Click="VoiceInput_Click"
+                                  ToolTip="Type the prompt by talking: what you say goes in at the caret" />
+                        <MenuItem x:Name="StopSpeakingMenuItem" Header="Stop _Speaking" InputGestureText="Ctrl+." Click="StopSpeaking_Click" />
+                    </MenuItem>
                     <MenuItem Header="_View">
                         <MenuItem Header="_Chat" InputGestureText="Ctrl+1" Click="ChatMode_Click" />
                         <MenuItem Header="C_ode" InputGestureText="Ctrl+2" Click="CodeMode_Click" />
@@ -63,6 +80,7 @@
                         <MenuItem Header="Toggle C_hat Panel" InputGestureText="Ctrl+Shift+C" Click="ToggleChatPanel_Click" />
                         <MenuItem Header="Toggle _Plan Panel" InputGestureText="Ctrl+Shift+P" Click="TogglePlan_Click" />
                         <MenuItem Header="P_rompts (this chat's)" InputGestureText="Ctrl+Shift+H" Click="TogglePrompts_Click" />
+                        <MenuItem Header="Change_d Files (this chat's)" InputGestureText="Ctrl+Shift+G" Click="ToggleChangedFiles_Click" />
                         <MenuItem Header="Background _Activity" InputGestureText="Ctrl+Shift+A" Click="Activity_Click" />
                         <Separator />
                         <MenuItem Header="Go to _File…" InputGestureText="Ctrl+P" Click="GoToFile_Click" />
@@ -195,6 +213,9 @@
                     <Button x:Name="PromptsButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.History}" Margin="2,0,0,0"
                             ToolTip="Prompts (Ctrl+Shift+H) — every prompt this chat has sent, and how it ended"
                             AutomationProperties.Name="Prompts" Click="TogglePrompts_Click" />
+                    <Button x:Name="ChangedFilesButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Document}" Margin="2,0,0,0"
+                            ToolTip="Changed files (Ctrl+Shift+G) — every file the agent created, edited or deleted in this chat"
+                            AutomationProperties.Name="Changed files" Click="ToggleChangedFiles_Click" />
                     <Button x:Name="PlanButton" Style="{StaticResource IconButton}" Margin="4,0,0,0"
                             ToolTip="Plan (Ctrl+Shift+P) — what the agent is working through"
                             AutomationProperties.Name="Plan" Click="TogglePlan_Click">

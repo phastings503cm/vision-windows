@@ -29,12 +29,17 @@ public partial class ChatView : UserControl
     private readonly AppModel _model;
     private SessionVM? _session;
     private ScrollViewer? _scroller;
-    /// <summary>Follow new output until the user scrolls up to read something.</summary>
-    private bool _pinned = true;
     private readonly ObservableCollection<ComposerChip> _attachments = [];
     /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
     private readonly ObservableCollection<LinkedPath> _links = [];
     private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
+    /// <summary>Pictures and files the prompt's text names by path ("Attached image: C:\…" — a recalled prompt), shown as
+    /// cards beside the attachments; sending the prompt attaches them again.</summary>
+    private readonly ObservableCollection<ReferenceCard> _referenced = [];
+    private readonly DispatcherTimer _referenceTimer;
+    /// <summary>The chats whose prompt's pictures and files are being read for sending, so Enter twice sends once (and a
+    /// slow read in one chat doesn't hold another's).</summary>
+    private readonly HashSet<string> _readingReferenced = [];
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
     private readonly FilesFooter _files = new();
@@ -62,6 +67,16 @@ public partial class ChatView : UserControl
             UpdateSendState();
             RefreshChipDeliveries();
         };
+        ReferenceList.ItemsSource = _referenced;
+        _referenced.CollectionChanged += (_, _) =>
+            ReferenceList.Visibility = _referenced.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // The cards follow the text a moment after typing stops (and at once when a prompt is recalled or a chat opens).
+        _referenceTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(300), DispatcherPriority.Background, (_, _) =>
+        {
+            _referenceTimer!.Stop();
+            UpdateReferences();
+        }, Dispatcher);
+        _referenceTimer.Stop();
         LinkList.ItemsSource = _links;
         _links.CollectionChanged += (_, _) =>
         {
@@ -116,10 +131,12 @@ public partial class ChatView : UserControl
             if (e.PropertyName == nameof(AppModel.PlanPanelVisible)) UpdateTodoCards();
         };
         _model.Code.MentionRequested += MentionInChat;
+        HookWorktreeBar();
         _thinking.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) ScrollIfPinned();
         };
+        InitVoice();
     }
 
     // MARK: - Session
@@ -130,6 +147,8 @@ public partial class ChatView : UserControl
         set
         {
             if (ReferenceEquals(value, _session)) return;
+            // Voice input belongs to the chat it started in: another chat on screen stops it (nothing is sent).
+            if (VoiceInput.Shared.IsActive) VoiceInput.Shared.Stop();
             Detach();
             _session = value;
             Attach();
@@ -144,12 +163,14 @@ public partial class ChatView : UserControl
         old.Entries.CollectionChanged -= OnEntriesChanged;
         old.PendingGates.CollectionChanged -= OnGatesChanged;
         old.ContentChanged -= ScrollIfPinned;
+        old.ToolsChanged -= QueueFold;
         old.BackgroundJobs.CollectionChanged -= OnBackgroundJobsChanged;
         DetachPaging();
     }
 
     private void Attach()
     {
+        _wasRunning = _session?.Running == true;
         _thinking.Session = _session;
         _phase.Session = _session;
         _files.Session = _session;
@@ -160,12 +181,14 @@ public partial class ChatView : UserControl
             Transcript.ItemsSource = null;
             Composer.Text = "";
             UpdateSensitiveStrip();
+            UpdateJumpButton();
             return;
         }
         session.PropertyChanged += OnSessionChanged;
         session.Entries.CollectionChanged += OnEntriesChanged;
         session.PendingGates.CollectionChanged += OnGatesChanged;
         session.ContentChanged += ScrollIfPinned;
+        session.ToolsChanged += QueueFold;
         session.BackgroundJobs.CollectionChanged += OnBackgroundJobsChanged;
 
         Transcript.ItemsSource = TranscriptSource(session);
@@ -180,6 +203,11 @@ public partial class ChatView : UserControl
             Composer.Text = "";
         }
         Composer.CaretIndex = Composer.Text.Length;
+        // A message the chat handed back while it wasn't on screen (or kept across a quit) goes back in the box.
+        TakeReturnedMessage();
+        ResolveWorktreeRepository();
+        UpdateWorktreeBar();
+        UpdateReferences();
 
         UpdateStarter();
         UpdateTodoCards();
@@ -193,7 +221,7 @@ public partial class ChatView : UserControl
         UpdateRunningTool();
         UpdateGauge();
         UpdateSensitiveStrip();
-        _pinned = true;
+        Follow(TranscriptFollow.Event.Switched);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             _scroller?.ScrollToEnd();
@@ -209,14 +237,28 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.Running):
             case nameof(SessionVM.Stopping):
                 UpdateComposerState();
+                NoticeTurnEnd();
                 break;
             case nameof(SessionVM.Preset):
             case nameof(SessionVM.Thinking):
+                UpdateMeta();
+                break;
             case nameof(SessionVM.Cwd):
                 UpdateMeta();
+                ResolveWorktreeRepository();
+                UpdateWorktreeBar();
+                break;
+            case nameof(SessionVM.WorktreeSetup):
+            case nameof(SessionVM.WorktreeOptOut):
+                UpdateWorktreeBar();
+                break;
+            case nameof(SessionVM.ReturnedMessage):
+                TakeReturnedMessage();
                 break;
             case nameof(SessionVM.Sensitive):
                 UpdateSensitiveStrip();
+                // Dictation is heard by Microsoft's speech service: a chat that turns Sensitive stops it.
+                if (_session?.Sensitive == true && VoiceInput.Shared.IsActive) VoiceInput.Shared.Stop();
                 break;
             case nameof(SessionVM.RouteId):
                 UpdateSensitiveStrip();
@@ -238,6 +280,7 @@ public partial class ChatView : UserControl
             // "Waiting for the mouse…" (see SessionVM.ShowMachineWait) rides on the activity line.
             case nameof(SessionVM.Activity):
                 UpdateRunningTool();
+                UpdateJumpButton();
                 break;
         }
     }
@@ -245,9 +288,12 @@ public partial class ChatView : UserControl
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UpdateStarter();
+        // The checkbox is for a chat that hasn't begun.
+        if (WorktreeChoice.Visibility == Visibility.Visible) UpdateWorktreeBar();
         if (e.NewItems is { } added && added.OfType<TodosEntryVM>().Any()) UpdateTodoCards();
         PageOnEntriesChanged();
         ScrollIfPinned();
+        if (_session is { Entries.Count: 0 }) UpdateJumpButton();
     }
 
     /// <summary>The plan card in the transcript shrinks to "Plan updated — 3 of 7 done · Show" while the plan panel is open,
@@ -262,7 +308,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is TodosEntryVM card)
         {
-            _pinned = false;
+            ReaderToggled(opening: !card.Expanded);
             card.Expanded = true;
         }
     }
@@ -307,7 +353,7 @@ public partial class ChatView : UserControl
     public void RelayoutTranscript()
     {
         if (Transcript.ItemsSource is not { } source) return;
-        var pinned = _pinned;
+        var pinned = _follow.Following;
         var offset = _scroller?.VerticalOffset ?? 0;
         Transcript.ItemsSource = null;
         Transcript.ItemsSource = source;
@@ -331,6 +377,11 @@ public partial class ChatView : UserControl
 
     /// <summary>The composer's picture chips whose small preview is showing, for the self-test.</summary>
     internal int SelfTestChipThumbnails => _attachments.Count(c => c.HasThumbnail);
+
+    /// <summary>The cards for pictures and files the prompt names by path ("shot.png — 12 KB · attached again when sent"),
+    /// for the self-test.</summary>
+    internal IReadOnlyList<string> SelfTestReferenceCards =>
+        _referenced.Select(c => $"{c.Name} — {c.Detail}{(c.HasThumbnail ? " (picture showing)" : "")}").ToList();
 
     /// <summary>Attach a file the way a drop does, for the self-test.</summary>
     internal void SelfTestStage(string path) => Stage(path);
@@ -373,40 +424,8 @@ public partial class ChatView : UserControl
         if (_scroller is not null) return;
         _scroller = Transcript.Template.FindName("Scroller", Transcript) as ScrollViewer;
         if (_scroller is null) return;
-        _scroller.ScrollChanged += (_, e) =>
-        {
-            // ScrollChanged bubbles: every text box and document inside a row raises its own as it is laid out (its extent
-            // and viewport grow), and taken for the transcript's, each one snapped a pinned transcript back to its end — the
-            // wheel couldn't move a long chat up. Only the transcript's own scroll viewer counts.
-            if (!ReferenceEquals(e.OriginalSource, _scroller)) return;
-            // The user scrolled (the wheel, the scrollbar, a key — even when rows laid out on the way changed the extent in the
-            // same pass, which used to snap a pinned transcript straight back to its end), or only the offset changed: stay put
-            // unless they came back to the bottom (of the newest page).
-            if ((e.VerticalChange != 0 && (ReaderScrolling || MovedAwayFromEnd(e))) || (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0))
-            {
-                _pinned = _scroller.VerticalOffset >= _scroller.ScrollableHeight - 32 && _window is not { IsLive: false };
-                PageOnScroll();
-            }
-            else if (_pinned)
-            {
-                _scroller.ScrollToEnd();
-            }
-        };
+        _scroller.ScrollChanged += OnTranscriptScrollChanged;
         WatchReaderScrolling(_scroller);
-    }
-
-    private bool _scrollQueued;
-
-    private void ScrollIfPinned()
-    {
-        // A streamed reply changes the transcript many times a second: one scroll per frame is enough.
-        if (!_pinned || _scroller is null || _scrollQueued) return;
-        _scrollQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-        {
-            _scrollQueued = false;
-            if (_pinned) _scroller?.ScrollToEnd();
-        });
     }
 
     // MARK: - Chrome updates
@@ -619,6 +638,8 @@ public partial class ChatView : UserControl
         if (!_recalling && _recall is not null) EndRecall();
         UpdateSendState();
         UpdateSlashHints();
+        _referenceTimer.Stop();
+        _referenceTimer.Start();
         // Fix spelling and grammar in what was typed, once the user pauses (never mid-word, never while undoing).
         ScheduleAutoCorrect();
         _gaugeTimer.Stop();
@@ -648,7 +669,8 @@ public partial class ChatView : UserControl
         if (_correcting) return;
         // Any edit the user makes ends the offer to undo the last correction.
         HideCorrectionNotice();
-        if (!_model.Config.AutoCorrectPrompts) return;
+        // Not while voice input types: the recognizer's words are spelled already, and a fix underneath would move them.
+        if (!_model.Config.AutoCorrectPrompts || VoiceInput.Shared.IsActive) return;
         _autoCorrectTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
         _autoCorrectTimer.Interval = AutoCorrectPause;
         _autoCorrectTimer.Stop();
@@ -659,6 +681,8 @@ public partial class ChatView : UserControl
     private void AutoCorrectTimer_Tick(object? sender, EventArgs e)
     {
         _autoCorrectTimer?.Stop();
+        // A pass scheduled just before voice input started would rewrite the box under the words about to go in.
+        if (VoiceInput.Shared.IsActive) return;
         RunAutoCorrect();
     }
 
@@ -805,10 +829,12 @@ public partial class ChatView : UserControl
                 break;
             case Key.Up when modifiers == ModifierKeys.None && Composer.Text.Length == 0 && _links.Count == 0:
                 // Recall the last thing you sent, like a shell (not a huge one: that is what the chip is for). Its linked files
-                // and folders come back as their full paths, so not while chips wait: they would go twice.
+                // and folders come back as their full paths, so not while chips wait: they would go twice. Its pictures and
+                // files come back as "Attached image:" / "Attached file:" lines — cards here, attached again when it is sent.
                 if (_session?.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m.IsUser) is { } last && !PastedText.IsLarge(last.Text))
                 {
-                    Composer.Text = last.Text;
+                    var store = _model.Host.AttachmentStoreFor(_session!.Id);
+                    Composer.Text = AttachedLines.RecallText(last.Text, AttachedLines.Kept(last.Attachments, store.ImagePath));
                     Composer.CaretIndex = Composer.Text.Length;
                     e.Handled = true;
                 }
@@ -824,19 +850,75 @@ public partial class ChatView : UserControl
         // A last correction on the way out, so a prompt typed fast enough to beat the pause is still corrected.
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
-        var text = ComposedText();
+        WithReferenced(session, (text, named) => Deliver(session, text, named));
+    }
+
+    /// <summary>
+    /// Go on with the prompt and, when its text names pictures and files by path ("Attached image: C:\…", a recalled
+    /// prompt), with each one still on disk read to go along as an attachment again (off the UI thread; the lines stay in
+    /// the text, so the model has the paths too). A send that waited doesn't go to another chat, or take a prompt edited
+    /// meanwhile: the chat says so, and Enter sends it again.
+    /// </summary>
+    private async void WithReferenced(SessionVM session, Action<string, AttachedLines.Loaded?> go)
+    {
+        var links = AttachedLines.Referenced(Composer.Text);
+        if (links.Count == 0)
+        {
+            go(ComposedText(), null);
+            return;
+        }
+        if (!_readingReferenced.Add(session.Id)) return;
+        var typed = Composer.Text;
+        AttachedLines.Loaded loaded;
+        try
+        {
+            loaded = await Task.Run(() => AttachedLines.Load(links, MaxAttachmentBytes));
+        }
+        finally
+        {
+            _readingReferenced.Remove(session.Id);
+        }
+        if (!ReferenceEquals(_session, session))
+        {
+            session.Note("Not sent: the chat changed while its pictures and files were read. It is still in the box; press Enter to send it.");
+            return;
+        }
+        if (Composer.Text != typed)
+        {
+            session.Note("Not sent: the prompt changed while its pictures and files were read. Press Enter to send it as it is now.");
+            return;
+        }
+        go(ComposedText(), loaded);
+    }
+
+    /// <summary>The attachments that go with the prompt: the chips, then what its lines named (<see cref="WithReferenced"/>,
+    /// <see cref="AttachedLines.Attach"/>).</summary>
+    private AttachedLines.Outgoing Outgoing(AttachedLines.Loaded? named) =>
+        AttachedLines.Attach(_attachments.Select(c => c.Attachment).ToList(), named, ImageTools.ToAttachmentPng);
+
+    /// <summary>After a send that took them: say which lines named nothing that could go, and why.</summary>
+    private static void NoteSkipped(SessionVM session, AttachedLines.Outgoing outgoing)
+    {
+        if (outgoing.Skipped.Count > 0) session.Note(AttachedLines.SkippedNote(outgoing.Skipped, MaxAttachmentBytes));
+    }
+
+    private void Deliver(SessionVM session, string text, AttachedLines.Loaded? named)
+    {
+        var outgoing = Outgoing(named);
+        var attachments = outgoing.Attachments;
+        // Sending stops a reply being read aloud.
+        if (text.Length > 0 || attachments.Count > 0) SpeechReader.Shared.Stop();
         // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
         // 0.21). One that lands after the run ended goes as the next prompt.
-        if (session.Running && (text.Length > 0 || _attachments.Count > 0))
+        if (session.Running && (text.Length > 0 || attachments.Count > 0))
         {
             if (!_model.Host.AcceptsSteering(session.Id))
             {
                 session.Note("The agent is working on a task from its list, which doesn't take messages — press Ctrl+Enter to queue this after it.");
-                AddToTasks();
+                QueueComposed(session, text, named);
                 return;
             }
-            var steering = _attachments.Select(c => c.Attachment).ToList();
-            if (_model.Host.Steer(session.Id, text, steering) is null)
+            if (_model.Host.Steer(session.Id, text, attachments) is null)
             {
                 session.Note("The agent is still working; what you typed stays in the box.");
                 return;
@@ -845,11 +927,18 @@ public partial class ChatView : UserControl
             _links.Clear();
             Composer.Clear();
             SlashPopup.IsOpen = false;
-            _pinned = true;
+            NoteSkipped(session, outgoing);
+            FollowLatest(TranscriptFollow.Event.Sent);
+            return;
+        }
+        if (text.Length == 0 && attachments.Count == 0) return;
+        // The chat's first message is waiting on its worktree: what was typed stays in the box.
+        if (AgentHost.WorktreeHold(session) is { } hold)
+        {
+            session.Note(hold);
             ScrollIfPinned();
             return;
         }
-        if (text.Length == 0 && _attachments.Count == 0) return;
         // A Sensitive chat on a model it may not use: say why, and keep what was typed (a command still runs — /sensitive off —
         // but not what sends the conversation to the model: a message, /goal, /compact, /skill new …).
         if (GoesToModel(text) && _model.Host.SensitiveRefusal(session) is { } refusal)
@@ -858,14 +947,14 @@ public partial class ChatView : UserControl
             ScrollIfPinned();
             return;
         }
-        var payload = _attachments.Select(c => c.Attachment).ToList();
         Composer.Clear();
         _attachments.Clear();
         _links.Clear();
         SlashPopup.IsOpen = false;
         EndRecall();
-        _pinned = true;
-        _model.Send(text, session, payload);
+        FollowLatest(TranscriptFollow.Event.Sent);
+        _model.Send(text, session, attachments);
+        NoteSkipped(session, outgoing);
         ScrollIfPinned();
     }
 
@@ -879,7 +968,10 @@ public partial class ChatView : UserControl
 
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
-        if (_session is { } session) _model.Host.StopSession(session.Id);
+        if (_session is not { } session) return;
+        // Quiet, and the reply that stopping cuts short isn't read out (said first: the turn may end at once).
+        SpeechReader.Shared.Stop(hushing: session.Id);
+        _model.Host.StopSession(session.Id);
     }
 
     private void AddTask_Click(object sender, RoutedEventArgs e) => AddToTasks();
@@ -892,16 +984,28 @@ public partial class ChatView : UserControl
         if (_session is not { } session) return;
         // Corrected the same way a sent prompt is.
         RunAutoCorrect();
-        var text = ComposedText();
-        if (text.Length == 0 && _attachments.Count == 0) return;
-        var payload = _attachments.Select(c => c.Attachment).ToList();
-        if (_model.Host.AddToTasks(session.Id, text, attachments: payload) is null) return;
+        WithReferenced(session, (text, named) => QueueComposed(session, text, named));
+    }
+
+    /// <summary>Put the prompt and what goes with it on the chat's tasks, and clear the box. An empty "Use worktree" code chat's
+    /// first message makes the chat's worktree first however it is sent: on a free chat the task would run at once, in the
+    /// checkout, so it goes the way Enter sends it.</summary>
+    private void QueueComposed(SessionVM session, string text, AttachedLines.Loaded? named)
+    {
+        if (_model.Host.FirstTaskMakesWorktree(session, text, _attachments.Count > 0 || named is { }, _model.IsCodeMode))
+        {
+            Deliver(session, text, named);
+            return;
+        }
+        var outgoing = Outgoing(named);
+        if (text.Length == 0 && outgoing.Attachments.Count == 0) return;
+        if (_model.Host.AddToTasks(session.Id, text, attachments: outgoing.Attachments) is null) return;
         _attachments.Clear();
         _links.Clear();
         Composer.Clear();
         SlashPopup.IsOpen = false;
-        _pinned = true;
-        ScrollIfPinned();
+        NoteSkipped(session, outgoing);
+        FollowLatest(TranscriptFollow.Event.Sent);
     }
 
     /// <summary>
@@ -927,6 +1031,7 @@ public partial class ChatView : UserControl
         Composer.Text = _recall.Current;
         Composer.CaretIndex = Composer.Text.Length;
         _recalling = false;
+        UpdateReferences();
         RecallLabel.Text = _recall.Label ?? "";
         RecallLabel.Visibility = _recall.Label is null ? Visibility.Collapsed : Visibility.Visible;
         UpdateSendState();
@@ -958,6 +1063,7 @@ public partial class ChatView : UserControl
             _model.ChooseProject();
             return;
         }
+        FollowLatest(TranscriptFollow.Event.Sent);
         _model.Send(suggestion.Text, session);
     }
 
@@ -1009,6 +1115,85 @@ public partial class ChatView : UserControl
     }
 
     private void CopyLinkedPath_Click(object sender, RoutedEventArgs e) => Copy(LinkOf(sender)?.Path);
+
+    // MARK: - Pictures and files the prompt names by path (Vision for macOS 0.22)
+
+    /// <summary>The cards follow the "Attached image:" / "Attached file:" lines in the box: a card for each one named, in
+    /// order; one already showing keeps what it read.</summary>
+    private void UpdateReferences()
+    {
+        _referenceTimer.Stop();
+        var links = AttachedLines.Referenced(Composer.Text);
+        if (links.Count == _referenced.Count && links.Zip(_referenced).All(p => p.First.Equals(p.Second.Link))) return;
+        var keep = _referenced.ToDictionary(c => c.Link);
+        _referenced.Clear();
+        foreach (var link in links)
+        {
+            if (keep.TryGetValue(link, out var card))
+            {
+                _referenced.Add(card);
+                continue;
+            }
+            card = new ReferenceCard(link);
+            _referenced.Add(card);
+            _ = ReadReferenceAsync(card);
+        }
+    }
+
+    /// <summary>A card's size and whether it can go (the same look sending takes, <see cref="AttachedLines.Probe"/>), and a
+    /// picture's thumbnail, read off the UI thread. A path on a network share is not looked up while it only sits in the
+    /// box — text pasted from anywhere would otherwise reach any server it names (as <see cref="LinkPath"/>): it is read
+    /// when the prompt is sent.</summary>
+    private static async Task ReadReferenceAsync(ReferenceCard card)
+    {
+        if (PromptPaths.IsNetwork(card.Link.Path))
+        {
+            card.OnNetwork = true;
+            return;
+        }
+        var probed = await Task.Run(() => AttachedLines.Probe(card.Link, MaxAttachmentBytes));
+        if (probed.Problem != AttachedProblem.NotFound) card.Size = AttachmentFormat.Bytes(probed.Bytes);
+        card.Problem = probed.Problem;
+        // Only a picture that would go is decoded: its header checked, and no larger than an attachment may be.
+        if (card.IsImage && probed.Problem is null) card.Thumbnail = await ImageThumbnails.LoadAsync(card.Link.Path, ImageThumbnails.ChipEdge);
+    }
+
+    private static ReferenceCard? ReferenceOf(object sender) => (sender as FrameworkElement)?.DataContext as ReferenceCard;
+
+    /// <summary>A card's ×: its line comes out of the prompt.</summary>
+    private void RemoveReference_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is not { } card) return;
+        Composer.Text = AttachedLines.Removing(card.Link, Composer.Text);
+        Composer.CaretIndex = Composer.Text.Length;
+        UpdateReferences();
+    }
+
+    private void ReferencePicture_Click(object sender, MouseButtonEventArgs e) => OpenReference_Click(sender, e);
+
+    private void OpenReference_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is not { Problem: not AttachedProblem.NotFound } card) return;
+        if (card.IsImage) ImageViewerWindow.Show(Window.GetWindow(this), card.Link.Path);
+        else ShellIntegration.RevealInExplorer(card.Link.Path);
+    }
+
+    private void CopyReferencePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is { IsImage: true } card) ImageClipboard.CopyFile(card.Link.Path);
+    }
+
+    private void SaveReferencePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is { IsImage: true } card) ImageFiles.SaveCopy(Window.GetWindow(this), card.Link.Path);
+    }
+
+    private void CopyReferencePath_Click(object sender, RoutedEventArgs e) => Copy(ReferenceOf(sender)?.Link.Path);
+
+    private void RevealReference_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceOf(sender) is { } card) ShellIntegration.RevealInExplorer(card.Link.Path);
+    }
 
     // MARK: - Slash hints
 
@@ -1140,7 +1325,8 @@ public partial class ChatView : UserControl
             }
             else
             {
-                Add(new MessageAttachment(AttachmentKind.File, info.Name, data));
+                // Its path goes with it, so a recalled prompt can name it again ("Attached file: C:\…").
+                Add(new MessageAttachment(AttachmentKind.File, info.Name, data) { Source = info.FullName });
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1470,7 +1656,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is ToolEntryVM { HasOutput: true, IsFinished: true } tool)
         {
-            _pinned = false;
+            ReaderToggled(opening: !tool.IsExpanded);
             tool.IsExpanded = !tool.IsExpanded;
         }
     }
@@ -1479,7 +1665,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is CompactionEntryVM note)
         {
-            _pinned = false;
+            ReaderToggled(opening: !note.IsExpanded);
             note.IsExpanded = !note.IsExpanded;
         }
     }
@@ -1537,6 +1723,11 @@ public partial class ChatView : UserControl
         if (BadgePicturePath(sender) is { } path) ImageClipboard.CopyFile(path);
     }
 
+    private void SaveBadgePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (BadgePicturePath(sender) is { } path) ImageFiles.SaveCopy(Window.GetWindow(this), path);
+    }
+
     private static ComposerChip? PictureChipOf(object sender) =>
         (sender as FrameworkElement)?.DataContext is ComposerChip { IsImage: true } chip ? chip : null;
 
@@ -1551,6 +1742,21 @@ public partial class ChatView : UserControl
     private void CopyChipPicture_Click(object sender, RoutedEventArgs e)
     {
         if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image) ImageClipboard.Copy(image);
+    }
+
+    private void SaveChipPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (PictureChipOf(sender) is { } chip) ImageFiles.Save(Window.GetWindow(this), chip.Name, chip.Attachment.Data);
+    }
+
+    /// <summary>A file card's right-click (one attached from the disk): its full path.</summary>
+    private static string? ChipSourceOf(object sender) => ((sender as FrameworkElement)?.DataContext as ComposerChip)?.Source;
+
+    private void CopyChipPath_Click(object sender, RoutedEventArgs e) => Copy(ChipSourceOf(sender));
+
+    private void RevealChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChipSourceOf(sender) is { } path) ShellIntegration.RevealInExplorer(path);
     }
 
     private static ToolEntryVM? ToolOf(object sender) => (sender as FrameworkElement)?.DataContext as ToolEntryVM;
@@ -1627,21 +1833,23 @@ public sealed record Suggestion(string Glyph, string Text, bool OpensFolder = fa
 /// <summary>A changed-file chip under the transcript.</summary>
 public sealed record ChangedFileChip(string Path, string Name, Brush Tint, string Tooltip);
 
-/// <summary>The "Working… / Thinking… 12s" row at the end of the transcript.</summary>
+/// <summary>The one steady "working" row at the end of the transcript while a turn runs (Vision for macOS 0.22): what the agent
+/// is doing (the tool running, a retry, thinking) and how long the turn has taken, and a live tail of its reasoning. It changes
+/// its words as tools come and go instead of a spinner on every card; the icon stays still and the row redraws once a second.</summary>
 public sealed partial class ThinkingFooter : ObservableObject
 {
     private SessionVM? _session;
     private readonly DispatcherTimer _timer;
-    private double _phase;
 
     [ObservableProperty] private bool _isVisible;
     [ObservableProperty] private string _headline = "Working…";
+    [ObservableProperty] private string? _elapsed;
     [ObservableProperty] private string? _tail;
-    [ObservableProperty] private double _pulse = 1;
 
     public ThinkingFooter()
     {
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher.CurrentDispatcher);
+        _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => UpdateText(), Dispatcher.CurrentDispatcher);
+        _timer.Stop();
     }
 
     public SessionVM? Session
@@ -1675,36 +1883,45 @@ public sealed partial class ThinkingFooter : ObservableObject
 
     private void Refresh()
     {
-        var session = _session;
-        // A running tool card already shows its own spinner.
-        IsVisible = session is { Running: true } && session.RunningTool is null;
+        // Shown for the whole turn, whatever runs in it: one row that stays, not one that comes and goes with each tool.
+        IsVisible = _session is { Running: true };
         if (IsVisible) _timer.Start(); else _timer.Stop();
-        UpdateText();
-    }
-
-    private void Tick()
-    {
-        _phase += 0.2;
-        Pulse = 0.35 + 0.65 * Math.Abs(Math.Sin(_phase));
         UpdateText();
     }
 
     private void UpdateText()
     {
         if (_session is not { } session) return;
-        if (session.Stopping) Headline = "Stopping…";
-        else if (session.Retry is { } retry)
-        {
-            var wait = (int)Math.Ceiling((retry.NextAttempt - DateTimeOffset.Now).TotalSeconds);
-            var when = wait > 0 ? $"retrying in {wait}s" : "retrying now";
-            Headline = $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
-        }
-        else if (session.Activity is { } activity) Headline = activity;
-        else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
-            Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s";
-        else Headline = "Working…";
+        var now = DateTimeOffset.Now;
+        Headline = HeadlineFor(session, now);
+        Elapsed = session.RunStarted is { } started ? (now - started).FormattedDuration() : null;
         var reasoning = session.Reasoning;
         Tail = reasoning.Length == 0 ? null : TextUtil.Suffix(reasoning, 400).Replace('\n', ' ').Trim();
+    }
+
+    /// <summary>What the row says: stopping, a retry's countdown, the host's activity line, the tool running ("Read
+    /// src/App.cs"), seconds of thinking, or "Working…".</summary>
+    internal static string HeadlineFor(SessionVM session, DateTimeOffset now)
+    {
+        if (session.Stopping) return "Stopping…";
+        if (session.Retry is { } retry)
+        {
+            var wait = (int)Math.Ceiling((retry.NextAttempt - now).TotalSeconds);
+            var when = wait > 0 ? $"retrying in {wait}s" : "retrying now";
+            return $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
+        }
+        if (session.Activity is { } activity) return activity;
+        if (session.RunningTool is { } tool) return RunningLabel(tool);
+        if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
+            return $"Thinking… {(int)(now - started).TotalSeconds}s";
+        return "Working…";
+    }
+
+    /// <summary>"Read src/App.cs": the tool running and what it works on, on one line.</summary>
+    internal static string RunningLabel(ToolEntryVM tool)
+    {
+        var preview = TextUtil.Prefix(tool.Preview.Replace('\n', ' ').Trim(), 120);
+        return tool.IsSkill || preview.Length == 0 ? tool.Label : $"{tool.Label} {preview}";
     }
 }
 

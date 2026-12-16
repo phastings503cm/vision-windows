@@ -143,6 +143,9 @@ public sealed class PromptRecord
     public DateTimeOffset? EntryAt { get; set; }
     /// <summary>Reconstructed from a transcript written before the timeline existed.</summary>
     public bool Backfilled { get; set; }
+    /// <summary>The pictures and files it carried, where they are kept, so recalling it writes them out as "Attached image:"
+    /// / "Attached file:" lines (<see cref="AttachedLines.RecallText"/>). Null when it carried none.</summary>
+    public List<KeptAttachment>? AttachmentFiles { get; set; }
 
     public PromptRecord Clone()
     {
@@ -539,6 +542,14 @@ public sealed class PromptTimelineStore
         Put("turnID", r.TurnId);
         Put("entryText", r.EntryText);
         Put("entryAt", r.EntryAt is { } e2 ? Iso(e2) : null);
+        Put("attachmentFiles", r.AttachmentFiles is { Count: > 0 } files
+            ? new JsonArray(files.Select(f =>
+            {
+                var item = new JsonObject { ["bytes"] = f.Bytes, ["kind"] = f.IsImage ? "image" : "file", ["name"] = f.Name };
+                if (f.Path is { } path) item["path"] = path;
+                return (JsonNode)item;
+            }).ToArray())
+            : null);
         var json = new JsonObject();
         foreach (var (key, value) in o) json[key] = value;
         return json;
@@ -586,6 +597,12 @@ public sealed class PromptTimelineStore
                 EntryAt = Date(o, "entryAt"),
                 Backfilled = o["backfilled"] is JsonValue b && b.TryGetValue<bool>(out var flag) && flag,
             };
+            if (o["attachmentFiles"] is JsonArray files)
+            {
+                record.AttachmentFiles = files.OfType<JsonObject>()
+                    .Select(f => new KeptAttachment(Str(f, "name") ?? "", Str(f, "kind") == "image", (long?)Num(f, "bytes") ?? 0, Str(f, "path")))
+                    .ToList();
+            }
             if (o["evidence"] is JsonArray evidence)
             {
                 foreach (var item in evidence.OfType<JsonObject>())

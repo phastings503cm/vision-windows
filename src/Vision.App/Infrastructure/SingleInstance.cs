@@ -19,7 +19,7 @@ public sealed class SingleInstance : IDisposable
     private readonly string _pipeName;
     private readonly CancellationTokenSource _cts = new();
 
-    public bool IsFirst { get; }
+    public bool IsFirst { get; private set; }
 
     public SingleInstance(string id)
     {
@@ -48,21 +48,70 @@ public sealed class SingleInstance : IDisposable
         }
     }
 
-    /// <summary>Send arguments to the running instance. True when it received them.</summary>
-    public bool Forward(string[] args)
+    /// <summary>Send arguments to the running instance, waiting up to <paramref name="wait"/> for it to listen (it may be
+    /// starting). True when it received them.</summary>
+    public bool Forward(string[] args, TimeSpan wait)
     {
+        var deadline = DateTime.UtcNow + wait;
+        while (true)
+        {
+            var left = (int)Math.Max(0, (deadline - DateTime.UtcNow).TotalMilliseconds);
+            try
+            {
+                using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out);
+                client.Connect(Math.Max(left, 1));
+                LetComeForward(client);
+                var payload = Encoding.UTF8.GetBytes(string.Join('\n', args));
+                client.Write(payload, 0, payload.Length);
+                return true;
+            }
+            catch (TimeoutException)
+            {
+                return false;
+            }
+            catch (IOException)
+            {
+                // The pipe closed between two listens: try again while there is time.
+                if (DateTime.UtcNow >= deadline) return false;
+                Thread.Sleep(100);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>This launch was the user's doing (a click on a folder, a link, the Jump List): the running instance — that
+    /// process only — may come forward with what it is handed.</summary>
+    private static void LetComeForward(NamedPipeClientStream client)
+    {
+        if (!OperatingSystem.IsWindows()) return;
         try
         {
-            using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out);
-            client.Connect(3000);
-            var payload = Encoding.UTF8.GetBytes(string.Join('\n', args));
-            client.Write(payload, 0, payload.Length);
-            return true;
+            if (GetNamedPipeServerProcessId(client.SafePipeHandle, out var processId)) AllowSetForegroundWindow((int)processId);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
-            return false;
+            // Nothing to allow.
         }
+    }
+
+    /// <summary>The running instance went away without answering (it was quitting): wait up to <paramref name="wait"/> for
+    /// its hold on the mutex to end, and take it. True when this launch is now the only Vision.</summary>
+    public bool TakeOver(TimeSpan wait)
+    {
+        if (IsFirst) return true;
+        try
+        {
+            IsFirst = _mutex.WaitOne(wait);
+        }
+        catch (AbandonedMutexException)
+        {
+            // It ended without letting go: the mutex is ours now.
+            IsFirst = true;
+        }
+        return IsFirst;
     }
 
     /// <summary>Listen for forwarded arguments; <paramref name="onArgs"/> runs on a pool thread.</summary>
@@ -92,6 +141,12 @@ public sealed class SingleInstance : IDisposable
             }
         });
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
 
     public void Dispose()
     {

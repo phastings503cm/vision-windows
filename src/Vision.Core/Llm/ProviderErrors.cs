@@ -199,7 +199,7 @@ public static class ZaiErrors
 
 public static class KimiErrors
 {
-    /// <summary>A Kimi / Moonshot error in plain words (null = leave it to the generic handling). Kimi Code's error reference:
+    /// <summary>A Kimi Code / Kimi Platform (formerly Moonshot) error in plain words (null = leave it to the generic handling). Kimi Code's error reference:
     /// kimi.com/code/docs/en/kimi-code/error-reference.html.</summary>
     public static ProviderErrorExplanation? Explain(int status, string body, KnownProvider provider, string model)
     {
@@ -207,17 +207,17 @@ public static class KimiErrors
         switch (provider, status)
         {
             case (KnownProvider.KimiCode, 401) when lower.Contains("invalid authentication", StringComparison.Ordinal):
-                return new("Kimi Code didn't accept the key. A Moonshot platform key (or address) doesn't work with Kimi Code — use a key from the Kimi Code console, or set this route up as “Moonshot (Kimi) — pay-as-you-go API”.", true);
+                return new("Kimi Code didn't accept the key. A Kimi Platform key (or address) doesn't work with Kimi Code — use a key from the Kimi Code console, or set this route up as “Kimi Platform — pay-as-you-go API”.", true);
             case (KnownProvider.KimiCode, 401) when lower.Contains("does not have access", StringComparison.Ordinal):
-                return new($"Your Kimi Code membership doesn't include `{model}`. Use kimi-for-coding, or upgrade the membership.", true);
+                return new($"Your Kimi Code membership doesn't include `{model}`. The HighSpeed models need Pro or above: use k3.1-pro or kimi-for-coding, or upgrade the membership.", true);
             case (KnownProvider.KimiCode, 401) when lower.Contains("model id does not exist", StringComparison.Ordinal):
-                return new($"Kimi Code doesn't know the model `{model}`. Use k3, kimi-for-coding or kimi-for-coding-highspeed.", true);
+                return new($"Kimi Code doesn't know the model `{model}`. Use k3.1-pro, k3.1-pro-highspeed, kimi-for-coding or kimi-for-coding-highspeed.", true);
             case (KnownProvider.KimiCode, 403) when lower.Contains("usage limit", StringComparison.Ordinal):
                 return new("The Kimi Code usage limit for this window is used up. Wait for it to reset, or switch this chat to another model.", true);
             case (KnownProvider.Moonshot, 401):
-                return new("Moonshot didn't accept the key. A key works only in the region it was made in (platform.moonshot.ai or platform.moonshot.cn), and a Kimi Code key doesn't work here.", true);
+                return new("The Kimi Platform didn't accept the key. A key works only in the region it was made in (platform.kimi.ai, or platform.moonshot.cn in China), and a Kimi Code key doesn't work here.", true);
             case (KnownProvider.Moonshot, 404) when lower.Contains("model", StringComparison.Ordinal):
-                return new($"Moonshot doesn't serve `{model}` — older Kimi models were retired. kimi-k3 or kimi-k2.7-code are the current ones.", true);
+                return new($"The Kimi Platform doesn't serve `{model}` — older Kimi models were retired (the K2 series by the end of December 2026). kimi-k3.1-pro or kimi-k3 are the current ones.", true);
             default:
                 return null;
         }

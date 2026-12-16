@@ -790,6 +790,15 @@ public sealed partial class SelfTest
             host.Content = null;
             frame.Child = null;
             window.RestoreActivityMenu(menu);
+            // The same work in the sidebar's Active Agents list, unfolded.
+            if (window.SelfTestActiveAgents is { } agents)
+            {
+                var folded = model.Config.ActiveAgentsCollapsed;
+                agents.ShowNow(unfolded: true);
+                await Settle(600);
+                Capture(window, "active-agents");
+                model.Config.ActiveAgentsCollapsed = folded;
+            }
             chat.Running = false;
             chat.Goal = null;
             chat.ClearFinishedAgents();

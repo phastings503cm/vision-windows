@@ -214,6 +214,98 @@ public sealed class ChatRouteTests : IDisposable
         Assert.DoesNotContain(Notes(chat), n => n.Contains("no longer set up", StringComparison.Ordinal));
     });
 
+    /// <summary>Kimi Code retires k3 on 2026-12-18: a saved route on it moves to k3.1-pro when the settings load — still the
+    /// primary, its key and its chats and project choice following — the banner says why, and it happens once.</summary>
+    [Fact]
+    public void AKimiCodeK3RouteMovesToK31ProWithItsChats() => UiThread.Run(async () =>
+    {
+        var path = Path.Combine(_dir, "settings.json");
+        var name = $"Kimi Code {Guid.NewGuid():N}"; // unique, so no real Credential Manager entry can match
+        var k3 = new ProviderProfile(ProviderKind.OpenAICompat, name, "https://api.kimi.com/coding/v1", "k3");
+        var two = Project("two");
+        var config = NewConfig();
+        config.Activate(k3);
+        config.SetApiKey("kimi-test-key", k3);
+        var host = MakeHost(config);
+        var chat = host.NewSession(two);
+        host.SetChatRoute(chat, k3.RouteId);
+        host.StopAll();
+        // Settings as an earlier version wrote them: without the flag that says the move was made.
+        config.SaveNow();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.True(json.Remove("kimiK3Moved"));
+        File.WriteAllText(path, json.ToJsonString());
+
+        var moved = new AppConfig(path);
+        var routeId = $"{name}|k3.1-pro";
+        try
+        {
+            Assert.Equal(routeId, moved.ActiveRoute);
+            Assert.DoesNotContain(moved.Providers, p => p.Model == "k3");
+            Assert.Equal("kimi-test-key", moved.ApiKey(moved.Providers.Single(p => p.RouteId == routeId)));
+            Assert.Equal(routeId, moved.LastChoice(two)!.Route);
+            var reloaded = MakeHost(moved);
+            Assert.Equal(routeId, reloaded.Session(chat.Id)!.RouteId);
+            Assert.StartsWith("Kimi retires K3 on Kimi Code on 18 December 2026", reloaded.Banner);
+            Assert.Contains($"“{name}” (was k3)", reloaded.Banner);
+            reloaded.StopAll();
+
+            // Once: the next launch moves nothing and says nothing.
+            var again = new AppConfig(path);
+            Assert.Null(again.TakeRouteMoves());
+            Assert.Equal(routeId, again.ActiveRoute);
+        }
+        finally
+        {
+            try { SecretStore.Delete(SecretStore.ProviderTarget(routeId)); } catch (Exception) { }
+            try { SecretStore.Delete(SecretStore.ProviderTarget(k3.RouteId)); } catch (Exception) { }
+        }
+        await Task.CompletedTask;
+    });
+
+    /// <summary><c>Vision.exe --migrate-only</c> loads and saves the settings with no chats open: the k3 route moves there, and
+    /// the chats on it and the notice wait in the settings for the next start, which moves them and shows it — once.</summary>
+    [Fact]
+    public void AK3MoveMadeWithNoChatsOpenReachesThemAtTheNextStart() => UiThread.Run(async () =>
+    {
+        var path = Path.Combine(_dir, "settings.json");
+        var name = $"Kimi Code {Guid.NewGuid():N}"; // unique, so no real Credential Manager entry can match
+        var k3 = new ProviderProfile(ProviderKind.OpenAICompat, name, "https://api.kimi.ai/coding/v1", "k3-256k");
+        var config = NewConfig(); // Spark A stays the primary
+        config.Store(k3);
+        var host = MakeHost(config);
+        var chat = host.NewSession(Project("two"));
+        host.SetChatRoute(chat, k3.RouteId);
+        host.StopAll();
+        config.SaveNow();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.True(json.Remove("kimiK3Moved"));
+        File.WriteAllText(path, json.ToJsonString());
+
+        var routeId = $"{name}|k3.1-pro";
+        try
+        {
+            // --migrate-only: the settings load (the route moves) and are saved, and no agent host takes the moves.
+            var migrated = new AppConfig(path);
+            Assert.Contains(migrated.Providers, p => p.RouteId == routeId && p.ContextWindow == 262_144);
+            migrated.SaveNow();
+
+            var started = new AppConfig(path);
+            Assert.Equal(RouteA.RouteId, started.ActiveRoute);
+            var reloaded = MakeHost(started);
+            Assert.Equal(routeId, reloaded.Session(chat.Id)!.RouteId);
+            Assert.Contains($"“{name}” (was k3-256k, and keeps its 256K context window)", reloaded.Banner);
+            reloaded.StopAll();
+
+            Assert.Null(new AppConfig(path).TakeRouteMoves());
+        }
+        finally
+        {
+            try { SecretStore.Delete(SecretStore.ProviderTarget(routeId)); } catch (Exception) { }
+        }
+        await Task.CompletedTask;
+    });
+
     /// <summary>A parameter a server refuses is dropped, and the chat gets one line instead of an error.</summary>
     [Fact]
     public void ARefusedParameterIsAnnouncedInTheChat() => Run(async (host, config) =>

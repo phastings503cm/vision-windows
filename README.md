@@ -88,7 +88,7 @@ pin a permission preset, and optionally open a project folder.
 | Backend | Address | Notes |
 |---|---|---|
 | Spark Swapper (DGX Spark or Strix Halo) | a connection code | **My Spark Swapper** — see *Connecting a Spark Swapper* |
-| Z.ai GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic plans | hosted | **A subscription or API plan** (DeepSeek and the Anthropic API also have their own cards) — see *Subscription plans* |
+| Z.ai GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic plans | hosted | **A subscription or API plan** (Kimi Code, DeepSeek and the Anthropic API also have their own cards) — see *Subscription plans* |
 | DGX Spark / vLLM / SGLang / llama.cpp | `http://<host>:<port>/v1` | Port `8002` on a Spark set up with the guide |
 | Ollama | `http://127.0.0.1:11434/v1` | Start the Ollama app or `ollama serve` |
 | LM Studio | `http://127.0.0.1:1234/v1` | Developer › Start Server |
@@ -206,8 +206,11 @@ screenshots in them are from its repository (MIT, see `SWAPPER-SCREENSHOTS-LICEN
 
 A route that is off is never used and stays in the list, greyed; the primary can't be switched off
 until another route is primary. **Add** offers a Spark Swapper (connection code), a subscription plan,
-DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other OpenAI-compatible server; **Test All**
-checks every route that is on and shows the result as a dot beside it. The model menu under the composer
+Kimi Code (Plus, Pro, Max or Ultra), the Kimi Platform (pay-as-you-go), DeepSeek, the Anthropic API (key), Fireworks AI,
+DigitalOcean, Amazon Bedrock, or any other OpenAI-compatible server; **Test All** checks every route that is on and shows the
+result as a dot beside it. **Duplicate** (the copy button on a row, or right-click it) copies a route — server, headers, model,
+context window, thinking, privacy, certificate and plan terms — as "NAME copy", switched on with no role and with its own copy of
+the API key in Credential Manager, and opens the copy in the editor to change its model or anything else. The model menu under the composer
 groups routes the same way (Primary, Subagents, Backups, Other), with a lock or a shield beside each, and —
 while you are signed in to Guardian — Guardian's models under **Guardian** (see *Guardian*).
 
@@ -217,7 +220,8 @@ at once. A new chat starts with what its project's chats last chose, else the pr
 what new chats and projects start with, and leads nothing else. Everything a chat does — its turns,
 retries, `/goal`, its task list, compaction, its subagents when no subagent server is free — uses that
 chat's model. The thinking menu offers only the levels the chat's model takes (GLM-5.3: Low,
-High, Max; Kimi K2.6: Off, On; Kimi K2.7 Code: none — it always thinks).
+High, Max; Kimi K3.1 Pro: Low, High, Max — it always thinks, and Vision never asks it not to; Kimi K2.6: Off, On;
+Kimi K2.7 Code: none — it always thinks).
 
 When a server refuses a setting it doesn't take ("invalid temperature: only 1 is allowed for this
 model"), Vision leaves that setting out, tries once more, remembers it for that server and model
@@ -316,17 +320,19 @@ reply, a command or a tool's output, even run together with other text (`-phunte
 
 ## Subscription plans
 
-**A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic** on the wizard's first page, or
+**A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic** (Fireworks AI and DigitalOcean too) on the wizard's first page, or
 **Settings › AI Models › Add › Subscription plan…**, walks through connecting one:
 
 | Plan | Notes |
 |---|---|
 | Z.ai (GLM) | One provider, four endpoints: Coding Plan, General API, and both in China (BigModel). A Coding Plan key works only on the Coding Plan endpoint; if a key is on the wrong one, the check says which endpoint it belongs to and switches with one click. GLM-5.3 always thinks; Vision never asks it not to. Also in **Settings › AI Models › Add › Z.ai (GLM)…**, with an endpoint picker and a **Test** button. |
-| Kimi Code (subscription), and Moonshot pay-as-you-go API | Overseas or China. Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
+| Kimi Code — Plus, Pro, Max or Ultra membership, and the Kimi Platform pay-as-you-go API (formerly Moonshot) | Overseas or China. Every Kimi membership includes Kimi Code with the same key and address; the guide asks which one you have — Plus ($19 a month), Pro ($39, 2× Plus's agent credits), Max ($99, 5×) or Ultra ($199, 10×) — and offers only the models it includes: K3.1 Pro (`k3.1-pro`; 1M context from Pro up, 262,144 on Plus) and K2.8 Preview (`kimi-for-coding`) on every tier, and the HighSpeed models (`k3.1-pro-highspeed`, `kimi-for-coding-highspeed`) from Pro. The membership is remembered on the route, so running the guide again (for a new key, say) starts on it. Kimi retires K3 (`k3`, `k3-256k`) on Kimi Code on 18 December 2026: Vision moves saved routes on it to `k3.1-pro` once — key, chats and window kept — and says so. The Kimi Platform (`api.moonshot.ai`, keys at platform.kimi.ai) is billed per token: `kimi-k3.1-pro` (recommended) and `kimi-k3`. Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Kimi Platform. Also **Add › Kimi Code (Plus, Pro, Max or Ultra)…** and **Add › Kimi Platform (pay-as-you-go)…**. |
 | OpenAI API | A ChatGPT Plus or Pro subscription doesn't include API access — the API is billed separately. |
 | Qwen — Alibaba Cloud Coding Plan, and Model Studio pay-as-you-go | International or China. Coding Plan keys start with `sk-sp-`. |
-| DeepSeek API | `deepseek-v4-pro` (1M context, text) and `deepseek-flash` (V4.1 Flash, 1M, reads images). Also its own card on the wizard's first page and **Add › DeepSeek…**. |
+| DeepSeek API | `deepseek-v4-pro` (V4 Pro, 1M context, up to 384K output, text) and `deepseek-flash` (V4.1 Flash, 1M, up to 384K output, reads images; it also answers the retired `deepseek-v4-flash` names). DeepSeek has no subscription or coding plan: the API is pay-as-you-go from a prepaid balance (per million tokens at peak, Flash $0.30 in / $1.20 out, V4 Pro $1.32 in / $3.96 out; off-peak costs half). Fireworks AI and DigitalOcean also serve DeepSeek models per token. Also its own card on the wizard's first page and **Add › DeepSeek…**. |
 | Anthropic API (Claude, with an API key) | `claude-opus-5-5` (recommended), `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5` — what the key's `/v1/models` lists. Also its own card and **Add › Anthropic API (key)…**. |
+| Fireworks AI — pay-as-you-go API | Open models on serverless inference, billed per token (keys usually start `fw_`): Kimi K3.1 Pro (recommended, 1M, reads images), GLM-5.3, GLM-5.3 Flash, Kimi K3, gpt-oss-120b — or whatever chat models its `/models` lists today (Fireworks retires serverless models from time to time). Also **Add › Fireworks AI…**. |
+| DigitalOcean — Gradient AI serverless inference | Open models and hosted OpenAI and Anthropic models through one endpoint, billed per token, with a model access key (`sk-do-…`) that can be limited to some models; `/models` lists the ones it may use. Also **Add › DigitalOcean…**. |
 
 Pick the plan and region; the guide shows where to get the key, step by step (with a button to open
 the page), checks the key you paste — saying what's wrong when it isn't accepted: the wrong region or
@@ -491,8 +497,20 @@ turns a picture down is asked again with the text. Bedrock keeps a short PDF as 
 than a quarter of the model's context window goes as a contents list and its first parts; the rest is saved
 with the chat (`%APPDATA%\Vision\attachments`) and the model reads it with the `read_attachment` tool.
 A paste of more than 400 lines or 20,000 characters becomes a *Pasted text · 10,214 lines · 412 KB*
-attachment instead of text in the box (the pencil views and edits it), and a very long message in an older
+attachment instead of text in the box (*View or edit*), and a very long message in an older
 chat shows its first 40 lines, with *Show more* and *Show all* (in a window).
+
+**Attachments sit above the prompt as cards**: a picture as a thumbnail (click to enlarge; right-click for *Copy Image*,
+*Save Image As…* and *Open Image*), a file as a tile with its type (*PDF*, *DOCX*), its name and its size (right-click for
+*Copy Path* and *Show in Explorer*); × on hover takes it off. Ctrl+V and the box's right-click *Paste* take pictures and
+copied files. A prompt recalled into the box — Up in an empty box, Ctrl+Up / Ctrl+Down, the Prompts panel's *Add to
+composer* — writes the pictures and files it carried as lines with their full paths
+(`Attached image: C:\…\images\…\shot.png`, `Attached file: C:\…\plan.pdf`), a prompt added to the tasks with Ctrl+Enter
+included. While a line is in the box it shows as a dashed card (× takes the line out), and sending the prompt attaches
+each one still on disk again, so the model gets the picture as well as its path; one that is gone, over 25 MB or can't be
+read goes as its line only — the card says so first, and the chat says why. A path on a network share isn't looked up
+until the prompt is sent. A picture path typed into the prompt comes back once, not twice, and so does a picture recalled
+from another chat.
 
 **Linked files and folders** go by their path, not their contents: a dropped folder, files dropped with
 **Alt** held, a file too large to attach, a paste of several full paths (Explorer's *Copy as path*) and
@@ -500,6 +518,13 @@ chat shows its first 40 lines, with *Show more* and *Show all* (in a window).
 icon and its name, the whole path in its tooltip (click it to reveal it in Explorer) — while the prompt
 itself ends with each one's full absolute path (`@C:\src\app\`, one per line). So the model reads absolute
 paths, and a prompt recalled as text (Up in an empty box, Copy, the Prompts panel, a task) shows them in full.
+
+**The chat follows the latest output** until you scroll away yourself (the wheel, the scrollbar, a key,
+dragging a selection past the edge), and picks it up again when you come back to the end or press **Jump to
+latest** over the bottom of the chat. New output, pictures loading, a card or panel opening never pull you
+down; opening a tool card near the end keeps it where it is. Runs of finished tool calls fold into one line
+("Used 9 tools · Read ×4 · Edit ×3 · Run ×2") that opens to the cards — the running call and failed ones
+stay in view — and one steady working row at the end says what the turn is doing and for how long.
 
 **Long chats** are paged: a chat opens on its newest 50 messages and tool cards, with **Load earlier
 messages · 1,950 earlier** above them — scrolling to the top loads the page before, and the message you
@@ -513,6 +538,19 @@ anywhere in the chat, loaded or not, and jumps to each match (Enter for older, S
 **Copy** any message: hover it for its **Copy** button, right-click it for *Copy prompt* / *Copy reply*, or
 click into it and press **Ctrl+C** with nothing selected. A prompt is copied whole, as you sent it (with the
 text of a large paste it carried), even while the chat shows only its first lines; the button says *Copied*.
+
+**Voice.** **Ctrl+Shift+Space** (Edit › Start Voice Input), or the microphone beside the composer's **+**, types what you
+say into the prompt at the caret with Windows' own speech recognition: words appear as they are heard and are corrected in
+place as they firm up. A bar above the prompt shows it listening and for how long; Ctrl+Shift+Space again, **Esc** or its
+Stop button ends it. Settings › General › Voice can make it **send when you stop talking** (after a two-second pause), or
+**send when you end with “send it”** (the words are left out; whatever is attached goes too, as Enter would — but not
+“don't send it” or “I'll send it”). Windows' dictation is online: what you say is sent to **Microsoft's speech service**,
+which the bar says while it listens, so voice input is off in Sensitive chats. It needs *Online speech recognition* on
+and microphone access for desktop apps; when Windows refuses, the bar says which setting and opens it. Dictation stops
+when its chat leaves the screen, and an edit while it listens keeps what's there and carries on at the caret; once it
+ends, one Ctrl+Z takes the whole dictation out. (Vision for macOS uses ⇧⌘S; on Windows Ctrl+Shift+S is Save All.) The **Read aloud** speaker under a
+reply speaks it with a Windows voice — code blocks, link addresses and markdown left out — and **Read replies aloud** speaks
+each reply in the chat on screen when its turn ends. Ctrl+., sending a prompt or starting voice input stops it.
 
 **Chats without a project** (File › New Chat Without a Project, Ctrl+Shift+N, or the chat button in the
 sidebar — even while a folder is open) are regular conversations: the model is told no project folder
@@ -574,6 +612,22 @@ estimate, attempts, the model and route it ran on, and its evidence. Search it; 
 **All prompts** (Ctrl+Alt+H, or *Session › All Prompts…*) searches every chat on this PC; double-click one
 to open it in its chat. Prompts sent before this version are filled in once from the chats' transcripts.
 
+**Times, speed and changed files.** Every prompt and reply shows its local time (the full date, to the
+second, on hover). A turn's last reply ends with a footer: the tokens the model wrote, how fast
+(*tok/s*, timed from the first streamed token to the end of each reply, so tool time doesn't count), the
+time to the first token and the turn's whole duration — *1,234 tokens · 48.2 tok/s · first token 0.8s ·
+26.0s*, with *~* before a count the server didn't report and that was estimated. It is kept with the reply,
+so a reopened chat shows it. Claude Code turns take the CLI's own token count, duration and time to the first
+token, and their speed from its stream. **Changed files** (Ctrl+Shift+G, the page button in the top bar, or the
+*Files* tab beside *Prompts*) lists every file the agent created, edited or deleted — for the latest
+prompt or the whole chat — with an A/M/D badge and its +/− lines, from the turns' checkpoints (the running
+turn is measured as it goes, without keeping copies). That covers the file tools, the files a shell command
+names (`rm`, `mv`, `> out.txt`, `sed -i`, `Remove-Item`, `Set-Content`, `del`…) in any folder, every tracked
+file a command changes in a git repository, and what Claude Code's own tools write. A rewind is yours, not
+the agent's: it isn't listed, and the turn it put back drops out. Select a file for its diff — it keeps its
+place while the agent works; double-click opens it in code mode (Explorer for a file outside the project or
+deleted). (Vision for macOS uses ⇧⌘E; Ctrl+Shift+E is *Toggle Sidebar* here.)
+
 **Background activity** (Ctrl+Shift+A, or the bolt in the top bar, which counts what is working) — what
 every agent is doing, grouped by chat: each main agent, subagent, background agent and task list, what it
 was given (the goal, the prompt, the plan step), the model and route it runs on and why there (*tried
@@ -582,6 +636,19 @@ chat** and **Stop**. **Stop all** is at the top and each model server's load at 
 lists the subagents working each step (*↳ Write tests · qwen3-coder on Spark 2*): the step the `agent` (or
 `delegate`) call names with `step` (its number in the plan or its text), else the open step whose words match
 the subagent's task best — and none, rather than a wrong one, when two steps match it equally.
+
+**Active Agents**, at the top of the sidebar in every mode, is everything working right now, with the count on
+the button. Unfold it (it remembers) for the list, grouped: **Chats**, **Code Agents** (chats on Claude Code),
+**Agent Threads**, **Task Lists & Automations**, and **Subagents & Background** — the subagents and background
+agents any chat started, still listed after that chat's own turn ends. Each row has its title, the model (a
+subagent's: the server it runs on), what it is doing (*Execution · Running grep*, *Waiting for your
+permission*) and how long it has been at it. Click a row (or press Enter on it) to open its chat, switching to
+Chat or Agent mode if it lives there; a subagent opens the chat that started it. The stop button (also on the
+row's right-click menu) stops a chat's turn, a background agent on its own, or a task list (its task goes back in
+line); a foreground subagent runs inside its chat's turn, so its stop stops that turn. **Stop All** is at the
+bottom — folded, a stop beside the button — and asks first. The list reads what the chats already track and refreshes at most twice a second, so a
+streaming answer doesn't redraw the sidebar on every token (`ActiveAgents` in the core, `ActiveAgentsRegistry`
+in the app).
 
 ## Permissions
 
@@ -1008,6 +1075,20 @@ the branch into the one it was cut from (only while the main checkout is on that
 a conflict is aborted and nothing is left half-merged), removes the worktree and its branch. **Discard This Chat's Worktree…**
 throws it away, on an explicit confirmation.
 
+**Use worktree, like Claude Code.** Tick **Use worktree** above the box of a new code chat (or **File › Use Worktrees for New
+Code Chats**) — shown only in a git repository, remembered per repository, off by default — and each code chat gets its own
+branch and folder, named from its first message (`vision/fix-login-bug`; accents folded, `-2`, `-3`… when a name is taken,
+retried when two chats race for it). The worktree is made when the first message is sent, with Enter or Ctrl+Enter ("Creating
+worktree…", with **Stop**, which gives the message back); that message is kept across a quit, and when git can't make one (no
+commits, a detached HEAD) it waits with the reason: **Send in My Checkout**, **Try Again**, or **Edit Message**, which gives
+it back whole. The file tree, editor and terminal follow the chat into its worktree, unless that would close unsaved edits or
+a terminal; worktree folders don't fill Recent Projects. With **Auto-merge** on for the repository (the switch is the
+repository's, whichever of its folders is open), the app merges a worktree chat's branch back into the branch it came from
+after each turn that finishes with changes and with nothing failed — not one cut off by the step limit, and not while its
+background agents still work; nothing new starts in the chat until the merge is done. What is uncommitted is committed first,
+it fast-forwards when it can, and it takes the same safe path as Merge This Chat's Worktree (it refuses rather than guess; a
+conflicting merge is aborted and said). Nothing is pushed. A chat that isn't in a worktree keeps Auto-merge's prompt behaviour.
+
 **Session › Add a Folder This Chat Also Works In…** gives a chat extra folders: their `AGENTS.md` and instruction files load
 too (labelled with the folder's name), and writes inside them count as writes inside the project.
 
@@ -1040,6 +1121,31 @@ model goes) until you pick another. It never starts with full access, and what b
 `dispatch\results\`. A request that waits more than a day is refused, and so is a model whose plan allows only interactive use.
 `Vision.exe --background` starts the app minimised without taking the focus, for an app about to hand something over. A portable
 copy keeps this folder in its own `data` folder, so other apps only find an installed Vision.
+
+## The tray launcher, vision:// links and the Jump List
+
+Vision's icon in the notification area opens a small launcher: type a task, pick the mode and the project, and **Enter** starts an
+agent in the background (**Ctrl+Enter** runs it as a `/goal`) while the chat on screen stays where it is. Its right-click menu has
+**New agent…**, **What is Vision working on**, **Stop all agents…** (it asks first), **Open Vision** and **Quit Vision**.
+**Ctrl+Alt+Space** opens the launcher from any app once it is turned on in Settings › General. The taskbar icon's Jump List has
+**New agent** and **Run a goal**.
+
+Links start agents too, from a script, a shortcut or a web page:
+
+| Link | What it does |
+|---|---|
+| `vision://agent?prompt=…&project=…&mode=chat\|code\|agent&goal=1` | Starts an agent (`goal=1`: as a `/goal`). Without a prompt it opens the launcher |
+| `vision://goal?prompt=…&project=…` | Starts a `/goal` |
+| `vision://status` | Shows what is working (the activity menu) |
+| `vision://stop-all` | Stops everything, after asking |
+| `vision://open` | Opens the window |
+
+`project` is one of your recent projects, by folder name or full path; nothing else is accepted, and a prompt can't be a slash
+command other than `/goal`. Windows doesn't say which app opened a link — a web page can, and so can a reply the model wrote —
+so a link that would start an agent always asks first, showing the whole task, where it would run and with which permissions.
+That question (and `vision://stop-all`'s) pops up over whatever you are doing, so nothing typed into it says yes: Enter and Esc
+mean Cancel, and its Start button only works a second after it comes to the front. A link that comes while one is asking is
+ignored. The installer registers `vision://` for the user; a portable copy registers itself when it starts.
 
 ## Where things live
 

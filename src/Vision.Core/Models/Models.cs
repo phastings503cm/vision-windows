@@ -63,6 +63,9 @@ public sealed record MessageAttachment(AttachmentKind Kind, string Name, byte[] 
     public string? Text { get; init; }
     /// <summary>How many parts the file's text was split into (1 = sent whole); null until the message is prepared.</summary>
     public int? Parts { get; init; }
+    /// <summary>The full path the file was read from (picked, dropped, or named by an "Attached file:" line), so a recalled
+    /// prompt can name it again; null for a paste or a picture from the clipboard.</summary>
+    public string? Source { get; init; }
 
     /// <summary>Best-effort MIME type from the filename extension.</summary>
     public string Mime => System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant() switch
@@ -156,6 +159,10 @@ public sealed record ProviderProfile
     /// <summary>The plan's terms allow only interactive use (the Qwen Coding Plan): task lists and other unattended
     /// runs don't use it as the primary. null = no restriction.</summary>
     public bool? InteractiveOnly { get; set; }
+    /// <summary>The plan's membership tier this route was set up for ("plus", "pro", "max", "ultra" on Kimi Code): it decides
+    /// which models the plan offers and how big their context window is (<see cref="SubscriptionPlan.Tiers"/>). null = not
+    /// a tiered plan, or not known.</summary>
+    public string? PlanTier { get; set; }
 
     public ProviderProfile() { }
 
@@ -213,6 +220,8 @@ public sealed record ProviderProfile
         "cerebras.ai", "perplexity.ai", "amazonaws.com", "api.aws",
         // Subscription and pay-as-you-go plans: Z.ai / BigModel (GLM), Kimi and Moonshot, Alibaba Cloud (Qwen).
         "z.ai", "bigmodel.cn", "kimi.ai", "kimi.com", "moonshot.ai", "moonshot.cn", "aliyuncs.com", "alibabacloud.com",
+        // DigitalOcean's Gradient AI serverless inference (Fireworks AI is listed above).
+        "do-ai.run", "digitalocean.com",
     ];
 
     /// <summary>True for a server you run yourself (vLLM, SGLang, llama.cpp, Ollama, LM Studio ...) as

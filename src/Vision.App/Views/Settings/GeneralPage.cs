@@ -159,6 +159,35 @@ public sealed class GeneralPage : UserControl
             "block of text becomes a “Pasted text” chip instead of a wall of text, so it can be read, edited or removed.",
             Ui.Toggle(config.PasteAttachmentsEnabled, on => config.PasteAttachmentsEnabled = on), Icons.Picture));
 
+        // Voice
+        page.Children.Add(Ui.Section("Voice"));
+        page.Children.Add(Ui.Row("Send when I stop talking",
+            "After a pause of about two seconds, voice input stops and sends the prompt.",
+            Ui.Toggle(config.VoiceSendOnSilence, on => config.VoiceSendOnSilence = on), Icons.Microphone));
+        page.Children.Add(Ui.Row("Say \u201Csend it\u201D to send",
+            "Ending with \u201Csend it\u201D (or \u201Csend\u201D after a full stop) sends the prompt without the command \u2014 " +
+            "with whatever is attached, as Enter would.",
+            Ui.Toggle(config.VoiceSendPhrase, on => config.VoiceSendPhrase = on), Icons.Send));
+        page.Children.Add(Ui.Row("Read replies aloud",
+            "Each reply in the chat on screen is spoken when its turn ends, without code blocks. Ctrl+. stops it. " +
+            "The speaker under any reply reads that one.",
+            Ui.Toggle(config.ReadRepliesAloud, on => config.ReadRepliesAloud = on), Icons.Speaker));
+        var rate = new ComboBox { MinWidth = 140 };
+        foreach (var (value, label) in new[] { (0.8, "Slower"), (1.0, "Normal"), (1.25, "Faster"), (1.5, "Fastest") })
+            rate.Items.Add(new ComboBoxItem { Content = label, Tag = value, IsSelected = Math.Abs(config.ReadAloudRate - value) < 0.01 });
+        if (rate.SelectedItem is null) rate.SelectedIndex = 1;
+        rate.SelectionChanged += (_, _) =>
+        {
+            if (rate.SelectedItem is ComboBoxItem { Tag: double value }) config.ReadAloudRate = value;
+        };
+        page.Children.Add(Ui.Row("Reading speed", "How fast replies are read aloud.", rate, Icons.Speaker));
+        page.Children.Add(Ui.Row("Windows speech",
+            "Ctrl+Shift+Space (Edit \u203A Start Voice Input) or the microphone beside the prompt types what you say at the caret; " +
+            "Ctrl+Shift+Space again or Esc stops. Voice input uses Windows' online speech recognition: what you say is sent " +
+            "to Microsoft's speech service, so it is off in Sensitive chats. It needs \u201COnline speech recognition\u201D " +
+            "on and microphone access for desktop apps.",
+            Ui.Button("Speech Settings\u2026", () => ShellIntegration.Open(VoiceProblems.SpeechPrivacySettings)), Icons.Settings));
+
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
         page.Children.Add(Ui.Row("Let the agent see and use this PC",
@@ -266,6 +295,20 @@ public sealed class GeneralPage : UserControl
             {
                 if (!ShellIntegration.SetFolderMenu(on)) Dialog.Info("Couldn't change the Explorer menu", "Windows refused the registry change.");
             }), Icons.Folder));
+        // Whether the key works, not only whether it's on: another app may have taken it since it was turned on.
+        var hotkeyNote = Ui.Status(Tray.TrayController.Current?.HotkeyProblem ?? "", "SystemFillColorCautionBrush");
+        hotkeyNote.Visibility = hotkeyNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        page.Children.Add(Ui.Row("Ctrl+Alt+Space opens the launcher",
+            "From any app, open the tray icon's New agent launcher: type a task, Enter starts it in the background. Off unless you " +
+            "turn it on, because some keyboard tools use this key too.",
+            Ui.Toggle(config.LauncherHotkey, on =>
+            {
+                config.LauncherHotkey = on;
+                var problem = Tray.TrayController.Current?.ApplyHotkey();
+                hotkeyNote.Text = problem ?? "";
+                hotkeyNote.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible;
+                if (problem is not null) Dialog.Info("Ctrl+Alt+Space doesn't work here", problem);
+            }), Icons.Keyboard, below: hotkeyNote));
         page.Children.Add(Ui.Row("Check for updates", "Look for a newer release on startup. Nothing downloads without you clicking through.",
             Ui.Toggle(config.CheckForUpdates, on => config.CheckForUpdates = on), Icons.Download));
 

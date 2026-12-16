@@ -218,6 +218,8 @@ public sealed record ClaudeCodeResult(string Subtype, bool IsError, string Text)
     public LlmUsage? Usage { get; init; }
     public int? NumTurns { get; init; }
     public long? DurationMs { get; init; }
+    /// <summary>The CLI's own time to the turn's first streamed token (<c>ttft_ms</c>), when it reports one.</summary>
+    public long? TimeToFirstTokenMs { get; init; }
     public int Denials { get; init; }
     public IReadOnlyList<string> Errors { get; init; } = [];
     public string? TerminalReason { get; init; }
@@ -272,6 +274,16 @@ public sealed class ClaudeCodeStream
     private bool _planProposed;
     private int _retries;
 
+    // The footer's figures, timed from the stream when Claude Code streams (--include-partial-messages): each model call from
+    // the request going out (its "requesting" status; for the first, the turn's start) through its first token to its end.
+    private readonly DateTimeOffset _started = DateTimeOffset.UtcNow;
+    private readonly GenerationMeter _meter = new();
+    private bool _callOpen = true;
+    private int? _callTokens;
+    private long _callArguments;
+    /// <summary>Characters the main conversation wrote (replies, thinking, tool calls): the estimate when nothing reports tokens.</summary>
+    private long _written;
+
     /// <param name="sink">Where the events go (the host marshals them to the UI).</param>
     /// <param name="workingDirectory">The chat's folder, so previews show project-relative paths.</param>
     /// <param name="activity">The working line ("Claude Code is compacting the conversation…"; null clears it).</param>
@@ -285,7 +297,11 @@ public sealed class ClaudeCodeStream
         _activity = activity;
         _notice = notice;
         _mapPath = mapPath ?? (p => p);
+        _meter.CallStarted(_started);
     }
+
+    /// <summary>Where the files its tools change are recorded (the turn's checkpoint); null: nowhere.</summary>
+    public ClaudeCodeCheckpoints? Checkpoints { get; init; }
 
     public string? SessionId { get; private set; }
     /// <summary>The model the alias resolved to ("claude-sonnet-5-5").</summary>
@@ -378,6 +394,14 @@ public sealed class ClaudeCodeStream
                 PermissionMode = Str(o["permissionMode"]) ?? PermissionMode;
                 break;
             case "status":
+                if (Str(o["status"]) == "requesting")
+                {
+                    // A model call is going out: its time to the first token starts now.
+                    _meter.CallStarted();
+                    _callOpen = true;
+                    _callTokens = null;
+                    _callArguments = 0;
+                }
                 _activity?.Invoke(Str(o["status"]) switch
                 {
                     "compacting" => "Claude Code is compacting the conversation…",
@@ -422,21 +446,43 @@ public sealed class ClaudeCodeStream
     {
         if (e is null) return;
         var type = Str(e["type"]);
-        if (type == "message_start")
+        switch (type)
         {
-            Recovered();
-            return;
+            case "message_start":
+                Recovered();
+                if (!_callOpen)
+                {
+                    _meter.CallStarted();
+                    _callOpen = true;
+                }
+                _callTokens = null;
+                _callArguments = 0;
+                return;
+            case "message_delta":
+                // The call's output tokens so far, as the server counts them.
+                if (Int(e["usage"]?["output_tokens"]) is { } tokens) _callTokens = tokens;
+                return;
+            case "message_stop":
+                _meter.CallFinished(_callTokens is { } counted ? new LlmUsage(0, counted) : null, _callArguments);
+                _callOpen = false;
+                return;
+            case not "content_block_delta":
+                return;
         }
-        if (type != "content_block_delta") return;
         var delta = e["delta"];
         switch (Str(delta?["type"]))
         {
             case "text_delta" when Str(delta?["text"]) is { } text:
+                _meter.Streamed(text);
                 _sink(new EngineEvent.TextDelta(text));
                 break;
             case "thinking_delta" when Str(delta?["thinking"]) is { } thinking:
+                _meter.Streamed(thinking);
                 _streamedThinking = true;
                 _sink(new EngineEvent.ReasoningDelta(thinking));
+                break;
+            case "input_json_delta" when Str(delta?["partial_json"]) is { } json:
+                _callArguments += json.Length;
                 break;
         }
     }
@@ -467,14 +513,17 @@ public sealed class ClaudeCodeStream
                     if (text.Length == 0) break;
                     Progressed = true;
                     LastReply = text;
+                    _written += text.Length;
                     _sink(new EngineEvent.AssistantMessage(id, text, []));
                     break;
                 }
                 case "thinking":
+                    if (Str(block?["thinking"]) is { Length: > 0 } written) _written += written.Length;
                     if (!_streamedThinking && Str(block?["thinking"]) is { Length: > 0 } thinking) _sink(new EngineEvent.ReasoningDelta(thinking));
                     _streamedThinking = false;
                     break;
                 case "tool_use":
+                    _written += (Str(block?["name"])?.Length ?? 0) + (block?["input"]?.ToJsonString().Length ?? 0);
                     OnToolUse(Str(block?["id"]) ?? Guid.NewGuid().ToString("N"), Str(block?["name"]) ?? "tool", block?["input"]);
                     break;
             }
@@ -570,8 +619,10 @@ public sealed class ClaudeCodeStream
                 _sink(new EngineEvent.ToolFinished(id, ClaudeCodeTools.VisionName(tool.Name), !isError,
                     ClaudeCodeTools.Summary(tool.Name, tool.Input, result, content, isError, _workingDirectory), TextUtil.Prefix(output, 20_000)));
                 if (Images(block?["content"]) is { Count: > 0 } images) _sink(new EngineEvent.ToolImages(id, images));
-                if (!isError && ClaudeCodeTools.Changes(tool.Name, tool.Input, result, _mapPath) is { Count: > 0 } changes)
-                    _sink(new EngineEvent.FilesChanged(changes));
+                // (A command that failed may still have changed files: the checkpoint looks either way.)
+                var changes = isError ? [] : ClaudeCodeTools.Changes(tool.Name, tool.Input, result, _mapPath);
+                if (Checkpoints is { } checkpoints) changes = checkpoints.Finished(id, tool.Name, result, changes);
+                if (changes.Count > 0) _sink(new EngineEvent.FilesChanged(changes));
             }
         }
     }
@@ -639,6 +690,7 @@ public sealed class ClaudeCodeStream
             Usage = usage,
             NumTurns = Int(o["num_turns"]),
             DurationMs = o["duration_ms"] is JsonValue dm && dm.TryGetValue<long>(out var ms) ? ms : null,
+            TimeToFirstTokenMs = o["ttft_ms"] is JsonValue tm && tm.TryGetValue<long>(out var ttft) ? ttft : null,
             Denials = denials,
             Errors = errors,
             TerminalReason = Str(o["terminal_reason"]),
@@ -647,7 +699,22 @@ public sealed class ClaudeCodeStream
         };
         if (!Result.IsError && Result.Text.Length > 0 && LastReply.Length == 0) LastReply = Result.Text;
         _activity?.Invoke(null);
-        if (!Result.IsError) _sink(new EngineEvent.Finished(usage));
+        if (!Result.IsError) _sink(new EngineEvent.Finished(usage, Stats(usage)));
+    }
+
+    /// <summary>The footer under the turn's reply. Tokens: the result's usage when it reports any, else the streamed calls' counts,
+    /// else an estimate from what the conversation wrote (marked ~). Speed comes from the stream, when Claude Code streams; the time
+    /// to the first token is the CLI's own (<c>ttft_ms</c>), else the stream's. Duration: the result's, else the turn's as timed
+    /// here. Null for a command the CLI ran itself (/compact).</summary>
+    private GenerationStats? Stats(LlmUsage? usage)
+    {
+        if (Result is not { } result || result.LocalCommand is not null) return null;
+        var timed = _meter.Stats();
+        var reported = usage is { CompletionTokens: > 0 };
+        var tokens = reported ? usage!.CompletionTokens : timed?.OutputTokens ?? (int)(_written / 4);
+        var first = result.TimeToFirstTokenMs is { } ttft ? ttft / 1000.0 : timed?.TimeToFirstToken;
+        var duration = result.DurationMs is { } ms ? ms / 1000.0 : Math.Max(0, (DateTimeOffset.UtcNow - _started).TotalSeconds);
+        return new GenerationStats(tokens, reported || timed is { TokensReported: true }, timed?.TokensPerSecond, first, duration);
     }
 
     /// <summary>Tool calls that never got a result (the turn was stopped, or the CLI died): close their cards.</summary>

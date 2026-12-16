@@ -56,7 +56,7 @@ public sealed class ModelsPage : UserControl
         _model = model;
         var page = new StackPanel { MaxWidth = 820 };
         page.Children.Add(Ui.Title("AI Models"));
-        var intro = Ui.Secondary("Any OpenAI-compatible server works: a Spark Swapper box, a local Ollama or LM Studio, vLLM or SGLang on your LAN, a subscription or API plan (GLM, Kimi, Qwen, OpenAI, DeepSeek), Anthropic's API with a key, or Amazon Bedrock with your AWS sign-in. Signed in to Guardian, your account's models are in every chat's model menu too. API keys are kept in Windows Credential Manager, never in the settings file.");
+        var intro = Ui.Secondary("Any OpenAI-compatible server works: a Spark Swapper box, a local Ollama or LM Studio, vLLM or SGLang on your LAN, a subscription or API plan (GLM, Kimi, Qwen, OpenAI, DeepSeek, Fireworks AI, DigitalOcean), Anthropic's API with a key, or Amazon Bedrock with your AWS sign-in. Signed in to Guardian, your account's models are in every chat's model menu too. API keys are kept in Windows Credential Manager, never in the settings file.");
         intro.Margin = new Thickness(0, 6, 0, 8);
         page.Children.Add(intro);
         var add = Ui.Button("Add ▾", () => { }, accent: true);
@@ -67,8 +67,12 @@ public sealed class ModelsPage : UserControl
             menu.Items.Add(Menus.Item("Subscription plan…", () => model.ShowPlanGuide(), Icons.Key));
             menu.Items.Add(Menus.Item("Z.ai (GLM)…", () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, ZaiEndpoint.Coding.RouteName(),
                 ZaiEndpoint.Coding.BaseUrl(), "glm-5.3") { ContextWindow = 1_000_000 }), Icons.Key));
+            menu.Items.Add(Menus.Item("Kimi Code (Plus, Pro, Max or Ultra)…", () => model.ShowPlanGuide(SubscriptionPlans.KimiCode), Icons.Key));
+            menu.Items.Add(Menus.Item("Kimi Platform (pay-as-you-go)…", () => model.ShowPlanGuide(SubscriptionPlans.MoonshotApi), Icons.Key));
             menu.Items.Add(Menus.Item("DeepSeek…", () => model.ShowPlanGuide(SubscriptionPlans.DeepSeek), Icons.Key));
             menu.Items.Add(Menus.Item("Anthropic API (key)…", () => model.ShowPlanGuide(SubscriptionPlans.Anthropic), Icons.Key));
+            menu.Items.Add(Menus.Item("Fireworks AI…", () => model.ShowPlanGuide(SubscriptionPlans.Fireworks), Icons.Key));
+            menu.Items.Add(Menus.Item("DigitalOcean…", () => model.ShowPlanGuide(SubscriptionPlans.DigitalOcean), Icons.Key));
             menu.Items.Add(Menus.Item("Amazon Bedrock…", () => model.ShowBedrockGuide(), Icons.Cloud));
             menu.Items.Add(Menus.Item("Other OpenAI-compatible server…",
                 () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, "New server", "http://127.0.0.1:8000/v1", "")), Icons.Add));
@@ -237,9 +241,20 @@ public sealed class ModelsPage : UserControl
             actions.Children.Add(change);
         }
         actions.Children.Add(Ui.Button("Edit…", () => Edit(provider)));
+        // Claude Code has nothing of its own to copy (no address, no key): it is one route, set up on its own page.
+        var duplicable = !ClaudeCodeRoutes.IsClaudeCode(provider);
+        if (duplicable)
+        {
+            var duplicate = new Button { Content = Icons.Copy, ToolTip = DuplicateHelp, Margin = new Thickness(6, 0, 0, 0) };
+            duplicate.SetResourceReference(StyleProperty, "IconButton");
+            System.Windows.Automation.AutomationProperties.SetName(duplicate, "Duplicate");
+            duplicate.Click += (_, _) => Duplicate(provider);
+            actions.Children.Add(duplicate);
+        }
         var remove = new Button { Content = Icons.Delete, ToolTip = "Remove", Margin = new Thickness(6, 0, 0, 0) };
         remove.SetResourceReference(StyleProperty, "IconButton");
-        remove.Click += (_, _) =>
+        remove.Click += (_, _) => Remove();
+        void Remove()
         {
             var others = config.Providers.Any(p => p.RouteId != provider.RouteId && p.IsEnabled);
             if (primary && others)
@@ -256,7 +271,7 @@ public sealed class ModelsPage : UserControl
             try { SecretStore.Delete(SecretStore.ProviderTarget(provider.RouteId)); } catch (Exception) { }
             _model.Host.ResetRouteCache();
             if (config.ActiveRoute is null) _model.ShowWizard();
-        };
+        }
         actions.Children.Add(remove);
 
         // The switches, on a line of their own under the name.
@@ -391,6 +406,12 @@ public sealed class ModelsPage : UserControl
         {
             if (e.ClickCount == 2) Edit(provider);
         };
+        var rowMenu = new ContextMenu();
+        rowMenu.Items.Add(Menus.Item("Edit…", () => Edit(provider), Icons.Edit));
+        if (duplicable) rowMenu.Items.Add(Menus.Item("Duplicate", () => Duplicate(provider), Icons.Copy));
+        rowMenu.Items.Add(new Separator());
+        rowMenu.Items.Add(Menus.Item("Remove…", Remove, Icons.Delete));
+        row.ContextMenu = rowMenu;
         if (primary) row.SetResourceReference(Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
         if (!enabled) row.Opacity = 0.55;
         return row;
@@ -588,6 +609,20 @@ public sealed class ModelsPage : UserControl
     }
 
     // MARK: - Actions
+
+    /// <summary>What the Duplicate button does.</summary>
+    public const string DuplicateHelp = "Duplicate — a copy of this model's setup, key included, to change the model or anything else";
+
+    /// <summary>Copy a route under a new name (its key too) and open the copy in the editor, to change its model or anything
+    /// else. Cancelling the editor keeps the copy as it is; Remove takes it away again.</summary>
+    private void Duplicate(ProviderProfile provider)
+    {
+        if (_model.Config.DuplicateRoute(provider) is not { } copy) return;
+        _model.Host.ResetRouteCache();
+        _status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        _status.Text = $"Duplicated {provider.Name} as {copy.Name}.";
+        Edit(copy);
+    }
 
     private void Edit(ProviderProfile provider)
     {
@@ -1151,21 +1186,13 @@ public sealed class ProviderEditorWindow : Window
             _status.Text = "The base URL must start with http:// or https://.";
             return;
         }
-        var config = _model.Config;
-        // (Asked before a renamed route is removed below.) A new route becomes the main model; editing an existing one leaves
-        // it the main model, a spare or a subagent server, as it was.
-        var existed = config.Providers.Any(p => p.RouteId == _original.RouteId);
-        var wasActive = _original.RouteId == config.ActiveRoute;
-        if (_original.RouteId != profile.RouteId && existed)
+        // A new route becomes the main model; editing an existing one leaves it in its place and what it was (the main model,
+        // a spare or a subagent server), and its chats follow it to a new name. Another route's name and model is refused.
+        if (_model.Config.SaveEditedRoute(_original, profile, _key.Password) is { } refused)
         {
-            config.RemoveProvider(_original);
-            try { SecretStore.Delete(SecretStore.ProviderTarget(_original.RouteId)); } catch (Exception) { }
+            _status.Text = refused;
+            return;
         }
-        if (!existed || wasActive) config.Activate(profile);
-        else config.Store(profile);
-        config.SetApiKey(_key.Password, profile);
-        // The chats on this route follow it to its new name.
-        if (existed && _original.RouteId != profile.RouteId) config.NoteRouteRenamed(_original.RouteId, profile.RouteId);
         _model.Host.ResetRouteCache();
         DialogResult = true;
     }

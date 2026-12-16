@@ -13,13 +13,16 @@ using Vision.Core;
 namespace Vision.App.Views;
 
 /// <summary>Projects and chats. Anything running sorts to the top and stays reachable without
-/// opening its chat.</summary>
+/// opening its chat: Active Agents, at the top, lists everything working in every mode.</summary>
 public partial class SidebarView : UserControl
 {
     private AppModel _model = null!;
     private ListCollectionView _chats = null!;
     private bool _syncingSelection;
     private readonly DispatcherTimer _clock;
+
+    /// <summary>The Active Agents list at the top.</summary>
+    public ActiveAgentsPanel? AgentsPanel { get; private set; }
 
     public SidebarView()
     {
@@ -54,13 +57,12 @@ public partial class SidebarView : UserControl
         model.Host.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(AgentHost.SelectedId)) SyncSelection();
-            if (e.PropertyName is nameof(AgentHost.AnyRunning) or nameof(AgentHost.RunningCount)) UpdateRunning();
         };
         model.Host.Sessions.CollectionChanged += OnSessionsChanged;
         model.Config.RecentProjects.CollectionChanged += (_, _) => UpdateProject();
 
+        ActiveAgentsHost.Content = AgentsPanel = new ActiveAgentsPanel(model);
         UpdateProject();
-        UpdateRunning();
         OnSessionsChanged(null, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         SyncSelection();
         _clock.Start();
@@ -85,13 +87,6 @@ public partial class SidebarView : UserControl
             .Where(p => !string.Equals(p, project, StringComparison.OrdinalIgnoreCase)).ToList();
         RecentList.ItemsSource = recents;
         RecentExpander.Visibility = recents.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void UpdateRunning()
-    {
-        var count = _model.Host.RunningCount;
-        RunningBar.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        RunningText.Text = count == 1 ? "1 agent running" : $"{count} agents running";
     }
 
     private void SyncSelection()
@@ -208,17 +203,6 @@ public partial class SidebarView : UserControl
     private void SendToGuardian_Click(object sender, RoutedEventArgs e)
     {
         if (SessionOf(sender) is { } session) _ = _model.SendChatToGuardianAsync(session.Id);
-    }
-
-    private void RunningBar_Click(object sender, MouseButtonEventArgs e)
-    {
-        if (_model.Host.RunningSessions.FirstOrDefault() is { } first) _model.Select(first.Id);
-    }
-
-    private void StopAll_Click(object sender, RoutedEventArgs e)
-    {
-        _model.StopAll();
-        e.Handled = true;
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e) => _model.ChooseProject();

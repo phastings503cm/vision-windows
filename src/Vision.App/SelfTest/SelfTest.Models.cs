@@ -35,6 +35,11 @@ public sealed partial class SelfTest
                 (SubscriptionPlans.Anthropic, PlanPage.Paste, "sk-ant-oat01-0123456789abcdef", null, "subscription-anthropic-paste-subscription"),
                 (SubscriptionPlans.Anthropic, PlanPage.Model, "sk-ant-api03-0123456789abcdef",
                     ["claude-fable-5-1", "claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-5-5", "claude-sonnet-5-5"], "subscription-anthropic-model"),
+                (SubscriptionPlans.Fireworks, PlanPage.Key, "", null, "subscription-fireworks-key"),
+                (SubscriptionPlans.Fireworks, PlanPage.Model, "fw_0123456789abcdef0123456789",
+                    ["accounts/fireworks/models/glm-5p3", "accounts/fireworks/models/kimi-k3p1-pro", "accounts/fireworks/models/nomic-embed-text-v1.5",
+                     "accounts/fireworks/models/llama-v3p1-8b-instruct"], "subscription-fireworks-model"),
+                (SubscriptionPlans.DigitalOcean, PlanPage.Key, "", null, "subscription-digitalocean-key"),
             };
             foreach (var (plan, page, key, listed, name) in shots)
             {
@@ -42,10 +47,22 @@ public sealed partial class SelfTest
                 await Settle(800);
                 Capture(wizard, name);
             }
+            // Kimi Code's membership tiers: the picker, and the models Plus and Ultra each get.
+            foreach (var (page, tier, name) in new[]
+                     {
+                         (PlanPage.Choose, "ultra", "subscription-kimi-tiers"),
+                         (PlanPage.Model, "plus", "subscription-kimi-model-plus"),
+                         (PlanPage.Model, "ultra", "subscription-kimi-model-ultra"),
+                     })
+            {
+                wizard.ShowPlanDemo(SubscriptionPlans.KimiCode, page, "0123456789abcdefKimiCodeKey", null, tier);
+                await Settle(800);
+                Capture(wizard, name);
+            }
         }
         catch (Exception error)
         {
-            Fail("deepseek/anthropic guide", error);
+            Fail("deepseek/anthropic/kimi guide", error);
         }
         finally
         {

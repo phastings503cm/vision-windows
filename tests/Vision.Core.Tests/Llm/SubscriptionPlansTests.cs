@@ -7,11 +7,12 @@ public sealed class SubscriptionPlansTests
     [Fact]
     public void TheCatalogHoldsThePlansInOrder()
     {
-        Assert.Equal(["zai", "kimi-code", "moonshot-api", "openai", "qwen-coding", "qwen-api", "deepseek", "anthropic"],
+        Assert.Equal(["zai", "kimi-code", "moonshot-api", "openai", "qwen-coding", "qwen-api", "deepseek", "anthropic", "fireworks", "digitalocean"],
             SubscriptionPlans.All.Select(p => p.Id));
-        Assert.Equal(["Z.ai (GLM)", "Kimi Code (subscription)", "Moonshot (Kimi) — pay-as-you-go API",
+        Assert.Equal(["Z.ai (GLM)", "Kimi Code — Plus, Pro, Max or Ultra membership", "Kimi Platform — pay-as-you-go API",
                       "OpenAI API", "Qwen — Alibaba Cloud Coding Plan", "Qwen — Model Studio pay-as-you-go",
-                      "DeepSeek API", "Anthropic API (Claude, with an API key)"],
+                      "DeepSeek API", "Anthropic API (Claude, with an API key)", "Fireworks AI — pay-as-you-go API",
+                      "DigitalOcean — Gradient AI serverless inference"],
             SubscriptionPlans.All.Select(p => p.Name));
         Assert.All(SubscriptionPlans.All, p =>
         {
@@ -28,15 +29,17 @@ public sealed class SubscriptionPlansTests
     [InlineData("zai", "chinaCoding", "https://open.bigmodel.cn/api/coding/paas/v4", "https://open.bigmodel.cn/usercenter/apikeys", "glm-5.3")]
     [InlineData("zai", "general", "https://api.z.ai/api/paas/v4", "https://z.ai/manage-apikey/apikey-list", "glm-5.3")]
     [InlineData("zai", "chinaGeneral", "https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/usercenter/apikeys", "glm-5.3")]
-    [InlineData("kimi-code", "intl", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console", "kimi-for-coding")]
-    [InlineData("kimi-code", "china", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", "kimi-for-coding")]
-    [InlineData("moonshot-api", "intl", "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys", "kimi-k2.7-code")]
-    [InlineData("moonshot-api", "china", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", "kimi-k2.7-code")]
+    [InlineData("kimi-code", "intl", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console", "k3.1-pro")]
+    [InlineData("kimi-code", "china", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", "k3.1-pro")]
+    [InlineData("moonshot-api", "intl", "https://api.moonshot.ai/v1", "https://platform.kimi.ai/console/api-keys", "kimi-k3.1-pro")]
+    [InlineData("moonshot-api", "china", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", "kimi-k3.1-pro")]
     [InlineData("openai", "intl", "https://api.openai.com/v1", "https://platform.openai.com/api-keys", "gpt-5")]
     [InlineData("qwen-coding", "intl", "https://coding-intl.dashscope.aliyuncs.com/v1", "https://modelstudio.console.alibabacloud.com/", "qwen3.7-plus")]
     [InlineData("qwen-coding", "china", "https://coding.dashscope.aliyuncs.com/v1", "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan", "qwen3.7-plus")]
     [InlineData("qwen-api", "intl", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "https://modelstudio.console.alibabacloud.com/", "qwen3.7-plus")]
     [InlineData("qwen-api", "china", "https://dashscope.aliyuncs.com/compatible-mode/v1", "https://bailian.console.aliyun.com/", "qwen3.7-plus")]
+    [InlineData("fireworks", "intl", "https://api.fireworks.ai/inference/v1", "https://app.fireworks.ai/settings/users/api-keys", "accounts/fireworks/models/kimi-k3p1-pro")]
+    [InlineData("digitalocean", "intl", "https://inference.do-ai.run/v1", "https://cloud.digitalocean.com/model-studio/manage-keys", "glm-5.3")]
     public void EachPlanHasItsAddressesKeyPageAndRecommendedModel(string id, string region, string baseUrl, string keyPage, string recommended)
     {
         var plan = SubscriptionPlans.Find(id)!;
@@ -51,7 +54,8 @@ public sealed class SubscriptionPlansTests
     [Fact]
     public void ThePresetModelListsMatchTheResearch()
     {
-        Assert.Equal(["kimi-for-coding", "k3", "k3-256k", "kimi-for-coding-highspeed"], SubscriptionPlans.Find("kimi-code")!.Models.Select(m => m.Id));
+        Assert.Equal(["k3.1-pro", "k3.1-pro-highspeed", "kimi-for-coding", "kimi-for-coding-highspeed"], SubscriptionPlans.Find("kimi-code")!.Models.Select(m => m.Id));
+        Assert.Equal(["kimi-k3.1-pro", "kimi-k3"], SubscriptionPlans.Find("moonshot-api")!.Models.Select(m => m.Id));
         Assert.Equal(["qwen3.7-plus", "qwen3.6-plus", "qwen3-coder-plus", "qwen3-coder-next", "qwen3.5-plus", "kimi-k2.5", "glm-5", "MiniMax-M2.5"],
             SubscriptionPlans.Find("qwen-coding")!.Models.Select(m => m.Id));
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Recommended.Context);
@@ -100,8 +104,9 @@ public sealed class SubscriptionPlansTests
     public void ARouteKeepsAKnownContextWindow()
     {
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Route("coding", "glm-5.3").ContextWindow);
-        Assert.Equal(262_144, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3-256k").ContextWindow);
-        Assert.Null(SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3").ContextWindow);
+        Assert.Equal(1_048_576, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3.1-pro").ContextWindow);
+        Assert.Equal(262_144, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3.1-pro", "plus").ContextWindow);
+        Assert.Null(SubscriptionPlans.Find("openai")!.Route("intl", "gpt-5").ContextWindow);
     }
 
     [Theory]
@@ -134,11 +139,83 @@ public sealed class SubscriptionPlansTests
     public void PlanHostsAreHostedForThinkingAndFleetGrouping()
     {
         foreach (var url in new[] { "https://api.z.ai/x", "https://open.bigmodel.cn/x", "https://api.kimi.ai/x", "https://www.kimi.com/x",
-                     "https://api.moonshot.ai/x", "https://api.moonshot.cn/x", "https://dashscope.aliyuncs.com/x", "https://x.alibabacloud.com/y" })
+                     "https://api.moonshot.ai/x", "https://api.moonshot.cn/x", "https://dashscope.aliyuncs.com/x", "https://x.alibabacloud.com/y",
+                     "https://api.fireworks.ai/inference/v1", "https://inference.do-ai.run/v1", "https://x.digitalocean.com/y" })
             Assert.False(new ProviderProfile(ProviderKind.OpenAICompat, "p", url, "m").IsSelfHosted, url);
         // The ones that were there before still are.
         Assert.False(new ProviderProfile(ProviderKind.OpenAI, "p", "https://api.openai.com/v1", "m").IsSelfHosted);
         Assert.True(new ProviderProfile(ProviderKind.OpenAICompat, "p", "https://192.168.1.42:11443/v1", "m").IsSelfHosted);
+    }
+
+    // MARK: - Fireworks AI and DigitalOcean, hosts of many models
+
+    [Fact]
+    public void FireworksAndDigitalOceanArePayAsYouGoHostsThatListTheirModels()
+    {
+        var fireworks = SubscriptionPlans.Find(SubscriptionPlans.Fireworks)!;
+        var digitalOcean = SubscriptionPlans.Find(SubscriptionPlans.DigitalOcean)!;
+        foreach (var plan in new[] { fireworks, digitalOcean })
+        {
+            Assert.True(plan.ListsModels, plan.Id);
+            Assert.False(plan.IsSubscription, plan.Id);
+            Assert.False(plan.InteractiveOnly, plan.Id);
+            Assert.False(plan.HasRegions, plan.Id);
+            Assert.Contains("shown only once", plan.KeySteps[^1]);
+            // A known window is on the route the guide saves, and the gauge finds one from the id alone too.
+            foreach (var model in plan.Models.Where(m => m.Context is not null))
+            {
+                Assert.Equal(model.Context, plan.Route(null, model.Id).ContextWindow);
+                Assert.NotNull(FallbackContextWindow.Limit(model.Id));
+            }
+        }
+        Assert.Equal(["accounts/fireworks/models/kimi-k3p1-pro", "accounts/fireworks/models/glm-5p3", "accounts/fireworks/models/glm-5p3-flash",
+                      "accounts/fireworks/models/kimi-k3", "accounts/fireworks/models/gpt-oss-120b"], fireworks.Models.Select(m => m.Id));
+        Assert.Equal(["glm-5.3", "kimi-k3", "deepseek-v4.1-flash", "qwen3.8-max", "openai-gpt-oss-120b"], digitalOcean.Models.Select(m => m.Id));
+        Assert.Equal("Fireworks AI", fireworks.Route(null, fireworks.Recommended.Id).Name);
+        Assert.Equal("DigitalOcean", digitalOcean.Route(null, "glm-5.3").Name);
+        Assert.Equal("Model Access Keys", digitalOcean.DefaultRegion.KeyPageLabel);
+        Assert.Equal("Billed per token. Fireworks retires serverless models from time to time, so Vision offers what /models lists today.",
+            fireworks.TermsNote);
+        Assert.Equal(1_048_576, FallbackContextWindow.Limit("accounts/fireworks/models/glm-5p3"));
+        Assert.Equal(1_048_576, FallbackContextWindow.Limit("accounts/fireworks/models/kimi-k3p1-pro"));
+        Assert.Equal(1_000_000, FallbackContextWindow.Limit("qwen3.8-max"));
+        Assert.Equal(1_048_576, FallbackContextWindow.Limit("accounts/deepseek-ai/models/deepseek-v4p1-flash"));
+        // A key that starts otherwise is only hinted at, never refused.
+        Assert.Null(fireworks.KeyMistake("abc123"));
+        Assert.Null(digitalOcean.KeyMistake("abc123"));
+    }
+
+    [Fact]
+    public void TheirListsPutKnownModelsFirstAndDropWhatDoesntChat()
+    {
+        var fireworks = SubscriptionPlans.Find(SubscriptionPlans.Fireworks)!;
+        var listed = new[]
+        {
+            "accounts/fireworks/models/llama-v3p1-8b-instruct", "accounts/fireworks/models/nomic-embed-text-v1.5",
+            "accounts/fireworks/models/kimi-k3", "accounts/fireworks/models/flux-1-dev-fp8", "accounts/fireworks/models/glm-5p3",
+            "accounts/fireworks/models/whisper-v3", "accounts/fireworks/models/qwen3-reranker-8b", "accounts/fireworks/models/sdxl-turbo",
+        };
+        Assert.Equal(["accounts/fireworks/models/glm-5p3", "accounts/fireworks/models/kimi-k3", "accounts/fireworks/models/llama-v3p1-8b-instruct"],
+            SubscriptionPlans.Offered(fireworks, listed));
+        // Nothing that chats (a key limited to embeddings, say): the plan's own models rather than an empty page.
+        Assert.Equal(fireworks.Models.Select(m => m.Id), SubscriptionPlans.Offered(fireworks, ["accounts/fireworks/models/nomic-embed-text-v1.5"]));
+        var digitalOcean = SubscriptionPlans.Find(SubscriptionPlans.DigitalOcean)!;
+        Assert.Equal(["glm-5.3", "openai-gpt-oss-120b", "anthropic-claude-opus-5.5"],
+            SubscriptionPlans.Offered(digitalOcean, ["anthropic-claude-opus-5.5", "openai-gpt-oss-120b", "glm-5.3", "text-embedding-3-small"]));
+        Assert.Equal("glm-5.3", SubscriptionPlans.Offered(digitalOcean, null)[0]);
+        Assert.False(SubscriptionPlans.IsChatModel("tts-1"));
+        Assert.False(SubscriptionPlans.IsChatModel("omni-moderation-latest"));
+        Assert.True(SubscriptionPlans.IsChatModel("accounts/fireworks/models/gpt-oss-120b"));
+    }
+
+    [Fact]
+    public void APlanInOnePlaceDoesntTalkAboutRegions()
+    {
+        var fireworks = SubscriptionPlans.Find(SubscriptionPlans.Fireworks)!;
+        Assert.Equal("The key wasn't accepted — check it's a Fireworks AI — pay-as-you-go API key.",
+            SubscriptionPlans.ExplainError(fireworks, fireworks.DefaultRegion, 401, ""));
+        var moonshot = SubscriptionPlans.Find(SubscriptionPlans.QwenApi)!;
+        Assert.Contains("for the China region", SubscriptionPlans.ExplainError(moonshot, moonshot.Region("china"), 401, ""));
     }
 
     // MARK: - Z.ai, one plan with four endpoints
@@ -192,6 +269,6 @@ public sealed class SubscriptionPlansTests
             SubscriptionPlans.ExplainError(zai, zai.DefaultRegion, 429, ""));
         var agents = SubscriptionPlans.ExplainError(kimi, kimi.DefaultRegion, 403, """{"error":{"message":"Kimi For Coding is only available for Coding Agents"}}""");
         Assert.Contains("only works with certain coding agents", agents);
-        Assert.Contains("Moonshot (Kimi) pay-as-you-go API", agents);
+        Assert.Contains("Kimi Platform pay-as-you-go API", agents);
     }
 }

@@ -465,6 +465,22 @@ public sealed partial class AgentHost
         return record;
     }
 
+    /// <summary>The pictures and files a prompt carried go on its record, where they are kept — so recalling it (Ctrl+Up,
+    /// the Prompts panel) writes them out as "Attached image:" / "Attached file:" lines and sending it attaches them again.</summary>
+    private void KeepPromptAttachments(SessionVM vm, IReadOnlyList<AttachmentBadge> badges, IReadOnlyList<long> bytes, AttachmentStore store)
+    {
+        var kept = AttachedLines.Kept(badges, store.ImagePath, bytes);
+        if (kept.Count == 0) return;
+        void Apply()
+        {
+            if (vm.CurrentPrompt is not { AttachmentFiles: null } record) return;
+            record.AttachmentFiles = [.. kept];
+            SavePrompts(vm);
+        }
+        if (_dispatcher.CheckAccess()) Apply();
+        else _dispatcher.BeginInvoke(Apply);
+    }
+
     /// <summary>The prompt's row landed in the transcript: noted, so Jump finds it after a relaunch too.</summary>
     private void PromptEntryLanded(SessionVM vm, string entryId, string displayText)
     {
@@ -657,6 +673,9 @@ public sealed partial class AgentHost
     private void PumpChatTasks(string chatId)
     {
         if (IsQueueRunning(chatId) || _chatTasksPaused.ContainsKey(chatId) || !Config.IsConfigured) return;
+        // The chat's first message is waiting on its worktree: what it queued runs after that message, there. And while Vision
+        // merges the chat's worktree back, what is queued waits for the merge (it pumps again when done).
+        if (Session(chatId) is { WorktreeSetup: not null } or { AutoMerging: true }) return;
         if (Queue.NextTaskFor(chatId) is not { AsPrompt: true }) return;
         StartQueue(chatId, resumeOnLaunch: false);
     }

@@ -37,11 +37,26 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
 
     public bool HasShield => Shield is not null;
 
+    /// <summary>On a turn's last reply: its tokens, decode speed and timing — the footer under it ("412 tokens · 38.2 tok/s · first
+    /// token 0.8s · 12.4s"). Kept with the reply in the chat's log. Null: no footer.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasStats), nameof(StatsLine), nameof(StatsTip))] private GenerationStats? _stats;
+
+    public bool HasStats => Stats is not null;
+    public string StatsLine => Stats?.Summary() ?? "";
+    public string StatsTip => Stats?.Explanation() ?? "";
+
     /// <summary>What a user message carried (files, pictures, large pastes), shown as badges under it — names and summaries,
     /// never content.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments))] private IReadOnlyList<AttachmentBadge> _attachments = [];
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(Typed), nameof(HasTyped))]
+    private IReadOnlyList<AttachmentBadge> _attachments = [];
 
     public bool HasAttachments => Attachments.Count > 0;
+
+    /// <summary>An assistant reply still receiving streamed text.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanReadAloud))] private bool _isStreaming;
+
+    /// <summary>Whether the speaker under it shows: a finished reply with words in it.</summary>
+    public bool CanReadAloud => Role == MessageRole.Assistant && !IsStreaming && !string.IsNullOrWhiteSpace(Text);
 
     /// <summary>A message sent while the agent was working: null for an ordinary one; "sent" until the agent reads it at
     /// its next step ("read"), or "returned" when the run ended first and it went back to the composer.</summary>
@@ -106,19 +121,28 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
         }
     }
 
-    /// <summary>What a prompt's bubble shows as text: what was typed, without the paths of the files and folders linked to it.</summary>
-    public string Typed => Parts?.Typed ?? Text;
+    /// <summary>What a prompt's bubble shows as text: what was typed, without the paths of the files and folders linked to it
+    /// — nor, when it carried pictures or files, the "Attached image:" / "Attached file:" lines a recalled prompt wrote at its
+    /// end: the cards under it show those.</summary>
+    public string Typed => Parts?.Typed is { } typed ? (HasAttachments ? AttachedLines.WithoutTrailingLines(typed) : typed) : Text;
 
     /// <summary>The files and folders linked to a prompt, shown as chips (the full path in each one's tooltip).</summary>
     public IReadOnlyList<LinkedPath> Linked => Parts?.Linked ?? [];
 
     public bool HasLinked => Linked.Count > 0;
 
-    /// <summary>False for a prompt that is only linked files and folders: its bubble shows just the chips.</summary>
-    public bool HasTyped => Typed.Length > 0 || !HasLinked;
+    /// <summary>False for a prompt that is only linked files and folders, or only pictures and files: its bubble shows just the
+    /// chips and cards.</summary>
+    public bool HasTyped => Typed.Length > 0 || (!HasLinked && !HasAttachments);
 
     partial void OnTextChanged(string value)
     {
+        if (Role == MessageRole.Assistant)
+        {
+            // Not on every streamed chunk: a streaming reply can't be read aloud yet anyway.
+            if (!IsStreaming) OnPropertyChanged(nameof(CanReadAloud));
+            return;
+        }
         if (Role != MessageRole.User) return;
         OnPropertyChanged(nameof(IsLong));
         OnPropertyChanged(nameof(ShownText));
@@ -133,6 +157,19 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
     public bool IsAssistant => Role == MessageRole.Assistant;
     public bool IsNotice => Role == MessageRole.Notice;
     public bool IsError => Role == MessageRole.Error;
+}
+
+/// <summary>A message held back from the chat: its text as sent (linked paths included) and its attachments.</summary>
+public sealed record HeldMessage(string Text, IReadOnlyList<MessageAttachment> Attachments);
+
+/// <summary>Where a "Use worktree" chat's own worktree is, before its first message runs.</summary>
+public abstract record WorktreeSetup
+{
+    /// <summary>Git is making it; the message waits. <paramref name="Stopping"/>: Stop was pressed, so the message goes back
+    /// to the box once git is done.</summary>
+    public sealed record Creating(HeldMessage Pending, bool Stopping = false) : WorktreeSetup;
+    /// <summary>It couldn't be made; the message waits for the user's choice (send in the checkout, try again, edit).</summary>
+    public sealed record Failed(string Reason, HeldMessage Pending) : WorktreeSetup;
 }
 
 /// <summary>One tool call, from "started" through to its result.</summary>
@@ -173,6 +210,92 @@ public sealed partial class ToolEntryVM(string name, string preview, string? id 
     /// <summary>"Using the pdf skill" for a skill; the tool's label otherwise.</summary>
     public string Label => !IsSkill ? Icons.ToolLabel(Name) : Preview.Length > 0 && Preview != Name ? $"Using the {Preview} skill" : "Using a skill";
     public string Glyph => Icons.ForTool(Name);
+
+    /// <summary>The folded run of finished calls this card belongs to ("Used 9 tools · Read ×4 · …"); null while it is shown on
+    /// its own. Set by <see cref="ToolFolder"/>.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsFoldHead), nameof(IsFolded))] private ToolGroupVM? _group;
+
+    /// <summary>This card is the first of a folded run: the run's one line shows above it.</summary>
+    public bool IsFoldHead => Group is { } group && ReferenceEquals(group.Head, this);
+
+    /// <summary>The card is hidden inside its run's closed line.</summary>
+    public bool IsFolded => Group is { IsExpanded: false };
+
+    internal void NotifyFold()
+    {
+        OnPropertyChanged(nameof(IsFoldHead));
+        OnPropertyChanged(nameof(IsFolded));
+    }
+}
+
+/// <summary>A run of finished tool calls shown as one quiet line — "Used 9 tools · Read ×4 · Edit ×3 · Run ×2" — that opens
+/// to the cards themselves (Vision for macOS 0.22). Known by its first call, so it keeps its place (and whether it is open)
+/// as more calls join it; when the transcript's window moves its first call, whether it is open carries over.</summary>
+public sealed partial class ToolGroupVM(string id) : ObservableObject
+{
+    public string Id { get; } = id;
+    public IReadOnlyList<ToolEntryVM> Members { get; private set; } = [];
+    public ToolEntryVM? Head => Members.Count > 0 ? Members[0] : null;
+    [ObservableProperty] private string _summary = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Tooltip))] private bool _isExpanded;
+
+    public string Tooltip => IsExpanded ? "Hide these tool calls" : "Show each tool call and its result";
+
+    internal void SetMembers(IReadOnlyList<ToolEntryVM> members)
+    {
+        Members = members;
+        Summary = ToolFolding.Summary(members.Select(m => m.Label));
+    }
+
+    partial void OnIsExpandedChanged(bool value)
+    {
+        foreach (var member in Members) member.NotifyFold();
+    }
+}
+
+/// <summary>Folds the transcript's runs of finished tool calls into <see cref="ToolGroupVM"/>s (see <see cref="ToolFolding"/>).
+/// The call still running, a failed one, a skill, one with pictures, and one whose card the reader opened before it could
+/// fold stay on their own. UI-thread only.</summary>
+public sealed class ToolFolder
+{
+    private Dictionary<string, ToolGroupVM> _groups = new(StringComparer.Ordinal);
+
+    /// <summary>The runs folded at the last <see cref="Refresh"/>, by their first call's id.</summary>
+    public IReadOnlyDictionary<string, ToolGroupVM> Groups => _groups;
+
+    public static bool Foldable(ChatEntryVM row) =>
+        row is ToolEntryVM { IsOk: true, IsSkill: false } tool && tool.Images.Count == 0
+        // A card opened on its own stays open where it is rather than vanish into a closed line under the reader.
+        && !(tool.IsExpanded && tool.Group is null);
+
+    /// <summary>Fold <paramref name="rows"/> (the rows the transcript shows, in order) again.</summary>
+    public void Refresh(IReadOnlyList<ChatEntryVM> rows)
+    {
+        var foldable = new bool[rows.Count];
+        for (var i = 0; i < rows.Count; i++) foldable[i] = Foldable(rows[i]);
+        var assigned = new ToolGroupVM?[rows.Count];
+        var next = new Dictionary<string, ToolGroupVM>(StringComparer.Ordinal);
+        foreach (var (start, count) in ToolFolding.Runs(foldable))
+        {
+            var members = new List<ToolEntryVM>(count);
+            for (var i = start; i < start + count; i++) members.Add((ToolEntryVM)rows[i]);
+            if (_groups.GetValueOrDefault(members[0].Id) is not { } group)
+            {
+                group = new ToolGroupVM(members[0].Id);
+                // Known by another first call now (a page came in above the run, or its first calls left the window): a run
+                // the reader opened stays open rather than closing over the cards they were reading.
+                if (members.Any(m => m.Group is { IsExpanded: true } old && ReferenceEquals(_groups.GetValueOrDefault(old.Id), old))) group.IsExpanded = true;
+            }
+            if (!group.Members.SequenceEqual(members)) group.SetMembers(members);
+            next[group.Id] = group;
+            for (var i = start; i < start + count; i++) assigned[i] = group;
+        }
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i] is ToolEntryVM tool && !ReferenceEquals(tool.Group, assigned[i])) tool.Group = assigned[i];
+        }
+        _groups = next;
+    }
 }
 
 /// <summary>The agent's task list.</summary>
@@ -282,6 +405,8 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Best-known size of the current context, in tokens.</summary>
     [ObservableProperty] private int? _contextUsed;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsIdle))] private bool _running;
+    /// <summary>When the running turn started (the working row's elapsed time); null while idle.</summary>
+    [ObservableProperty] private DateTimeOffset? _runStarted;
     [ObservableProperty] private bool _stopping;
     /// <summary>This chat's thinking level; null = the provider's default.</summary>
     [ObservableProperty] private ThinkingLevel? _thinking;
@@ -302,6 +427,17 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>An Agent mode thread rather than an ordinary chat: it carries on indefinitely in the agent's own folder, with
     /// the agent's memory and skill habits in its prompt (the same flag Vision for macOS keeps on a session).</summary>
     [ObservableProperty] private bool _isAgent;
+    /// <summary>The worktree being made for this chat's first message, or why it couldn't be (see
+    /// <see cref="AgentHost.SendInNewWorktree"/>); null otherwise. Not persisted (the message itself is).</summary>
+    [ObservableProperty] private WorktreeSetup? _worktreeSetup;
+    /// <summary>The user chose to run this chat in the main checkout although its repository uses worktrees.</summary>
+    [ObservableProperty] private bool _worktreeOptOut;
+    /// <summary>Vision is merging this worktree chat's branch back by itself (Auto-merge, after a finished turn): nothing new
+    /// starts in the chat until it is done, so nothing is written into the worktree while git commits it.</summary>
+    [ObservableProperty] private bool _autoMerging;
+    /// <summary>A message handed back to the composer (a first message whose worktree was stopped or failed, or one kept
+    /// across a quit): the chat's composer takes it with <see cref="AgentHost.TakeReturnedMessage"/>.</summary>
+    [ObservableProperty] private HeldMessage? _returnedMessage;
     /// <summary>The model's live reasoning for the current step (not persisted).</summary>
     [ObservableProperty] private string _reasoning = "";
     [ObservableProperty] private DateTimeOffset? _reasoningStarted;
@@ -365,6 +501,9 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Files this turn's tools touched (the evidence counts them per turn, not per chat).</summary>
     public HashSet<string> TurnFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The newest reply of the run going on now: its footer goes on it when the run ends.</summary>
+    public string? TurnAnswerId { get; set; }
+
     /// <summary>Id of the assistant entry currently receiving streamed deltas.</summary>
     public string? StreamingId { get; private set; }
 
@@ -381,6 +520,15 @@ public sealed partial class SessionVM : ObservableObject
     }
 
     public bool IsIdle => !Running;
+
+    partial void OnRunningChanged(bool value) => RunStarted = value ? DateTimeOffset.Now : null;
+
+    /// <summary>The transcript's folded runs of finished tool calls (kept with the chat, so an opened run stays open when the
+    /// chat is shown again).</summary>
+    public ToolFolder Folding { get; } = new();
+
+    /// <summary>Raised when a tool call finished or its pictures changed: the runs fold again.</summary>
+    public event Action? ToolsChanged;
     public bool IsEmpty => Entries.Count == 0;
     /// <summary>The project folder this chat works in; null for a chat without a project (a regular chat). A scratch folder
     /// is never a project.</summary>
@@ -467,6 +615,7 @@ public sealed partial class SessionVM : ObservableObject
         else
         {
             StreamingId = AppendMessage(MessageRole.Assistant, chunk);
+            if (Entries[^1] is MessageEntryVM fresh) fresh.IsStreaming = true;
         }
         UpdatedAt = DateTimeOffset.Now;
     }
@@ -524,11 +673,10 @@ public sealed partial class SessionVM : ObservableObject
     /// between is what makes this matter). An empty bubble left by a tool-only turn is dropped.</summary>
     public void EndStreaming()
     {
-        if (StreamingId is not null
-            && Entries.LastOrDefault(e => e.Id == StreamingId) is MessageEntryVM message
-            && message.Text.Trim().Length == 0)
+        if (StreamingId is not null && Entries.LastOrDefault(e => e.Id == StreamingId) is MessageEntryVM message)
         {
-            Entries.Remove(message);
+            message.IsStreaming = false;
+            if (message.Text.Trim().Length == 0) Entries.Remove(message);
         }
         StreamingId = null;
     }
@@ -570,6 +718,7 @@ public sealed partial class SessionVM : ObservableObject
         tool.IsOk = ok;
         if (ReferenceEquals(RunningTool, tool)) RunningTool = null;
         UpdatedAt = DateTimeOffset.Now;
+        ToolsChanged?.Invoke();
         ContentChanged?.Invoke();
     }
 
@@ -598,6 +747,7 @@ public sealed partial class SessionVM : ObservableObject
             if (++kept > CardsWithOriginals) card.DropOriginals();
             if (kept > 30) card.Images.Clear();
         }
+        ToolsChanged?.Invoke();
         ContentChanged?.Invoke();
     }
 
@@ -631,7 +781,24 @@ public sealed partial class SessionVM : ObservableObject
         }
         while (ChangedFiles.Count > 40) ChangedFiles.RemoveAt(ChangedFiles.Count - 1);
         ContentChanged?.Invoke();
+        FileEditsChanged?.Invoke();
     }
 
     public void NotifyContentChanged() => ContentChanged?.Invoke();
+
+    /// <summary>Put a run's tokens, speed and timing on its newest reply (<see cref="TurnAnswerId"/>). False when the run wrote no
+    /// reply to put them on.</summary>
+    public bool SetTurnStats(GenerationStats stats)
+    {
+        if (TurnAnswerId is not { } id || Entries.LastOrDefault(e => e.Id == id) is not MessageEntryVM { IsAssistant: true } reply) return false;
+        reply.Stats = stats;
+        ContentChanged?.Invoke();
+        return true;
+    }
+
+    // MARK: - Changed files (the panel; Ctrl+Shift+G)
+
+    /// <summary>Raised by <see cref="RecordFileChanges"/> when a tool changed files (a turn's record being saved or rewound raises
+    /// <see cref="AgentHost.CheckpointsChanged"/>). The changed-files panel works its rows out again.</summary>
+    public event Action? FileEditsChanged;
 }

@@ -161,10 +161,15 @@ public sealed class SetupWizardWindow : Window, IGuideHost
         ShowGuide(new PlanGuide(_model, this, plan));
     }
 
-    /// <summary>DeepSeek's API, straight into its plan guide (Vision for macOS's card, word for word).</summary>
+    /// <summary>DeepSeek's API, straight into its plan guide (Vision for macOS's card, plus where a "DeepSeek plan" would be).</summary>
     private Button DeepSeekChoice() => Choice(Icons.Key, "DeepSeek — API key",
-        "DeepSeek-V4 Pro and V4.1 Flash on DeepSeek's own API, 1M context. Paste a key from platform.deepseek.com; the check says plainly what's wrong if it doesn't work.",
+        "DeepSeek-V4 Pro and V4.1 Flash on DeepSeek's own API, 1M context. Paste a key from platform.deepseek.com; the check says plainly what's wrong if it doesn't work. Pay-as-you-go from a prepaid balance — DeepSeek has no subscription plan.",
         false, () => StartPlanGuide(SubscriptionPlans.DeepSeek));
+
+    /// <summary>Kimi Code, straight into its plan guide: every membership tier includes it, so each is named (Ultra too).</summary>
+    private Button KimiChoice() => Choice(Icons.Key, "Kimi Code — Plus, Pro, Max or Ultra membership",
+        "K3.1 Pro and K2.8 Preview with your Kimi membership. Pick your tier and Vision offers the models it includes, with the right context window. No membership? The Kimi Platform is pay-as-you-go — it's in the subscription plan guide.",
+        false, () => StartPlanGuide(SubscriptionPlans.KimiCode));
 
     /// <summary>Anthropic's API with a key, straight into its plan guide (Vision for macOS's card, word for word).</summary>
     private Button AnthropicChoice() => Choice(Icons.Key, "Anthropic API (Claude) — API key",
@@ -228,10 +233,10 @@ public sealed class SetupWizardWindow : Window, IGuideHost
     }
 
     /// <summary>For the self-test: plan <paramref name="plan"/> on <paramref name="page"/> with a sample key (and model list).</summary>
-    internal void ShowPlanDemo(string plan, PlanPage page, string key, IReadOnlyList<string>? listed = null)
+    internal void ShowPlanDemo(string plan, PlanPage page, string key, IReadOnlyList<string>? listed = null, string? tier = null)
     {
         if (_guide is not PlanGuide) StartPlanGuide(plan);
-        ((PlanGuide)_guide!).ShowPlanDemo(plan, page, key, listed);
+        ((PlanGuide)_guide!).ShowPlanDemo(plan, page, key, listed, tier);
     }
 
     /// <summary>For the self-test: the Z.ai plan's endpoint picker and its key check, with sample state.</summary>
@@ -643,11 +648,12 @@ public sealed class SetupWizardWindow : Window, IGuideHost
             "Your DGX Spark or Strix Halo already runs Spark Swapper? Paste the code from its Connect tab: the model, switching and the security certificate are set up in one go.",
             false, () => StartSwapperGuide()));
         panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic",
-            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan. A guide shows where to get the key.",
+            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan, or Fireworks AI or DigitalOcean. A guide shows where to get the key.",
             false, () => StartPlanGuide()));
         panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.3 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",
             false, () => StartPlanGuide(SubscriptionPlans.Zai)));
+        panel.Children.Add(KimiChoice());
         panel.Children.Add(DeepSeekChoice());
         panel.Children.Add(AnthropicChoice());
         panel.Children.Add(Choice(Icons.Education, "I have a DGX Spark — walk me through everything (beginner)",
@@ -718,11 +724,12 @@ public sealed class SetupWizardWindow : Window, IGuideHost
             "Paste the connection code from the Swapper's Connect tab. Sets up the model, switching, and the security certificate in one go.",
             false, () => StartSwapperGuide()));
         panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic",
-            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan. A guide shows where to get the key.",
+            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan, or Fireworks AI or DigitalOcean. A guide shows where to get the key.",
             false, () => StartPlanGuide()));
         panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.3 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",
             false, () => StartPlanGuide(SubscriptionPlans.Zai)));
+        panel.Children.Add(KimiChoice());
         panel.Children.Add(DeepSeekChoice());
         panel.Children.Add(AnthropicChoice());
         foreach (var kind in ProviderKinds.All)

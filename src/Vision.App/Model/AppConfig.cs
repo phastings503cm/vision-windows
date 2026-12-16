@@ -21,6 +21,12 @@ public sealed record SessionSkillSelection(IReadOnlyList<string> Pinned, bool Au
 /// <summary>A chat's model choice: the route it talks to and its thinking level (a <see cref="ThinkingLevel"/> raw value).</summary>
 public sealed record ChatChoice(string? Route, string? Thinking);
 
+/// <summary>A route the settings moved to a new id as they loaded (a retired model replaced).</summary>
+public sealed record RouteMove(string Old, string New);
+
+/// <summary>Routes the settings moved to a new id as they loaded, and the notice saying why.</summary>
+public sealed record RouteMoves(IReadOnlyList<RouteMove> Renamed, string Notice);
+
 /// <summary>What code mode reopens with for one project. <paramref name="Editor"/>: whether the editor showed in the
 /// centre (null in layouts saved before it had a switch: shown when files were open).</summary>
 public sealed record CodeState(IReadOnlyList<string> Files, string? Active, bool Terminal, bool Tree, bool Chat = true, bool? Editor = null);
@@ -95,11 +101,21 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>"system", "light" or "dark".</summary>
     [ObservableProperty] private string _theme = "system";
     [ObservableProperty] private bool _checkForUpdates = true;
+    /// <summary>Ctrl+Alt+Space opens the tray launcher from any app. Off unless turned on: keyboard tools use that key too.</summary>
+    [ObservableProperty] private bool _launcherHotkey;
     [ObservableProperty] private bool _computerToolsEnabled = true;
     /// <summary>Fix spelling and grammar in what the user types in the composer, as they type it.</summary>
     [ObservableProperty] private bool _autoCorrectPrompts = true;
     /// <summary>Let a pasted picture or file attach straight to the prompt (Ctrl+V with a picture on the clipboard).</summary>
     [ObservableProperty] private bool _pasteAttachmentsEnabled = true;
+    /// <summary>Settings › General › Voice › "Send when I stop talking": a pause ends voice input and sends the prompt.</summary>
+    [ObservableProperty] private bool _voiceSendOnSilence;
+    /// <summary>Settings › General › Voice › "Say “send it” to send".</summary>
+    [ObservableProperty] private bool _voiceSendPhrase;
+    /// <summary>Settings › General › Voice › "Read replies aloud": each reply in the chat on screen, when its turn ends.</summary>
+    [ObservableProperty] private bool _readRepliesAloud;
+    /// <summary>How fast replies are read: 1 is Windows' normal pace.</summary>
+    [ObservableProperty] private double _readAloudRate = 1.0;
     /// <summary>Each chat may click and type only in apps it started itself (and what those started).</summary>
     [ObservableProperty] private bool _machineOwnAppsOnly;
     /// <summary>Settings › Guardian › "Send my prompts to the notebook" (on by default; masked either way).</summary>
@@ -137,6 +153,10 @@ public sealed partial class AppConfig : ObservableObject
     [ObservableProperty] private double _planPanelWidth = 340;
     /// <summary>Open the Plan panel by itself when the agent makes a plan.</summary>
     [ObservableProperty] private bool _planPanelAutoOpen = true;
+    /// <summary>The sidebar's Active Agents list is folded to its button.</summary>
+    [ObservableProperty] private bool _activeAgentsCollapsed = true;
+    /// <summary>The changed-files panel (Ctrl+Shift+G) adds up the whole chat rather than the latest prompt.</summary>
+    [ObservableProperty] private bool _changedFilesWholeChat;
     /// <summary>How many times validation may send a /goal or a task back to work; null or 0 = unlimited (the default — the
     /// no-progress check still stops one that keeps failing the same way). Stored as "validationRetryCap".</summary>
     [ObservableProperty] private int? _validationRetryCap;
@@ -171,6 +191,10 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>Project folders (<see cref="ProjectKey"/>) with Auto-merge on: their chats finish code work by merging it
     /// (see <see cref="Vision.Core.AutoMerge"/>). Off everywhere else. Older builds ignore it.</summary>
     public HashSet<string> AutoMergeProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Repositories (their main checkout, <see cref="ProjectKey"/>) whose new code chats each get their own worktree
+    /// and branch ("Use worktree" above the composer; see <see cref="Vision.Core.AutoWorktree"/>). Off everywhere else. Older
+    /// builds ignore it.</summary>
+    public HashSet<string> WorktreeProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Guardian's models enlisted for subagents while signed in (model id → subagents at a time, 0 = the default 2): they
     /// are routes without being saved, so their "Subagent" tick lives here. A saved Guardian route keeps its own flag, which
     /// wins. Older builds ignore it.</summary>
@@ -336,6 +360,31 @@ public sealed partial class AppConfig : ObservableObject
         return copy;
     }
 
+    /// <summary>Save a route from the model editor (<paramref name="original"/> as it was opened, <paramref name="edited"/> as
+    /// saved). An existing route keeps its place in the list and what it was — the primary, a spare or a subagent server
+    /// (<see cref="ReplaceProvider"/>); a new one becomes the primary. A route is known by its name and model, so one that
+    /// another route already has is refused rather than overwriting that route. Returns null when saved, else what to tell
+    /// the user.</summary>
+    public string? SaveEditedRoute(ProviderProfile original, ProviderProfile edited, string apiKey)
+    {
+        var existed = Providers.Any(p => p.RouteId == original.RouteId);
+        if ((edited.RouteId != original.RouteId || !existed) && Providers.FirstOrDefault(p => p.RouteId == edited.RouteId) is { } clash)
+        {
+            var free = UniqueRouteName(edited.Name, edited.Model, original.RouteId);
+            return $"“{clash.Name}” already serves {clash.Model}. Give this route a different name (for example “{free}”).";
+        }
+        if (existed)
+        {
+            ReplaceProvider(original.RouteId, edited, apiKey);
+        }
+        else
+        {
+            Activate(edited);
+            SetApiKey(apiKey, edited);
+        }
+        return null;
+    }
+
     /// <summary>Add or replace a route without changing which one is active (editing a spare or a subagent server must not make it the main model).</summary>
     public void Store(ProviderProfile provider)
     {
@@ -344,6 +393,24 @@ public sealed partial class AppConfig : ObservableObject
         var index = Providers.ToList().FindIndex(p => p.RouteId == copy.RouteId);
         if (index >= 0) Providers[index] = copy; else Providers.Add(copy);
         OnPropertyChanged(nameof(ActiveProvider));
+    }
+
+    /// <summary>Duplicate a route (Settings › AI Models › Duplicate): the copy goes right below the original, named "NAME copy",
+    /// switched on and with no role, and gets its own Credential Manager entry holding the original's API key — written before
+    /// the route appears, so nothing that rebuilds on the change finds it without one. Nothing else changes: the original
+    /// keeps its key, its roles and its place, and stays the primary if it was. Returns the copy, or null when the route
+    /// isn't in the list.</summary>
+    public ProviderProfile? DuplicateRoute(ProviderProfile original)
+    {
+        var list = Providers.ToList();
+        var index = list.FindIndex(p => p.RouteId == original.RouteId);
+        if (index < 0) return null;
+        var source = list[index];
+        var copy = source.Duplicate(list);
+        // Always written: with no key to copy, this clears anything a removed route of that name left behind.
+        SetApiKey(ApiKey(source), copy);
+        Providers.Insert(index + 1, copy);
+        return copy;
     }
 
     /// <summary>Remove a route. When it was the primary, the first route that is on takes over — or none (and the setup
@@ -439,6 +506,23 @@ public sealed partial class AppConfig : ObservableObject
         var key = ProjectKey(project);
         if (key.Length == 0) return;
         if (!(on ? AutoMergeProjects.Add(key) : AutoMergeProjects.Remove(key))) return;
+        Persist();
+    }
+
+    /// <summary>"Use worktree" is on for this repository (keyed by its main checkout).</summary>
+    public bool UsesWorktrees(string? repository)
+    {
+        var key = ProjectKey(repository);
+        return key.Length > 0 && WorktreeProjects.Contains(key);
+    }
+
+    /// <summary>Turn "Use worktree" on or off for a repository (its main checkout), and save it.</summary>
+    public void SetUsesWorktrees(string? repository, bool on)
+    {
+        var key = ProjectKey(repository);
+        if (key.Length == 0) return;
+        if (!(on ? WorktreeProjects.Add(key) : WorktreeProjects.Remove(key))) return;
+        OnPropertyChanged(nameof(WorktreeProjects));
         Persist();
     }
 
@@ -647,11 +731,16 @@ public sealed partial class AppConfig : ObservableObject
         public string? LastMode { get; set; }
         public string? Theme { get; set; }
         public bool? CheckForUpdates { get; set; }
+        public bool? LauncherHotkey { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Fix spelling and grammar in the composer as the user types.</summary>
         public bool? AutoCorrectPrompts { get; set; }
         /// <summary>Ctrl+V with a picture or files on the clipboard attaches them to the prompt.</summary>
         public bool? PasteAttachmentsEnabled { get; set; }
+        public bool? VoiceSendOnSilence { get; set; }
+        public bool? VoiceSendPhrase { get; set; }
+        public bool? ReadRepliesAloud { get; set; }
+        public double? ReadAloudRate { get; set; }
         public bool? MachineOwnAppsOnly { get; set; }
         public bool? GuardianPromptSync { get; set; }
         public int? SkillSources { get; set; }
@@ -662,6 +751,7 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, CodeState>? CodeStates { get; set; }
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
         public List<string>? AutoMergeProjects { get; set; }
+        public List<string>? WorktreeProjects { get; set; }
         public Dictionary<string, int>? GuardianSubagents { get; set; }
         public string? SparkUrl { get; set; }
         public string? SparkUser { get; set; }
@@ -674,6 +764,8 @@ public sealed partial class AppConfig : ObservableObject
         public bool? PlanPanelOpen { get; set; }
         public double? PlanPanelWidth { get; set; }
         public bool? PlanPanelAutoOpen { get; set; }
+        public bool? ActiveAgentsCollapsed { get; set; }
+        public bool? ChangedFilesWholeChat { get; set; }
         public int? ValidationRetryCap { get; set; }
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
@@ -688,6 +780,13 @@ public sealed partial class AppConfig : ObservableObject
         /// <summary>Legacy: Bedrock routes DSH saved without a profile have been given DSH's profile by name
         /// (<see cref="AwsSignIn.PinLegacyDefaultProfile"/>); done once.</summary>
         public bool? LegacyAwsProfilePinned { get; set; }
+        /// <summary>Kimi Code routes on the retiring k3 and k3-256k have been moved to k3.1-pro
+        /// (<see cref="KimiCodeRetirement"/>); done once.</summary>
+        public bool? KimiK3Moved { get; set; }
+        /// <summary>Routes moved that no agent host has taken yet (<c>Vision.exe --migrate-only</c> loads the settings with no
+        /// chats open): the chats on them still name the old id, and the notice hasn't been shown.</summary>
+        public List<RouteMove>? PendingRouteMoves { get; set; }
+        public string? PendingRouteNotice { get; set; }
     }
 
     private void Load()
@@ -695,6 +794,7 @@ public sealed partial class AppConfig : ObservableObject
         var migrateSwapper = false;
         var migratePrivacy = false;
         var pinAwsProfile = false;
+        var moveKimiK3 = false;
         _loading = true;
         try
         {
@@ -725,9 +825,14 @@ public sealed partial class AppConfig : ObservableObject
             LastMode = stored?.LastMode ?? "chat";
             Theme = stored?.Theme ?? "system";
             CheckForUpdates = stored?.CheckForUpdates ?? true;
+            LauncherHotkey = stored?.LauncherHotkey ?? false;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
             PasteAttachmentsEnabled = stored?.PasteAttachmentsEnabled ?? true;
+            VoiceSendOnSilence = stored?.VoiceSendOnSilence ?? false;
+            VoiceSendPhrase = stored?.VoiceSendPhrase ?? false;
+            ReadRepliesAloud = stored?.ReadRepliesAloud ?? false;
+            ReadAloudRate = stored?.ReadAloudRate is { } rate and >= 0.5 and <= 2 ? rate : 1.0;
             MachineOwnAppsOnly = stored?.MachineOwnAppsOnly ?? false;
             GuardianPromptSync = stored?.GuardianPromptSync ?? true;
             SkillSourcesRaw = stored?.SkillSources ?? (int)SkillSources.All;
@@ -738,6 +843,7 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.CodeStates ?? []) CodeStates[k] = v;
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
             foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
+            foreach (var p in stored?.WorktreeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) WorktreeProjects.Add(ProjectKey(p));
             foreach (var (k, v) in stored?.GuardianSubagents ?? []) GuardianSubagents[k] = Math.Clamp(v, 0, 16);
             SparkUrl = stored?.SparkUrl ?? "";
             SparkUser = stored?.SparkUser ?? "";
@@ -750,6 +856,8 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelOpen = stored?.PlanPanelOpen ?? false;
             PlanPanelWidth = stored?.PlanPanelWidth ?? 340;
             PlanPanelAutoOpen = stored?.PlanPanelAutoOpen ?? true;
+            ActiveAgentsCollapsed = stored?.ActiveAgentsCollapsed ?? true;
+            ChangedFilesWholeChat = stored?.ChangedFilesWholeChat ?? false;
             ValidationRetryCap = stored?.ValidationRetryCap is > 0 and var cap ? cap : null;
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
@@ -762,6 +870,8 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var project in stored?.SensitiveProjects ?? []) SensitiveProjects.Add(project);
             // Legacy: settings DSH (the app's former name) wrote. New settings have nothing to pin, and must not be pinned later.
             pinAwsProfile = stored is not null && stored.LegacyAwsProfilePinned != true;
+            moveKimiK3 = stored is not null && stored.KimiK3Moved != true;
+            if (stored?.PendingRouteMoves is { Count: > 0 } pending) _routeMoves = new RouteMoves(pending, stored.PendingRouteNotice ?? "");
             if (stored?.SwapperConnections is { } connections)
                 foreach (var connection in connections) SwapperConnections.Add(connection);
             else
@@ -783,6 +893,54 @@ public sealed partial class AppConfig : ObservableObject
             AwsSignIn.PinLegacyDefaultProfile(Providers, p => ApiKey(p).Length > 0);
             SaveNow(); // also records that it was done
         }
+        if (moveKimiK3 && MoveRetiredKimiRoutes()) SaveNow();
+    }
+
+    /// <summary>Routes moved off a retired model when settings loaded, and what to tell the user — taken once by the agent
+    /// host (<see cref="TakeRouteMoves"/>), which moves the chats on them along. Saved with the settings until then, so a
+    /// load with no agent host (<c>--migrate-only</c>) leaves them for the next start.</summary>
+    private RouteMoves? _routeMoves;
+
+    /// <summary>Routes the settings moved (old id → new id) and the notice saying why; null when none did. Handed out once:
+    /// the settings stop carrying them straight away.</summary>
+    public RouteMoves? TakeRouteMoves()
+    {
+        var moves = _routeMoves;
+        if (moves is null) return null;
+        _routeMoves = null;
+        SaveNow();
+        return moves;
+    }
+
+    /// <summary>Kimi Code routes on k3 or k3-256k (retiring 2026-12-18) move to k3.1-pro: the same place in the list, still the
+    /// primary if they were, their key moved along, and project choices following them. Returns whether any moved.</summary>
+    private bool MoveRetiredKimiRoutes()
+    {
+        var renamed = new List<RouteMove>();
+        var told = new List<(string Name, string Model, int? Window)>();
+        for (var i = 0; i < Providers.Count; i++)
+        {
+            var old = Providers[i];
+            if (KimiCodeRetirement.Moved(old) is not { } moved) continue;
+            moved.Name = UniqueRouteName(moved.Name, moved.Model, old.RouteId);
+            var key = ApiKey(old);
+            Providers[i] = moved;
+            if (key.Length > 0) SetApiKey(key, moved);
+            lock (_keyLock) _keyCache.Remove(old.RouteId);
+            try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
+            if (ActiveRoute == old.RouteId) ActiveRoute = moved.RouteId;
+            foreach (var (project, choice) in ProjectChoices.ToList())
+                if (choice.Route == old.RouteId) ProjectChoices[project] = choice with { Route = moved.RouteId };
+            renamed.Add(new RouteMove(old.RouteId, moved.RouteId));
+            told.Add((moved.Name, old.Model, moved.ContextWindow));
+        }
+        if (renamed.Count == 0) return false;
+        var notice = KimiCodeRetirement.Notice(told);
+        // Moves an earlier load left for the agent host stay, ahead of these.
+        _routeMoves = _routeMoves is { } earlier
+            ? new RouteMoves([.. earlier.Renamed, .. renamed], $"{earlier.Notice} {notice}".Trim())
+            : new RouteMoves(renamed, notice);
+        return true;
     }
 
     // MARK: - The shield's custom terms (encrypted)
@@ -901,10 +1059,17 @@ public sealed partial class AppConfig : ObservableObject
             LastMode = LastMode,
             Theme = Theme,
             CheckForUpdates = CheckForUpdates,
+            // Off is the default: only an explicit "yes" is written.
+            LauncherHotkey = LauncherHotkey ? true : null,
             ComputerToolsEnabled = ComputerToolsEnabled,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
             AutoCorrectPrompts = AutoCorrectPrompts ? null : false,
             PasteAttachmentsEnabled = PasteAttachmentsEnabled ? null : false,
+            // Voice options are off by default: only a "yes" is written.
+            VoiceSendOnSilence = VoiceSendOnSilence ? true : null,
+            VoiceSendPhrase = VoiceSendPhrase ? true : null,
+            ReadRepliesAloud = ReadRepliesAloud ? true : null,
+            ReadAloudRate = ReadAloudRate == 1.0 ? null : ReadAloudRate,
             MachineOwnAppsOnly = MachineOwnAppsOnly ? true : null,
             GuardianPromptSync = GuardianPromptSync ? null : false,
             SkillSources = SkillSourcesRaw,
@@ -915,6 +1080,7 @@ public sealed partial class AppConfig : ObservableObject
             CodeStates = new Dictionary<string, CodeState>(CodeStates),
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
             AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            WorktreeProjects = WorktreeProjects.Count == 0 ? null : WorktreeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             GuardianSubagents = GuardianSubagents.Count == 0 ? null : new Dictionary<string, int>(GuardianSubagents),
             SparkUrl = SparkUrl,
             SparkUser = SparkUser,
@@ -927,6 +1093,8 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelOpen = PlanPanelOpen,
             PlanPanelWidth = PlanPanelWidth,
             PlanPanelAutoOpen = PlanPanelAutoOpen,
+            ActiveAgentsCollapsed = ActiveAgentsCollapsed,
+            ChangedFilesWholeChat = ChangedFilesWholeChat ? true : null,
             ValidationRetryCap = ValidationRetryCap,
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
@@ -939,6 +1107,9 @@ public sealed partial class AppConfig : ObservableObject
             Privacy = WritePrivacy(Privacy),
             SensitiveProjects = SensitiveProjects.Count == 0 ? null : SensitiveProjects.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             LegacyAwsProfilePinned = true,
+            KimiK3Moved = true,
+            PendingRouteMoves = _routeMoves?.Renamed.ToList(),
+            PendingRouteNotice = _routeMoves?.Notice,
         };
         try
         {

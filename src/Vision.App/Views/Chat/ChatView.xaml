@@ -76,6 +76,9 @@
                             </ItemsControl>
                         </StackPanel>
                     </Border>
+                    <!-- Under a finished reply: read it aloud (Settings › General › Voice). -->
+                    <chat:ReadAloudButton HorizontalAlignment="Left" Height="22" Margin="-6,2,0,-6"
+                                          Visibility="{Binding CanReadAloud, Converter={StaticResource BoolToVisibility}}" />
                     <!-- Beside the body's own Show more: the whole of a long prompt also opens in a window of its own. -->
                     <Button Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Padding="4,2" Margin="0,4,0,0"
                             Click="ShowAllText_Click" Visibility="{Binding IsLong, Converter={StaticResource BoolToVisibility}}"
@@ -106,6 +109,7 @@
                                         <Border.ContextMenu>
                                             <ContextMenu>
                                                 <MenuItem Header="Copy Image" Click="CopyBadgePicture_Click" />
+                                                <MenuItem Header="Save Image As…" Click="SaveBadgePicture_Click" />
                                                 <MenuItem Header="Open Image" Click="OpenBadgePicture_Click" />
                                             </ContextMenu>
                                         </Border.ContextMenu>
@@ -145,6 +149,15 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>
+                    <!-- Under a turn's last reply: the tokens it wrote, how fast, how long the first one took and the whole turn
+                         ("412 tokens · 38.2 tok/s · first token 0.8s · 12.4s"); what each figure means on hover. -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,6,0,0" Background="Transparent"
+                                Visibility="{Binding HasStats, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding StatsTip}">
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Stopwatch}" Margin="0,0,6,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        <TextBlock Text="{Binding StatsLine}" Style="{StaticResource MetaText}" VerticalAlignment="Center"
+                                   Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
             <DataTemplate.Triggers>
@@ -199,8 +212,31 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- A tool call: one compact line, expandable to the full result. -->
+        <!-- A tool call: one compact line, expandable to the full result. A run of finished calls folds into one line above
+             its first card, "Used 9 tools · Read ×4 · Edit ×3 · Run ×2", that opens to the cards (Vision for macOS 0.22). -->
         <DataTemplate DataType="{x:Type model:ToolEntryVM}">
+            <StackPanel>
+            <Button x:Name="FoldLine" Style="{StaticResource SubtleButton}" Padding="0" Margin="28,0,0,12" Visibility="Collapsed"
+                    HorizontalContentAlignment="Stretch" Click="ToolGroup_Click" ToolTip="{Binding Group.Tooltip}"
+                    AutomationProperties.Name="{Binding Group.Summary}">
+                <Border CornerRadius="8" BorderThickness="1" Padding="8,6" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Wrench}" HorizontalAlignment="Left"
+                                   Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Group.Summary}" Style="{StaticResource MetaText}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="FoldChevron" Grid.Column="2" Style="{StaticResource Glyph}" FontSize="9" Margin="8,0,2,0"
+                                   Text="{x:Static infra:Icons.ChevronRight}" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </Grid>
+                </Border>
+            </Button>
             <Border x:Name="Card" Margin="28,0,0,12" CornerRadius="8" BorderThickness="1" Padding="8,6"
                     Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
                 <Border.ContextMenu>
@@ -231,9 +267,8 @@
                         <TextBlock Grid.Column="3" Text="{Binding Summary, Converter={StaticResource OneLine}}" Style="{StaticResource MetaText}"
                                    MaxWidth="220" TextTrimming="CharacterEllipsis" Margin="10,0,0,0" VerticalAlignment="Center"
                                    ToolTip="{Binding Summary}" />
+                        <!-- No spinner per card: the working row at the end of the transcript says what is running. -->
                         <Grid Grid.Column="4" Margin="8,0,2,0" VerticalAlignment="Center">
-                            <infra:Spinner Width="12" Height="12" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                                           Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}" />
                             <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" FontSize="9" Text="{x:Static infra:Icons.ChevronRight}"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
                         </Grid>
@@ -267,7 +302,20 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+            </StackPanel>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsFoldHead}" Value="True">
+                    <Setter TargetName="FoldLine" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsFolded}" Value="True">
+                    <Setter TargetName="Card" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Group.IsExpanded}" Value="True">
+                    <Setter TargetName="FoldChevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                    <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                </DataTrigger>
                 <!-- A skill the model loaded reads as the skill ("Using the pdf skill"), not as a tool call. -->
                 <DataTrigger Binding="{Binding IsSkill}" Value="True">
                     <Setter TargetName="PreviewText" Property="Visibility" Value="Collapsed" />
@@ -517,11 +565,16 @@
                     <ColumnDefinition Width="28" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <!-- A still icon: the elapsed time is what shows the turn is alive. -->
                 <Path Data="{StaticResource SparkleGeometry}" Stretch="Uniform" Width="14" Height="14" VerticalAlignment="Top"
-                      HorizontalAlignment="Left" Margin="0,3,0,0" Fill="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                      Opacity="{Binding Pulse}" />
+                      HorizontalAlignment="Left" Margin="0,3,0,0" Fill="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Elapsed}" Style="{StaticResource MetaText}" Margin="12,0,0,0"
+                                   VerticalAlignment="Center" ToolTip="How long this turn has been running" />
+                        <TextBlock Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Headline}" />
+                    </DockPanel>
                     <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                TextWrapping="Wrap" MaxHeight="48" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"
                                Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}" />
@@ -611,6 +664,21 @@
                 </Style>
             </ItemsControl.ItemContainerStyle>
         </ItemsControl>
+
+        <!-- Over the bottom of the transcript while it isn't following its end (the reader scrolled away). -->
+        <Button x:Name="JumpButton" Grid.Row="1" Style="{StaticResource SubtleButton}" Padding="0" Margin="0,0,0,10"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed" Click="JumpToLatest_Click"
+                ToolTip="Scroll to the end of the chat and follow it again" AutomationProperties.Name="Jump to latest">
+            <Border CornerRadius="14" BorderThickness="1" Padding="12,5" Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Down}" Margin="0,1,7,0"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="JumpText" Text="Jump to latest" FontSize="12.5" MaxWidth="360" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                </StackPanel>
+            </Border>
+        </Button>
 
         <!-- First-run content for an empty chat. -->
         <ScrollViewer x:Name="Starter" Grid.Row="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
@@ -719,6 +787,50 @@
                     <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <TextBlock x:Name="RunningToolText" Style="{StaticResource MetaText}" TextTrimming="CharacterEllipsis" MaxWidth="700" />
                 </StackPanel>
+                <!-- "Use worktree" (code mode, an empty chat in a git repository): each new code chat gets its own branch and folder,
+                     named from its first message. Then "Creating worktree…" while git makes it, or why it couldn't. -->
+                <DockPanel x:Name="WorktreeChoice" Margin="2,0,0,6" Visibility="Collapsed">
+                    <CheckBox x:Name="UseWorktreeBox" Content="Use worktree" FontSize="12" VerticalAlignment="Center" Click="UseWorktree_Click"
+                              AutomationProperties.Name="Use worktree"
+                              ToolTip="Each new code chat in this repository works in its own git worktree, on a branch named after its first message (vision/…), so chats running side by side never touch each other's files or your checkout. Remembered for this repository." />
+                    <TextBlock x:Name="WorktreeChoiceText" Style="{StaticResource MetaText}" Margin="8,0,0,0" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <Border x:Name="WorktreeCreating" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                    <DockPanel>
+                        <!-- Stop (Ctrl+.) while git works: once it is done the message goes back to the box instead of running. -->
+                        <Button x:Name="WorktreeStopButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="8,1"
+                                Margin="8,0,0,0" VerticalAlignment="Center" Click="WorktreeStop_Click"
+                                ToolTip="Don't run the message: it comes back to the box once git is done (Ctrl+.)">
+                            <TextBlock Text="Stop" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        </Button>
+                        <StackPanel Orientation="Horizontal">
+                            <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Creating worktree…" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="WorktreeCreatingText" Text="Your message runs in its own branch once it's ready."
+                                       Style="{StaticResource MetaText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border x:Name="WorktreeFailed" CornerRadius="8" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Warning}" Margin="0,1,8,0"
+                                       VerticalAlignment="Top" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                            <TextBlock x:Name="WorktreeFailedText" FontSize="12" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                            <Button Content="Edit Message" Padding="10,2" Margin="0,0,6,0" Click="WorktreeEdit_Click"
+                                    ToolTip="Put the message back in the box to change it" />
+                            <Button Content="Try Again" Padding="10,2" Margin="0,0,6,0" Click="WorktreeRetry_Click"
+                                    ToolTip="Ask git for the worktree again" />
+                            <Button Content="Send in My Checkout" Padding="10,2" Style="{DynamicResource AccentButtonStyle}" Click="WorktreeCheckout_Click"
+                                    ToolTip="Run this chat in the project folder itself, without a worktree" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
                 <!-- Linked files and folders (issue #3): sent as their full paths after what is typed, shown here by name. -->
                 <ItemsControl x:Name="LinkList" Margin="0,0,0,6" Visibility="Collapsed" Focusable="False">
                     <ItemsControl.ItemsPanel>
@@ -748,62 +860,165 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <!-- Queued attachments -->
-                <ItemsControl x:Name="AttachmentList" Margin="0,0,0,6" Visibility="Collapsed">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <!-- "report.pdf  PDF · 42 pages · sent as text"; a large paste: "Pasted text · 10,214 lines · 412 KB · …". -->
-                        <DataTemplate DataType="{x:Type chat:ComposerChip}">
-                            <Border Style="{StaticResource Chip}" Margin="0,0,6,4" Padding="8,2,2,2" ToolTip="{Binding Tooltip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <!-- A picture shows itself, small: click for the whole of it, right-click to copy it. -->
-                                    <Border Width="32" Height="32" CornerRadius="4" Margin="-4,2,8,2" VerticalAlignment="Center" Cursor="Hand"
-                                            ToolTip="Click to enlarge" MouseLeftButtonUp="ChipPicture_Click"
-                                            Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
-                                        <Border.Background>
-                                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
-                                        </Border.Background>
-                                        <Border.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="Copy Image" Click="CopyChipPicture_Click" />
-                                                <MenuItem Header="Open Image" Click="OpenChipPicture_Click" />
-                                            </ContextMenu>
-                                        </Border.ContextMenu>
-                                        <!-- Still being read (OCR): the spinner shows over the picture, as it does in place of a glyph. -->
-                                        <Border CornerRadius="4" Background="#80000000"
-                                                Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}">
-                                            <infra:Spinner Width="13" Height="13" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <!-- The cards scroll past two rows, so a prompt with many pictures and files doesn't push the box far up. -->
+                <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <StackPanel>
+                        <!-- Queued attachments, as cards (Vision for macOS 0.22): a picture shows itself; a file shows its type on a
+                             tile, its name and its size. × on hover takes it off; right-click a picture to copy or save it. -->
+                        <ItemsControl x:Name="AttachmentList" Margin="0,0,0,6" Visibility="Collapsed">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <!-- "report.pdf / 412 KB · PDF · 42 pages · sent as text"; a large paste: "Pasted text · 10,214 lines · 412 KB · …". -->
+                                <DataTemplate DataType="{x:Type chat:ComposerChip}">
+                                    <Grid x:Name="Card" Margin="0,0,8,6" ToolTip="{Binding Tooltip}" Background="Transparent">
+                                        <Border Width="64" Height="64" CornerRadius="8" BorderThickness="1" Cursor="Hand"
+                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" MouseLeftButtonUp="ChipPicture_Click"
+                                                Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
+                                            <Border.Background>
+                                                <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                            </Border.Background>
+                                            <Border.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Copy Image" Click="CopyChipPicture_Click" />
+                                                    <MenuItem Header="Save Image As…" Click="SaveChipPicture_Click" />
+                                                    <MenuItem Header="Open Image" Click="OpenChipPicture_Click" />
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <!-- Still being read (OCR): the spinner shows over the picture. -->
+                                            <Border CornerRadius="7" Background="#80000000"
+                                                    Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}">
+                                                <infra:Spinner Width="14" Height="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
                                         </Border>
-                                    </Border>
-                                    <Grid Width="14" Margin="0,0,6,0" VerticalAlignment="Center"
-                                          Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
-                                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{Binding Glyph}"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
-                                        <infra:Spinner Width="11" Height="11" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                                                       Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}" />
+                                        <!-- A file from the disk: right-click to copy its path or show it in Explorer (not a paste). -->
+                                        <Border Height="64" CornerRadius="8" BorderThickness="1" Padding="7,6,26,6"
+                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                ContextMenuService.IsEnabled="{Binding HasSource}"
+                                                Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
+                                            <Border.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Copy Path" Click="CopyChipPath_Click" />
+                                                    <MenuItem Header="Show in Explorer" Click="RevealChip_Click" />
+                                                </ContextMenu>
+                                            </Border.ContextMenu>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Border Width="40" Height="50" CornerRadius="5" Margin="0,0,9,0" VerticalAlignment="Center"
+                                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                                    <Grid>
+                                                        <TextBlock Text="{Binding TypeLabel}" FontSize="11" FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                   Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+                                                        <infra:Spinner Width="14" Height="14" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                                       Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}" />
+                                                    </Grid>
+                                                </Border>
+                                                <StackPanel VerticalAlignment="Center" MaxWidth="200">
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding ShowsName, Converter={StaticResource BoolToVisibility}}" />
+                                                    <TextBlock Text="{Binding Detail}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                    <Button Style="{StaticResource SubtleButton}" Padding="0" Margin="0,2,0,0" HorizontalAlignment="Left"
+                                                            Click="EditPasted_Click" Content="View or edit" FontSize="11"
+                                                            ToolTip="View or edit the pasted text" AutomationProperties.Name="View or edit the pasted text"
+                                                            Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border x:Name="RemoveBadge" CornerRadius="10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
+                                                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Opacity="0">
+                                            <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
+                                                    MinWidth="20" MinHeight="20" Padding="3" Click="RemoveAttachment_Click"
+                                                    ToolTip="Remove attachment" AutomationProperties.Name="Remove attachment" />
+                                        </Border>
                                     </Grid>
-                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="200"
-                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"
-                                               Visibility="{Binding ShowsName, Converter={StaticResource BoolToVisibility}}" />
-                                    <TextBlock Text="{Binding Label}" FontSize="11.5" MaxWidth="380" TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Edit}" FontSize="10"
-                                            MinWidth="20" MinHeight="20" Padding="3" Margin="6,0,0,0" Click="EditPasted_Click"
-                                            ToolTip="View or edit the pasted text" AutomationProperties.Name="View or edit the pasted text"
-                                            Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}}" />
-                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
-                                            MinWidth="20" MinHeight="20" Padding="3" Margin="2,0,0,0" Click="RemoveAttachment_Click"
-                                            ToolTip="Remove attachment" AutomationProperties.Name="Remove attachment" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                                    <DataTemplate.Triggers>
+                                        <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                        </Trigger>
+                                        <Trigger SourceName="Card" Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                        </Trigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <!-- Pictures and files the prompt names by path ("Attached image: C:\…", a recalled prompt): dashed cards while
+                             the line is in the box. Sending attaches each one again; × takes its line out. -->
+                        <ItemsControl x:Name="ReferenceList" Margin="0,0,0,6" Visibility="Collapsed">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type chat:ReferenceCard}">
+                                    <Grid x:Name="Card" Margin="0,0,8,6" ToolTip="{Binding Tooltip}" Background="Transparent">
+                                        <Grid.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Copy Image" Click="CopyReferencePicture_Click"
+                                                          Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
+                                                <MenuItem Header="Save Image As…" Click="SaveReferencePicture_Click"
+                                                          Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
+                                                <MenuItem Header="Open Image" Click="OpenReference_Click"
+                                                          Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
+                                                <MenuItem Header="Copy Path" Click="CopyReferencePath_Click" />
+                                                <MenuItem Header="Show in Explorer" Click="RevealReference_Click" />
+                                            </ContextMenu>
+                                        </Grid.ContextMenu>
+                                        <Rectangle RadiusX="8" RadiusY="8" StrokeThickness="1" StrokeDashArray="4 3"
+                                                   Stroke="{DynamicResource TextFillColorTertiaryBrush}" />
+                                        <Border Width="64" Height="64" CornerRadius="8" Margin="1" Cursor="Hand" MouseLeftButtonUp="ReferencePicture_Click"
+                                                Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
+                                            <Border.Background>
+                                                <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                            </Border.Background>
+                                        </Border>
+                                        <Border Height="64" Padding="8,6,26,6"
+                                                Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Border Width="40" Height="50" CornerRadius="5" Margin="0,0,9,0" VerticalAlignment="Center"
+                                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                                    <TextBlock Text="{Binding TypeLabel}" FontSize="11" FontWeight="SemiBold"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                </Border>
+                                                <StackPanel VerticalAlignment="Center" MaxWidth="200">
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock x:Name="ReferenceDetail" Text="{Binding Detail}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                               Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border x:Name="RemoveBadge" CornerRadius="10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
+                                                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Opacity="0">
+                                            <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
+                                                    MinWidth="20" MinHeight="20" Padding="3" Click="RemoveReference_Click"
+                                                    ToolTip="Take its line out of the prompt" AutomationProperties.Name="Take its line out of the prompt" />
+                                        </Border>
+                                    </Grid>
+                                    <DataTemplate.Triggers>
+                                        <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                        </Trigger>
+                                        <Trigger SourceName="Card" Property="IsKeyboardFocusWithin" Value="True">
+                                            <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding Unsendable}" Value="True">
+                                            <Setter TargetName="ReferenceDetail" Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
 
                 <!-- Where a walk through the earlier prompts is (Ctrl+Up / Ctrl+Down). -->
                 <TextBlock x:Name="RecallLabel" Style="{StaticResource MetaText}" Visibility="Collapsed" Margin="2,0,0,4" />
@@ -825,6 +1040,32 @@
                     </DockPanel>
                 </Border>
 
+                <!-- Voice input (Ctrl+Shift+Space) listening, or why it couldn't. -->
+                <Border x:Name="VoiceBar" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                    <DockPanel>
+                        <Button x:Name="VoiceStopButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="8,1" FontSize="11.5"
+                                Margin="8,0,0,0" Click="VoiceStop_Click" ToolTip="Stop listening (Ctrl+Shift+Space or Esc)"
+                                AutomationProperties.Name="Stop listening">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="{x:Static infra:Icons.Stop}" Margin="0,0,5,0"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="Stop" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="VoiceDismissButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}"
+                                FontSize="8" MinWidth="20" MinHeight="20" Padding="3" Margin="4,0,0,0" Click="VoiceDismiss_Click"
+                                ToolTip="Dismiss" AutomationProperties.Name="Dismiss" />
+                        <Button x:Name="VoiceSettingsButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="8,1" FontSize="11.5"
+                                Margin="8,0,0,0" Click="VoiceSettings_Click" Content="Open Settings"
+                                ToolTip="Open the Windows Settings page that fixes this" />
+                        <TextBlock x:Name="VoiceHint" DockPanel.Dock="Right" Style="{StaticResource MetaText}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="VoiceGlyph" Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Microphone}" Margin="0,0,8,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        <TextBlock x:Name="VoiceStatus" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
+
                 <!-- Input row -->
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -832,8 +1073,13 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="AttachButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Add}" VerticalAlignment="Bottom"
-                            Margin="0,0,6,3" Click="Attach_Click" ToolTip="Attach an image or file" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <Button x:Name="AttachButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Add}" VerticalAlignment="Bottom"
+                                Margin="0,0,2,3" Click="Attach_Click" ToolTip="Attach an image or file" />
+                        <Button x:Name="MicButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Microphone}" VerticalAlignment="Bottom"
+                                Margin="0,0,6,3" Click="Mic_Click" ToolTip="Voice input: type by talking (Ctrl+Shift+Space)"
+                                AutomationProperties.Name="Start voice input" />
+                    </StackPanel>
                     <Border x:Name="ComposerBorder" Grid.Column="1" CornerRadius="8" BorderThickness="1"
                             Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
                         <!-- At most 200 px tall, scrolling inside itself; a paste over 400 lines or 20,000 characters becomes a chip

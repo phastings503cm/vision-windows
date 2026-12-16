@@ -115,6 +115,66 @@ public static class ShellIntegration
         SetFolderMenu(true);
     }
 
+    // MARK: - vision:// links and the Jump List
+
+    private const string LinkProtocolKey = @"Software\Classes\" + Vision.Core.VisionLink.Scheme;
+
+    /// <summary>Make <c>vision://</c> links open this copy of Vision (per user, no admin rights): Windows runs
+    /// <c>"Vision.exe" --link "&lt;link&gt;"</c>, which hands the link to the running app. The installer registers it too; this
+    /// serves the portable zip, and a copy that moved. Nothing is written when links already reach this executable (an
+    /// all-users install registers them for everyone). False when Windows refused the change.</summary>
+    public static bool RegisterLinkProtocol()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Unknown executable path.");
+            var wanted = Vision.Core.VisionLink.ProtocolCommand(exe);
+            using (var current = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(Vision.Core.VisionLink.Scheme + @"\shell\open\command"))
+            {
+                if (current?.GetValue(null) is string command && string.Equals(command, wanted, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(LinkProtocolKey);
+            key.SetValue(null, "URL:Vision link");
+            key.SetValue("URL Protocol", "");
+            using (var icon = key.CreateSubKey("DefaultIcon")) icon.SetValue(null, $"\"{exe}\",0");
+            using (var open = key.CreateSubKey(@"shell\open\command")) open.SetValue(null, wanted);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The taskbar icon's Jump List: New agent and Run a goal, each a <c>vision://</c> link that opens the launcher (the
+    /// Windows counterpart of the Mac's Shortcuts actions).</summary>
+    public static void ApplyJumpList(System.Windows.Application app)
+    {
+        try
+        {
+            if (Environment.ProcessPath is not { } exe) return;
+            var list = new System.Windows.Shell.JumpList();
+            list.JumpItems.Add(Item("New agent", "Type a task for an agent that works in the background", Vision.Core.VisionLink.NewAgent));
+            list.JumpItems.Add(Item("Run a goal", "Type a goal: the agent keeps working until it's done", Vision.Core.VisionLink.RunGoal));
+            System.Windows.Shell.JumpList.SetJumpList(app, list);
+            list.Apply();
+
+            System.Windows.Shell.JumpTask Item(string title, string description, string link) => new()
+            {
+                Title = title,
+                Description = description,
+                ApplicationPath = exe,
+                Arguments = $"{Vision.Core.VisionLink.ArgumentFlag} {link}",
+                IconResourcePath = exe,
+                IconResourceIndex = 0,
+            };
+        }
+        catch (Exception)
+        {
+            // The taskbar can do without it.
+        }
+    }
+
     /// <summary>Move a file or folder to the Recycle Bin (recoverable). Returns false on failure.</summary>
     public static bool MoveToRecycleBin(string path)
     {
