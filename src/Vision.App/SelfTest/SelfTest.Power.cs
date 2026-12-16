@@ -106,6 +106,21 @@ public sealed partial class SelfTest
             await Settle(1000);
             Capture(window, "checkpoint-row");
 
+            // The reply's footer, and the changed-files panel (Ctrl+Shift+G) over the whole chat, its first file's diff showing.
+            if (chat.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m.IsAssistant) is { } answer)
+                answer.Stats = new GenerationStats(1234, true, 48.2, 0.8, 26.0);
+            model.Config.ChangedFilesWholeChat = true;
+            window.ShowChangedFilesPanel();
+            await Settle(1000);
+            window.SelfTestChangedFiles.SelfTestSelectFirst();
+            await Settle(800);
+            var listed = window.SelfTestChangedFiles.SelfTestRows;
+            Note($"changed files: {ChangedFiles.Totals(listed)}");
+            if (listed.Count != 3) throw new InvalidOperationException($"the changed-files panel listed {listed.Count} files, not 3");
+            Capture(window, "changed-files");
+            window.ShowQueuePanel(false);
+            model.Config.ChangedFilesWholeChat = false;
+
             var rewind = new RewindWindow(model, chat, turn.Id, stock) { Owner = window };
             await ShowAndCapture(rewind, "rewind");
 

@@ -185,14 +185,15 @@ public static class CheckpointRewind
         return string.Join("\n\n", parts);
     }
 
-    /// <summary>The unified diff of one file across the turn, or a sentence saying why there is none.</summary>
-    public static string Diff(CheckpointStore store, CheckpointFile file, string? root = null)
+    /// <summary>The unified diff of one file across the turn, or a sentence saying why there is none. With <paramref name="current"/>,
+    /// what the file holds now is what the turn left (a turn still running keeps nothing until it ends).</summary>
+    public static string Diff(CheckpointStore store, CheckpointFile file, string? root = null, bool current = false)
     {
         var name = Display(file.Path, root);
-        if (file.Skipped is { } skipped && (file.Before is null || file.After is null || !store.Has(file.Before) || !store.Has(file.After)))
+        if (file.Skipped is { } skipped && (file.Before is null || file.After is null || !store.Has(file.Before) || (!current && !store.Has(file.After))))
             return $"No diff: {skipped}.";
         var before = file.Before is { } b ? store.Get(b) : [];
-        var after = file.IsLate ? TurnRecorder.ReadOrNull(file.Path) ?? [] : file.After is { } a ? store.Get(a) : [];
+        var after = file.IsLate || current ? TurnRecorder.ReadOrNull(file.Path) ?? [] : file.After is { } a ? store.Get(a) : [];
         if (before is null) return "The earlier content is no longer kept.";
         if (after is null) return "The turn's content is no longer kept.";
         var beforeText = FileText.Decode(before)?.Text;

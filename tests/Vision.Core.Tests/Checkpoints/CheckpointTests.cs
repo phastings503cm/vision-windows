@@ -367,6 +367,39 @@ public sealed class CheckpointTests : IDisposable
     }
 
     [Fact]
+    public void TheFilesACommandNamesAreKeptJustBeforeItRunsInAnyFolder()
+    {
+        // Not a git repository: only what the command itself names is followed (the Mac's reading of a command).
+        var old = _tools.Root.Write("old.txt", "old\n");
+        var notes = _tools.Root.Write("notes.md", "v1\n");
+        var (recorder, _) = Open();
+        var command = "rm old.txt && sed -i 's/v1/v2/' notes.md && echo hi > out.txt 2> err.log";
+        var before = recorder.BeforeShell(_tools.Root.Path, ShellTargets.Of(command, ShellKind.Bash, _tools.Root.Path));
+        Assert.NotNull(before);
+        Assert.Null(before.RepoRoot);
+        // "The command".
+        File.Delete(old);
+        File.WriteAllText(notes, "v2\n");
+        var made = _tools.Root.Write("out.txt", "hi\n");
+        _tools.Root.Write("err.log", "");
+        var found = recorder.AfterShell(before, "run_shell_command");
+
+        Assert.Equal([(made, FileChangeKind.Created), (notes, FileChangeKind.Modified), (old, FileChangeKind.Deleted)],
+            found.Select(c => (c.Path, c.Kind)).OrderBy(c => c.Kind));
+        var turn = recorder.Finish()!;
+        Assert.Equal(3, turn.Changed.Count); // never err.log (2> writes the command's errors, not a file it means to make)
+        Assert.Equal("old\n", Text(Store.Get(turn.Files.Single(f => f.Path == old).Before!)));
+        Assert.Equal("v1\n", Text(Store.Get(turn.Files.Single(f => f.Path == notes).Before!)));
+        Assert.Equal(CheckpointChange.Created, turn.Files.Single(f => f.Path == made).Change);
+
+        // So the turn rewinds like any other.
+        CheckpointRewind.Apply(Store, CheckpointRewind.Plan(Store, turn), includeConflicts: false);
+        Assert.Equal("old\n", File.ReadAllText(old));
+        Assert.Equal("v1\n", File.ReadAllText(notes));
+        Assert.False(File.Exists(made));
+    }
+
+    [Fact]
     public void GitStatusPathsIncludeBothSidesOfARename() =>
         Assert.Equal(["a.txt", "new name.txt", "old.txt"], GitFiles.ParseStatus(" M a.txt\0R  new name.txt\0old.txt\0"));
 }

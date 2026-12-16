@@ -11,12 +11,16 @@ namespace Vision.Core;
 // file that was clean — git's own copy, else nothing (the command created it). Ignored files (build output) are never
 // looked at. The same rules and git flags as Vision for macOS (GitChanges.swift).
 
-/// <summary>The files of a repository git listed before a shell command, as they were then.</summary>
+/// <summary>The files of a repository git listed before a shell command, and the files the command names (see
+/// <see cref="ShellTargets"/>), as they were then.</summary>
 public sealed class ShellSnapshot
 {
-    public required string RepoRoot { get; init; }
+    /// <summary>The repository, or null when the folder isn't in one (then only <see cref="Named"/> files are followed).</summary>
+    public string? RepoRoot { get; init; }
     /// <summary>Full path → SHA-256 of the file before the command (null = it was missing), for files git listed as changed.</summary>
-    public required IReadOnlyDictionary<string, string?> Dirty { get; init; }
+    public IReadOnlyDictionary<string, string?> Dirty { get; init; } = new Dictionary<string, string?>();
+    /// <summary>Full path → SHA-256 before the command (null = missing), for the files the command itself names.</summary>
+    public IReadOnlyDictionary<string, string?> Named { get; init; } = new Dictionary<string, string?>();
 }
 
 /// <summary>The git commands checkpoints need, with a short timeout each. Every method answers null when git isn't installed,

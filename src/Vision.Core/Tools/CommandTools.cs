@@ -32,8 +32,9 @@ public sealed class RunShellCommandTool : IToolExecutor
         var timeoutSec = Math.Clamp(JsonArgs.Int(args, "timeout", 120), 5, 600);
         var timeout = TimeSpan.FromSeconds(timeoutSec);
 
-        // What the command changes is found through git afterwards (its tracked files), so the turn can be rewound.
-        var snapshot = context.Checkpoint?.BeforeShell(context.Workspace);
+        // What the command changes is kept so the turn can be rewound: the files it names, just before it runs, and its tracked
+        // files' changes, found through git afterwards.
+        var snapshot = context.Checkpoint?.BeforeShell(context.Workspace, ShellTargets.Of(command, context.Shell.Kind, context.Workspace));
         IReadOnlyList<FileChange> changed = [];
         ShellResult result;
         try

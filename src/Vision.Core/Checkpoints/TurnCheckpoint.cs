@@ -49,6 +49,15 @@ public sealed class CheckpointFile
     /// <summary>The file ended the turn holding what it began it with (changed and put back): no change.</summary>
     [JsonIgnore] public bool Unchanged => !IsLate && Before == After;
 
+    /// <summary><see cref="Before"/> for a file the turn changed before Vision could look at it (Claude Code edited it with its own
+    /// tools and didn't say what it held): it existed, but what it held is unknown. No object has this name, so there is no diff, and
+    /// the file is <see cref="Skipped"/> (a rewind leaves it alone).</summary>
+    public const string NotSeen = "not-seen";
+
+    /// <summary>Its lines were counted (<see cref="Added"/>/<see cref="Removed"/> mean something). A file whose content wasn't kept
+    /// has no counts.</summary>
+    [JsonIgnore] public bool Counted => Skipped is null || Added + Removed > 0;
+
     public CheckpointFile Clone() => (CheckpointFile)MemberwiseClone();
 }
 
@@ -69,6 +78,10 @@ public sealed class TurnCheckpoint
     public DateTimeOffset? RewoundAt { get; set; }
     /// <summary>The folder the agent worked in (paths are shown relative to it). Windows only.</summary>
     public string? Workspace { get; set; }
+
+    /// <summary>The turn still running, measured as it is now (<see cref="TurnRecorder.Measure"/>): its files' <see cref="CheckpointFile.After"/>
+    /// hashes name no kept object — what is on disk now stands for them. Never saved.</summary>
+    [JsonIgnore] public bool Running { get; set; }
 
     /// <summary>The files that changed (a file edited and then put back is no change).</summary>
     [JsonIgnore] public IReadOnlyList<CheckpointFile> Changed => Files.Where(f => !f.Unchanged).ToList();
