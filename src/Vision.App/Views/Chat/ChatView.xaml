@@ -730,12 +730,20 @@
                 </DockPanel>
                 <Border x:Name="WorktreeCreating" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
                         Background="{DynamicResource SubtleFillColorSecondaryBrush}">
-                    <StackPanel Orientation="Horizontal">
-                        <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                        <TextBlock Text="Creating worktree…" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <TextBlock Text="Your message runs in its own branch once it's ready." Style="{StaticResource MetaText}"
-                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
+                    <DockPanel>
+                        <!-- Stop (Ctrl+.) while git works: once it is done the message goes back to the box instead of running. -->
+                        <Button x:Name="WorktreeStopButton" DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="8,1"
+                                Margin="8,0,0,0" VerticalAlignment="Center" Click="WorktreeStop_Click"
+                                ToolTip="Don't run the message: it comes back to the box once git is done (Ctrl+.)">
+                            <TextBlock Text="Stop" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                        </Button>
+                        <StackPanel Orientation="Horizontal">
+                            <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Creating worktree…" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="WorktreeCreatingText" Text="Your message runs in its own branch once it's ready."
+                                       Style="{StaticResource MetaText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
                 </Border>
                 <Border x:Name="WorktreeFailed" CornerRadius="8" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed"
                         Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">

@@ -17,6 +17,8 @@ public sealed class AutoWorktreeHostTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vision-autoworktree-{Guid.NewGuid():N}");
     private readonly FakeModelServer _server = new();
+    /// <summary>Automatic merges so far, read from the fake server's thread.</summary>
+    private int _mergesSeen;
 
     public AutoWorktreeHostTests()
     {
@@ -301,7 +303,9 @@ public sealed class AutoWorktreeHostTests : IDisposable
         try
         {
             var main = await UseWorktrees(host, repo);
-            host.Config.SetAutoMerge(main, true);
+            // The switch as code mode turns it on, for the folder that is open: kept under the repository, as git names it.
+            host.SetAutoMergeFor(repo, true);
+            Assert.True(host.Config.AutoMerges(main));
             _server.Reset((_, n) => n == 1
                 ? new FakeReply.ToolCall("write_file", JsonSerializer.Serialize(new { file_path = "totals.txt", content = "42\n" }))
                 : new FakeReply.Text("Added the totals file."));
@@ -332,6 +336,259 @@ public sealed class AutoWorktreeHostTests : IDisposable
             host.StopAll();
             await Task.Delay(50);
         }
+    });
+
+    private static bool IsSubagent(SeenRequest request) =>
+        request.System.StartsWith("You are a focused subagent", StringComparison.Ordinal);
+
+    [Fact]
+    public void ATurnCutOffByTheStepLimitIsNotMergedAndTheOneThatFinishesIs() => UiThread.Run(async () =>
+    {
+        var repo = Repo();
+        var host = MakeHost();
+        var merges = new List<WorktreeAutoMergeResult>();
+        host.AutoMerged += (_, result) => merges.Add(result);
+        try
+        {
+            await UseWorktrees(host, repo);
+            host.SetAutoMergeFor(repo, true);
+            // A file, then every step different (no repeat detector fires): only the step limit ends the turn. It says what it is
+            // doing as it goes, so the turn has closing words and passes validation: only the step limit marks it unfinished.
+            _server.Reset((_, n) => n == 1
+                ? new FakeReply.ToolCall("write_file", JsonSerializer.Serialize(new { file_path = "half.txt", content = "half\n" }), "Starting with the totals.")
+                : new FakeReply.ToolCall("todo_write", $$"""{"todos":[{"content":"step {{n}}","status":"in_progress"}]}""", $"On to step {n}."));
+            var vm = host.NewSession(repo);
+            host.Send("Refactor the totals", vm.Id, codeChat: true);
+            await WaitUntil("the step limit", () => !vm.Running && Notes(vm).Any(n => n.Contains("Stopped after", StringComparison.Ordinal)), seconds: 120);
+            await Task.Delay(500);
+            // Mid-work, whatever it said: nothing committed, nothing merged (not even tried).
+            Assert.Equal(PromptOutcome.Completed, vm.PromptHistory[^1].Outcome);
+            Assert.Empty(merges);
+            Assert.False(vm.AutoMerging);
+            Assert.NotEqual(0, Git(repo, "cat-file", "-e", "main:half.txt"));
+
+            // "Keep going" finishes the work, and that turn merges it.
+            _server.Reset((_, _) => new FakeReply.Text("Carried on, and done."));
+            host.Send("keep going", vm.Id, codeChat: true);
+            await WaitUntil("the merge", () => merges.Count == 1, seconds: 60);
+            Assert.True(merges[0].Merged);
+            Assert.Equal(0, Git(repo, "cat-file", "-e", "main:half.txt"));
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    }, TimeSpan.FromSeconds(240));
+
+    [Fact]
+    public void WhatTheChatQueuedWaitsForTheMergeAndNothingIsSentDuringIt() => Run(async () =>
+    {
+        var repo = Repo();
+        var host = MakeHost();
+        var merges = new List<WorktreeAutoMergeResult>();
+        host.AutoMerged += (_, result) => merges.Add(result);
+        try
+        {
+            await UseWorktrees(host, repo);
+            host.SetAutoMergeFor(repo, true);
+            var mergedFirst = new List<bool>();
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _server.Reset((request, n) =>
+            {
+                if (n == 1) return new FakeReply.ToolCall("write_file", JsonSerializer.Serialize(new { file_path = "totals.txt", content = "42\n" }));
+                if (n == 2) return new FakeReply.Gated(gate.Task, "Added the totals file.");
+                // The queued task's first request: the merge must be done by now.
+                lock (mergedFirst) mergedFirst.Add(Volatile.Read(ref _mergesSeen) > 0);
+                return new FakeReply.Text("Tests added.");
+            });
+            host.AutoMerged += (_, _) => Interlocked.Increment(ref _mergesSeen);
+            var vm = host.NewSession(repo);
+            host.Send("Add the totals", vm.Id, codeChat: true);
+            await WaitUntil("the turn waits on its reply", () => vm.Running && _server.Seen.Count == 2);
+            // Queued while the turn works: it runs after the turn — and after the merge the turn sets off.
+            Assert.NotNull(host.AddToTasks(vm.Id, "Now add tests"));
+            gate.SetResult();
+            await WaitUntil("the queued task ran", () => _server.Seen.Count == 3 && !vm.Running && !vm.AutoMerging, seconds: 60);
+            Assert.True(Assert.Single(mergedFirst));
+            // (The queued task's own turn changed nothing, so its merge found nothing to merge.)
+            Assert.Single(merges, m => m.Merged);
+
+            // While Vision merges, a message waits in the box with the reason.
+            vm.AutoMerging = true;
+            Assert.NotNull(AgentHost.WorktreeHold(vm));
+            host.Send("one more thing", vm.Id, codeChat: true);
+            Assert.Contains(AgentHost.WorktreeHold(vm)!, Notes(vm));
+            Assert.False(vm.Running);
+            vm.AutoMerging = false;
+            Assert.Equal(3, _server.Seen.Count);
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
+    [Fact]
+    public void AutoMergeWaitsForBackgroundAgentsAndTheTurnThatPicksThemUpMergesIt() => Run(async () =>
+    {
+        var repo = Repo();
+        var host = MakeHost();
+        var merges = new List<WorktreeAutoMergeResult>();
+        host.AutoMerged += (_, result) => merges.Add(result);
+        try
+        {
+            await UseWorktrees(host, repo);
+            host.SetAutoMergeFor(repo, true);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _server.Reset((request, _) =>
+            {
+                if (IsSubagent(request)) return new FakeReply.Gated(release.Task, "Report: the tests are written.");
+                if (request.Fresh && request.LastUser.Contains("Your background agents finished", StringComparison.Ordinal))
+                    return new FakeReply.Text("The agent's tests are in; all done.");
+                if (request.Fresh) return new FakeReply.ToolCall("write_file", JsonSerializer.Serialize(new { file_path = "totals.txt", content = "42\n" }));
+                if (request.Messages.Count(m => m.Role == "tool") == 1)
+                    return new FakeReply.ToolCall("agent", """{"description":"tests","prompt":"write the tests","run_in_background":true}""");
+                return new FakeReply.Text("Added the totals; an agent is writing the tests.");
+            });
+            var vm = host.NewSession(repo);
+            host.Send("Add the totals", vm.Id, codeChat: true);
+            await WaitUntil("the turn ends with its agent still working", () =>
+                !vm.Running && Notes(vm).Contains(WorktreeAutoMerge.WaitsForBackgroundAgents), seconds: 60);
+            await Task.Delay(300);
+            Assert.Empty(merges);
+            Assert.NotEqual(0, Git(repo, "cat-file", "-e", "main:totals.txt"));
+
+            // The agent reports; the turn that picks it up finishes, and merges it all.
+            release.SetResult();
+            await WaitUntil("the merge", () => merges.Count == 1, seconds: 60);
+            Assert.True(merges[0].Merged);
+            Assert.Equal(0, Git(repo, "cat-file", "-e", "main:totals.txt"));
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
+    [Fact]
+    public void CtrlEnterOnAnEmptyCodeChatMakesItsWorktreeAndWhatIsQueuedRunsThere() => Run(async () =>
+    {
+        var repo = Repo();
+        var host = MakeHost();
+        try
+        {
+            await UseWorktrees(host, repo);
+            var vm = host.NewSession(repo);
+            // On a free, empty code chat, "Add to tasks" would run the first message at once in the checkout: it is sent instead.
+            Assert.True(host.FirstTaskMakesWorktree(vm, "Fix the login bug", hasAttachments: false, codeChat: true));
+            Assert.False(host.FirstTaskMakesWorktree(vm, "Fix the login bug", hasAttachments: false, codeChat: false)); // Chat mode
+            Assert.False(host.FirstTaskMakesWorktree(vm, "/help", hasAttachments: false, codeChat: true));
+
+            // (What the composer does then.)
+            host.Send("Fix the login bug", vm.Id, codeChat: true);
+            Assert.IsType<WorktreeSetup.Creating>(vm.WorktreeSetup);
+            // Queued while git works: an ordinary task, held until the first message runs — there.
+            Assert.False(host.FirstTaskMakesWorktree(vm, "Then add a test", hasAttachments: false, codeChat: true));
+            Assert.NotNull(host.AddToTasks(vm.Id, "Then add a test"));
+            await WaitUntil("both ran", () => _server.Seen.Count == 2 && !vm.Running, seconds: 60);
+
+            var reference = host.WorktreeFor(vm.Id);
+            Assert.NotNull(reference);
+            Assert.All(_server.Seen, r => Assert.Contains("Project folder: " + reference!.WorktreePath, r.System, StringComparison.Ordinal));
+            Assert.Contains("Fix the login bug", _server.Seen[0].LastUser, StringComparison.Ordinal);
+            Assert.Contains("Then add a test", _server.Seen[1].LastUser, StringComparison.Ordinal);
+            // Begun: no more first messages.
+            Assert.False(host.FirstTaskMakesWorktree(vm, "And another", hasAttachments: false, codeChat: true));
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
+    [Fact]
+    public void StopWhileGitWorksSaysSoUntilGitIsDone() => Run(async () =>
+    {
+        var repo = Repo();
+        var host = MakeHost();
+        try
+        {
+            await UseWorktrees(host, repo);
+            var vm = host.NewSession(repo);
+            host.Send("Fix the login bug", vm.Id, codeChat: true);
+            host.StopSession(vm.Id);
+            Assert.True(vm.WorktreeSetup is WorktreeSetup.Creating { Stopping: true });
+            await WaitUntil("the message back", () => vm.ReturnedMessage is not null && vm.WorktreeSetup is null);
+            Assert.Empty(_server.Seen);
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
+    [Fact]
+    public void TheAutoMergeSwitchIsTheRepositorysWhicheverOfItsFoldersIsOpen() => Run(async () =>
+    {
+        var repo = Repo();
+        var web = Path.Combine(repo, "web");
+        Directory.CreateDirectory(web);
+        var host = MakeHost();
+        try
+        {
+            // Before git has said, a folder stands for itself.
+            Assert.Equal(web, host.RepositoryFor(web));
+            var main = await host.ResolveRepositoryAsync(web);
+            Assert.NotNull(main);
+            Assert.Equal(main, host.RepositoryFor(web));
+            Assert.Equal(main, await host.ResolveRepositoryAsync(repo));
+
+            // Turned on with a subfolder open: the repository's chats (and its worktree chats, keyed by git's path) see it.
+            host.SetAutoMergeFor(web, true);
+            Assert.True(host.Config.AutoMerges(main));
+            Assert.True(host.AutoMergesFolder(web));
+            Assert.True(host.AutoMergesFolder(repo));
+            Assert.True(host.AutoMergeOn(host.NewSession(web)));
+            host.SetAutoMergeFor(web, false);
+            Assert.False(host.AutoMergesFolder(repo));
+
+            // One kept under the folder itself (an earlier build kept it per folder) still counts, and off clears it.
+            host.Config.SetAutoMerge(web, true);
+            Assert.True(host.AutoMergesFolder(web));
+            host.SetAutoMergeFor(web, false);
+            Assert.False(host.AutoMergesFolder(web));
+            Assert.False(host.Config.AutoMerges(web));
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
+    [Fact]
+    public void UseWorktreeIsKeptPerRepositoryInTheSettingsFile() => Run(() =>
+    {
+        var repo = Path.Combine(_dir, "app");
+        var other = Path.Combine(_dir, "other");
+        var settings = Path.Combine(_dir, "worktree-settings.json");
+        var config = new AppConfig(settings);
+        Assert.False(config.UsesWorktrees(repo));
+        config.SetUsesWorktrees(repo + Path.DirectorySeparatorChar, true); // the same folder, however it is spelled
+        config.SaveNow();
+        var reloaded = new AppConfig(settings);
+        Assert.True(reloaded.UsesWorktrees(repo));
+        Assert.False(reloaded.UsesWorktrees(other));
+        reloaded.SetUsesWorktrees(repo, false);
+        reloaded.SaveNow();
+        Assert.False(new AppConfig(settings).UsesWorktrees(repo));
+        Assert.DoesNotContain("WorktreeProjects", File.ReadAllText(settings), StringComparison.Ordinal);
+        return Task.CompletedTask;
     });
 
     [Fact]

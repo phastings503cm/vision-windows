@@ -657,8 +657,9 @@ public sealed partial class AgentHost
     private void PumpChatTasks(string chatId)
     {
         if (IsQueueRunning(chatId) || _chatTasksPaused.ContainsKey(chatId) || !Config.IsConfigured) return;
-        // The chat's first message is waiting on its worktree: what it queued runs after that message, there.
-        if (Session(chatId)?.WorktreeSetup is not null) return;
+        // The chat's first message is waiting on its worktree: what it queued runs after that message, there. And while Vision
+        // merges the chat's worktree back, what is queued waits for the merge (it pumps again when done).
+        if (Session(chatId) is { WorktreeSetup: not null } or { AutoMerging: true }) return;
         if (Queue.NextTaskFor(chatId) is not { AsPrompt: true }) return;
         StartQueue(chatId, resumeOnLaunch: false);
     }

@@ -70,6 +70,8 @@ public partial class CodeModeView : UserControl
             if (e.PropertyName is nameof(AgentHost.SelectedId) or nameof(AgentHost.Selected)) WatchSession(model.Host.Selected);
         };
         WatchSession(model.Host.Selected);
+        // Git said which repository the project is in: the Auto-merge switch is that repository's.
+        model.Host.RepositoriesResolved += UpdateProjectStatus;
         model.Config.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(AppConfig.TerminalFontSize)) Terminal.FontSize = model.Config.TerminalFontSize;
@@ -264,9 +266,9 @@ public partial class CodeModeView : UserControl
         StatusChanges.Visibility = changes.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         // Auto-merge only means something where there is git to merge with. A switch that is on stays in sight even when
         // no branch can be read (a detached HEAD, say), since its chats are still told to merge and it must be turnable off.
-        // A chat's worktree open as the project: the switch is its repository's (that is what its chats merge into).
-        var repository = root is null ? null : _model.Host.RepositoryFor(root);
-        var autoMerge = _model.Config.AutoMerges(repository);
+        // The switch is the repository's (a chat's worktree open as the project: the one it was cut from), as git names it,
+        // so the repository's worktree chats see the same switch (AgentHost.RepositoryFor).
+        var autoMerge = root is not null && _model.Host.AutoMergesFolder(root);
         AutoMergeBox.Visibility = branch is null && !autoMerge ? Visibility.Collapsed : Visibility.Visible;
         AutoMergeBox.IsChecked = autoMerge;
         AutoMergeBox.ToolTip = AutoMerge.Help;
@@ -276,9 +278,8 @@ public partial class CodeModeView : UserControl
     private void AutoMerge_Click(object sender, RoutedEventArgs e)
     {
         if (_model.Project is not { } root) return;
-        var repository = _model.Host.RepositoryFor(root);
-        _model.Config.SetAutoMerge(repository, AutoMergeBox.IsChecked == true);
-        AutoMergeBox.IsChecked = _model.Config.AutoMerges(repository);
+        _model.Host.SetAutoMergeFor(root, AutoMergeBox.IsChecked == true);
+        AutoMergeBox.IsChecked = _model.Host.AutoMergesFolder(root);
     }
 
     private void EditorToggle_Click(object sender, RoutedEventArgs e) => ToggleEditor();

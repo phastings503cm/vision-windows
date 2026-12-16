@@ -108,6 +108,34 @@ public sealed class AutoWorktreeTests
         Assert.False(WorktreeAutoMerge.AfterTurn(true, true, PromptOutcome.Completed, PermissionPreset.Plan)); // changes nothing
         foreach (var unfinished in new[] { PromptOutcome.Failed, PromptOutcome.Stopped, PromptOutcome.Issues, PromptOutcome.NeedsYou })
             Assert.False(WorktreeAutoMerge.AfterTurn(true, true, unfinished, PermissionPreset.WorkspaceWrite));
+        // Completed, but the run didn't get to the end of the work (the step limit, a stall).
+        Assert.False(WorktreeAutoMerge.AfterTurn(true, true, PromptOutcome.Completed, PermissionPreset.WorkspaceWrite, finished: false));
+    }
+
+    private static RunResult Result(string reply = "Done.", bool hitLimit = false, bool stalled = false) =>
+        new([], null, 0, reply, HitIterationLimit: hitLimit, Stalled: stalled);
+
+    [Fact]
+    public void ATurnCutOffOrStalledIsntFinishedWhateverItSaid()
+    {
+        Assert.True(WorktreeAutoMerge.Finished(Result(), validated: true));
+        Assert.True(WorktreeAutoMerge.Finished(Result(), validated: false));
+        // Vision for macOS: finished = !hitIterationLimit.
+        Assert.False(WorktreeAutoMerge.Finished(Result("All done.", hitLimit: true), validated: true));
+        Assert.False(WorktreeAutoMerge.Finished(Result("All done.", stalled: true), validated: true));
+        Assert.False(WorktreeAutoMerge.Finished(Result(hitLimit: true), validated: false));
+    }
+
+    [Fact]
+    public void ATurnNothingValidatedIsHeldToItsClosingWords()
+    {
+        const string failing = "The agents finished.\nBuild FAILED: 2 errors in Totals.cs";
+        // A validated turn's verdict is its outcome (Issues), not this.
+        Assert.True(WorktreeAutoMerge.Finished(Result(failing), validated: true));
+        // The harness's own turn after background agents isn't validated: a failure it reports keeps it from merging.
+        Assert.False(WorktreeAutoMerge.Finished(Result(failing), validated: false));
+        // Quoted in a code block while explaining, it isn't a failure.
+        Assert.True(WorktreeAutoMerge.Finished(Result("Fixed it; it used to say:\n```\nError: totals\n```\nNow it builds."), validated: false));
     }
 
     [Fact]
@@ -117,7 +145,18 @@ public sealed class AutoWorktreeTests
         Assert.Equal(AutoMerge.PromptSection, AutoMerge.SectionFor(true, PermissionPreset.WorkspaceWrite, inWorktree: false));
         Assert.Null(AutoMerge.SectionFor(true, PermissionPreset.Plan, inWorktree: true));
         Assert.Null(AutoMerge.SectionFor(false, PermissionPreset.WorkspaceWrite, inWorktree: true));
-        Assert.Contains("Don't merge", AutoMerge.WorktreePromptSection, StringComparison.Ordinal);
+        Assert.Contains("Don't merge into that branch", AutoMerge.WorktreePromptSection, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheConflictNoticesAdviceIsWhatThePromptAllows()
+    {
+        var reference = new WorktreeRef("/r", "/r-worktrees/x", "vision/x", "main");
+        var notice = new WorktreeAutoMergeResult.Conflict(["a.txt"]).Notice(reference)!;
+        // The notice tells the user to have the agent merge the base into this branch; the prompt must not forbid that.
+        Assert.Contains("Ask the agent to merge “main” into this branch", notice, StringComparison.Ordinal);
+        Assert.Contains("Merging that branch into this one is fine", AutoMerge.WorktreePromptSection, StringComparison.Ordinal);
+        Assert.DoesNotContain("Don't merge, rebase", AutoMerge.WorktreePromptSection, StringComparison.Ordinal);
     }
 
     [Fact]

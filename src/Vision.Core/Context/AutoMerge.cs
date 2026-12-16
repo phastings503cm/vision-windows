@@ -37,8 +37,9 @@ public static class AutoMerge
         "--- Auto-merge ---\n" +
         "Auto-merge is on, and this chat works in its own git worktree and branch. When your turn finishes with changes and " +
         "nothing failed, Vision commits what you left uncommitted and merges this branch into the branch it was cut from by " +
-        "itself. Don't merge, rebase or switch branches yourself, and don't push. If the work isn't done or a test fails, say so: " +
-        "a turn that ends with something failing is not merged.";
+        "itself. Don't merge into that branch, switch branches or push yourself. Merging that branch into this one is fine: " +
+        "that is how a conflict Vision reports gets resolved. If the work isn't done or a test fails, say so: a turn that ends " +
+        "with something failing is not merged.";
 
     /// <summary>The section to add to a chat's system prompt, or null: the switch is off, or the chat is in Plan mode (which
     /// changes nothing, so it merges nothing). A chat in its own worktree (<paramref name="inWorktree"/>) gets the section that

@@ -97,10 +97,10 @@ public sealed partial class AppModel : ObservableObject
         Host.OnFilesChanged = changes => Code.ApplyExternalChanges(changes);
         Code.ImageRequested += path => ImageRequested?.Invoke(path);
         // A chat whose first message made it a worktree: when it is the one on screen, the file tree, editor and terminal
-        // follow it there, as they do when a worktree chat is selected.
+        // follow it there, as they do when a worktree chat is selected — unless that would close something (see FollowChat).
         Host.WorktreeAttached += session =>
         {
-            if (Host.SelectedId == session.Id && session.WorkspacePath is { } path && !SamePath(path, Project)) OpenProject(path, activateSession: false);
+            if (Host.SelectedId == session.Id && session.WorkspacePath is { } path) FollowChat(session, path, automatic: true);
         };
 
         // Reopen the most recent project so the app comes back where it left off.
@@ -158,7 +158,9 @@ public sealed partial class AppModel : ObservableObject
 
     /// <summary>Adopt a folder as the project: it becomes the agent's working directory, the
     /// permission boundary, and the root of the file tree.</summary>
-    public void OpenProject(string path, bool activateSession = true)
+    /// <param name="remember">Put it at the top of Recent Projects (the project the next launch opens). Not for a chat's own
+    /// worktree, which the panes only follow the chat into (Vision for macOS: <c>openProject(remember: false)</c>).</param>
+    public void OpenProject(string path, bool activateSession = true, bool remember = true)
     {
         path = Path.GetFullPath(path);
         if (!Directory.Exists(path))
@@ -168,9 +170,11 @@ public sealed partial class AppModel : ObservableObject
             return;
         }
         Project = path;
-        Config.TouchProject(path);
+        if (remember) Config.TouchProject(path);
         Host.AdoptProject(path);
         Code.Open(path);
+        // Which repository it is in (git, in the background): the Auto-merge switch and "Use worktree" are the repository's.
+        _ = Host.ResolveRepositoryAsync(path);
 
         if (!activateSession) return;
         // Return to this project's most recent chat rather than piling up empty ones.
@@ -192,6 +196,27 @@ public sealed partial class AppModel : ObservableObject
         if (SamePath(Project, path)) CloseProject();
     }
 
+    /// <summary>The file tree, editor and terminal follow a chat into its folder (a chat selected, a new one started, one just
+    /// moved into its own worktree). Re-rooting them closes every editor and ends every terminal, so unsaved edits are asked
+    /// about first (Cancel leaves the panes where they are). A chat's own worktree isn't remembered as a recent project. True
+    /// when the panes are on the chat's folder.</summary>
+    /// <param name="automatic">Nobody asked for it (the chat's first message has just made its worktree): the panes move only
+    /// when nothing would be lost — no unsaved edits and no terminal (a dev server, say) — and otherwise stay, saying so.</param>
+    private bool FollowChat(SessionVM session, string folder, bool automatic = false)
+    {
+        if (SamePath(folder, Project)) return true;
+        if (!Directory.Exists(folder)) return false;
+        if (automatic && (Code.HasUnsavedChanges || Code.HasTerminals))
+        {
+            session.Note($"The file tree, editor and terminal stay on {ProjectName ?? "the project"} so your unsaved edits and terminals aren't closed; " +
+                         "they open the worktree the next time you select this chat.");
+            return false;
+        }
+        if (!Code.ConfirmCloseAll()) return false;
+        OpenProject(folder, activateSession: false, remember: !Host.IsChatWorktree(folder));
+        return true;
+    }
+
     private static bool SamePath(string? a, string? b) =>
         a is not null && b is not null &&
         string.Equals(a.TrimEnd('\\', '/'), b.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
@@ -207,7 +232,7 @@ public sealed partial class AppModel : ObservableObject
         Host.EnsureContextProbe();
         // Following a chat into its project keeps both modes in step. (A chat without a project has none to follow; its
         // scratch folder is not a project.)
-        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd)) OpenProject(cwd, activateSession: false);
+        if (session.WorkspacePath is { } cwd) FollowChat(session, cwd);
     }
 
     public SessionVM NewChat()
@@ -217,7 +242,8 @@ public sealed partial class AppModel : ObservableObject
         // With "Use worktree" on, one started while another chat's worktree is open starts in the repository itself (and the
         // code panes go back there with it).
         var folder = Mode == WorkspaceMode.Code ? Host.NewCodeChatFolder(Project) : Project;
-        if (folder is not null && !SamePath(folder, Project) && Directory.Exists(folder)) OpenProject(folder, activateSession: false);
+        if (folder is not null && !SamePath(folder, Project) && Directory.Exists(folder) && Code.ConfirmCloseAll())
+            OpenProject(folder, activateSession: false, remember: !Host.IsChatWorktree(folder));
         var session = Mode == WorkspaceMode.Code
             ? Host.NewSession(folder, Config.PresetFor(PresetSection.Code))
             : Host.NewSession(Project);
@@ -249,7 +275,8 @@ public sealed partial class AppModel : ObservableObject
 
     public void StopSelected()
     {
-        if (SelectedSession is { Running: true } session) Host.StopSession(session.Id);
+        // Also while git makes the chat's worktree for its first message: the message goes back to the box.
+        if (SelectedSession is { } session && (session.Running || session.WorktreeSetup is WorktreeSetup.Creating)) Host.StopSession(session.Id);
     }
 
     public void StopAll() => Host.StopAll();

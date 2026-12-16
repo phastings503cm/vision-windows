@@ -56,10 +56,23 @@ public static class WorktreeAutoMerge
 {
     /// <summary>True when a finished turn should be followed by an automatic merge: Auto-merge is on for the repository, the
     /// chat works in its own worktree, the turn completed with nothing failed (not stopped, not failed, not waiting on the
-    /// person, no validation issue), and the chat may change things (Plan mode changes nothing, so merges nothing). Whether
-    /// the turn left anything to merge is the worktree's to say (<see cref="GitWorktrees.AutoMerge"/>).</summary>
-    public static bool AfterTurn(bool autoMergeOn, bool inWorktree, PromptOutcome outcome, PermissionPreset preset) =>
-        autoMergeOn && inWorktree && outcome == PromptOutcome.Completed && preset != PermissionPreset.Plan;
+    /// person, no validation issue), its run got to the end of the work (<paramref name="finished"/>, see
+    /// <see cref="Finished"/>), and the chat may change things (Plan mode changes nothing, so merges nothing). Whether the
+    /// turn left anything to merge is the worktree's to say (<see cref="GitWorktrees.AutoMerge"/>).</summary>
+    public static bool AfterTurn(bool autoMergeOn, bool inWorktree, PromptOutcome outcome, PermissionPreset preset, bool finished = true) =>
+        autoMergeOn && inWorktree && outcome == PromptOutcome.Completed && finished && preset != PermissionPreset.Plan;
+
+    /// <summary>Whether a turn's run got to the end of the work, as far as merging goes (Vision for macOS: <c>finished =
+    /// !hitIterationLimit</c>). Cut off by the step limit, or stopped for repeating itself, it is mid-work whatever it said.
+    /// A turn nothing validated (<paramref name="validated"/> false: the harness's own turn after background agents) is
+    /// held to its closing words: one that reports a failure there isn't finished either.</summary>
+    public static bool Finished(RunResult result, bool validated) =>
+        !result.HitIterationLimit && !result.Stalled && (validated || TurnValidation.ReportedError(result.LastReplyText) is null);
+
+    /// <summary>What the chat says when a turn that would merge ends while background agents it launched still work: their
+    /// files are half-written, so nothing is committed until the turn that picks up their reports finishes.</summary>
+    public const string WaitsForBackgroundAgents =
+        "🔀 Auto-merge waits: this chat's background agents are still working. The turn that picks up their results merges it all.";
 }
 
 public sealed partial class GitWorktrees

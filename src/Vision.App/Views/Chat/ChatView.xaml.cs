@@ -919,6 +919,13 @@ public partial class ChatView : UserControl
         RunAutoCorrect();
         var text = ComposedText();
         if (text.Length == 0 && _attachments.Count == 0) return;
+        // An empty "Use worktree" code chat's first message makes the chat's worktree first however it is sent: on a free chat
+        // the task would run at once, in the checkout, so it goes the way Enter sends it.
+        if (_model.Host.FirstTaskMakesWorktree(session, text, _attachments.Count > 0, _model.IsCodeMode))
+        {
+            Send();
+            return;
+        }
         var payload = _attachments.Select(c => c.Attachment).ToList();
         if (_model.Host.AddToTasks(session.Id, text, attachments: payload) is null) return;
         _attachments.Clear();

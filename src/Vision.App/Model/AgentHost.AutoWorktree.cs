@@ -13,9 +13,11 @@ namespace Vision.App.Model;
 // the checkout, try again, or take it back to edit — it never runs anywhere unasked.
 //
 // With Auto-merge on for the repository, a worktree chat's turn that finishes with changes and with nothing failed is merged
-// back by the app itself (GitWorktrees.AutoMerge), one merge at a time. A chat that isn't in a worktree keeps the prompt
-// behaviour. The rules are the core's (AutoWorktree, WorktreeAutoMerge); this is the app side. The same behaviour and words as
-// Vision for macOS (AutoWorktreeSupport.swift, AppTransport.sendInNewWorktree).
+// back by the app itself (GitWorktrees.AutoMerge), one merge at a time; while it merges nothing new starts in the chat (a
+// message, a queued task, the turn after background agents), and while background agents still work it waits for the turn
+// that picks up their results. A chat that isn't in a worktree keeps the prompt behaviour. The rules are the core's
+// (AutoWorktree, WorktreeAutoMerge); this is the app side. The same behaviour and words as Vision for macOS
+// (AutoWorktreeSupport.swift, AppTransport.sendInNewWorktree).
 
 public sealed partial class AgentHost
 {
@@ -38,6 +40,9 @@ public sealed partial class AgentHost
     /// <summary>The worktree chat whose worktree is <paramref name="folder"/>, if any.</summary>
     private WorktreeRef? ChatWorktreeAt(string folder) =>
         AllWorktrees.Values.FirstOrDefault(w => SamePath(w.WorktreePath, folder));
+
+    /// <summary><paramref name="folder"/> is a chat's own worktree (following that chat there doesn't make it a recent project).</summary>
+    public bool IsChatWorktree(string folder) => ChatWorktreeAt(folder) is not null;
 
     /// <summary>True / false once git has said whether <paramref name="folder"/> is in a repository; null until then (see
     /// <see cref="ResolveRepositoryAsync"/>).</summary>
@@ -96,9 +101,29 @@ public sealed partial class AgentHost
         if (WorktreeChoiceKey(folder) is { } key) Config.SetUsesWorktrees(key, on);
     }
 
-    /// <summary>The repository a project folder stands for: a chat's worktree stands for the repository it was cut from (the
-    /// Auto-merge switch is the repository's), any other folder for itself.</summary>
-    public string RepositoryFor(string folder) => ChatWorktreeAt(folder)?.RepoPath ?? folder;
+    /// <summary>The repository a project folder stands for, as git names it: a chat's worktree stands for the repository it
+    /// was cut from, any other folder for its main checkout once git has said (<see cref="ResolveRepositoryAsync"/>), and for
+    /// itself until then. The Auto-merge switch is kept under it, as "Use worktree" is, so a project opened at a subfolder of
+    /// a repository (or by another spelling of its path) and the repository's worktree chats share one switch.</summary>
+    public string RepositoryFor(string folder)
+    {
+        if (ChatWorktreeAt(folder) is { } worktree) return worktree.RepoPath;
+        lock (_mainCheckouts)
+        {
+            return _mainCheckouts.TryGetValue(AppConfig.ProjectKey(folder), out var main) && main is not null ? main : folder;
+        }
+    }
+
+    /// <summary>Auto-merge is on for <paramref name="folder"/>'s repository (<see cref="RepositoryFor"/>). A switch kept under
+    /// the folder itself (turned on before git answered, or by an earlier build, which kept it per folder) counts too.</summary>
+    public bool AutoMergesFolder(string folder) => Config.AutoMerges(RepositoryFor(folder)) || Config.AutoMerges(folder);
+
+    /// <summary>Turn Auto-merge on or off for <paramref name="folder"/>'s repository. Off is off under the folder's own key too.</summary>
+    public void SetAutoMergeFor(string folder, bool on)
+    {
+        Config.SetAutoMerge(RepositoryFor(folder), on);
+        if (!on) Config.SetAutoMerge(folder, false);
+    }
 
     /// <summary>Where a new code chat starts: the open project — except that with "Use worktree" on, one started while another
     /// chat's worktree is open starts in the repository itself (and gets a worktree of its own).</summary>
@@ -138,8 +163,18 @@ public sealed partial class AgentHost
     {
         WorktreeSetup.Creating => "This chat's worktree is still being made; your message is still in the box — send it once the first one is running.",
         WorktreeSetup.Failed => "Your first message is still waiting above the box: send it in your checkout, try the worktree again, or edit it.",
+        _ when vm.AutoMerging => "Vision is merging this chat's work back (Auto-merge) — send again in a moment.",
         _ => null,
     };
+
+    /// <summary>"Add to tasks" (Ctrl+Enter) on an empty "Use worktree" code chat that is free: the task would run at once as the
+    /// chat's first message, in the checkout (a queued task is dispatched as it is), so the composer sends it instead — the
+    /// worktree first, then the message there. False: queue it as usual (what is queued while the first message waits on its
+    /// worktree runs after it, there).</summary>
+    public bool FirstTaskMakesWorktree(SessionVM vm, string text, bool hasAttachments, bool codeChat) =>
+        vm.WorktreeSetup is null && !vm.AutoMerging && !vm.Running && !_runs.ContainsKey(vm.Id) && !IsQueueRunning(vm.Id)
+        && !_chatTasksPaused.ContainsKey(vm.Id) && Queue.NextTaskFor(vm.Id) is null
+        && AutoWorktree.MessageMakesWorktree(text, hasAttachments) && NeedsNewWorktree(vm, codeChat);
 
     /// <summary>Make the chat's worktree in the background ("Creating worktree…" above the composer), move the chat into it,
     /// then run the message there. When git can't make one the message waits, with the reason, for the user to send it in the
@@ -247,14 +282,22 @@ public sealed partial class AgentHost
         WorktreeAttached?.Invoke(vm);
     }
 
-    /// <summary>After a worktree couldn't be made: run the waiting message in the project folder itself.</summary>
+    /// <summary>After a worktree couldn't be made: run the waiting message in the project folder itself. Let go of only once
+    /// it runs: when the chat's model server is switching models it is refused, and it keeps waiting above the box.</summary>
     public void SendInMainCheckout(SessionVM vm)
     {
         if (vm.WorktreeSetup is not WorktreeSetup.Failed failed) return;
         vm.WorktreeSetup = null;
         vm.WorktreeOptOut = true;
+        _refusedWhileSwitching.Remove(vm.Id);
+        _ = Dispatch(vm, failed.Pending.Text, failed.Pending.Attachments);
+        if (_refusedWhileSwitching.Remove(vm.Id))
+        {
+            vm.WorktreeOptOut = false;
+            vm.WorktreeSetup = failed;
+            return;
+        }
         KeepPending(vm, null);
-        Dispatch(vm, failed.Pending.Text, failed.Pending.Attachments);
     }
 
     /// <summary>After a worktree couldn't be made: ask git again.</summary>
@@ -327,17 +370,31 @@ public sealed partial class AgentHost
     /// to the box rather than running.</summary>
     private void StopWorktreeSetup(string sessionId)
     {
-        if (_worktreeSetups.TryGetValue(sessionId, out var cts)) cts.Cancel();
+        if (!_worktreeSetups.TryGetValue(sessionId, out var cts)) return;
+        cts.Cancel();
+        // The bar says so until git is done.
+        if (Session(sessionId) is { WorktreeSetup: WorktreeSetup.Creating { Stopping: false } creating } vm)
+            vm.WorktreeSetup = creating with { Stopping = true };
     }
 
     // MARK: Auto-merge after a turn
 
     /// <summary>A turn ended: with Auto-merge on, a worktree chat's finished work is merged back (see
-    /// <see cref="WorktreeAutoMerge.AfterTurn"/>).</summary>
-    private void AutoMergeAfterTurn(SessionVM vm, PromptOutcome outcome)
+    /// <see cref="WorktreeAutoMerge.AfterTurn"/>). <paramref name="finished"/>: the run got to the end of the work (see
+    /// <see cref="WorktreeAutoMerge.Finished"/>).</summary>
+    private void AutoMergeAfterTurn(SessionVM vm, PromptOutcome outcome, bool finished)
     {
         if (WorktreeFor(vm.Id) is not { } reference) return;
-        if (!WorktreeAutoMerge.AfterTurn(AutoMergeOn(vm), inWorktree: true, outcome, vm.Preset)) return;
+        if (!WorktreeAutoMerge.AfterTurn(AutoMergeOn(vm), inWorktree: true, outcome, vm.Preset, finished)) return;
+        // Background agents the turn launched are still writing: the turn that picks up their results merges it all.
+        if (BackgroundAgentsWorking(vm))
+        {
+            Report(vm, WorktreeAutoMerge.WaitsForBackgroundAgents, error: false);
+            return;
+        }
+        // From now until the merge is done nothing new starts in the chat (see WorktreeHold, IsBusy, PumpChatTasks and
+        // ContinueAfterBackgroundAgents): `git add -A` must not take a file the next turn is half-way through writing.
+        vm.AutoMerging = true;
         _ = AutoMergeAsync(vm, reference);
     }
 
@@ -348,8 +405,9 @@ public sealed partial class AgentHost
         try
         {
             // Still wanted once it's this one's turn: the chat still here, its worktree not merged away or discarded, Auto-merge
-            // still on, and not already working on its next message.
-            if (Session(vm.Id) is null || vm.Running || WorktreeFor(vm.Id) != reference || !AutoMergeOn(vm)) return;
+            // still on, and nothing working in the worktree (a turn, or background agents).
+            if (Session(vm.Id) is null || vm.Running || BackgroundAgentsWorking(vm) || WorktreeFor(vm.Id) != reference
+                || !AutoMergeOn(vm)) return;
             var title = vm.Title;
             var result = await Task.Run(() => _worktrees.AutoMerge(reference, title));
             AutoMerged?.Invoke(vm.Id, result);
@@ -363,8 +421,21 @@ public sealed partial class AgentHost
         finally
         {
             _mergeGate.Release();
+            vm.AutoMerging = false;
+            // What waited on the merge carries on: the chat's queued tasks, and the turn after its background agents.
+            _ = _dispatcher.BeginInvoke(() =>
+            {
+                if (Session(vm.Id) is null) return;
+                PumpChatTasks(vm.Id);
+                ContinueAfterBackgroundAgents(vm);
+            });
         }
     }
+
+    /// <summary>Background agents this chat launched are still at work (asked of the pool itself: the chat's list of them
+    /// follows a moment later, through the dispatcher).</summary>
+    private bool BackgroundAgentsWorking(SessionVM vm) =>
+        vm.RunningBackgroundJobs.Count > 0 || (_backgroundPools.TryGetValue(vm.Id, out var pool) && pool.Running.Count > 0);
 
     /// <summary>An automatic merge ran for a chat (tests, and anything that shows the branch).</summary>
     public event Action<string, WorktreeAutoMergeResult>? AutoMerged;

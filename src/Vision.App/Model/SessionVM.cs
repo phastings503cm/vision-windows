@@ -141,8 +141,9 @@ public sealed record HeldMessage(string Text, IReadOnlyList<MessageAttachment> A
 /// <summary>Where a "Use worktree" chat's own worktree is, before its first message runs.</summary>
 public abstract record WorktreeSetup
 {
-    /// <summary>Git is making it; the message waits.</summary>
-    public sealed record Creating(HeldMessage Pending) : WorktreeSetup;
+    /// <summary>Git is making it; the message waits. <paramref name="Stopping"/>: Stop was pressed, so the message goes back
+    /// to the box once git is done.</summary>
+    public sealed record Creating(HeldMessage Pending, bool Stopping = false) : WorktreeSetup;
     /// <summary>It couldn't be made; the message waits for the user's choice (send in the checkout, try again, edit).</summary>
     public sealed record Failed(string Reason, HeldMessage Pending) : WorktreeSetup;
 }
@@ -319,6 +320,9 @@ public sealed partial class SessionVM : ObservableObject
     [ObservableProperty] private WorktreeSetup? _worktreeSetup;
     /// <summary>The user chose to run this chat in the main checkout although its repository uses worktrees.</summary>
     [ObservableProperty] private bool _worktreeOptOut;
+    /// <summary>Vision is merging this worktree chat's branch back by itself (Auto-merge, after a finished turn): nothing new
+    /// starts in the chat until it is done, so nothing is written into the worktree while git commits it.</summary>
+    [ObservableProperty] private bool _autoMerging;
     /// <summary>A message handed back to the composer (a first message whose worktree was stopped or failed, or one kept
     /// across a quit): the chat's composer takes it with <see cref="AgentHost.TakeReturnedMessage"/>.</summary>
     [ObservableProperty] private HeldMessage? _returnedMessage;

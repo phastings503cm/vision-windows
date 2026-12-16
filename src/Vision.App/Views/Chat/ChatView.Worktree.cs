@@ -7,7 +7,8 @@ namespace Vision.App.Views.Chat;
 // MARK: - "Use worktree" above the composer
 //
 // On an empty code chat in a git repository: the checkbox (remembered per repository). With it on, the first message makes the
-// chat's own worktree and branch before it runs (AgentHost.AutoWorktree.cs). While git works the bar says "Creating worktree…";
+// chat's own worktree and branch before it runs (AgentHost.AutoWorktree.cs), whether it is sent or added to the tasks (Ctrl+Enter
+// on a free chat would run it at once). While git works the bar says "Creating worktree…", with Stop;
 // when it can't, it says why and offers Edit Message, Try Again and Send in My Checkout. A message handed back (Edit Message, a
 // Stop while git worked, or one kept across a quit) goes back in the box whole: its linked files and folders as chips, its
 // attachments as chips.
@@ -42,6 +43,11 @@ public partial class ChatView
         var session = _session;
         var setup = session?.WorktreeSetup;
         WorktreeCreating.Visibility = setup is WorktreeSetup.Creating ? Visibility.Visible : Visibility.Collapsed;
+        var stopping = setup is WorktreeSetup.Creating { Stopping: true };
+        WorktreeCreatingText.Text = stopping
+            ? "Stopped: your message comes back to the box once git is done."
+            : "Your message runs in its own branch once it's ready.";
+        WorktreeStopButton.Visibility = stopping ? Visibility.Collapsed : Visibility.Visible;
         if (setup is WorktreeSetup.Failed failed)
         {
             WorktreeFailedText.Text = "Couldn't create a worktree for this chat. " + failed.Reason;
@@ -66,6 +72,11 @@ public partial class ChatView
         _model.Host.SetUsesWorktrees(cwd, UseWorktreeBox.IsChecked == true);
         UpdateWorktreeBar();
         FocusComposer();
+    }
+
+    private void WorktreeStop_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is { } session) _model.Host.StopSession(session.Id);
     }
 
     private void WorktreeEdit_Click(object sender, RoutedEventArgs e)

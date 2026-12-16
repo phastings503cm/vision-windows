@@ -603,9 +603,9 @@ public sealed partial class AgentHost : ObservableObject
     }
 
     /// <summary>The chat's project has Auto-merge on (a chat without a project never does). A worktree chat goes by the
-    /// repository it was cut from.</summary>
+    /// repository it was cut from, any other by its folder's repository (see <see cref="AutoMergesFolder"/>).</summary>
     public bool AutoMergeOn(SessionVM vm) =>
-        WorktreeFor(vm.Id) is { } worktree ? Config.AutoMerges(worktree.RepoPath) : vm.WorkspacePath is { } project && Config.AutoMerges(project);
+        WorktreeFor(vm.Id) is { } worktree ? Config.AutoMerges(worktree.RepoPath) : vm.WorkspacePath is { } project && AutoMergesFolder(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -1136,6 +1136,9 @@ public sealed partial class AgentHost : ObservableObject
         // How it ended, for its timeline row and the chat's task list.
         var outcome = PromptOutcome.Completed;
         string? reason = null;
+        // Whether the work got to its end, for Auto-merge: a goal the model declared complete, or a turn not cut off by the
+        // step limit or stopped for repeating itself (see WorktreeAutoMerge.Finished).
+        var finished = false;
         try
         {
             if (goal is not null)
@@ -1145,8 +1148,13 @@ public sealed partial class AgentHost : ObservableObject
                     outcome = PromptOutcome.NeedsYou;
                     reason = blocked.Reason;
                 }
+                finished = true;
             }
-            else await TurnAsync(vm, modelText ?? text, text, attachments, ct, recall ? text : null);
+            else
+            {
+                var result = await TurnAsync(vm, modelText ?? text, text, attachments, ct, recall ? text : null);
+                finished = WorktreeAutoMerge.Finished(result, validated: !automatic);
+            }
             // The engine run ended: validate what happened (a goal validated itself before it was accepted).
             if (!automatic)
             {
@@ -1206,9 +1214,10 @@ public sealed partial class AgentHost : ObservableObject
             SortSessions();
             FinishCheckpoint(vm);
             if (!automatic) FinishPrompt(vm, outcome, reason);
+            // A worktree chat with Auto-merge on: finished work goes back into the branch it came from. First, so what the
+            // chat has queued waits for the merge rather than writing into the worktree while git commits it.
+            AutoMergeAfterTurn(vm, outcome, finished);
             AfterWork(vm, outcome);
-            // A worktree chat with Auto-merge on: finished work goes back into the branch it came from.
-            AutoMergeAfterTurn(vm, outcome);
         }
     }
 
