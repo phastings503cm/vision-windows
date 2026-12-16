@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Vision.Core;
 
 // MARK: - Starting an agent from outside the window
@@ -118,15 +120,54 @@ public sealed record AgentLaunchRequest(string Prompt, string? ProjectPath, Agen
         return AgentLaunchModes.Parse(raw) ?? throw new LaunchInputException(LaunchInputError.UnknownMode, raw);
     }
 
-    /// <summary>Trimmed, with control characters other than newline and tab removed (a carriage return goes too).</summary>
+    /// <summary>Trimmed, with control characters other than newline and tab removed (a carriage return goes too), the
+    /// characters that change what is shown without showing themselves removed (<see cref="IsHidden"/>), and no more than two
+    /// blank lines in a row. What a link's confirmation shows is then what the model reads: nothing out of order, nothing
+    /// invisible, nothing pushed out of sight below a screenful of empty lines.</summary>
     public static string Clean(string text)
     {
-        var kept = new System.Text.StringBuilder(text.Length);
-        foreach (var c in text)
+        var kept = new StringBuilder(text.Length);
+        Span<char> units = stackalloc char[2];
+        foreach (var rune in text.EnumerateRunes())
         {
-            if (c is '\n' or '\t' || !char.IsControl(c)) kept.Append(c);
+            // Line and paragraph separators are line breaks: counted and shown as such.
+            if (rune.Value is 0x2028 or 0x2029)
+            {
+                kept.Append('\n');
+                continue;
+            }
+            if (rune.Value is not ('\n' or '\t') && (Rune.IsControl(rune) || IsHidden(rune))) continue;
+            kept.Append(units[..rune.EncodeToUtf16(units)]);
         }
-        return kept.ToString().Trim();
+        return WithoutLongGaps(kept.ToString()).Trim();
+    }
+
+    /// <summary>Bidi embeddings, overrides and isolates (they can reorder what is shown), zero-width spaces, the word joiner and
+    /// the byte-order mark, and tag characters (invisible, but a model reads them as text). Zero-width joiners and
+    /// non-joiners, and the left-to-right and right-to-left marks, stay: emoji and right-to-left writing need them, and they
+    /// hide nothing.</summary>
+    public static bool IsHidden(Rune rune) => rune.Value is (>= 0x202A and <= 0x202E) or (>= 0x2066 and <= 0x2069)
+        or 0x200B or 0x2060 or 0xFEFF or (>= 0xE0000 and <= 0xE007F);
+
+    /// <summary>At most two blank lines in a row (a line of spaces is blank).</summary>
+    private static string WithoutLongGaps(string text)
+    {
+        if (!text.Contains('\n')) return text;
+        var lines = new List<string>();
+        var blank = 0;
+        foreach (var line in text.Split('\n'))
+        {
+            if (line.Trim().Length > 0)
+            {
+                blank = 0;
+                lines.Add(line);
+            }
+            else if (++blank <= 2)
+            {
+                lines.Add("");
+            }
+        }
+        return string.Join('\n', lines);
     }
 
     /// <summary>The recent project <paramref name="raw"/> names: its full path (any case, trailing slash or not), or its folder
@@ -168,10 +209,11 @@ public sealed record AgentLaunchRequest(string Prompt, string? ProjectPath, Agen
         return line.Length <= limit ? line : line[..(limit - 1)].TrimEnd() + "…";
     }
 
-    /// <summary>This request, sent where <paramref name="plan"/> says it runs: a confirmation shows a code chat's folder, and the
-    /// open project can change while it waits for an answer, so the folder shown is the one it runs in.</summary>
+    /// <summary>This request, sent where <paramref name="plan"/> says it runs, as what it runs in: a confirmation shows the
+    /// kind of chat and its folder (or none), and the open project can change while it waits for an answer — what was shown is
+    /// what starts.</summary>
     public AgentLaunchRequest PinnedTo(AgentLaunchPlan plan) =>
-        ProjectPath is null && plan.Mode == AgentLaunchMode.Code && plan.Folder is { } folder ? this with { ProjectPath = folder, Mode = AgentLaunchMode.Code } : this;
+        this with { Mode = plan.Mode, ProjectPath = plan.Mode == AgentLaunchMode.Agent ? null : plan.Folder };
 }
 
 /// <summary>Where a launched agent's chat lives, worked out from the request alone (no app state), so it can be tested.</summary>
@@ -230,6 +272,15 @@ public static class LaunchReplies
         var kind = request.AsGoal ? "the goal " : "";
         var place = projectName is null ? "" : $" on {projectName}";
         return $"Started {kind}‘{request.ShortPrompt}’{place}.";
+    }
+
+    /// <summary>How long a task is, beside a confirmation's box that may not show it all at once: "1 line, 12 characters",
+    /// "40 lines, 2,310 characters".</summary>
+    public static string TaskSize(string prompt)
+    {
+        var lines = prompt.Length == 0 ? 0 : prompt.Count(c => c == '\n') + 1;
+        var characters = new System.Globalization.StringInfo(prompt).LengthInTextElements;
+        return $"{lines:N0} {(lines == 1 ? "line" : "lines")}, {characters:N0} {(characters == 1 ? "character" : "characters")}";
     }
 
     /// <summary>The chats with something working now (a turn, a goal, a subagent, a task list), newest first, with what

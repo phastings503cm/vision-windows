@@ -8,10 +8,10 @@ namespace Vision.App.Model;
 // the background (the chat on screen stays on screen), sent one prompt under the permissions new chats of that kind start with.
 // Vision for macOS does the same (AgentLauncher.swift).
 
-/// <summary>How a launch went: the chat it started, or why it didn't.</summary>
+/// <summary>How a launch went: the chat it started, or why it didn't — with the chat it made, when that chat says why.</summary>
 public sealed record AgentLaunchOutcome(SessionVM? Session, string? Problem)
 {
-    public bool Started => Session is not null;
+    public bool Started => Session is not null && Problem is null;
 }
 
 public sealed partial class AgentHost
@@ -43,9 +43,10 @@ public sealed partial class AgentHost
         };
         vm.Note(source);
         Log.RecordItem(vm.Id, "notice", source);
-        // Refused (the model server is switching models, …): the new chat has a note saying why.
+        // Refused (the model server is switching models, …): the new chat has a note saying why, and is handed back so it can be
+        // opened.
         if (Dispatch(vm, plan.Text, []) is null && !vm.Running)
-            return new(null, $"{app} couldn't start ‘{request.ShortPrompt}’ — its chat says why.");
+            return new(vm, $"{app} couldn't start ‘{request.ShortPrompt}’ — its chat says why.");
         return new(vm, null);
     }
 }

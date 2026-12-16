@@ -1062,7 +1062,9 @@ Links start agents too, from a script, a shortcut or a web page:
 `project` is one of your recent projects, by folder name or full path; nothing else is accepted, and a prompt can't be a slash
 command other than `/goal`. Windows doesn't say which app opened a link — a web page can, and so can a reply the model wrote —
 so a link that would start an agent always asks first, showing the whole task, where it would run and with which permissions.
-The installer registers `vision://` for the user; a portable copy registers itself when it starts.
+That question (and `vision://stop-all`'s) pops up over whatever you are doing, so nothing typed into it says yes: Enter and Esc
+mean Cancel, and its Start button only works a second after it comes to the front. A link that comes while one is asking is
+ignored. The installer registers `vision://` for the user; a portable copy registers itself when it starts.
 
 ## Where things live
 

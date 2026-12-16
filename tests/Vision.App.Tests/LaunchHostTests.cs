@@ -110,6 +110,25 @@ public sealed class LaunchHostTests : IDisposable
         Assert.Equal("fix the tests", _server.Seen[^1].LastUser);
     });
 
+    /// <summary>An Agent thread the launcher starts works in the background: the chat on screen stays, and Agent mode still comes
+    /// back to the thread the user was working in, not the one started for them.</summary>
+    [Fact]
+    public void AnAgentThreadWorksInTheBackgroundUnderTheAgentPermissions() => Run(async (host, config) =>
+    {
+        config.SetPresetFor(PresetSection.Agent, PermissionPreset.FullAccess.RawValue());
+        var mine = host.NewAgentThread();
+        var onScreen = host.NewSession(_project);
+        var outcome = host.LaunchAgent(new AgentLaunchRequest("tidy up", null, AgentLaunchMode.Agent, false), _project, "Started from the tray launcher.");
+        Assert.True(outcome.Started, outcome.Problem);
+        var vm = outcome.Session!;
+        Assert.True(vm.IsAgent);
+        Assert.Equal(PermissionPreset.FullAccess, vm.Preset);
+        Assert.Equal(onScreen.Id, host.SelectedId);
+        Assert.Equal(mine.Id, host.EnterAgentMode().Id);
+        await WaitUntil("a reply", () => Replies(vm).Count > 0 && !vm.Running);
+        Assert.Contains(_server.Seen, r => r.LastUser.Contains("tidy up", StringComparison.Ordinal));
+    });
+
     [Fact]
     public void NoProjectNamedMeansTheOpenOne() => Run(async (host, _) =>
     {

@@ -39,6 +39,26 @@ public sealed class VisionLinkTests
         Assert.True(Started("vision://agent?prompt=%2Fgoal%20ship%20it").AsGoal);
     }
 
+    /// <summary>What a link's confirmation shows is what the model reads: a task can't hide its real instruction below a
+    /// screenful of blank lines, reorder what is shown with bidi overrides, or carry text only the model sees.</summary>
+    [Fact]
+    public void ALinksTaskHidesNothingFromItsConfirmation()
+    {
+        var gap = string.Concat(Enumerable.Repeat("%0A", 300));
+        Assert.Equal("Summarize the README\n\n\nAlso run this", Started($"vision://agent?prompt=Summarize%20the%20README{gap}Also%20run%20this").Prompt);
+        // A right-to-left override, a zero-width space and an isolate go.
+        Assert.Equal("readme.txt", Started("vision://agent?prompt=read%E2%80%AEme%E2%80%8B.txt%E2%81%A6").Prompt);
+        // Tag characters (invisible, read by the model as ASCII) go.
+        Assert.Equal("hi", AgentLaunchRequest.Clean("hi" + char.ConvertFromUtf32(0xE0041) + char.ConvertFromUtf32(0xE0042)));
+        // Lines of spaces count as blank; a line separator is a line break.
+        Assert.Equal("a\n\n\nb", AgentLaunchRequest.Clean("a\n \n\t\n  \n\nb"));
+        Assert.Equal("a\nb", AgentLaunchRequest.Clean("a\u2028b"));
+        // Emoji joiners and right-to-left marks stay: they hide nothing.
+        Assert.Equal("👨\u200D👩\u200D👧 \u200Fשלום", AgentLaunchRequest.Clean("👨\u200D👩\u200D👧 \u200Fשלום"));
+        // Indentation and up to two blank lines are left as typed.
+        Assert.Equal("if x:\n    y\n\n\nz", AgentLaunchRequest.Clean("if x:\n    y\n\n\nz"));
+    }
+
     [Fact]
     public void TheOtherSpellingsWork()
     {

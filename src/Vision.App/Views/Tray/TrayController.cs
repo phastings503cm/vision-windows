@@ -19,12 +19,17 @@ public sealed class TrayController : IDisposable
     private readonly TrayIcon? _icon;
     private readonly DispatcherTimer _tipTimer;
     private TrayLauncherWindow? _launcher;
+    /// <summary>A link's question is open: links that come meanwhile are dropped.</summary>
+    private bool _askingAboutALink;
     private bool _disposed;
 
     public static TrayController? Current { get; private set; }
 
     /// <summary>Ctrl+Alt+Space is registered (it is off, or another app holds it, otherwise).</summary>
     public bool HotkeyRegistered { get; private set; }
+
+    /// <summary>Why Ctrl+Alt+Space doesn't open the launcher though the setting is on; null when it works or is off.</summary>
+    public string? HotkeyProblem { get; private set; }
 
     /// <summary>Show the tray icon and listen for the hotkey (once, at startup).</summary>
     public static TrayController Install(AppModel model, MainWindow window) => Current ??= new TrayController(model, window);
@@ -46,7 +51,8 @@ public sealed class TrayController : IDisposable
         }
         _tipTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => RefreshTip(), window.Dispatcher);
         _tipTimer.Start();
-        ApplyHotkey();
+        // The setting is on but the key didn't register (another app took it since): say so once, rather than a key that does nothing.
+        if (ApplyHotkey() is { } problem) _model.Host.Banner = "Ctrl+Alt+Space doesn't open the launcher this time. " + problem;
         // The icon goes with the window: closing it quits Vision.
         window.Closed += (_, _) => Dispose();
     }
@@ -103,8 +109,11 @@ public sealed class TrayController : IDisposable
 
     public void OpenMain() => _window.BringToFront();
 
-    /// <summary>Stop everything, after asking: it all stops at once and work in progress is lost.</summary>
-    public void StopAllAsking()
+    /// <summary>Stop everything, after asking: it all stops at once and work in progress is lost. Asked from the tray menu or
+    /// the launcher (the user's own click), so Enter may answer it; a link asks the careful way (<see cref="LinkQuestion"/>).</summary>
+    public void StopAllAsking() => StopAll(count => Dialog.ConfirmOnTop("Stop all agents?", LaunchReplies.StopQuestion(count), "Stop All", destructive: true));
+
+    private void StopAll(Func<int, bool> ask)
     {
         var count = LaunchReplies.WorkingChats(_model.ActivityNow()).Count;
         if (count == 0 && !_model.AnythingRunning)
@@ -112,7 +121,7 @@ public sealed class TrayController : IDisposable
             Dialog.InfoOnTop("Nothing is working", LaunchReplies.Stopped(0));
             return;
         }
-        if (!Dialog.ConfirmOnTop("Stop all agents?", LaunchReplies.StopQuestion(count), "Stop All", destructive: true)) return;
+        if (!ask(count)) return;
         _model.StopAll();
         _icon?.ShowBalloon(AppPaths.FolderName, LaunchReplies.Stopped(count));
     }
@@ -129,6 +138,13 @@ public sealed class TrayController : IDisposable
     /// <summary>A <c>vision://</c> link, from this process's command line or forwarded by a second launch.</summary>
     public void HandleLink(string link)
     {
+        // One question at a time: a link that comes while another one's question is open (a question runs its own message loop)
+        // is dropped, so a new window can't take the place of the one being read.
+        if (_askingAboutALink)
+        {
+            _model.Host.Banner = $"A vision:// link was ignored: {AppPaths.FolderName} was still asking about the one before it.";
+            return;
+        }
         VisionLinkCommand command;
         try
         {
@@ -149,7 +165,7 @@ public sealed class TrayController : IDisposable
                 ShowStatus();
                 break;
             case VisionLinkCommand.StopAll:
-                StopAllAsking();
+                WhileAsking(() => StopAll(LinkConfirmation.AskToStopAll));
                 break;
             case VisionLinkCommand.OpenLauncher prefill:
                 ShowLauncher(prefill);
@@ -160,8 +176,21 @@ public sealed class TrayController : IDisposable
         }
     }
 
-    /// <summary>A link that starts an agent always asks first, showing the whole task and where it would run — and that is where
-    /// it runs, even if the open project changes while the question waits.</summary>
+    private void WhileAsking(Action ask)
+    {
+        _askingAboutALink = true;
+        try
+        {
+            ask();
+        }
+        finally
+        {
+            _askingAboutALink = false;
+        }
+    }
+
+    /// <summary>A link that starts an agent always asks first, showing the whole task, the kind of chat and where it would run —
+    /// and that is what starts, even if the open project changes while the question waits.</summary>
     private void StartFromLink(AgentLaunchRequest request)
     {
         // Nothing to ask about until there is a model to run it on.
@@ -173,37 +202,47 @@ public sealed class TrayController : IDisposable
         }
         var plan = AgentLaunchPlan.Make(request, _model.Project, PlainChat.AgentRoot);
         request = request.PinnedTo(plan);
-        if (!LinkConfirmation.Ask(request, plan, _model.Host.LaunchPreset(plan.Mode))) return;
+        var yes = false;
+        WhileAsking(() => yes = LinkConfirmation.AskToStart(request, plan, _model.Host.LaunchPreset(plan.Mode)));
+        if (!yes) return;
         var outcome = _model.LaunchAgent(request, "Started from a vision:// link.");
-        if (outcome.Session is { } session)
+        if (outcome is { Started: true, Session: { } session })
         {
             var projectName = session.IsAgent || session.WorkspacePath is null ? null : AgentLaunchRequest.FolderName(session.WorkspacePath);
             _icon?.ShowBalloon(AppPaths.FolderName, LaunchReplies.Started(request, projectName));
             return;
         }
-        // Someone said yes to it: show them why nothing started.
-        _model.Host.Banner = outcome.Problem;
+        // Someone said yes to it: show them why nothing started (in its chat, when one was made).
         _window.BringToFront();
+        if (outcome.Session is { } failed) _model.OpenLaunched(failed);
+        _model.Host.Banner = outcome.Problem;
     }
 
     // MARK: The hotkey
 
-    /// <summary>Register or release Ctrl+Alt+Space as the setting says. False when it is on but another app holds the key.</summary>
-    public bool ApplyHotkey()
+    /// <summary>Register or release Ctrl+Alt+Space as the setting says. Returns <see cref="HotkeyProblem"/>: null when it
+    /// works (or is off), else why it doesn't.</summary>
+    public string? ApplyHotkey()
     {
-        if (_icon is null) return HotkeyRegistered = false;
+        HotkeyRegistered = false;
+        HotkeyProblem = null;
         if (!_model.Config.LauncherHotkey)
         {
-            _icon.UnregisterHotkey(LauncherHotkeyId);
-            HotkeyRegistered = false;
-            return true;
+            _icon?.UnregisterHotkey(LauncherHotkeyId);
+            return null;
         }
+        // The key is heard by the notification icon's window.
+        if (_icon is null)
+            return HotkeyProblem = $"{AppPaths.FolderName} couldn't add its icon to the notification area, and that is what listens for the key.";
         HotkeyRegistered = _icon.RegisterHotkey(LauncherHotkeyId, ModControl | ModAlt | ModNoRepeat, VkSpace, () =>
         {
             if (_launcher?.IsVisible == true) _launcher.Activate();
             else ShowLauncher();
         });
-        return HotkeyRegistered;
+        if (!HotkeyRegistered)
+            HotkeyProblem = $"Another app already uses Ctrl+Alt+Space, so {AppPaths.FolderName} can't. The launcher is still a click on " +
+                            $"{AppPaths.FolderName}'s icon in the notification area.";
+        return HotkeyProblem;
     }
 
     public void Dispose()

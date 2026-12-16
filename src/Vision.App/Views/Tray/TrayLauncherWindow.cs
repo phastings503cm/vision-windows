@@ -280,7 +280,7 @@ public sealed class TrayLauncherWindow : Window
             return;
         }
         var outcome = _model.LaunchAgent(request, "Started from the tray launcher.");
-        if (outcome.Session is { } session)
+        if (outcome is { Started: true, Session: { } session })
         {
             var projectName = session.IsAgent || session.WorkspacePath is null ? null : AgentLaunchRequest.FolderName(session.WorkspacePath);
             ShowResult(LaunchReplies.Started(request, projectName), failed: false, session);
@@ -289,7 +289,8 @@ public sealed class TrayLauncherWindow : Window
         }
         else
         {
-            ShowResult(outcome.Problem ?? "Nothing started.", failed: true, null);
+            // A chat made but refused its prompt says why: Open goes to it.
+            ShowResult(outcome.Problem ?? "Nothing started.", failed: true, outcome.Session);
         }
     }
 
