@@ -78,6 +78,7 @@ public partial class ChatView
 
     private void DetachWindow()
     {
+        CancelQueuedPage();
         if (_window is null) return;
         _window.Changed -= UpdatePagerRows;
         _window.Items.CollectionChanged -= OnWindowRowsChanged;
@@ -148,6 +149,8 @@ public partial class ChatView
 
     private int Paged(Func<int> page)
     {
+        // This is the page: one a scroll asked for and still waiting would be a second.
+        CancelQueuedPage();
         _paging = true;
         try
         {
@@ -243,8 +246,34 @@ public partial class ChatView
             return;
         }
         if (!_edgeArmed) return;
-        if (nearTop && _window.Earlier > 0) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadEarlier());
-        else if (nearBottom && _window.Later > 0) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadNewer());
+        if (nearTop && _window.Earlier > 0) QueuePage(earlier: true);
+        else if (nearBottom && _window.Later > 0) QueuePage(earlier: false);
+    }
+
+    /// <summary>The page a scroll or the wheel asked for, until it comes in.</summary>
+    private DispatcherOperation? _queuedPage;
+
+    /// <summary>One arrival at an edge brings one page: the layout passes at the edge before it comes in (rows being measured,
+    /// the panel filling its cache, all inside the reader's scroll) and more wheel notches there are the same arrival.
+    /// <see cref="Paged"/> arms the edges again once it is in.</summary>
+    private void QueuePage(bool earlier)
+    {
+        _edgeArmed = false;
+        if (_queuedPage is { Status: DispatcherOperationStatus.Pending }) return;
+        _queuedPage = Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _queuedPage = null;
+            if (earlier) LoadEarlier();
+            else LoadNewer();
+        });
+    }
+
+    /// <summary>A page asked for but not yet in, dropped: a page came in another way, or the window is being replaced or moved
+    /// (back to the latest, a jump to a row, another chat).</summary>
+    private void CancelQueuedPage()
+    {
+        _queuedPage?.Abort();
+        _queuedPage = null;
     }
 
     /// <summary>The wheel turned up at the very top (or down at the very bottom) moves no scrollbar, so it raises no scroll
@@ -252,16 +281,8 @@ public partial class ChatView
     private void OnTranscriptWheel(object sender, MouseWheelEventArgs e)
     {
         if (_scroller is null || _window is null || _paging) return;
-        if (e.Delta > 0 && _scroller.VerticalOffset <= 0.5 && _window.Earlier > 0)
-        {
-            _edgeArmed = true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadEarlier());
-        }
-        else if (e.Delta < 0 && _scroller.VerticalOffset >= _scroller.ScrollableHeight - 0.5 && _window.Later > 0)
-        {
-            _edgeArmed = true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadNewer());
-        }
+        if (e.Delta > 0 && _scroller.VerticalOffset <= 0.5 && _window.Earlier > 0) QueuePage(earlier: true);
+        else if (e.Delta < 0 && _scroller.VerticalOffset >= _scroller.ScrollableHeight - 0.5 && _window.Later > 0) QueuePage(earlier: false);
     }
 
     // MARK: Jumping to a row
@@ -288,6 +309,7 @@ public partial class ChatView
         }
         if (index < 0) return false;
         var row = session.Entries[index];
+        CancelQueuedPage();
         _paging = true;
         try
         {

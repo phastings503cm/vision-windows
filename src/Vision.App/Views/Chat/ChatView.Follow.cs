@@ -39,8 +39,11 @@ public partial class ChatView
     private bool Follow(TranscriptFollow.Event e)
     {
         var pin = _follow.Handle(e);
-        // A window that stops short of the newest row has no end to follow: the reader is paging through older rows.
-        if (_follow.Following && _window is { IsLive: false })
+        // A window that stops short of the newest row has no end to follow: the reader is paging through older rows. Not decided
+        // by new output, which never turns following on: a row added to (or removed from) the chat reaches OnEntriesChanged
+        // before the window has taken it in (this view subscribes to the rows first), so for that moment a live window reads as
+        // short of the end. Every way a window comes to stop short (a page loaded, a jump to a row) says ShownElsewhere itself.
+        if (_follow.Following && e.Kind != TranscriptFollow.EventKind.ContentChanged && _window is { IsLive: false })
         {
             _follow.Handle(TranscriptFollow.Event.ShownElsewhere);
             pin = false;
@@ -58,6 +61,8 @@ public partial class ChatView
     /// <summary>Sent, steered, added a task, Jump to latest: back to the newest page, following its end.</summary>
     private void FollowLatest(TranscriptFollow.Event e)
     {
+        // A page a scroll asked for just before would come in after this and stop the transcript following.
+        CancelQueuedPage();
         if (_window is { } window && (!window.IsLive || window.Items.Count > window.MaxRows)) window.ShowLatest();
         if (Follow(e)) PinSoon();
     }
