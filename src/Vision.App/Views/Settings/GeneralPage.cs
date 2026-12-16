@@ -183,8 +183,9 @@ public sealed class GeneralPage : UserControl
         page.Children.Add(Ui.Row("Reading speed", "How fast replies are read aloud.", rate, Icons.Speaker));
         page.Children.Add(Ui.Row("Windows speech",
             "Ctrl+Shift+Space (Edit \u203A Start Voice Input) or the microphone beside the prompt types what you say at the caret; " +
-            "Ctrl+Shift+Space again or Esc stops. Voice input uses Windows' online speech recognition, which needs " +
-            "\u201COnline speech recognition\u201D on and microphone access for desktop apps.",
+            "Ctrl+Shift+Space again or Esc stops. Voice input uses Windows' online speech recognition: what you say is sent " +
+            "to Microsoft's speech service, so it is off in Sensitive chats. It needs \u201COnline speech recognition\u201D " +
+            "on and microphone access for desktop apps.",
             Ui.Button("Speech Settings\u2026", () => ShellIntegration.Open(VoiceProblems.SpeechPrivacySettings)), Icons.Settings));
 
         // Computer use

@@ -9,9 +9,11 @@ namespace Vision.App.Views.Chat;
 // MARK: - Voice in the chat
 //
 // The microphone beside the prompt's + (and Ctrl+Shift+Space, Edit › Start Voice Input) types what you say into the prompt
-// at the caret; the bar above the prompt shows that it is listening, for how long, and how to stop — or why it couldn't,
-// with a button to the Windows Settings page that fixes it. "Read replies aloud" reads each reply in the chat on screen
-// when its turn ends.
+// at the caret; the bar above the prompt shows that it is listening (and that Microsoft's speech service hears it), for
+// how long, and how to stop — or why it couldn't, with a button to the Windows Settings page that fixes it. Dictation
+// belongs to the chat on screen: it stops when the chat leaves the screen (another chat, Automations, the code view's chat
+// panel closed), and a Sensitive chat doesn't start it. "Read replies aloud" reads each reply in the chat on screen when
+// its turn ends.
 
 public partial class ChatView
 {
@@ -29,6 +31,16 @@ public partial class ChatView
         {
             if (e.PropertyName == nameof(AppConfig.ReadAloudRate)) SpeechReader.Shared.Rate = _model.Config.ReadAloudRate;
         };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible || !VoiceInput.Shared.IsActive) return;
+            // Off screen: stop, sending nothing. Switching between Chat and Code mode takes this view out and puts it straight
+            // back, so look again once that has settled.
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                if (!IsVisible && VoiceInput.Shared.IsActive) VoiceInput.Shared.Stop();
+            });
+        };
         UpdateVoiceBar();
     }
 
@@ -41,7 +53,15 @@ public partial class ChatView
             voice.Stop();
             return;
         }
-        if (_session is not { } session) return;
+        if (_session is not { } session || !IsVisible) return;
+        // Windows' dictation is heard by Microsoft's speech service, which a Sensitive chat's words mustn't reach.
+        if (session.Sensitive)
+        {
+            voice.Report(VoiceProblems.SensitiveChat);
+            return;
+        }
+        // A correction waiting to run would rewrite the box under the first words.
+        _autoCorrectTimer?.Stop();
         // The words go in at the caret, where it was left.
         Composer.Focus();
         var config = _model.Config;
@@ -74,7 +94,7 @@ public partial class ChatView
             VoiceGlyph.Text = Icons.Microphone;
             VoiceGlyph.SetResourceReference(ForegroundProperty,
                 voice.Phase == VoiceInput.VoicePhase.Listening ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-            VoiceHint.Text = voice.SendsByItself ? "sends when you stop · Esc to stop" : "Esc or Ctrl+Shift+Space to stop";
+            VoiceHint.Text = voice.Hint;
             VoiceHint.Visibility = Visibility.Visible;
             VoiceStopButton.Visibility = Visibility.Visible;
             VoiceStopButton.IsEnabled = voice.Phase != VoiceInput.VoicePhase.Finishing;
@@ -101,7 +121,8 @@ public partial class ChatView
         VoiceBar.Visibility = Visibility.Collapsed;
     }
 
-    /// <summary>"Listening 0:12", "Starting…", "Finishing…".</summary>
+    /// <summary>"Listening (Microsoft's speech service)  0:12", "Starting…", "Finishing…". (Vision for macOS says
+    /// "Listening (Apple's servers)" when the words aren't recognized on the Mac; Windows' dictation never is.)</summary>
     private void ShowVoiceStatus()
     {
         var voice = VoiceInput.Shared;
@@ -109,19 +130,23 @@ public partial class ChatView
         {
             VoiceInput.VoicePhase.Starting => "Starting…",
             VoiceInput.VoicePhase.Finishing => "Finishing…",
-            _ => "Listening  " + DictationSession.Elapsed(DateTimeOffset.UtcNow - (voice.StartedAt ?? DateTimeOffset.UtcNow)),
+            _ => "Listening (Microsoft's speech service)  "
+                 + DictationSession.Elapsed(DateTimeOffset.UtcNow - (voice.StartedAt ?? DateTimeOffset.UtcNow)),
         };
     }
 
-    /// <summary>A turn in the chat on screen ended (not a switch to another chat): "Read replies aloud" reads its reply.</summary>
+    /// <summary>A turn in the chat on screen ended (not a switch to another chat, nor a chat behind Automations or a closed
+    /// chat panel): "Read replies aloud" reads its reply.</summary>
     private void NoticeTurnEnd()
     {
         var running = _session?.Running == true;
-        if (_wasRunning && !running && _session is { } session) SpeechReader.Shared.TurnEnded(session, _model.Config.ReadRepliesAloud);
+        if (_wasRunning && !running && _session is { } session && IsVisible)
+            SpeechReader.Shared.TurnEnded(session, _model.Config.ReadRepliesAloud);
         _wasRunning = running;
     }
 
-    /// <summary>One dictated edit, into the prompt (one undo step each, as typing is).</summary>
+    /// <summary>One dictated edit, into the prompt. Each is an undo step of its own until the dictation ends, when
+    /// <see cref="MergeDictationUndo"/> makes the whole dictation one.</summary>
     private void ApplyDictation(DictationEdit edit)
     {
         var text = Composer.Text;
@@ -131,13 +156,36 @@ public partial class ChatView
         Composer.Select(Math.Min(edit.Caret, Composer.Text.Length), 0);
     }
 
+    /// <summary>One dictation, one Ctrl+Z. Each guess went into the box as an edit of its own, so once the words are final
+    /// the guesses are undone back to the text listening started on, and the final words go in as a single edit. Only when
+    /// they went in at one place and nothing was typed since; if the undo history doesn't lead back to that text, what was
+    /// undone is redone and the box is left as it was.</summary>
+    private void MergeDictationUndo(DictationTyping typing, int applied)
+    {
+        if (applied < 2 || typing.Whole is not { } whole || !typing.IsCurrent(Composer.Text)) return;
+        var undone = 0;
+        while (undone < applied && Composer.Text != typing.Original && Composer.CanUndo)
+        {
+            Composer.Undo();
+            undone++;
+        }
+        if (Composer.Text == typing.Original)
+        {
+            ApplyDictation(whole);
+            return;
+        }
+        while (undone-- > 0 && Composer.CanRedo) Composer.Redo();
+    }
+
     /// <summary>The prompt of one chat as a place for dictated words. When another chat comes on screen (the view is
-    /// shared), the words stop going in and nothing is sent.</summary>
+    /// shared), or the view leaves the screen, the words stop going in and nothing is sent.</summary>
     private sealed class ComposerDictation : IDictationSink
     {
         private readonly ChatView _view;
         private readonly string _sessionId;
         private readonly DictationTyping _typing;
+        /// <summary>Edits put into the box, for making them one undo step at the end.</summary>
+        private int _applied;
 
         public ComposerDictation(ChatView view, string sessionId)
         {
@@ -146,17 +194,20 @@ public partial class ChatView
             _typing = new DictationTyping(view.Composer.Text, view.Composer.SelectionStart, view.Composer.SelectionLength);
         }
 
-        private bool OnScreen => _view._session?.Id == _sessionId;
+        private bool OnScreen => _view._session?.Id == _sessionId && _view.IsVisible;
 
         public void Show(string transcript)
         {
             if (!OnScreen) return;
-            if (_typing.Show(_view.Composer.Text, _view.Composer.CaretIndex, transcript) is { } edit) _view.ApplyDictation(edit);
+            if (_typing.Show(_view.Composer.Text, _view.Composer.CaretIndex, transcript) is not { } edit) return;
+            _view.ApplyDictation(edit);
+            _applied++;
         }
 
         public void Finish(string transcript)
         {
             if (transcript.Length > 0) Show(transcript);
+            if (OnScreen) _view.MergeDictationUndo(_typing, _applied);
         }
 
         public bool CanSubmit => OnScreen;

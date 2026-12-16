@@ -16,9 +16,10 @@ namespace Vision.App.Model;
 //
 // Recognition is Windows' own continuous dictation (Windows.Media.SpeechRecognition), which needs "Online speech
 // recognition" on and microphone access for desktop apps; when Windows refuses, the bar above the prompt says which
-// setting to change and opens it. What happens to the words — merging guesses, typing them in place, the pause and
-// "send it" — is DictationSession's job, in the core; this class owns the recognizer and hands its events over on the UI
-// thread.
+// setting to change and opens it. Dictation is online: what you say goes to Microsoft's speech service, so the bar says
+// "Listening (Microsoft's speech service)" and a Sensitive chat refuses to start it. What happens to the words — merging
+// guesses, typing them in place, the pause and "send it" — is DictationSession's job, in the core; this class owns the
+// recognizer and hands its events over on the UI thread.
 
 /// <summary>Voice input: one dictation at a time, into the prompt.</summary>
 public sealed partial class VoiceInput : ObservableObject
@@ -33,8 +34,8 @@ public sealed partial class VoiceInput : ObservableObject
     [ObservableProperty] private VoiceProblem? _problem;
     /// <summary>When listening began, for the elapsed time.</summary>
     [ObservableProperty] private DateTimeOffset? _startedAt;
-    /// <summary>Whether this dictation will send by itself (a pause or "send it"), for the bar to say so.</summary>
-    [ObservableProperty] private bool _sendsByItself;
+    /// <summary>How this dictation ends — "sends when you pause · Esc to stop" — for the bar.</summary>
+    [ObservableProperty] private string _hint = "";
 
     public bool IsActive => Phase != VoicePhase.Idle;
 
@@ -123,7 +124,7 @@ public sealed partial class VoiceInput : ObservableObject
                 await FinishAsync();
                 return;
             }
-            SendsByItself = _session.SendsByItself;
+            Hint = _session.StopHint;
             StartedAt = DateTimeOffset.UtcNow;
             Phase = VoicePhase.Listening;
             _ticker ??= new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => Tick(), _dispatcher!);
@@ -160,8 +161,12 @@ public sealed partial class VoiceInput : ObservableObject
         {
             try
             {
-                // StopAsync delivers what was still being heard; a recognizer that hangs is cancelled instead.
+                // StopAsync delivers what was still being heard; a recognizer that hangs is cancelled instead. Whatever the
+                // abandoned stop ends with later (cancelled, or failing on a released recognizer) is looked at, so it
+                // isn't reported as an unobserved task failure.
                 var stop = recognizer.ContinuousRecognitionSession.StopAsync().AsTask();
+                _ = stop.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 if (await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(1.5))) != stop)
                     await recognizer.ContinuousRecognitionSession.CancelAsync();
             }
@@ -199,7 +204,7 @@ public sealed partial class VoiceInput : ObservableObject
         _ticker?.Stop();
         _sendPending = false;
         StartedAt = null;
-        SendsByItself = false;
+        Hint = "";
         Phase = VoicePhase.Idle;
     }
 
@@ -236,7 +241,10 @@ public sealed partial class VoiceInput : ObservableObject
 
     private void OnResult(SpeechContinuousRecognitionSession sender, SpeechContinuousRecognitionResultGeneratedEventArgs args)
     {
-        var text = args.Result?.Text ?? "";
+        // Noise heard as a word or two (Low or Rejected confidence) is dropped, with the guesses shown for it.
+        var result = args.Result;
+        var keep = result is not null && DictationSession.Keeps(result.Status.ToString(), result.Confidence.ToString());
+        var text = keep ? result!.Text ?? "" : "";
         var heard = Volatile.Read(ref _hearing);
         _dispatcher?.BeginInvoke(() =>
         {

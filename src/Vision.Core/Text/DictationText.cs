@@ -11,7 +11,9 @@ namespace Vision.Core;
 // - `DictationTranscript` merges the recognizer's results. Windows reports each phrase as guesses ("hypotheses") that
 //   are replaced as it hears more, then once as a final result; the next phrase starts afresh. Each phrase's text is kept
 //   under its number and the pieces are joined in order, so a revised guess replaces itself instead of being added twice.
-// - `DictationInsertion` decides the space between what was already typed and what is dictated.
+// - `DictationInsertion` decides the spaces between what was already typed and what is dictated, and, after an edit
+//   underneath, which of the words heard are already in the box (by word, not letter: the guesses are lowercase and bare,
+//   the final result capitalised and punctuated).
 // - `DictationTyping` writes the transcript into a text box at the caret, replacing its own words as they're revised.
 // - `VoiceCommand` notices a spoken "send it" at the end of a dictation.
 // - `SpeechText` turns a markdown reply into something worth hearing: no code blocks, no link addresses, no asterisks.
@@ -112,19 +114,49 @@ public static class DictationInsertion
         return " " + text;
     }
 
-    /// <summary>How much of <paramref name="transcript"/> is new after <paramref name="consumed"/> was already written in: the
-    /// part past the longest common prefix (the recognizer may have revised the last word or two of what was written),
-    /// backed off to the start of a word so a revised word comes out whole rather than as its tail ("two" → "too" gives
-    /// "too", not "oo").</summary>
+    /// <summary>A space to put after <paramref name="text"/> when it goes in right before a word (<paramref name="following"/>
+    /// is the character after the caret), so dictating in front of "and report" doesn't give "quicklyand report".</summary>
+    public static bool NeedsSpaceAfter(string text, char? following) =>
+        text.Length > 0 && following is { } after && char.IsLetterOrDigit(after)
+        && !char.IsWhiteSpace(text[^1]) && !"([{\"‘“/".Contains(text[^1]);
+
+    /// <summary>How much of <paramref name="transcript"/> is new after <paramref name="consumed"/> was already written in. The
+    /// two are compared word by word, ignoring case and punctuation, because Windows' guesses are lowercase and bare
+    /// ("fix the parser") while the phrase's final result is capitalised and punctuated ("Fix the parser."): what follows
+    /// the last word they share is new. Where the recognizer revised a word already written, the rest starts with that
+    /// word, whole ("two" → "too" gives "too", not "oo").</summary>
     public static string Remainder(string transcript, string consumed)
     {
         if (consumed.Length == 0) return transcript;
-        if (transcript.StartsWith(consumed, StringComparison.Ordinal)) return transcript[consumed.Length..].Trim(' ', '\t');
-        var common = 0;
-        while (common < transcript.Length && common < consumed.Length && transcript[common] == consumed[common]) common++;
-        static bool InWord(char c) => char.IsLetterOrDigit(c) || c is '\'' or '’';
-        while (common > 0 && common < transcript.Length && InWord(transcript[common - 1]) && InWord(transcript[common])) common--;
-        return transcript[common..].Trim(' ', '\t');
+        var heard = Words(transcript);
+        var written = Words(consumed);
+        var shared = 0;
+        while (shared < heard.Count && shared < written.Count && heard[shared].Key == written[shared].Key) shared++;
+        int from;
+        if (shared < written.Count) from = shared < heard.Count ? heard[shared].Start : transcript.Length;
+        else from = shared == 0 ? 0 : heard[shared - 1].End;
+        return transcript[from..].Trim(' ', '\t');
+    }
+
+    /// <summary>The words of <paramref name="text"/> (runs between spaces), each with where it is and what it says with case
+    /// and punctuation left out; a run that is only punctuation ("—") isn't a word.</summary>
+    private static List<(int Start, int End, string Key)> Words(string text)
+    {
+        var words = new List<(int, int, string)>();
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (char.IsWhiteSpace(text[i]))
+            {
+                i++;
+                continue;
+            }
+            var start = i;
+            while (i < text.Length && !char.IsWhiteSpace(text[i])) i++;
+            var key = new string(text[start..i].Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+            if (key.Length > 0) words.Add((start, i, key));
+        }
+        return words;
     }
 }
 
@@ -146,34 +178,65 @@ public sealed class DictationTyping
     /// <summary>Transcript text already written in at an earlier anchor.</summary>
     private string _consumed = "";
     private string _lastTranscript = "";
+    /// <summary>The box's text as this last left it (or found it). Any other text means it was edited underneath — anywhere,
+    /// even before the first words came, when there is nothing at the anchor yet to compare.</summary>
+    private string _expected;
+    /// <summary>Where the selection the dictation replaces started, and how long it was.</summary>
+    private readonly int _start, _selected;
+    /// <summary>Where the caret goes after the words (before a space added to keep them off the next word).</summary>
+    private int _wordsEnd;
+    private bool _moved;
 
     /// <param name="text">The box's text when listening starts.</param>
     /// <param name="selectionStart">The caret, or the start of the selection the words replace.</param>
     public DictationTyping(string text, int selectionStart, int selectionLength = 0)
     {
-        _anchor = Math.Clamp(selectionStart, 0, text.Length);
-        _placed = text.Substring(_anchor, Math.Clamp(selectionLength, 0, text.Length - _anchor));
+        Original = text;
+        _anchor = _start = _wordsEnd = Math.Clamp(selectionStart, 0, text.Length);
+        _selected = Math.Clamp(selectionLength, 0, text.Length - _anchor);
+        _placed = text.Substring(_anchor, _selected);
+        _expected = text;
     }
+
+    /// <summary>The box's text when listening started.</summary>
+    public string Original { get; }
 
     /// <summary>The edit that makes the box show <paramref name="transcript"/> (everything heard so far), given the box's
     /// text and caret now; null when the box already shows it.</summary>
     public DictationEdit? Show(string text, int caret, string transcript)
     {
-        if (_anchor + _placed.Length > text.Length || string.CompareOrdinal(text, _anchor, _placed, 0, _placed.Length) != 0)
+        if (text != _expected)
         {
             // Edited underneath: keep what's there, carry on at the caret.
             _consumed = _lastTranscript;
-            _anchor = Math.Clamp(caret, 0, text.Length);
+            _anchor = _wordsEnd = Math.Clamp(caret, 0, text.Length);
             _placed = "";
+            _moved = true;
         }
         _lastTranscript = transcript;
         var words = DictationInsertion.Remainder(transcript, _consumed);
         var insert = DictationInsertion.Spaced(words, _anchor > 0 ? text[_anchor - 1] : null);
-        if (insert == _placed) return null;
-        var edit = new DictationEdit(_anchor, _placed.Length, insert, _anchor + insert.Length);
+        var wordsEnd = _anchor + insert.Length;
+        var after = _anchor + _placed.Length;
+        if (DictationInsertion.NeedsSpaceAfter(insert, after < text.Length ? text[after] : null)) insert += " ";
+        if (insert == _placed)
+        {
+            _expected = text;
+            return null;
+        }
+        _expected = string.Concat(text.AsSpan(0, _anchor), insert, text.AsSpan(after));
         _placed = insert;
-        return edit;
+        _wordsEnd = wordsEnd;
+        return new DictationEdit(_anchor, after - _anchor, insert, wordsEnd);
     }
+
+    /// <summary>Whether the box holds just what this last left in it (nothing typed or replaced since).</summary>
+    public bool IsCurrent(string text) => text == _expected;
+
+    /// <summary>The whole dictation as one edit of <see cref="Original"/> — the selection it started on replaced with the
+    /// words there now — so it can be undone in one step. Null once the box was edited underneath (the words then went in
+    /// at more than one place).</summary>
+    public DictationEdit? Whole => _moved ? null : new DictationEdit(_start, _selected, _placed, _wordsEnd);
 }
 
 /// <summary>A spoken instruction at the end of a dictation.</summary>
@@ -187,6 +250,16 @@ public static class VoiceCommand
         "please send", "okay send", "ok send", "and send",
     ];
 
+    /// <summary>Words that, just before "send it", make it part of the sentence rather than a command to Vision: "but don't
+    /// send it", "then I will send it", "remember to send it", "before we send it".</summary>
+    private static readonly HashSet<string> InASentence = new(StringComparer.Ordinal)
+    {
+        "don't", "dont", "not", "never", "won't", "wont", "can't", "cant", "cannot", "shouldn't", "shouldnt", "didn't",
+        "didnt", "doesn't", "doesnt", "wouldn't", "wouldnt", "will", "would", "should", "could", "can", "might", "must",
+        "may", "shall", "to", "i", "we", "you", "they", "he", "she", "i'll", "we'll", "you'll", "they'll", "he'll",
+        "she'll", "who",
+    };
+
     private static readonly char[] Trailing = [.. " \t\r\n.,!?;:…"];
 
     /// <summary>When <paramref name="text"/> ends with a send command: the text before it, trimmed (possibly empty). Null
@@ -199,7 +272,10 @@ public static class VoiceCommand
         {
             if (!lower.EndsWith(phrase, StringComparison.Ordinal)) continue;
             var start = lower.Length - phrase.Length;
-            if (start == 0 || !char.IsLetter(lower[start - 1])) return Before(body, start);
+            if (start > 0 && char.IsLetter(lower[start - 1])) continue;
+            // "Draft the reply but don't send it" is a prompt, not a command.
+            if (phrase.StartsWith("send", StringComparison.Ordinal) && InASentence.Contains(WordBefore(lower, start))) return null;
+            return Before(body, start);
         }
         if (!lower.EndsWith("send", StringComparison.Ordinal)) return null;
         var at = lower.Length - 4;
@@ -210,6 +286,17 @@ public static class VoiceCommand
     }
 
     private static string Before(string body, int index) => body[..index].Trim(' ', '\t', '\r', '\n', ',', ';', ':');
+
+    /// <summary>The word just before <paramref name="index"/> in lowercase <paramref name="text"/> (curly apostrophes made
+    /// straight); empty at the start, or after punctuation, where a new sentence or clause starts.</summary>
+    private static string WordBefore(string text, int index)
+    {
+        var end = index;
+        while (end > 0 && char.IsWhiteSpace(text[end - 1])) end--;
+        var start = end;
+        while (start > 0 && (char.IsLetter(text[start - 1]) || text[start - 1] is '\'' or '’')) start--;
+        return text[start..end].Replace('’', '\'');
+    }
 }
 
 /// <summary>A markdown reply turned into text worth reading aloud.</summary>

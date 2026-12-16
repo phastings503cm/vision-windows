@@ -73,8 +73,20 @@ public sealed class DictationSession
 
     public bool IsFinished { get; private set; }
 
-    /// <summary>Whether this dictation will send by itself (a pause or "send it"), for the bar to say so.</summary>
+    /// <summary>Whether this dictation will send by itself (a pause or "send it").</summary>
     public bool SendsByItself => _sink.CanSubmit && (_options.SendOnSilence || _options.VoiceSend);
+
+    /// <summary>The bar's note on how this dictation ends: what sends it, if anything, and how to stop.</summary>
+    public string StopHint =>
+        !_sink.CanSubmit ? "Esc or Ctrl+Shift+Space to stop"
+        : _options.SendOnSilence ? "sends when you pause · Esc to stop"
+        : _options.VoiceSend ? "say \u201Csend it\u201D to send · Esc to stop"
+        : "Esc or Ctrl+Shift+Space to stop";
+
+    /// <summary>Whether a phrase's final result (Windows' SpeechRecognitionResultStatus and SpeechRecognitionConfidence, by
+    /// name) is words to keep. Noise half-heard as words — a cough, a voice across the room — comes back Low or Rejected;
+    /// Microsoft's continuous-dictation sample drops those, and so does this (the phrase's guesses go with it).</summary>
+    public static bool Keeps(string status, string confidence) => status == "Success" && confidence is ("High" or "Medium");
 
     /// <summary>A guess at the phrase being spoken; the next guess or its result replaces it.</summary>
     public void Hypothesis(string text, DateTimeOffset now) => Apply(text, isFinal: false, now);
@@ -176,6 +188,11 @@ public static class VoiceProblems
 
     public static VoiceProblem NoNetwork { get; } = new(
         "Speech recognition couldn't reach Microsoft's speech service. Check the network connection and try again.");
+
+    /// <summary>Windows' dictation is recognized by Microsoft's speech service, which a Sensitive chat's words mustn't reach.</summary>
+    public static VoiceProblem SensitiveChat { get; } = new(
+        "Voice input is off in Sensitive chats: Windows' speech recognition sends what you say to Microsoft's speech service. " +
+        "Type the prompt, or turn Sensitive off with /sensitive off.");
 
     public static VoiceProblem NoVoice { get; } = new(
         "Windows has no voice to read with. Add one in Windows Settings › Time & language › Speech.", SpeechLanguageSettings);

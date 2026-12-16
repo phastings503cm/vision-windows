@@ -148,6 +148,37 @@ public sealed class DictationSessionTests
     }
 
     [Fact]
+    public void TheBarSaysWhatSendsTheDictation()
+    {
+        string Hint(DictationOptions options, bool canSubmit = true) => new DictationSession(new Prompt(canSubmit: canSubmit), options, T0).StopHint;
+        Assert.Equal("Esc or Ctrl+Shift+Space to stop", Hint(new DictationOptions()));
+        Assert.Equal("sends when you pause · Esc to stop", Hint(new DictationOptions { SendOnSilence = true }));
+        Assert.Equal("sends when you pause · Esc to stop", Hint(new DictationOptions { SendOnSilence = true, VoiceSend = true }));
+        // Only "send it": a pause sends nothing, so the bar doesn't say it does.
+        Assert.Equal("say \u201Csend it\u201D to send · Esc to stop", Hint(new DictationOptions { VoiceSend = true }));
+        Assert.Equal("Esc or Ctrl+Shift+Space to stop", Hint(new DictationOptions { SendOnSilence = true }, canSubmit: false));
+    }
+
+    [Fact]
+    public void NoiseHeardAsAWordIsDropped()
+    {
+        Assert.True(DictationSession.Keeps("Success", "High"));
+        Assert.True(DictationSession.Keeps("Success", "Medium"));
+        Assert.False(DictationSession.Keeps("Success", "Low"));
+        Assert.False(DictationSession.Keeps("Success", "Rejected"));
+        Assert.False(DictationSession.Keeps("AudioQualityFailure", "High"));
+
+        // A cough guessed as "the" and then dropped: the prompt is empty again, and a pause sends nothing.
+        var prompt = new Prompt();
+        var session = new DictationSession(prompt, new DictationOptions { SendOnSilence = true }, T0);
+        session.Hypothesis("the", T0);
+        Assert.Equal("the", prompt.Text);
+        session.Result(DictationSession.Keeps("Success", "Rejected") ? "the" : "", T0.AddSeconds(1));
+        Assert.Equal("", prompt.Text);
+        Assert.Equal(DictationStep.Continue, session.Tick(T0.AddSeconds(10)));
+    }
+
+    [Fact]
     public void NothingLandsAfterTheFinish()
     {
         var prompt = new Prompt();
@@ -176,6 +207,8 @@ public sealed class DictationSessionTests
         Assert.Equal(VoiceProblems.SoundSettings, VoiceProblems.FromHResult(VoiceProblems.NoCaptureDevices, null).SettingsUri);
         Assert.Contains("Privacy & security › Microphone", VoiceProblems.MicrophoneDenied.Message);
         Assert.Contains("Privacy & security › Speech", VoiceProblems.OnlineSpeechOff.Message);
+        Assert.Contains("Microsoft's speech service", VoiceProblems.SensitiveChat.Message);
+        Assert.Null(VoiceProblems.SensitiveChat.SettingsUri);
         var other = VoiceProblems.FromHResult(unchecked((int)0x80004005), null);
         Assert.Equal("Voice input couldn't start: error 0x80004005", other.Message);
         Assert.Null(other.SettingsUri);

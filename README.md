@@ -518,9 +518,12 @@ text of a large paste it carried), even while the chat shows only its first line
 say into the prompt at the caret with Windows' own speech recognition: words appear as they are heard and are corrected in
 place as they firm up. A bar above the prompt shows it listening and for how long; Ctrl+Shift+Space again, **Esc** or its
 Stop button ends it. Settings › General › Voice can make it **send when you stop talking** (after a two-second pause), or
-**send when you end with “send it”** (the words are left out; whatever is attached goes too, as Enter would). Voice input
-needs *Online speech recognition* on and microphone access for desktop apps; when Windows refuses, the bar says which
-setting and opens it. (Vision for macOS uses ⇧⌘S; on Windows Ctrl+Shift+S is Save All.) The **Read aloud** speaker under a
+**send when you end with “send it”** (the words are left out; whatever is attached goes too, as Enter would — but not
+“don't send it” or “I'll send it”). Windows' dictation is online: what you say is sent to **Microsoft's speech service**,
+which the bar says while it listens, so voice input is off in Sensitive chats. It needs *Online speech recognition* on
+and microphone access for desktop apps; when Windows refuses, the bar says which setting and opens it. Dictation stops
+when its chat leaves the screen, and an edit while it listens keeps what's there and carries on at the caret; once it
+ends, one Ctrl+Z takes the whole dictation out. (Vision for macOS uses ⇧⌘S; on Windows Ctrl+Shift+S is Save All.) The **Read aloud** speaker under a
 reply speaks it with a Windows voice — code blocks, link addresses and markdown left out — and **Read replies aloud** speaks
 each reply in the chat on screen when its turn ends. Ctrl+., sending a prompt or starting voice input stops it.
 

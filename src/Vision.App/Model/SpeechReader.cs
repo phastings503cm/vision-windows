@@ -23,6 +23,7 @@ public sealed class SpeechReader
 
     private SpeechSynthesizer? _synthesizer;
     private MediaPlayer? _player;
+    private MediaSource? _source;
     private SpeechSynthesisStream? _stream;
     /// <summary>Counts what was asked to be read. A player reports its end (or failure) later, after the next reply may
     /// have started; only the current one's end means quiet.</summary>
@@ -71,8 +72,10 @@ public sealed class SpeechReader
             var player = new MediaPlayer { AudioCategory = MediaPlayerAudioCategory.Speech, PlaybackRate = 1.0 };
             player.MediaEnded += (_, _) => dispatcher.BeginInvoke(() => Ended(utterance));
             player.MediaFailed += (_, _) => dispatcher.BeginInvoke(() => Ended(utterance));
-            player.Source = MediaSource.CreateFromStream(stream, stream.ContentType);
+            var source = MediaSource.CreateFromStream(stream, stream.ContentType);
+            player.Source = source;
             _player = player;
+            _source = source;
             _stream = stream;
             player.Play();
         }
@@ -116,6 +119,9 @@ public sealed class SpeechReader
             }
             catch (Exception ex) when (ex is not OutOfMemoryException) { }
         }
+        // The source holds the media pipeline until it is closed, not until the player is.
+        _source?.Dispose();
+        _source = null;
         _stream?.Dispose();
         _stream = null;
         if (Speaking is null) return;

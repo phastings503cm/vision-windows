@@ -222,6 +222,8 @@ public partial class ChatView : UserControl
                 break;
             case nameof(SessionVM.Sensitive):
                 UpdateSensitiveStrip();
+                // Dictation is heard by Microsoft's speech service: a chat that turns Sensitive stops it.
+                if (_session?.Sensitive == true && VoiceInput.Shared.IsActive) VoiceInput.Shared.Stop();
                 break;
             case nameof(SessionVM.RouteId):
                 UpdateSensitiveStrip();
@@ -665,6 +667,8 @@ public partial class ChatView : UserControl
     private void AutoCorrectTimer_Tick(object? sender, EventArgs e)
     {
         _autoCorrectTimer?.Stop();
+        // A pass scheduled just before voice input started would rewrite the box under the words about to go in.
+        if (VoiceInput.Shared.IsActive) return;
         RunAutoCorrect();
     }
 
