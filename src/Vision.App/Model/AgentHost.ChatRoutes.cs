@@ -261,4 +261,13 @@ public sealed partial class AgentHost
     {
         Config.RouteRenamed += OnRouteRenamed;
     }
+
+    /// <summary>Routes the settings moved as they loaded (Kimi Code's retired k3 → k3.1-pro): the saved chats on them follow,
+    /// and the banner says what moved and why.</summary>
+    private void FollowRouteMoves()
+    {
+        if (Config.TakeRouteMoves() is not { } moves) return;
+        foreach (var (old, moved) in moves.Renamed) OnRouteRenamed(old, moved);
+        Banner = moves.Notice;
+    }
 }

@@ -5,10 +5,11 @@ namespace Vision.Core;
 
 // MARK: - Subscription and API plans
 //
-// The hosted plans the "Connect a subscription plan" guide knows how to set up: GLM (Z.ai), Kimi (Kimi Code and
-// Moonshot), OpenAI, Qwen (Alibaba Cloud), DeepSeek, and Anthropic's API with a key. Each says where its API is (per
-// region), where to get a key and how, what the key looks like, which models to offer, and what its terms say.
-// Researched October 2026 (DeepSeek and Anthropic on 2026-10-19: api-docs.deepseek.com; Anthropic's models overview).
+// The hosted plans the "Connect a subscription plan" guide knows how to set up: GLM (Z.ai), Kimi (Kimi Code and the Kimi
+// Platform, formerly Moonshot), OpenAI, Qwen (Alibaba Cloud), DeepSeek, and Anthropic's API with a key. Each says where its
+// API is (per region), where to get a key and how, what the key looks like, which models to offer, and what its terms say.
+// Researched October 2026 (DeepSeek and Anthropic on 2026-10-19: api-docs.deepseek.com; Anthropic's models overview); Kimi
+// and DeepSeek brought up to date on 2026-12-15 (kimi.com/code/docs, platform.kimi.ai, api-docs.deepseek.com).
 
 /// <summary>Where a plan is served: its API address and the page that hands out keys. For Z.ai the "regions" are its four
 /// endpoints: <paramref name="RouteName"/> names the saved route, <paramref name="Detail"/> is the line under the picker, and
@@ -18,6 +19,15 @@ public sealed record PlanRegion(string Id, string Label, string BaseUrl, string 
 
 /// <summary>A model a plan offers, with its context window when known.</summary>
 public sealed record PlanModel(string Id, string? Note = null, int? Context = null);
+
+/// <summary>A membership tier of a plan (Kimi Code's Plus, Pro, Max and Ultra): the same address and key, a different quota and
+/// set of models. <paramref name="Price"/> and <paramref name="Quota"/> are shown under the choice; <paramref name="Models"/>
+/// (the recommended first) are the ones the tier can use, with the context window it gets for each.</summary>
+public sealed record PlanTier(string Id, string Label, string Price, string Quota, IReadOnlyList<PlanModel> Models)
+{
+    /// <summary>"$39 a month, or $31 a month billed yearly (¥199 in China) · 2× Plus's agent credits".</summary>
+    public string Detail => $"{Price} · {Quota}";
+}
 
 /// <summary>One plan. <see cref="Models"/> starts with the recommended model.</summary>
 public sealed record SubscriptionPlan
@@ -57,25 +67,41 @@ public sealed record SubscriptionPlan
     /// <summary>Checking the key takes a one-token reply even when /models answers (Z.ai lists models for any valid key, on any
     /// endpoint, while only the right endpoint can chat).</summary>
     public bool ChecksWithChat { get; init; }
+    /// <summary>Membership tiers (Kimi Code), cheapest first: which one decides the models offered and their context windows.
+    /// Empty for a plan without tiers.</summary>
+    public IReadOnlyList<PlanTier> Tiers { get; init; } = [];
+    /// <summary>What the guide calls the choice between tiers.</summary>
+    public string TierLabel { get; init; } = "Membership";
     public ProviderKind Kind { get; init; } = ProviderKind.OpenAICompat;
 
     public PlanRegion DefaultRegion => Regions[0];
     public PlanModel Recommended => Models[0];
     public bool HasRegions => Regions.Count > 1;
+    public bool HasTiers => Tiers.Count > 0;
+    /// <summary>The tier the guide starts on: the cheapest, whose models every tier can use.</summary>
+    public PlanTier? DefaultTier => HasTiers ? Tiers[0] : null;
 
     public PlanRegion Region(string? id) => Regions.FirstOrDefault(r => r.Id == id) ?? DefaultRegion;
 
-    /// <summary>The route the guide saves for this plan in <paramref name="region"/> with <paramref name="model"/>.
-    /// Hosted, so not private (the user may change that); a known context window is set so long chats are budgeted
-    /// against the real window.</summary>
-    public ProviderProfile Route(string? region, string model)
+    /// <summary>The tier <paramref name="id"/> ("pro"), or null when the plan has no such tier.</summary>
+    public PlanTier? Tier(string? id) => Tiers.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The models <paramref name="tier"/> can use (the recommended first); every preset when the tier isn't known.</summary>
+    public IReadOnlyList<PlanModel> ModelsFor(string? tier) => Tier(tier)?.Models ?? Models;
+
+    /// <summary>The route the guide saves for this plan in <paramref name="region"/> with <paramref name="model"/> (and, on a
+    /// tiered plan, <paramref name="tier"/>, remembered on the route). Hosted, so not private (the user may change that); a
+    /// known context window — the tier's, when it has one — is set so long chats are budgeted against the real window.</summary>
+    public ProviderProfile Route(string? region, string model, string? tier = null)
     {
         var where = Region(region);
         var name = where.RouteName ?? (HasRegions && where.Id != DefaultRegion.Id ? $"{Name} ({where.Label})" : Name);
+        var chosenTier = Tier(tier);
         return new ProviderProfile(Kind, name, where.BaseUrl, model)
         {
-            ContextWindow = Models.FirstOrDefault(m => m.Id == model)?.Context,
+            ContextWindow = (ModelsFor(chosenTier?.Id).FirstOrDefault(m => m.Id == model) ?? Models.FirstOrDefault(m => m.Id == model))?.Context,
             InteractiveOnly = InteractiveOnly ? true : null,
+            PlanTier = chosenTier?.Id,
         };
     }
 
@@ -170,54 +196,68 @@ public static partial class SubscriptionPlans
             TermsNote = "Z.ai offers the GLM Coding Plan for use in coding tools; the General API is billed per token.",
             Note = "Coding Plan keys work only on the Coding Plan endpoint, and keys made at open.bigmodel.cn only on the China ones. If the check fails, Vision tries the key on the other endpoints and says which one it belongs to.",
         },
+        // Kimi Code (kimi.com/code/docs, 2026-12-15): every Kimi membership — Plus, Pro, Max, Ultra — includes it, at the same
+        // address with the same kind of key; the tier decides the quota and which models (the HighSpeed ones from Pro, K3.1 Pro's
+        // 1M window from Pro). k3 and k3-256k retire on 2026-12-18 (KimiCodeRetirement moves saved routes to k3.1-pro). A
+        // mistyped model id isn't refused: Kimi Code answers with K2.8 Preview, without thinking — so only known ids are offered.
         new()
         {
-            Id = KimiCode, IsSubscription = true, Provider = "Kimi", Name = "Kimi Code (subscription)",
-            Summary = "Kimi's coding subscription: K2.8 with up to 1M context, and K3.",
+            Id = KimiCode, IsSubscription = true, Provider = "Kimi", Name = "Kimi Code — Plus, Pro, Max or Ultra membership",
+            Summary = "Kimi's coding membership: K3.1 Pro (1M context from Pro up) and K2.8 Preview. Ultra has 10× Plus's quota.",
             Regions =
             [
-                new(International, "International", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console"),
-                new(China, "China", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console"),
+                new(International, "International", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console", RouteName: "Kimi Code"),
+                new(China, "China", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", RouteName: "Kimi Code (China)"),
             ],
             SubscribeUrl = "https://www.kimi.com/code/console",
             KeySteps =
             [
-                "Sign in at kimi.com and subscribe to Kimi Code if you haven't yet.",
+                "Sign in at kimi.com and choose a membership if you haven't yet — Plus, Pro, Max and Ultra all include Kimi Code.",
                 "Open the Kimi Code console — the button below does it.",
                 "Create an API key (you can have up to 5).",
                 "Copy it. Each key is shown only once, so paste it into Vision straight away.",
             ],
-            KeyHint = "Starts with sk-.",
-            Models =
+            KeyHint = "A long string of letters and digits from the Kimi Code console. A Kimi Platform key doesn't work here.",
+            // Every model, as Pro and above get them. Plus gets fewer, and K3.1 Pro with a smaller window: see Tiers.
+            Models = KimiCodeModels(plus: false),
+            Tiers =
             [
-                new("kimi-for-coding", "K2.8 · up to 1M context", 1_000_000),
-                new("k3"),
-                new("k3-256k", "K3 · 256K context", 262_144),
-                new("kimi-for-coding-highspeed", "faster replies"),
+                new("plus", "Plus", "$19 a month, or $15 a month billed yearly (¥99 in China)", "the base agent credits", KimiCodeModels(plus: true)),
+                new("pro", "Pro", "$39 a month, or $31 a month billed yearly (¥199 in China)", "2× Plus's agent credits", KimiCodeModels(plus: false)),
+                new("max", "Max", "$99 a month, or $79 a month billed yearly (¥699 in China)", "5× Plus's agent credits", KimiCodeModels(plus: false)),
+                new("ultra", "Ultra", "$199 a month, or $159 a month billed yearly (¥1,399 in China)", "10× Plus's agent credits", KimiCodeModels(plus: false)),
             ],
-            TermsNote = "Kimi Code checks which app is calling. Vision identifies itself honestly as Vision and never pretends to be another tool — Kimi's terms call that a violation.",
-            Note = "If Kimi says the plan is only for certain coding agents, use the Moonshot pay-as-you-go API instead.",
+            TermsNote = "Kimi Code is for programming, in coding tools that identify themselves honestly — changing the User-Agent to pass as another tool breaks Kimi's terms. Vision identifies itself as Vision. To call Kimi from your own product, or for business use, Kimi points to the Kimi Platform.",
+            Note = "Quota renews in a rolling 5-hour window, plus a monthly pool shared by Kimi on the web and in the app, Kimi Code and Kimi Claw. If Kimi says the plan is only for certain coding agents, use the Kimi Platform pay-as-you-go API instead.",
         },
+        // The Kimi Platform (formerly Moonshot's open platform; console at platform.kimi.ai, platform.moonshot.cn in China; the
+        // API addresses are unchanged), 2026-12-15: pay-as-you-go. The K2 series closed to new users on 2026-10-31 and retires
+        // by the end of December 2026.
         new()
         {
-            Id = MoonshotApi, Provider = "Kimi", Name = "Moonshot (Kimi) — pay-as-you-go API",
-            Summary = "Kimi models billed per token from prepaid credit.",
+            Id = MoonshotApi, Provider = "Kimi", Name = "Kimi Platform — pay-as-you-go API",
+            Summary = "Kimi K3.1 Pro and K3 billed per token from prepaid credit, with no subscription (formerly the Moonshot platform).",
             Regions =
             [
-                new(International, "International", "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys"),
-                new(China, "China", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys"),
+                new(International, "International", "https://api.moonshot.ai/v1", "https://platform.kimi.ai/console/api-keys", RouteName: "Kimi Platform"),
+                new(China, "China", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys", RouteName: "Kimi Platform (China)"),
             ],
             KeySteps =
             [
-                "Sign in at platform.moonshot.ai (platform.moonshot.cn in China) and add credit.",
+                "Sign in at platform.kimi.ai (platform.moonshot.cn in China) and add credit.",
                 "Open the API keys page — the button below does it.",
                 "Create a new API key.",
                 "Copy it. It's shown only once, so paste it into Vision straight away.",
             ],
             KeyHint = "Starts with sk-.",
-            Models = [new("kimi-k2.7-code")],
+            Models =
+            [
+                new("kimi-k3.1-pro", "K3.1 Pro · always thinks", 1_048_576),
+                new("kimi-k3", "K3", 1_048_576),
+            ],
             ListsModels = true,
-            Note = "Prepaid credit. Keys only work in the region they were made in.",
+            TermsNote = "Billed per token from prepaid credit. This is the API Kimi points to for your own products and for business use.",
+            Note = "Keys only work in the region they were made in. The K2 models closed to new users on 31 October 2026 and retire by the end of December 2026.",
         },
         new()
         {
@@ -289,12 +329,15 @@ public static partial class SubscriptionPlans
             ListsModels = true,
             Note = "Billed per token.",
         },
-        // DeepSeek (api-docs.deepseek.com, 2026-10-19): deepseek-v4-pro and deepseek-flash (DeepSeek-V4.1-Flash), both 1M
-        // context and up to 384K output, thinking on by default; Flash reads images. OpenAI-compatible at the bare host.
+        // DeepSeek (api-docs.deepseek.com, 2026-12-15): deepseek-flash is DeepSeek-V4.1-Flash-1214 (1M context, up to 384K output,
+        // thinking on by default, reads images); deepseek-v4-pro is V4-Pro-0813 (1M, 384K output, text only); the legacy
+        // deepseek-v4-flash ids are retired and served by Flash. OpenAI-compatible at the bare host. No subscription or coding
+        // plan: pay-as-you-go from a prepaid balance. Per 1M tokens at peak (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday;
+        // off-peak is half): Flash $0.30 in / $1.20 out, V4 Pro $1.32 in / $3.96 out.
         new()
         {
             Id = DeepSeek, Provider = "DeepSeek", Name = "DeepSeek API",
-            Summary = "DeepSeek-V4 Pro and V4.1 Flash on DeepSeek's own API, paid per token from a prepaid balance.",
+            Summary = "DeepSeek-V4 Pro and V4.1 Flash on DeepSeek's own API, paid per token from a prepaid balance. DeepSeek has no subscription plan.",
             Regions = [new(International, "International", "https://api.deepseek.com", "https://platform.deepseek.com/api_keys", "API keys", RouteName: "DeepSeek")],
             KeySteps =
             [
@@ -307,11 +350,12 @@ public static partial class SubscriptionPlans
             KeyPrefix = "sk-",
             Models =
             [
-                new("deepseek-v4-pro", "V4 Pro · 1M context · text", 1_048_576),
-                new("deepseek-flash", "V4.1 Flash · 1M context · reads images", 1_048_576),
+                new("deepseek-v4-pro", "V4 Pro · 1M context · up to 384K output · text", 1_048_576),
+                new("deepseek-flash", "V4.1 Flash · 1M context · up to 384K output · reads images", 1_048_576),
             ],
             ListsModels = true,
             TermsNote = "Billed per token from the account's prepaid balance (top up at platform.deepseek.com); off-peak hours cost half. DeepSeek's servers are in China: the route isn't private, so Vision masks sensitive details before sending.",
+            Note = "DeepSeek has no subscription or coding plan: its API is pay-as-you-go. Per million tokens at peak times, Flash costs $0.30 in and $1.20 out, V4 Pro $1.32 in and $3.96 out; off-peak costs half (peak is 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday). The old deepseek-v4-flash names are answered by Flash. Fireworks AI and DigitalOcean also serve DeepSeek models per token.",
         },
         // Anthropic's API with a key (the Messages API). A Claude Pro/Max subscription is not an API key: it is used through the
         // official Claude Code app, never by lifting its sign-in.
@@ -341,6 +385,22 @@ public static partial class SubscriptionPlans
             TermsNote = "Billed per token at console.anthropic.com. A Claude Pro or Max subscription doesn't include API access — for a subscription, use Claude Code instead.",
         },
     ];
+
+    /// <summary>Kimi Code's models for a tier: Plus gets K3.1 Pro with a 262,144 window and K2.8 Preview; Pro and above get K3.1
+    /// Pro with 1M, its HighSpeed (2–3× faster for about twice the quota) and K2.7 Code HighSpeed too.</summary>
+    private static IReadOnlyList<PlanModel> KimiCodeModels(bool plus) => plus
+        ?
+        [
+            new("k3.1-pro", "K3.1 Pro · always thinks", 262_144),
+            new("kimi-for-coding", "K2.8 Preview", 1_048_576),
+        ]
+        :
+        [
+            new("k3.1-pro", "K3.1 Pro · always thinks", 1_048_576),
+            new("k3.1-pro-highspeed", "K3.1 Pro HighSpeed · 2–3× faster, about 2× the quota", 1_048_576),
+            new("kimi-for-coding", "K2.8 Preview", 1_048_576),
+            new("kimi-for-coding-highspeed", "K2.7 Code HighSpeed · always thinks", 262_144),
+        ];
 
     public static SubscriptionPlan? Find(string? id)
     {
@@ -422,8 +482,8 @@ public static partial class SubscriptionPlans
                 return $"The key wasn't accepted — check it's a {plan.Name} key for the {region.Label} region.";
             case 403 when plan.Id == KimiCode:
                 return lower.Contains("coding agent") || lower.Contains("only") || lower.Contains("not allowed") || lower.Contains("client")
-                    ? "Kimi says this plan only works with certain coding agents, and Vision identifies itself honestly rather than pretending to be one of them. Use the Moonshot (Kimi) pay-as-you-go API instead: it works with any app."
-                    : "Kimi refused the request (403). Your plan may not include API use from this app — the Moonshot (Kimi) pay-as-you-go API works with any app.";
+                    ? "Kimi says this plan only works with certain coding agents, and Vision identifies itself honestly rather than pretending to be one of them. Use the Kimi Platform pay-as-you-go API instead: it works with any app."
+                    : "Kimi refused the request (403). Your plan may not include API use from this app — the Kimi Platform pay-as-you-go API works with any app.";
             case 403:
                 return $"{plan.Provider} refused the request (403): the key's plan doesn't allow this, or the account needs attention. {TextUtil.Prefix(body.Trim(), 160)}".Trim();
             case 429:

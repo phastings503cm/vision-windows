@@ -156,6 +156,10 @@ public sealed record ProviderProfile
     /// <summary>The plan's terms allow only interactive use (the Qwen Coding Plan): task lists and other unattended
     /// runs don't use it as the primary. null = no restriction.</summary>
     public bool? InteractiveOnly { get; set; }
+    /// <summary>The plan's membership tier this route was set up for ("plus", "pro", "max", "ultra" on Kimi Code): it decides
+    /// which models the plan offers and how big their context window is (<see cref="SubscriptionPlan.Tiers"/>). null = not
+    /// a tiered plan, or not known.</summary>
+    public string? PlanTier { get; set; }
 
     public ProviderProfile() { }
 

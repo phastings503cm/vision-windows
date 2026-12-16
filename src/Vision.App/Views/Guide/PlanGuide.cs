@@ -11,9 +11,10 @@ namespace Vision.App.Views.Guide;
 /// <summary>The pages of "Connect a subscription plan".</summary>
 public enum PlanPage { Choose, Key, Paste, Check, Model, Role, Done }
 
-/// <summary>"Connect a subscription plan": GLM (Z.ai), Kimi (Kimi Code, Moonshot), OpenAI or Qwen (Alibaba Cloud) — which
-/// plan and region, where to get a key and how, pasting it (kept in Windows Credential Manager), checking it, picking the
-/// model, how Vision should use it, and a first hello through it.</summary>
+/// <summary>"Connect a subscription plan": GLM (Z.ai), Kimi (Kimi Code with its Plus, Pro, Max or Ultra membership, or the Kimi
+/// Platform), OpenAI, Qwen (Alibaba Cloud), DeepSeek or Anthropic — which plan, region and membership, where to get a key and
+/// how, pasting it (kept in Windows Credential Manager), checking it, picking the model, how Vision should use it, and a first
+/// hello through it.</summary>
 public sealed class PlanGuide : IWizardGuide
 {
     private readonly AppModel _model;
@@ -29,6 +30,7 @@ public sealed class PlanGuide : IWizardGuide
         _dispatcher = host.Window.Dispatcher;
         _plan = SubscriptionPlans.Find(plan);
         _region = _plan?.DefaultRegion.Id ?? SubscriptionPlans.International;
+        _tier = _plan?.DefaultTier?.Id;
         _use = model.Config.ActiveProvider is null ? RouteUse.Primary : RouteUse.JustAdd;
     }
 
@@ -140,6 +142,8 @@ public sealed class PlanGuide : IWizardGuide
 
     private SubscriptionPlan? _plan;
     private string _region;
+    /// <summary>The membership tier on a tiered plan (Kimi Code): which models are offered, and their windows.</summary>
+    private string? _tier;
 
     private PlanRegion Region => _plan!.Region(_region);
 
@@ -158,6 +162,7 @@ public sealed class PlanGuide : IWizardGuide
                     {
                         _plan = chosen;
                         _region = chosen.DefaultRegion.Id;
+                        _tier = chosen.DefaultTier?.Id;
                         Forget();
                     }
                     _host.Render();
@@ -194,9 +199,45 @@ public sealed class PlanGuide : IWizardGuide
             panel.Children.Add(Paragraph(endpoints && withRegions.Note is { } note ? note : "Keys only work in the region where you made them.",
                 12.5, "TextFillColorSecondaryBrush"));
         }
+        if (_plan is { HasTiers: true } tiered) panel.Children.Add(TierPicker(tiered));
         panel.Children.Add(Aside("Every plan here is an online service: your messages go to the provider's servers. Vision masks sensitive details — keys, emails, phone numbers, card numbers, your own custom terms — before anything is sent to a model that isn't private (Settings › AI Models › Sensitive data)."));
         return panel;
     }
+
+    /// <summary>Kimi Code's membership: each tier with its price and quota. The same key and address for all of them; the tier
+    /// decides which models the guide offers and how big their windows are.</summary>
+    private UIElement TierPicker(SubscriptionPlan plan)
+    {
+        var panel = Ui.Stack(Subheading($"Which {plan.TierLabel.ToLowerInvariant()}?"));
+        foreach (var tier in plan.Tiers)
+        {
+            var id = tier.Id;
+            var radio = new RadioButton
+            {
+                Content = Ui.Stack(Ui.Text(tier.Label, 13, FontWeights.SemiBold), Paragraph(tier.Detail, 12, "TextFillColorSecondaryBrush")),
+                GroupName = "plan-tier", IsChecked = _tier == id, Margin = new Thickness(0, 2, 0, 6),
+            };
+            radio.Checked += (_, _) =>
+            {
+                if (_tier == id) return;
+                _tier = id;
+                // The key still works; the models on offer (and their windows) are the new tier's.
+                _chosen = _checked ? Recommend() : null;
+                _saved = false;
+                _hello = null;
+                _host.RefreshChrome();
+            };
+            panel.Children.Add(radio);
+        }
+        panel.Children.Add(Paragraph("Every tier uses the same key and address. Pro and above add the HighSpeed models and K3.1 Pro's 1M context window. Pick the one you pay for — you can run the guide again if it changes.",
+            12.5, "TextFillColorSecondaryBrush"));
+        return panel;
+    }
+
+    /// <summary>"Kimi Code, Pro membership" on a tiered plan; the plan's name otherwise.</summary>
+    private string PlanAndTier => _plan!.Tier(_tier) is { } tier
+        ? $"{_plan.DefaultRegion.RouteName ?? _plan.Provider}, {tier.Label} {_plan.TierLabel.ToLowerInvariant()}"
+        : _plan.Name;
 
     /// <summary>A different plan or region: what was checked no longer applies.</summary>
     private void Forget()
@@ -217,7 +258,7 @@ public sealed class PlanGuide : IWizardGuide
         var region = Region;
         var panel = Ui.Stack(
             Heading($"Get your {plan.Provider} key"),
-            Lead($"{plan.Name}{(plan.HasRegions ? $", {region.Label}" : "")}."));
+            Lead($"{PlanAndTier}{(plan.HasRegions ? $", {region.Label}" : "")}."));
         panel.Children.Add(Steps(plan.KeySteps.ToArray()));
         var buttons = Ui.Buttons(
             Ui.Button($"Open {new Uri(region.KeyPage).Host}", () => ShellIntegration.Open(region.KeyPage), accent: true),
@@ -278,7 +319,7 @@ public sealed class PlanGuide : IWizardGuide
 
     private ProviderProfile Probe(string model)
     {
-        var route = _plan!.Route(_region, model);
+        var route = _plan!.Route(_region, model, _tier);
         route.ApiKey = Key;
         return route;
     }
@@ -398,6 +439,8 @@ public sealed class PlanGuide : IWizardGuide
     private IReadOnlyList<string> Offered()
     {
         var plan = _plan!;
+        // A tiered plan offers what the tier can use, and only known ids (Kimi Code answers an unknown one with another model).
+        if (plan.HasTiers) return plan.ModelsFor(_tier).Select(m => m.Id).ToList();
         if (_listed is not { Count: > 0 } listed) return plan.Models.Select(m => m.Id).ToList();
         if (plan.Id is SubscriptionPlans.Zai or SubscriptionPlans.DeepSeek or SubscriptionPlans.Anthropic)
         {
@@ -443,7 +486,7 @@ public sealed class PlanGuide : IWizardGuide
         var list = new StackPanel();
         foreach (var id in Offered())
         {
-            var known = plan.Models.FirstOrDefault(m => m.Id == id);
+            var known = plan.ModelsFor(_tier).FirstOrDefault(m => m.Id == id) ?? plan.Models.FirstOrDefault(m => m.Id == id);
             var label = id + (id == recommended ? "  — recommended" : "") + (known?.Note is { } note ? $"  · {note}" : "") + WindowText(known);
             var radio = new RadioButton { Content = label, GroupName = "plan-model", IsChecked = _chosen == id, Margin = new Thickness(0, 3, 0, 3) };
             var value = id;
@@ -455,6 +498,9 @@ public sealed class PlanGuide : IWizardGuide
             list.Children.Add(radio);
         }
         panel.Children.Add(Ui.Card(new ScrollViewer { Content = list, MaxHeight = 280, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
+        if (plan.Tier(_tier) is { } tier)
+            panel.Children.Add(Paragraph($"What your {tier.Label} membership includes ({tier.Quota}). Kimi Code answers a model name it doesn't know with K2.8 Preview, without thinking — so Vision offers only these.",
+                12.5, "TextFillColorSecondaryBrush"));
         if (_chosen is { } chosen && ModelRequestRules.For(Probe(chosen), chosen) is { AlwaysThinks: true } rules)
             panel.Children.Add(Paragraph(rules.ThinkingLevels.Count == 0
                 ? "This model always thinks before it answers, and takes no thinking setting."
@@ -513,7 +559,7 @@ public sealed class PlanGuide : IWizardGuide
         try
         {
             var config = _model.Config;
-            var route = plan.Route(_region, model);
+            var route = plan.Route(_region, model, _tier);
             route.IsPrivate = _private ? true : null; // not private is what its address says already
             if (_use == RouteUse.Subagent) route.SubagentWorker = true;
             if (_use == RouteUse.Backup) route.Backup = true;
@@ -571,7 +617,7 @@ public sealed class PlanGuide : IWizardGuide
                 RouteUse.Backup => "It stands by as a backup for the primary.",
                 _ => "It's in the model menu under the message box.",
             };
-            panel.Children.Add(Note(Tone.Success, use, $"{plan.Name} is set up"));
+            panel.Children.Add(Note(Tone.Success, use, $"{PlanAndTier} is set up"));
             if (_saving) panel.Children.Add(Busy("Saying hello…"));
             else if (_hello is { } hello) panel.Children.Add(Note(Tone.Info, hello, "It answered"));
         }
@@ -602,11 +648,12 @@ public sealed class PlanGuide : IWizardGuide
 
     /// <summary>Plan <paramref name="planId"/> on <paramref name="page"/>, with <paramref name="key"/> pasted and, past the check,
     /// <paramref name="listed"/> as what the key can use (for the self-test; no network).</summary>
-    internal void ShowPlanDemo(string planId, PlanPage page, string key, IReadOnlyList<string>? listed = null)
+    internal void ShowPlanDemo(string planId, PlanPage page, string key, IReadOnlyList<string>? listed = null, string? tier = null)
     {
         _demo = true;
         _plan = SubscriptionPlans.Find(planId);
         _region = _plan!.DefaultRegion.Id;
+        _tier = tier ?? _plan.DefaultTier?.Id;
         _keyBox.Password = key;
         _checked = page > PlanPage.Check || (page == PlanPage.Check && listed is not null);
         _checking = false;
@@ -617,7 +664,7 @@ public sealed class PlanGuide : IWizardGuide
         if (page == PlanPage.Done)
         {
             _saved = true;
-            _route = _plan.Route(_region, _chosen);
+            _route = _plan.Route(_region, _chosen, _tier);
             _hello = $"Hello from {_chosen} — ready when you are.";
         }
         Page = page;

@@ -108,6 +108,7 @@ public sealed partial class AgentHost : ObservableObject
         // Claude Code chats run the claude program Settings › Claude Code names (or the one found on PATH).
         ClaudeCodeClient.ConfiguredPath = config.ClaudeCodePath;
         Reload();
+        FollowRouteMoves();
         // Skills that ship with the app (godot-debugging) are kept current on every launch.
         try
         {

@@ -42,10 +42,22 @@ public sealed partial class SelfTest
                 await Settle(800);
                 Capture(wizard, name);
             }
+            // Kimi Code's membership tiers: the picker, and the models Plus and Ultra each get.
+            foreach (var (page, tier, name) in new[]
+                     {
+                         (PlanPage.Choose, "ultra", "subscription-kimi-tiers"),
+                         (PlanPage.Model, "plus", "subscription-kimi-model-plus"),
+                         (PlanPage.Model, "ultra", "subscription-kimi-model-ultra"),
+                     })
+            {
+                wizard.ShowPlanDemo(SubscriptionPlans.KimiCode, page, "0123456789abcdefKimiCodeKey", null, tier);
+                await Settle(800);
+                Capture(wizard, name);
+            }
         }
         catch (Exception error)
         {
-            Fail("deepseek/anthropic guide", error);
+            Fail("deepseek/anthropic/kimi guide", error);
         }
         finally
         {

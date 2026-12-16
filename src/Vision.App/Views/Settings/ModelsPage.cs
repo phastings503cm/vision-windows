@@ -67,6 +67,8 @@ public sealed class ModelsPage : UserControl
             menu.Items.Add(Menus.Item("Subscription plan…", () => model.ShowPlanGuide(), Icons.Key));
             menu.Items.Add(Menus.Item("Z.ai (GLM)…", () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, ZaiEndpoint.Coding.RouteName(),
                 ZaiEndpoint.Coding.BaseUrl(), "glm-5.3") { ContextWindow = 1_000_000 }), Icons.Key));
+            menu.Items.Add(Menus.Item("Kimi Code (Plus, Pro, Max or Ultra)…", () => model.ShowPlanGuide(SubscriptionPlans.KimiCode), Icons.Key));
+            menu.Items.Add(Menus.Item("Kimi Platform (pay-as-you-go)…", () => model.ShowPlanGuide(SubscriptionPlans.MoonshotApi), Icons.Key));
             menu.Items.Add(Menus.Item("DeepSeek…", () => model.ShowPlanGuide(SubscriptionPlans.DeepSeek), Icons.Key));
             menu.Items.Add(Menus.Item("Anthropic API (key)…", () => model.ShowPlanGuide(SubscriptionPlans.Anthropic), Icons.Key));
             menu.Items.Add(Menus.Item("Amazon Bedrock…", () => model.ShowBedrockGuide(), Icons.Cloud));
