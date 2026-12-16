@@ -643,7 +643,7 @@ public sealed class SetupWizardWindow : Window, IGuideHost
             "Your DGX Spark or Strix Halo already runs Spark Swapper? Paste the code from its Connect tab: the model, switching and the security certificate are set up in one go.",
             false, () => StartSwapperGuide()));
         panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic",
-            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan. A guide shows where to get the key.",
+            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan, or Fireworks AI or DigitalOcean. A guide shows where to get the key.",
             false, () => StartPlanGuide()));
         panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.3 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",
@@ -718,7 +718,7 @@ public sealed class SetupWizardWindow : Window, IGuideHost
             "Paste the connection code from the Swapper's Connect tab. Sets up the model, switching, and the security certificate in one go.",
             false, () => StartSwapperGuide()));
         panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic",
-            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan. A guide shows where to get the key.",
+            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan, or Fireworks AI or DigitalOcean. A guide shows where to get the key.",
             false, () => StartPlanGuide()));
         panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.3 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",

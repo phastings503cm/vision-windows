@@ -346,6 +346,24 @@ public sealed partial class AppConfig : ObservableObject
         OnPropertyChanged(nameof(ActiveProvider));
     }
 
+    /// <summary>Duplicate a route (Settings › AI Models › Duplicate): the copy goes right below the original, named "NAME copy",
+    /// switched on and with no role, and gets its own Credential Manager entry holding the original's API key — written before
+    /// the route appears, so nothing that rebuilds on the change finds it without one. Nothing else changes: the original
+    /// keeps its key, its roles and its place, and stays the primary if it was. Returns the copy, or null when the route
+    /// isn't in the list.</summary>
+    public ProviderProfile? DuplicateRoute(ProviderProfile original)
+    {
+        var list = Providers.ToList();
+        var index = list.FindIndex(p => p.RouteId == original.RouteId);
+        if (index < 0) return null;
+        var source = list[index];
+        var copy = source.Duplicate(list);
+        // Always written: with no key to copy, this clears anything a removed route of that name left behind.
+        SetApiKey(ApiKey(source), copy);
+        Providers.Insert(index + 1, copy);
+        return copy;
+    }
+
     /// <summary>Remove a route. When it was the primary, the first route that is on takes over — or none (and the setup
     /// wizard asks for one): a switched-off route never becomes the primary by itself.</summary>
     public void RemoveProvider(ProviderProfile provider)

@@ -394,26 +394,8 @@ public sealed class PlanGuide : IWizardGuide
 
     private string? _chosen;
 
-    /// <summary>The models to offer: what /models listed (chat models only, for OpenAI), else the plan's presets.</summary>
-    private IReadOnlyList<string> Offered()
-    {
-        var plan = _plan!;
-        if (_listed is not { Count: > 0 } listed) return plan.Models.Select(m => m.Id).ToList();
-        if (plan.Id is SubscriptionPlans.Zai or SubscriptionPlans.DeepSeek or SubscriptionPlans.Anthropic)
-        {
-            // Its own presets first (the recommended one on top), then the rest of what the key can use.
-            var chat = SubscriptionPlans.ChatModels(plan, listed);
-            return plan.Models.Select(m => m.Id).Where(id => chat.Contains(id, StringComparer.OrdinalIgnoreCase))
-                .Concat(chat.Where(id => plan.Models.All(m => !string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))).Order(StringComparer.OrdinalIgnoreCase))
-                .ToList();
-        }
-        if (plan.Id != SubscriptionPlans.OpenAi) return listed.Order(StringComparer.OrdinalIgnoreCase).ToList();
-        string[] notChat = ["embedding", "tts", "whisper", "dall-e", "moderation", "image", "audio", "realtime", "transcribe", "search", "davinci", "babbage", "sora"];
-        return listed.Where(id => !notChat.Any(word => id.Contains(word, StringComparison.OrdinalIgnoreCase)))
-            .OrderByDescending(id => id.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(id => id, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
+    /// <summary>The models to offer: what /models listed (chat models only), else the plan's presets.</summary>
+    private IReadOnlyList<string> Offered() => SubscriptionPlans.Offered(_plan!, _listed);
 
     private string Recommend()
     {

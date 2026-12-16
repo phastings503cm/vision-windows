@@ -206,8 +206,11 @@ screenshots in them are from its repository (MIT, see `SWAPPER-SCREENSHOTS-LICEN
 
 A route that is off is never used and stays in the list, greyed; the primary can't be switched off
 until another route is primary. **Add** offers a Spark Swapper (connection code), a subscription plan,
-DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other OpenAI-compatible server; **Test All**
-checks every route that is on and shows the result as a dot beside it. The model menu under the composer
+DeepSeek, the Anthropic API (key), Fireworks AI, DigitalOcean, Amazon Bedrock, or any other OpenAI-compatible
+server; **Test All** checks every route that is on and shows the result as a dot beside it. **Duplicate** (the
+copy button on a row, or right-click it) copies a route — server, headers, model, context window, thinking,
+privacy, certificate and plan terms — as "NAME copy", switched on with no role and with its own copy of the
+API key in Credential Manager, and opens the copy in the editor to change its model or anything else. The model menu under the composer
 groups routes the same way (Primary, Subagents, Backups, Other), with a lock or a shield beside each, and —
 while you are signed in to Guardian — Guardian's models under **Guardian** (see *Guardian*).
 
@@ -316,7 +319,7 @@ reply, a command or a tool's output, even run together with other text (`-phunte
 
 ## Subscription plans
 
-**A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic** on the wizard's first page, or
+**A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic** (Fireworks AI and DigitalOcean too) on the wizard's first page, or
 **Settings › AI Models › Add › Subscription plan…**, walks through connecting one:
 
 | Plan | Notes |
@@ -327,6 +330,8 @@ reply, a command or a tool's output, even run together with other text (`-phunte
 | Qwen — Alibaba Cloud Coding Plan, and Model Studio pay-as-you-go | International or China. Coding Plan keys start with `sk-sp-`. |
 | DeepSeek API | `deepseek-v4-pro` (1M context, text) and `deepseek-flash` (V4.1 Flash, 1M, reads images). Also its own card on the wizard's first page and **Add › DeepSeek…**. |
 | Anthropic API (Claude, with an API key) | `claude-opus-5-5` (recommended), `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5` — what the key's `/v1/models` lists. Also its own card and **Add › Anthropic API (key)…**. |
+| Fireworks AI — pay-as-you-go API | Open models on serverless inference, billed per token (keys usually start `fw_`): Kimi K3.1 Pro (recommended, 1M, reads images), GLM-5.3, GLM-5.3 Flash, Kimi K3, gpt-oss-120b — or whatever chat models its `/models` lists today (Fireworks retires serverless models from time to time). Also **Add › Fireworks AI…**. |
+| DigitalOcean — Gradient AI serverless inference | Open models and hosted OpenAI and Anthropic models through one endpoint, billed per token, with a model access key (`sk-do-…`) that can be limited to some models; `/models` lists the ones it may use. Also **Add › DigitalOcean…**. |
 
 Pick the plan and region; the guide shows where to get the key, step by step (with a button to open
 the page), checks the key you paste — saying what's wrong when it isn't accepted: the wrong region or

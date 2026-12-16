@@ -6,9 +6,11 @@ namespace Vision.Core;
 // MARK: - Subscription and API plans
 //
 // The hosted plans the "Connect a subscription plan" guide knows how to set up: GLM (Z.ai), Kimi (Kimi Code and
-// Moonshot), OpenAI, Qwen (Alibaba Cloud), DeepSeek, and Anthropic's API with a key. Each says where its API is (per
-// region), where to get a key and how, what the key looks like, which models to offer, and what its terms say.
-// Researched October 2026 (DeepSeek and Anthropic on 2026-10-19: api-docs.deepseek.com; Anthropic's models overview).
+// Moonshot), OpenAI, Qwen (Alibaba Cloud), DeepSeek, Anthropic's API with a key, and two hosts of open models billed per
+// token — Fireworks AI and DigitalOcean's Gradient AI serverless inference. Each says where its API is (per region), where to
+// get a key and how, what the key looks like, which models to offer, and what its terms say. Researched October 2026
+// (DeepSeek and Anthropic on 2026-10-19: api-docs.deepseek.com; Anthropic's models overview); Fireworks AI and DigitalOcean
+// December 2026, as Vision for macOS 0.22 (PlanCatalog.swift).
 
 /// <summary>Where a plan is served: its API address and the page that hands out keys. For Z.ai the "regions" are its four
 /// endpoints: <paramref name="RouteName"/> names the saved route, <paramref name="Detail"/> is the line under the picker, and
@@ -130,6 +132,8 @@ public static partial class SubscriptionPlans
     public const string QwenApi = "qwen-api";
     public const string DeepSeek = "deepseek";
     public const string Anthropic = "anthropic";
+    public const string Fireworks = "fireworks";
+    public const string DigitalOcean = "digitalocean";
 
     public const string International = "intl";
     public const string China = "china";
@@ -340,6 +344,59 @@ public static partial class SubscriptionPlans
             Kind = ProviderKind.Anthropic,
             TermsNote = "Billed per token at console.anthropic.com. A Claude Pro or Max subscription doesn't include API access — for a subscription, use Claude Code instead.",
         },
+        // Fireworks AI (December 2026): open models on serverless inference, OpenAI-compatible at /inference/v1. Its model ids
+        // carry the account path and a "p" for the dot ("accounts/fireworks/models/glm-5p3"); ModelFamilies reads them as the
+        // models they are. /models is what the key may use today: Fireworks retires serverless models from time to time.
+        new()
+        {
+            Id = Fireworks, Provider = "Fireworks AI", Name = "Fireworks AI — pay-as-you-go API",
+            Summary = "Open models — Kimi, GLM, gpt-oss — on Fireworks' fast serverless inference, billed per token.",
+            Regions = [new(International, "International", "https://api.fireworks.ai/inference/v1", "https://app.fireworks.ai/settings/users/api-keys", "API Keys", RouteName: "Fireworks AI")],
+            KeySteps =
+            [
+                "Sign in at app.fireworks.ai and add a payment method or credit (Billing).",
+                "Open the API Keys page — the button below does it.",
+                "Create an API key.",
+                "Copy it. It's shown only once, so paste it into Vision straight away.",
+            ],
+            KeyHint = "Usually starts with fw_.",
+            Models =
+            [
+                new("accounts/fireworks/models/kimi-k3p1-pro", "Kimi K3.1 Pro · 1M context · reads images · always thinks", 1_048_576),
+                new("accounts/fireworks/models/glm-5p3", "GLM-5.3 · 1M context · always thinks", 1_048_576),
+                new("accounts/fireworks/models/glm-5p3-flash", "GLM-5.3 Flash · cheap"),
+                new("accounts/fireworks/models/kimi-k3", "Kimi K3 · 1M context", 1_048_576),
+                new("accounts/fireworks/models/gpt-oss-120b", "gpt-oss-120b", 131_072),
+            ],
+            ListsModels = true,
+            TermsNote = "Billed per token. Fireworks retires serverless models from time to time, so Vision offers what /models lists today.",
+        },
+        // DigitalOcean's Gradient AI serverless inference (December 2026): open models and hosted OpenAI and Anthropic models
+        // behind one OpenAI-compatible endpoint, with model access keys that can be limited to some models.
+        new()
+        {
+            Id = DigitalOcean, Provider = "DigitalOcean", Name = "DigitalOcean — Gradient AI serverless inference",
+            Summary = "Open models and hosted OpenAI and Anthropic models through one DigitalOcean endpoint, billed per token.",
+            Regions = [new(International, "International", "https://inference.do-ai.run/v1", "https://cloud.digitalocean.com/model-studio/manage-keys", "Model Access Keys", RouteName: "DigitalOcean")],
+            KeySteps =
+            [
+                "Sign in at cloud.digitalocean.com.",
+                "Open Serverless Inference › Model Access Keys — the button below does it.",
+                "Create a model access key (it can be limited to some models).",
+                "Copy it. It's shown only once, so paste it into Vision straight away.",
+            ],
+            KeyHint = "A model access key (usually starts with sk-do-), made under Serverless Inference › Model Access Keys.",
+            Models =
+            [
+                new("glm-5.3", "1M context", 1_000_000),
+                new("kimi-k3", "1M context", 1_048_576),
+                new("deepseek-v4.1-flash", "1M context", 1_048_576),
+                new("qwen3.8-max", "1M context", 1_000_000),
+                new("openai-gpt-oss-120b", "128K context", 128_000),
+            ],
+            ListsModels = true,
+            TermsNote = "Billed per token to your DigitalOcean account. A model access key can be limited to some models — /models lists the ones it may use.",
+        },
     ];
 
     public static SubscriptionPlan? Find(string? id)
@@ -349,9 +406,16 @@ public static partial class SubscriptionPlans
     }
 
     /// <summary>The chat models in a provider's model list: OpenAI's chat models, Z.ai's glm-* text and vision models (its list
-    /// also holds image, speech and embedding models), anyone else's as listed.</summary>
+    /// also holds image, speech and embedding models), the chat models of a host of many models (Fireworks AI, DigitalOcean),
+    /// anyone else's as listed. A list with nothing that chats gives the plan's own models.</summary>
     public static IReadOnlyList<string> ChatModels(SubscriptionPlan plan, IReadOnlyList<string> listed)
     {
+        if (plan.Id is Fireworks or DigitalOcean)
+        {
+            // A key limited to embedding or image models: offer the plan's own rather than an empty page.
+            var chats = listed.Where(IsChatModel).ToList();
+            return chats.Count == 0 ? plan.Models.Select(m => m.Id).ToList() : chats;
+        }
         if (plan.Id == Anthropic)
         {
             var claude = listed.Where(id => id.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -362,6 +426,35 @@ public static partial class SubscriptionPlans
         var chat = listed.Where(id => id.StartsWith("glm-", StringComparison.OrdinalIgnoreCase)
                                       && !notChat.Any(word => id.Contains(word, StringComparison.OrdinalIgnoreCase))).ToList();
         return chat.Count == 0 ? plan.Models.Select(m => m.Id).ToList() : chat;
+    }
+
+    /// <summary>Whether a model a host of many models lists (Fireworks AI, DigitalOcean) chats, as far as its id tells — not
+    /// an embedding, reranking, speech or image model.</summary>
+    public static bool IsChatModel(string id)
+    {
+        string[] notChat = ["embed", "rerank", "whisper", "transcri", "tts", "flux", "stable-diffusion", "sdxl", "playground-v", "image-gen", "moderation"];
+        return !notChat.Any(word => id.Contains(word, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The models the guide offers once the key is checked: what /models listed (chat models only), the plan's own
+    /// first in its order (the recommended one on top) — else the plan's presets.</summary>
+    public static IReadOnlyList<string> Offered(SubscriptionPlan plan, IReadOnlyList<string>? listed)
+    {
+        if (listed is not { Count: > 0 }) return plan.Models.Select(m => m.Id).ToList();
+        if (plan.Id is Zai or DeepSeek or Anthropic or Fireworks or DigitalOcean)
+        {
+            // Its own presets first (the recommended one on top), then the rest of what the key can use.
+            var chat = ChatModels(plan, listed);
+            return plan.Models.Select(m => m.Id).Where(id => chat.Contains(id, StringComparer.OrdinalIgnoreCase))
+                .Concat(chat.Where(id => plan.Models.All(m => !string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))).Order(StringComparer.OrdinalIgnoreCase))
+                .ToList();
+        }
+        if (plan.Id != OpenAi) return listed.Order(StringComparer.OrdinalIgnoreCase).ToList();
+        string[] notChat = ["embedding", "tts", "whisper", "dall-e", "moderation", "image", "audio", "realtime", "transcribe", "search", "davinci", "babbage", "sora"];
+        return listed.Where(id => !notChat.Any(word => id.Contains(word, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(id => id.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(id => id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     /// <summary>The plan a base URL belongs to, if any (so the route editor can say "Kimi Code").</summary>
@@ -419,7 +512,10 @@ public static partial class SubscriptionPlans
         switch (status)
         {
             case 401:
-                return $"The key wasn't accepted — check it's a {plan.Name} key for the {region.Label} region.";
+                // A plan served in one place doesn't talk about regions.
+                return plan.HasRegions
+                    ? $"The key wasn't accepted — check it's a {plan.Name} key for the {region.Label} region."
+                    : $"The key wasn't accepted — check it's a {plan.Name} key.";
             case 403 when plan.Id == KimiCode:
                 return lower.Contains("coding agent") || lower.Contains("only") || lower.Contains("not allowed") || lower.Contains("client")
                     ? "Kimi says this plan only works with certain coding agents, and Vision identifies itself honestly rather than pretending to be one of them. Use the Moonshot (Kimi) pay-as-you-go API instead: it works with any app."
