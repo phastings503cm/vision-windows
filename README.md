@@ -507,6 +507,13 @@ icon and its name, the whole path in its tooltip (click it to reveal it in Explo
 itself ends with each one's full absolute path (`@C:\src\app\`, one per line). So the model reads absolute
 paths, and a prompt recalled as text (Up in an empty box, Copy, the Prompts panel, a task) shows them in full.
 
+**The chat follows the latest output** until you scroll away yourself (the wheel, the scrollbar, a key,
+dragging a selection past the edge), and picks it up again when you come back to the end or press **Jump to
+latest** over the bottom of the chat. New output, pictures loading, a card or panel opening never pull you
+down; opening a tool card near the end keeps it where it is. Runs of finished tool calls fold into one line
+("Used 9 tools · Read ×4 · Edit ×3 · Run ×2") that opens to the cards — the running call and failed ones
+stay in view — and one steady working row at the end says what the turn is doing and for how long.
+
 **Long chats** are paged: a chat opens on its newest 50 messages and tool cards, with **Load earlier
 messages · 1,950 earlier** above them — scrolling to the top loads the page before, and the message you
 were reading stays where it was on screen. Far back in a chat (or after jumping to an old message), **Load

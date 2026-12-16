@@ -29,8 +29,6 @@ public partial class ChatView : UserControl
     private readonly AppModel _model;
     private SessionVM? _session;
     private ScrollViewer? _scroller;
-    /// <summary>Follow new output until the user scrolls up to read something.</summary>
-    private bool _pinned = true;
     private readonly ObservableCollection<ComposerChip> _attachments = [];
     /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
     private readonly ObservableCollection<LinkedPath> _links = [];
@@ -148,6 +146,7 @@ public partial class ChatView : UserControl
         old.Entries.CollectionChanged -= OnEntriesChanged;
         old.PendingGates.CollectionChanged -= OnGatesChanged;
         old.ContentChanged -= ScrollIfPinned;
+        old.ToolsChanged -= QueueFold;
         old.BackgroundJobs.CollectionChanged -= OnBackgroundJobsChanged;
         DetachPaging();
     }
@@ -165,12 +164,14 @@ public partial class ChatView : UserControl
             Transcript.ItemsSource = null;
             Composer.Text = "";
             UpdateSensitiveStrip();
+            UpdateJumpButton();
             return;
         }
         session.PropertyChanged += OnSessionChanged;
         session.Entries.CollectionChanged += OnEntriesChanged;
         session.PendingGates.CollectionChanged += OnGatesChanged;
         session.ContentChanged += ScrollIfPinned;
+        session.ToolsChanged += QueueFold;
         session.BackgroundJobs.CollectionChanged += OnBackgroundJobsChanged;
 
         Transcript.ItemsSource = TranscriptSource(session);
@@ -202,7 +203,7 @@ public partial class ChatView : UserControl
         UpdateRunningTool();
         UpdateGauge();
         UpdateSensitiveStrip();
-        _pinned = true;
+        Follow(TranscriptFollow.Event.Switched);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             _scroller?.ScrollToEnd();
@@ -261,6 +262,7 @@ public partial class ChatView : UserControl
             // "Waiting for the mouse…" (see SessionVM.ShowMachineWait) rides on the activity line.
             case nameof(SessionVM.Activity):
                 UpdateRunningTool();
+                UpdateJumpButton();
                 break;
         }
     }
@@ -273,6 +275,7 @@ public partial class ChatView : UserControl
         if (e.NewItems is { } added && added.OfType<TodosEntryVM>().Any()) UpdateTodoCards();
         PageOnEntriesChanged();
         ScrollIfPinned();
+        if (_session is { Entries.Count: 0 }) UpdateJumpButton();
     }
 
     /// <summary>The plan card in the transcript shrinks to "Plan updated — 3 of 7 done · Show" while the plan panel is open,
@@ -287,7 +290,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is TodosEntryVM card)
         {
-            _pinned = false;
+            ReaderToggled(opening: !card.Expanded);
             card.Expanded = true;
         }
     }
@@ -332,7 +335,7 @@ public partial class ChatView : UserControl
     public void RelayoutTranscript()
     {
         if (Transcript.ItemsSource is not { } source) return;
-        var pinned = _pinned;
+        var pinned = _follow.Following;
         var offset = _scroller?.VerticalOffset ?? 0;
         Transcript.ItemsSource = null;
         Transcript.ItemsSource = source;
@@ -398,40 +401,8 @@ public partial class ChatView : UserControl
         if (_scroller is not null) return;
         _scroller = Transcript.Template.FindName("Scroller", Transcript) as ScrollViewer;
         if (_scroller is null) return;
-        _scroller.ScrollChanged += (_, e) =>
-        {
-            // ScrollChanged bubbles: every text box and document inside a row raises its own as it is laid out (its extent
-            // and viewport grow), and taken for the transcript's, each one snapped a pinned transcript back to its end — the
-            // wheel couldn't move a long chat up. Only the transcript's own scroll viewer counts.
-            if (!ReferenceEquals(e.OriginalSource, _scroller)) return;
-            // The user scrolled (the wheel, the scrollbar, a key — even when rows laid out on the way changed the extent in the
-            // same pass, which used to snap a pinned transcript straight back to its end), or only the offset changed: stay put
-            // unless they came back to the bottom (of the newest page).
-            if ((e.VerticalChange != 0 && (ReaderScrolling || MovedAwayFromEnd(e))) || (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0))
-            {
-                _pinned = _scroller.VerticalOffset >= _scroller.ScrollableHeight - 32 && _window is not { IsLive: false };
-                PageOnScroll();
-            }
-            else if (_pinned)
-            {
-                _scroller.ScrollToEnd();
-            }
-        };
+        _scroller.ScrollChanged += OnTranscriptScrollChanged;
         WatchReaderScrolling(_scroller);
-    }
-
-    private bool _scrollQueued;
-
-    private void ScrollIfPinned()
-    {
-        // A streamed reply changes the transcript many times a second: one scroll per frame is enough.
-        if (!_pinned || _scroller is null || _scrollQueued) return;
-        _scrollQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-        {
-            _scrollQueued = false;
-            if (_pinned) _scroller?.ScrollToEnd();
-        });
     }
 
     // MARK: - Chrome updates
@@ -875,8 +846,7 @@ public partial class ChatView : UserControl
             _links.Clear();
             Composer.Clear();
             SlashPopup.IsOpen = false;
-            _pinned = true;
-            ScrollIfPinned();
+            FollowLatest(TranscriptFollow.Event.Sent);
             return;
         }
         if (text.Length == 0 && _attachments.Count == 0) return;
@@ -901,7 +871,7 @@ public partial class ChatView : UserControl
         _links.Clear();
         SlashPopup.IsOpen = false;
         EndRecall();
-        _pinned = true;
+        FollowLatest(TranscriptFollow.Event.Sent);
         _model.Send(text, session, payload);
         ScrollIfPinned();
     }
@@ -947,8 +917,7 @@ public partial class ChatView : UserControl
         _links.Clear();
         Composer.Clear();
         SlashPopup.IsOpen = false;
-        _pinned = true;
-        ScrollIfPinned();
+        FollowLatest(TranscriptFollow.Event.Sent);
     }
 
     /// <summary>
@@ -1005,6 +974,7 @@ public partial class ChatView : UserControl
             _model.ChooseProject();
             return;
         }
+        FollowLatest(TranscriptFollow.Event.Sent);
         _model.Send(suggestion.Text, session);
     }
 
@@ -1517,7 +1487,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is ToolEntryVM { HasOutput: true, IsFinished: true } tool)
         {
-            _pinned = false;
+            ReaderToggled(opening: !tool.IsExpanded);
             tool.IsExpanded = !tool.IsExpanded;
         }
     }
@@ -1526,7 +1496,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is CompactionEntryVM note)
         {
-            _pinned = false;
+            ReaderToggled(opening: !note.IsExpanded);
             note.IsExpanded = !note.IsExpanded;
         }
     }
@@ -1674,21 +1644,23 @@ public sealed record Suggestion(string Glyph, string Text, bool OpensFolder = fa
 /// <summary>A changed-file chip under the transcript.</summary>
 public sealed record ChangedFileChip(string Path, string Name, Brush Tint, string Tooltip);
 
-/// <summary>The "Working… / Thinking… 12s" row at the end of the transcript.</summary>
+/// <summary>The one steady "working" row at the end of the transcript while a turn runs (Vision for macOS 0.22): what the agent
+/// is doing (the tool running, a retry, thinking) and how long the turn has taken, and a live tail of its reasoning. It changes
+/// its words as tools come and go instead of a spinner on every card; the icon stays still and the row redraws once a second.</summary>
 public sealed partial class ThinkingFooter : ObservableObject
 {
     private SessionVM? _session;
     private readonly DispatcherTimer _timer;
-    private double _phase;
 
     [ObservableProperty] private bool _isVisible;
     [ObservableProperty] private string _headline = "Working…";
+    [ObservableProperty] private string? _elapsed;
     [ObservableProperty] private string? _tail;
-    [ObservableProperty] private double _pulse = 1;
 
     public ThinkingFooter()
     {
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => Tick(), Dispatcher.CurrentDispatcher);
+        _timer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => UpdateText(), Dispatcher.CurrentDispatcher);
+        _timer.Stop();
     }
 
     public SessionVM? Session
@@ -1722,36 +1694,45 @@ public sealed partial class ThinkingFooter : ObservableObject
 
     private void Refresh()
     {
-        var session = _session;
-        // A running tool card already shows its own spinner.
-        IsVisible = session is { Running: true } && session.RunningTool is null;
+        // Shown for the whole turn, whatever runs in it: one row that stays, not one that comes and goes with each tool.
+        IsVisible = _session is { Running: true };
         if (IsVisible) _timer.Start(); else _timer.Stop();
-        UpdateText();
-    }
-
-    private void Tick()
-    {
-        _phase += 0.2;
-        Pulse = 0.35 + 0.65 * Math.Abs(Math.Sin(_phase));
         UpdateText();
     }
 
     private void UpdateText()
     {
         if (_session is not { } session) return;
-        if (session.Stopping) Headline = "Stopping…";
-        else if (session.Retry is { } retry)
-        {
-            var wait = (int)Math.Ceiling((retry.NextAttempt - DateTimeOffset.Now).TotalSeconds);
-            var when = wait > 0 ? $"retrying in {wait}s" : "retrying now";
-            Headline = $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
-        }
-        else if (session.Activity is { } activity) Headline = activity;
-        else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
-            Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s";
-        else Headline = "Working…";
+        var now = DateTimeOffset.Now;
+        Headline = HeadlineFor(session, now);
+        Elapsed = session.RunStarted is { } started ? (now - started).FormattedDuration() : null;
         var reasoning = session.Reasoning;
         Tail = reasoning.Length == 0 ? null : TextUtil.Suffix(reasoning, 400).Replace('\n', ' ').Trim();
+    }
+
+    /// <summary>What the row says: stopping, a retry's countdown, the host's activity line, the tool running ("Read
+    /// src/App.cs"), seconds of thinking, or "Working…".</summary>
+    internal static string HeadlineFor(SessionVM session, DateTimeOffset now)
+    {
+        if (session.Stopping) return "Stopping…";
+        if (session.Retry is { } retry)
+        {
+            var wait = (int)Math.Ceiling((retry.NextAttempt - now).TotalSeconds);
+            var when = wait > 0 ? $"retrying in {wait}s" : "retrying now";
+            return $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
+        }
+        if (session.Activity is { } activity) return activity;
+        if (session.RunningTool is { } tool) return RunningLabel(tool);
+        if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
+            return $"Thinking… {(int)(now - started).TotalSeconds}s";
+        return "Working…";
+    }
+
+    /// <summary>"Read src/App.cs": the tool running and what it works on, on one line.</summary>
+    internal static string RunningLabel(ToolEntryVM tool)
+    {
+        var preview = TextUtil.Prefix(tool.Preview.Replace('\n', ' ').Trim(), 120);
+        return tool.IsSkill || preview.Length == 0 ? tool.Label : $"{tool.Label} {preview}";
     }
 }
 

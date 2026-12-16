@@ -179,6 +179,50 @@ public sealed partial class SelfTest
                  $"({up:F0} px from the end); pinned {view.SelfTestPagingPinned}");
             if (up <= 32 || view.SelfTestPagingPinned) Fail("probe-long-chat", new InvalidOperationException("a scroll up from the end snapped back"));
 
+            // Away from the end, Jump to latest shows over the transcript; new output doesn't pull the reader down.
+            Note($"probe follow: away from the end the jump button reads “{view.SelfTestJumpLabel}”");
+            if (view.SelfTestJumpLabel is null) Fail("probe-long-chat", new InvalidOperationException("no Jump to latest while scrolled away"));
+            var awayAt = scroller.VerticalOffset;
+            for (var i = 0; i < 5; i++) chat.AppendMessage(MessageRole.Assistant, $"while away {i}");
+            await Settle(300);
+            Note($"probe follow: 5 new rows while away moved the transcript {scroller.VerticalOffset - awayAt:F0} px; following {view.SelfTestFollowing}");
+            if (view.SelfTestFollowing || scroller.ScrollableHeight - scroller.VerticalOffset <= 32)
+                Fail("probe-long-chat", new InvalidOperationException("new output pulled a reader who scrolled away down to the end"));
+            view.JumpToLatest();
+            await Settle(400);
+            Note($"probe follow: after Jump to latest — following {view.SelfTestFollowing}, at the end {scroller.VerticalOffset >= scroller.ScrollableHeight - 2}, button {(view.SelfTestJumpLabel is null ? "hidden" : "SHOWN")}");
+            if (!view.SelfTestFollowing || view.SelfTestJumpLabel is not null) Fail("probe-long-chat", new InvalidOperationException("Jump to latest didn't follow the end again"));
+
+            // A click opening the last tool card keeps it where it is: the click's mouse-up mustn't pin the end past what opened.
+            chat.StartTool("probe-open", "read_file", "src/Probe.cs");
+            chat.FinishTool("probe-open", true, "30 lines", string.Join("\n", Enumerable.Range(1, 30).Select(i => $"line {i} of the probe's output")));
+            await Settle(300);
+            var card = chat.Entries.OfType<ToolEntryVM>().Last(t => t.Id == "probe-open");
+            var header = LongChatToolHeader(view, card) ?? throw new InvalidOperationException("the probe's tool card has no header");
+            var headerTop = header.TranslatePoint(new Point(0, 0), scroller).Y;
+            LongChatClick(header);
+            await Settle(300);
+            var headerMoved = header.TranslatePoint(new Point(0, 0), scroller).Y - headerTop;
+            Note($"probe follow: opening the last tool card moved its header {headerMoved:+0;-0;0} px; open {card.IsExpanded}, following {view.SelfTestFollowing}, " +
+                 $"{scroller.ScrollableHeight - scroller.VerticalOffset:F0} px from the end");
+            if (!card.IsExpanded || Math.Abs(headerMoved) > 8 || view.SelfTestFollowing)
+                Fail("probe-long-chat", new InvalidOperationException("opening a tool card at the end didn't keep it in place"));
+
+            // Following again, closing it, then a new card a moment later: still following (a closing isn't an opening).
+            view.JumpToLatest();
+            await Settle(400);
+            header = LongChatToolHeader(view, card) ?? throw new InvalidOperationException("the probe's tool card has no header");
+            LongChatClick(header);
+            window.UpdateLayout();
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            chat.StartTool("probe-next", "run_shell_command", "dotnet build");
+            await Settle(300);
+            Note($"probe follow: closing it, then a new card — open {card.IsExpanded}, following {view.SelfTestFollowing}, " +
+                 $"{scroller.ScrollableHeight - scroller.VerticalOffset:F0} px from the end");
+            if (card.IsExpanded || !view.SelfTestFollowing || scroller.VerticalOffset < scroller.ScrollableHeight - 2)
+                Fail("probe-long-chat", new InvalidOperationException("closing a tool card, then new output, stopped following"));
+            chat.FinishTool("probe-next", true, "ok", "ok");
+
             // The very long prompt: collapsed, Copy gives it back whole, Show more opens it in its own box, Show less closes it.
             var longRow = chat.Entries.OfType<MessageEntryVM>().First(m => ReferenceEquals(m.Text, longText) || m.Text.Length == longText.Length);
             view.ShowEntry(longRow.Id);
@@ -473,6 +517,32 @@ public sealed partial class SelfTest
         }
         var top = spent.OrderByDescending(p => p.Value.Ms).Take(4).Select(p => $"{p.Key} {p.Value.Ms:N0} ms ×{p.Value.Count}");
         return $"{lag}; busiest: {string.Join(", ", top)}";
+    }
+
+    /// <summary>The clickable header of <paramref name="tool"/>'s card in the transcript.</summary>
+    private static UIElement? LongChatToolHeader(ChatView view, ToolEntryVM tool) =>
+        view.SelfTestPagingContainer(tool) is { } row ? LongChatFind<Grid>(row, grid => grid.Cursor == Cursors.Hand && grid.IsVisible) : null;
+
+    private static T? LongChatFind<T>(DependencyObject root, Func<T, bool> match) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T found && match(found)) return found;
+            if (LongChatFind(child, match) is { } deeper) return deeper;
+        }
+        return null;
+    }
+
+    /// <summary>A left click on <paramref name="target"/> in the order the mouse makes one: each press and release tunnels
+    /// through the transcript (its preview handlers) before it bubbles from the target (where a card's header opens it).</summary>
+    private static void LongChatClick(UIElement target)
+    {
+        foreach (var routed in new[] { UIElement.PreviewMouseDownEvent, UIElement.MouseDownEvent, UIElement.PreviewMouseUpEvent, UIElement.MouseUpEvent })
+        {
+            target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = routed });
+        }
     }
 
     /// <summary>Raise the wheel the way the input system does (tunnel, then bubble).</summary>

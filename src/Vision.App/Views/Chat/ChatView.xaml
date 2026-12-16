@@ -202,8 +202,31 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- A tool call: one compact line, expandable to the full result. -->
+        <!-- A tool call: one compact line, expandable to the full result. A run of finished calls folds into one line above
+             its first card, "Used 9 tools · Read ×4 · Edit ×3 · Run ×2", that opens to the cards (Vision for macOS 0.22). -->
         <DataTemplate DataType="{x:Type model:ToolEntryVM}">
+            <StackPanel>
+            <Button x:Name="FoldLine" Style="{StaticResource SubtleButton}" Padding="0" Margin="28,0,0,12" Visibility="Collapsed"
+                    HorizontalContentAlignment="Stretch" Click="ToolGroup_Click" ToolTip="{Binding Group.Tooltip}"
+                    AutomationProperties.Name="{Binding Group.Summary}">
+                <Border CornerRadius="8" BorderThickness="1" Padding="8,6" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Wrench}" HorizontalAlignment="Left"
+                                   Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                        <TextBlock Grid.Column="1" Text="{Binding Group.Summary}" Style="{StaticResource MetaText}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="FoldChevron" Grid.Column="2" Style="{StaticResource Glyph}" FontSize="9" Margin="8,0,2,0"
+                                   Text="{x:Static infra:Icons.ChevronRight}" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </Grid>
+                </Border>
+            </Button>
             <Border x:Name="Card" Margin="28,0,0,12" CornerRadius="8" BorderThickness="1" Padding="8,6"
                     Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
                 <Border.ContextMenu>
@@ -234,9 +257,8 @@
                         <TextBlock Grid.Column="3" Text="{Binding Summary, Converter={StaticResource OneLine}}" Style="{StaticResource MetaText}"
                                    MaxWidth="220" TextTrimming="CharacterEllipsis" Margin="10,0,0,0" VerticalAlignment="Center"
                                    ToolTip="{Binding Summary}" />
+                        <!-- No spinner per card: the working row at the end of the transcript says what is running. -->
                         <Grid Grid.Column="4" Margin="8,0,2,0" VerticalAlignment="Center">
-                            <infra:Spinner Width="12" Height="12" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                                           Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}" />
                             <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" FontSize="9" Text="{x:Static infra:Icons.ChevronRight}"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
                         </Grid>
@@ -270,7 +292,20 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+            </StackPanel>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsFoldHead}" Value="True">
+                    <Setter TargetName="FoldLine" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsFolded}" Value="True">
+                    <Setter TargetName="Card" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Group.IsExpanded}" Value="True">
+                    <Setter TargetName="FoldChevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                    <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                </DataTrigger>
                 <!-- A skill the model loaded reads as the skill ("Using the pdf skill"), not as a tool call. -->
                 <DataTrigger Binding="{Binding IsSkill}" Value="True">
                     <Setter TargetName="PreviewText" Property="Visibility" Value="Collapsed" />
@@ -520,11 +555,16 @@
                     <ColumnDefinition Width="28" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <!-- A still icon: the elapsed time is what shows the turn is alive. -->
                 <Path Data="{StaticResource SparkleGeometry}" Stretch="Uniform" Width="14" Height="14" VerticalAlignment="Top"
-                      HorizontalAlignment="Left" Margin="0,3,0,0" Fill="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                      Opacity="{Binding Pulse}" />
+                      HorizontalAlignment="Left" Margin="0,3,0,0" Fill="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Elapsed}" Style="{StaticResource MetaText}" Margin="12,0,0,0"
+                                   VerticalAlignment="Center" ToolTip="How long this turn has been running" />
+                        <TextBlock Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Headline}" />
+                    </DockPanel>
                     <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                TextWrapping="Wrap" MaxHeight="48" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"
                                Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}" />
@@ -614,6 +654,21 @@
                 </Style>
             </ItemsControl.ItemContainerStyle>
         </ItemsControl>
+
+        <!-- Over the bottom of the transcript while it isn't following its end (the reader scrolled away). -->
+        <Button x:Name="JumpButton" Grid.Row="1" Style="{StaticResource SubtleButton}" Padding="0" Margin="0,0,0,10"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed" Click="JumpToLatest_Click"
+                ToolTip="Scroll to the end of the chat and follow it again" AutomationProperties.Name="Jump to latest">
+            <Border CornerRadius="14" BorderThickness="1" Padding="12,5" Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Down}" Margin="0,1,7,0"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="JumpText" Text="Jump to latest" FontSize="12.5" MaxWidth="360" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                </StackPanel>
+            </Border>
+        </Button>
 
         <!-- First-run content for an empty chat. -->
         <ScrollViewer x:Name="Starter" Grid.Row="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
