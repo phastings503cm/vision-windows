@@ -265,7 +265,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is TodosEntryVM card)
         {
-            ReaderOpened();
+            ReaderToggled(opening: !card.Expanded);
             card.Expanded = true;
         }
     }
@@ -1440,7 +1440,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is ToolEntryVM { HasOutput: true, IsFinished: true } tool)
         {
-            ReaderOpened();
+            ReaderToggled(opening: !tool.IsExpanded);
             tool.IsExpanded = !tool.IsExpanded;
         }
     }
@@ -1449,7 +1449,7 @@ public partial class ChatView : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is CompactionEntryVM note)
         {
-            ReaderOpened();
+            ReaderToggled(opening: !note.IsExpanded);
             note.IsExpanded = !note.IsExpanded;
         }
     }

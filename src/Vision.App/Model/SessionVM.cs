@@ -193,7 +193,7 @@ public sealed partial class ToolEntryVM(string name, string preview, string? id 
 
 /// <summary>A run of finished tool calls shown as one quiet line — "Used 9 tools · Read ×4 · Edit ×3 · Run ×2" — that opens
 /// to the cards themselves (Vision for macOS 0.22). Known by its first call, so it keeps its place (and whether it is open)
-/// as more calls join it.</summary>
+/// as more calls join it; when the transcript's window moves its first call, whether it is open carries over.</summary>
 public sealed partial class ToolGroupVM(string id) : ObservableObject
 {
     public string Id { get; } = id;
@@ -242,7 +242,13 @@ public sealed class ToolFolder
         {
             var members = new List<ToolEntryVM>(count);
             for (var i = start; i < start + count; i++) members.Add((ToolEntryVM)rows[i]);
-            var group = _groups.GetValueOrDefault(members[0].Id) ?? new ToolGroupVM(members[0].Id);
+            if (_groups.GetValueOrDefault(members[0].Id) is not { } group)
+            {
+                group = new ToolGroupVM(members[0].Id);
+                // Known by another first call now (a page came in above the run, or its first calls left the window): a run
+                // the reader opened stays open rather than closing over the cards they were reading.
+                if (members.Any(m => m.Group is { IsExpanded: true } old && ReferenceEquals(_groups.GetValueOrDefault(old.Id), old))) group.IsExpanded = true;
+            }
             if (!group.Members.SequenceEqual(members)) group.SetMembers(members);
             next[group.Id] = group;
             for (var i = start; i < start + count; i++) assigned[i] = group;

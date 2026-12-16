@@ -87,6 +87,35 @@ public sealed class TranscriptFoldingTests
     }
 
     [Fact]
+    public void ARunTheReaderOpenedStaysOpenWhenTheWindowsEdgeMovesIntoIt()
+    {
+        var calls = Enumerable.Range(1, 20).Select(i => Tool($"t{i}")).ToList();
+        var folder = new ToolFolder();
+        // The newest page starts at the eighth call: the run the reader opens is known by it.
+        folder.Refresh([.. calls.Skip(7), Message()]);
+        folder.Groups["t8"].IsExpanded = true;
+
+        // The page before comes in above: the run starts at the first call now, and stays open over what they were reading.
+        folder.Refresh([Message("go", MessageRole.User), .. calls, Message()]);
+        var whole = Assert.Single(folder.Groups.Values);
+        Assert.Equal("t1", whole.Id);
+        Assert.True(whole.IsExpanded);
+        Assert.All(calls, c => Assert.False(c.IsFolded));
+
+        // Its first calls leave the window: still open.
+        folder.Refresh([.. calls.Skip(12), Message()]);
+        Assert.True(folder.Groups["t13"].IsExpanded);
+        Assert.All(calls.Skip(12), c => Assert.False(c.IsFolded));
+
+        // A closed run stays closed when its first call changes.
+        var others = Enumerable.Range(1, 6).Select(i => Tool($"u{i}")).ToList();
+        folder.Refresh([.. others.Skip(2)]);
+        folder.Refresh([.. others]);
+        Assert.False(folder.Groups["u1"].IsExpanded);
+        Assert.All(others, c => Assert.True(c.IsFolded));
+    }
+
+    [Fact]
     public void TheRunningCallJoinsTheRunOnceItFinishes()
     {
         var running = Tool("t3", ok: null);

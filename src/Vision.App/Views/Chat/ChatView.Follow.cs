@@ -24,8 +24,6 @@ public partial class ChatView
     private long _lastInputAt;
     /// <summary>The left button went down in the transcript and hasn't come up: everything until it does is the reader's.</summary>
     private bool _mouseHeld;
-    /// <summary>When the reader last opened something in the transcript (a tool card, a folded run, Show more).</summary>
-    private long _openedAt = long.MinValue / 2;
     /// <summary>We know the content changed this turn (a row, a chunk, a fold), so a move that comes with a size change is layout.</summary>
     private bool _contentAnnounced;
     private bool _announceClearQueued;
@@ -49,8 +47,7 @@ public partial class ChatView
         }
         if (e.Kind is TranscriptFollow.EventKind.UserSent or TranscriptFollow.EventKind.JumpRequested or TranscriptFollow.EventKind.ChatSwitched)
         {
-            // Rows loading after a jump or a send are not something the reader opened, and the scroll that was under way is over.
-            _openedAt = long.MinValue / 2;
+            // The scroll that was under way is over.
             _mouseHeld = false;
             _gestureTimer?.Stop();
         }
@@ -100,9 +97,16 @@ public partial class ChatView
         });
     }
 
-    /// <summary>The reader opened something in the transcript: the growth that follows is theirs to read, so it stays in place
-    /// (and if it pushes the end out of reach, the transcript stops following).</summary>
-    private void ReaderOpened() => _openedAt = Environment.TickCount64;
+    private static TimeSpan Now => TimeSpan.FromMilliseconds(Environment.TickCount64);
+
+    /// <summary>The reader opened (or closed) something in the transcript: a tool card, a folded run, Show more, a turn's files.
+    /// What an opening grows is theirs to read, so it stays in place (and if it pushes the end out of reach, the transcript
+    /// stops following); after a closing, nothing that grows is taken for theirs.</summary>
+    private void ReaderToggled(bool opening)
+    {
+        if (opening && _scroller is { } scroller) _follow.ReaderOpened(scroller.ExtentHeight, Now);
+        else _follow.ReaderClosed();
+    }
 
     private void OnTranscriptScrollChanged(object sender, ScrollChangedEventArgs e)
     {
@@ -112,6 +116,13 @@ public partial class ChatView
         // A page coming in, a row jumped to: our own, and the caller has said where that leaves following.
         if (_paging) return;
         var at = ScrollPosition();
+        // What the reader just opened growing, whatever else is under way (the click's own scroll included): it stays where
+        // it is. Checked first, as the Mac does, so the growth is never read as a scroll of theirs or new output to pin.
+        if (e.ExtentHeightChange != 0 && _follow.IsOpenedGrowth(_scroller.ExtentHeight, Now))
+        {
+            Follow(TranscriptFollow.Event.Expanded(at));
+            return;
+        }
         var pin = false;
         switch (TranscriptFollow.Classify(e.VerticalChange, e.ExtentHeightChange, e.ViewportHeightChange, at, _follow.IsUserScrolling, _contentAnnounced))
         {
@@ -127,18 +138,12 @@ public partial class ChatView
                 PageOnScroll();
                 break;
             case TranscriptFollow.Cause.Layout:
-                if (e.ExtentHeightChange > 0 && Environment.TickCount64 - _openedAt < TranscriptFollow.OpenedWindow.TotalMilliseconds)
-                {
-                    _openedAt = long.MinValue / 2;
-                    Follow(TranscriptFollow.Event.Expanded(at));
-                }
-                else
-                {
-                    pin = Follow(TranscriptFollow.Event.ContentChanged);
-                }
+                pin = Follow(TranscriptFollow.Event.ContentChanged);
                 break;
         }
         if (pin) _scroller.ScrollToEnd();
+        // The pager's own row may have come into view (or gone).
+        UpdateJumpButton();
     }
 
     // MARK: The reader's own scrolling
@@ -190,25 +195,39 @@ public partial class ChatView
         EndReaderScroll();
     }
 
-    /// <summary>The reader's scroll is over: a nudge that stayed near the end settles back onto it.</summary>
+    /// <summary>The reader's scroll is over: a nudge that stayed near the end settles back onto it. Not at once: the mouse
+    /// coming up is also a click on whatever is under it (a tool card's header, "Used 9 tools", Show more), whose handler runs
+    /// after this one; pinned now, the end would be taken after that opening's layout and jump up past it. Pinned after
+    /// layout instead, once what opened has had its say (it stops following if it pushed the end out of reach).</summary>
     private void EndReaderScroll()
     {
         if (_mouseHeld) return;
         _gestureTimer?.Stop();
-        if (Follow(TranscriptFollow.Event.Ended(ScrollPosition()))) _scroller?.ScrollToEnd();
+        if (Follow(TranscriptFollow.Event.Ended(ScrollPosition()))) PinSoon();
     }
 
     // MARK: Jump to latest
 
     private void UpdateJumpButton()
     {
-        var show = !_follow.Following && _session is { Entries.Count: > 0 };
+        // Not over the pager's own "Load newer messages · Jump to latest" row (a window short of the newest row, read down to
+        // its bottom): that row says the same, and the button would cover it.
+        var show = !_follow.Following && _session is { Entries.Count: > 0 } && !NewerRowInView();
         var visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (JumpButton.Visibility != visibility) JumpButton.Visibility = visibility;
         if (!show) return;
         // What the agent is doing right now, out of view below.
         var text = _session?.RunningTool is { } tool ? $"Jump to latest · {ThinkingFooter.RunningLabel(tool)}" : "Jump to latest";
         if (JumpText.Text != text) JumpText.Text = text;
+    }
+
+    /// <summary>The pager's "Load newer messages" row is shown and at least partly on screen.</summary>
+    private bool NewerRowInView()
+    {
+        if (_window is not { IsLive: false } || _scroller is not { } scroller) return false;
+        if (Transcript.ItemContainerGenerator.ContainerFromItem(_newerRow) is not FrameworkElement row || !row.IsVisible || row.ActualHeight <= 0) return false;
+        var top = row.TranslatePoint(new Point(0, 0), scroller).Y;
+        return top < scroller.ActualHeight && top + row.ActualHeight > 0;
     }
 
     // MARK: Folding runs of finished tool calls
@@ -240,7 +259,7 @@ public partial class ChatView
     private void ToolGroup_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not ToolEntryVM { Group: { } group }) return;
-        ReaderOpened();
+        ReaderToggled(opening: !group.IsExpanded);
         group.IsExpanded = !group.IsExpanded;
     }
 

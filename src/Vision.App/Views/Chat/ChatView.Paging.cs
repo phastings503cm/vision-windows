@@ -38,7 +38,7 @@ public partial class ChatView
     {
         Transcript.PreviewMouseWheel += OnTranscriptWheel;
         // Show more / Show less on a long message: the reader is reading it, so what opens stays where it is.
-        Transcript.AddHandler(MessageBody.ToggledEvent, new RoutedEventHandler((_, _) => ReaderOpened()));
+        Transcript.AddHandler(MessageBody.ToggledEvent, new RoutedEventHandler((_, e) => ReaderToggled(opening: e.OriginalSource is MessageBody { IsOpen: true })));
         InitCopy();
         InitFind();
     }
@@ -163,6 +163,7 @@ public partial class ChatView
         {
             _paging = false;
             ArmEdges();
+            UpdateJumpButton();
         }
     }
 
@@ -310,6 +311,7 @@ public partial class ChatView
         {
             _paging = false;
             ArmEdges();
+            UpdateJumpButton();
         }
     }
 

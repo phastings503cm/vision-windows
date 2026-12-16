@@ -198,6 +198,106 @@ public sealed class TranscriptFollowTests
         Assert.True(follow.Handle(TranscriptFollow.Event.ContentChanged));
     }
 
+    // MARK: What the person opened
+
+    private static readonly TimeSpan Click = TimeSpan.FromSeconds(100);
+    private static TimeSpan After(int ms) => Click + TimeSpan.FromMilliseconds(ms);
+
+    [Fact]
+    public void AClickOpeningACardAtTheEndKeepsItInPlace()
+    {
+        var follow = new TranscriptFollow();
+        // The mouse goes down and comes up on the card's header: a scroll of theirs that stayed at the end, so a pin is due
+        // (after layout: the click's own handler runs after the mouse-up, and opens the card).
+        follow.Handle(TranscriptFollow.Event.Began(At(0)));
+        Assert.True(follow.Handle(TranscriptFollow.Event.Ended(At(0))));
+        follow.ReaderOpened(2_000, Click);
+        // The layout pass that follows: 300 px of output below what was the end.
+        Assert.True(follow.IsOpenedGrowth(2_300, After(16)));
+        Assert.False(follow.Handle(TranscriptFollow.Event.Expanded(At(300, height: 2_300))));
+        Assert.False(follow.Following, "the pin due from the mouse-up must not take the end past what opened");
+        Assert.False(follow.Handle(TranscriptFollow.Event.ContentChanged), "new output doesn't pull the opened card up");
+    }
+
+    [Fact]
+    public void WhatOpensDuringTheClicksOwnScrollIsStillTheirs()
+    {
+        var follow = new TranscriptFollow();
+        follow.Handle(TranscriptFollow.Event.Began(At(0)));
+        follow.ReaderOpened(2_000, Click);
+        Assert.True(follow.IsOpenedGrowth(2_400, After(10)));
+        follow.Handle(TranscriptFollow.Event.Expanded(At(400, height: 2_400)));
+        Assert.False(follow.Following);
+        // The click's scroll ending where it is doesn't snap back to the end.
+        Assert.False(follow.Handle(TranscriptFollow.Event.Ended(At(400, height: 2_400))));
+        Assert.False(follow.Following);
+    }
+
+    [Fact]
+    public void AfterClosingSomethingNewOutputKeepsFollowing()
+    {
+        var follow = new TranscriptFollow();
+        // A card (or a run, or Show less) closes: the content shrinks, and nothing that grows next is what they opened.
+        follow.ReaderClosed();
+        Assert.False(follow.IsOpenedGrowth(1_700, After(16)));
+        // A new tool card's row a moment later.
+        Assert.False(follow.IsOpenedGrowth(1_742, After(300)));
+        Assert.True(follow.Handle(TranscriptFollow.Event.ContentChanged));
+        Assert.True(follow.Following);
+    }
+
+    [Fact]
+    public void ClosingForgetsAnOpeningStillWaiting()
+    {
+        var follow = new TranscriptFollow();
+        follow.ReaderOpened(2_000, Click);
+        follow.ReaderClosed();
+        Assert.False(follow.OpenedPending);
+        Assert.False(follow.IsOpenedGrowth(2_300, After(16)));
+    }
+
+    [Fact]
+    public void TheFirstChangeAfterAnOpeningSettlesIt()
+    {
+        // A small opening: it is layout (pinned while following), and a streamed row after it is not taken for theirs.
+        var follow = new TranscriptFollow();
+        follow.ReaderOpened(2_000, Click);
+        Assert.False(follow.IsOpenedGrowth(2_010, After(16)));
+        Assert.False(follow.OpenedPending);
+        Assert.False(follow.IsOpenedGrowth(2_052, After(200)));
+        Assert.True(follow.Handle(TranscriptFollow.Event.ContentChanged));
+
+        // A shrink first (rows folding): the opening is over, and the growth after it is new output.
+        follow.ReaderOpened(2_000, Click);
+        Assert.False(follow.IsOpenedGrowth(1_800, After(16)));
+        Assert.False(follow.IsOpenedGrowth(2_200, After(100)));
+        Assert.True(follow.Following);
+    }
+
+    [Fact]
+    public void GrowthLongAfterTheOpeningIsNewOutput()
+    {
+        var follow = new TranscriptFollow();
+        follow.ReaderOpened(2_000, Click);
+        Assert.False(follow.IsOpenedGrowth(2_300, Click + TranscriptFollow.OpenedWindow + TimeSpan.FromMilliseconds(1)));
+        Assert.False(follow.OpenedPending);
+        Assert.True(follow.Handle(TranscriptFollow.Event.ContentChanged));
+    }
+
+    [Fact]
+    public void SendingJumpingSwitchingOrShowingARowElsewhereForgetsTheOpening()
+    {
+        foreach (var e in new[] { TranscriptFollow.Event.Sent, TranscriptFollow.Event.Jump, TranscriptFollow.Event.Switched, TranscriptFollow.Event.ShownElsewhere })
+        {
+            var follow = new TranscriptFollow();
+            follow.ReaderOpened(2_000, Click);
+            follow.Handle(e);
+            Assert.False(follow.OpenedPending, e.Kind.ToString());
+            // Rows loading on the way to the end (or the page coming in) are not what they opened.
+            Assert.False(follow.IsOpenedGrowth(2_600, After(16)), e.Kind.ToString());
+        }
+    }
+
     // MARK: Telling the person's scrolling from layout
 
     [Fact]

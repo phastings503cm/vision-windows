@@ -17,8 +17,8 @@ public sealed class TranscriptFollow
     /// 48 px, so a single notch up reads as scrolling away.)</summary>
     public const double Threshold = 32;
 
-    /// <summary>How long after a click in the transcript (opening a tool card, Show more) growing content counts as what
-    /// they opened rather than new output.</summary>
+    /// <summary>How long after the person opened something in the transcript (a tool card, Show more) its growth still
+    /// counts as what they opened rather than new output.</summary>
     public static readonly TimeSpan OpenedWindow = TimeSpan.FromSeconds(1);
 
     /// <summary>Where the transcript is scrolled: how far the visible top is below the top of the content, and how far the
@@ -113,13 +113,42 @@ public sealed class TranscriptFollow
             case EventKind.ShownElsewhere:
                 Following = false;
                 Current = null;
+                _opened = null;
                 return false;
             default:
-                // Sent, Jump to latest, another chat.
+                // Sent, Jump to latest, another chat. Rows loading on the way to the end are not something they opened.
                 Following = true;
                 Current = null;
+                _opened = null;
                 return true;
         }
+    }
+
+    // MARK: What the person opened
+
+    /// <summary>Something the person just opened, and how tall the content was then; null when nothing is waiting to grow.</summary>
+    private (double Extent, TimeSpan At)? _opened;
+
+    /// <summary>Whether something the person opened is still waiting for its growth.</summary>
+    public bool OpenedPending => _opened is not null;
+
+    /// <summary>The person opened something in the transcript (a tool card's output, a folded run, Show more, a turn's
+    /// files) while the content was <paramref name="extent"/> tall: the growth that comes with it is theirs to read.</summary>
+    public void ReaderOpened(double extent, TimeSpan now) => _opened = (extent, now);
+
+    /// <summary>The person closed something: the shrink is theirs, but nothing that grows after it is what they opened.</summary>
+    public void ReaderClosed() => _opened = null;
+
+    /// <summary>A layout pass changed the content's height to <paramref name="extent"/>: whether that is the growth of what
+    /// the person just opened, to be applied as <see cref="Event.Expanded"/> where it left the transcript. The first change
+    /// after an opening settles it (the opening lays out in the very next pass): theirs when the content is at least
+    /// <see cref="Threshold"/> taller than when they opened it, within <see cref="OpenedWindow"/>. A smaller change, a
+    /// shrink or a late one is layout, and a streamed row after it is never taken for theirs. (The Mac's heightAtClick.)</summary>
+    public bool IsOpenedGrowth(double extent, TimeSpan now)
+    {
+        if (_opened is not { } opened) return false;
+        _opened = null;
+        return now - opened.At <= OpenedWindow && extent - opened.Extent >= Threshold;
     }
 
     /// <summary>How far from the end the person's own scrolling has taken them. When the scroll started while following,
