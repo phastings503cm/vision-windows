@@ -106,6 +106,7 @@
                                         <Border.ContextMenu>
                                             <ContextMenu>
                                                 <MenuItem Header="Copy Image" Click="CopyBadgePicture_Click" />
+                                                <MenuItem Header="Save Image As…" Click="SaveBadgePicture_Click" />
                                                 <MenuItem Header="Open Image" Click="OpenBadgePicture_Click" />
                                             </ContextMenu>
                                         </Border.ContextMenu>
@@ -748,7 +749,8 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <!-- Queued attachments -->
+                <!-- Queued attachments, as cards (Vision for macOS 0.22): a picture shows itself; a file shows its type on a
+                     tile, its name and its size. × on hover takes it off; right-click a picture to copy or save it. -->
                 <ItemsControl x:Name="AttachmentList" Margin="0,0,0,6" Visibility="Collapsed">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -756,51 +758,140 @@
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
-                        <!-- "report.pdf  PDF · 42 pages · sent as text"; a large paste: "Pasted text · 10,214 lines · 412 KB · …". -->
+                        <!-- "report.pdf / 412 KB · PDF · 42 pages · sent as text"; a large paste: "Pasted text · 10,214 lines · 412 KB · …". -->
                         <DataTemplate DataType="{x:Type chat:ComposerChip}">
-                            <Border Style="{StaticResource Chip}" Margin="0,0,6,4" Padding="8,2,2,2" ToolTip="{Binding Tooltip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <!-- A picture shows itself, small: click for the whole of it, right-click to copy it. -->
-                                    <Border Width="32" Height="32" CornerRadius="4" Margin="-4,2,8,2" VerticalAlignment="Center" Cursor="Hand"
-                                            ToolTip="Click to enlarge" MouseLeftButtonUp="ChipPicture_Click"
-                                            Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
-                                        <Border.Background>
-                                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
-                                        </Border.Background>
-                                        <Border.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="Copy Image" Click="CopyChipPicture_Click" />
-                                                <MenuItem Header="Open Image" Click="OpenChipPicture_Click" />
-                                            </ContextMenu>
-                                        </Border.ContextMenu>
-                                        <!-- Still being read (OCR): the spinner shows over the picture, as it does in place of a glyph. -->
-                                        <Border CornerRadius="4" Background="#80000000"
-                                                Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}">
-                                            <infra:Spinner Width="13" Height="13" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
+                            <Grid x:Name="Card" Margin="0,0,8,6" ToolTip="{Binding Tooltip}" Background="Transparent">
+                                <Border Width="64" Height="64" CornerRadius="8" BorderThickness="1" Cursor="Hand"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" MouseLeftButtonUp="ChipPicture_Click"
+                                        Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
+                                    <Border.Background>
+                                        <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                    </Border.Background>
+                                    <Border.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Copy Image" Click="CopyChipPicture_Click" />
+                                            <MenuItem Header="Save Image As…" Click="SaveChipPicture_Click" />
+                                            <MenuItem Header="Open Image" Click="OpenChipPicture_Click" />
+                                        </ContextMenu>
+                                    </Border.ContextMenu>
+                                    <!-- Still being read (OCR): the spinner shows over the picture. -->
+                                    <Border CornerRadius="7" Background="#80000000"
+                                            Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}">
+                                        <infra:Spinner Width="14" Height="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
-                                    <Grid Width="14" Margin="0,0,6,0" VerticalAlignment="Center"
-                                          Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
-                                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{Binding Glyph}"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
-                                        <infra:Spinner Width="11" Height="11" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                                                       Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}" />
-                                    </Grid>
-                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="200"
-                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"
-                                               Visibility="{Binding ShowsName, Converter={StaticResource BoolToVisibility}}" />
-                                    <TextBlock Text="{Binding Label}" FontSize="11.5" MaxWidth="380" TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Edit}" FontSize="10"
-                                            MinWidth="20" MinHeight="20" Padding="3" Margin="6,0,0,0" Click="EditPasted_Click"
-                                            ToolTip="View or edit the pasted text" AutomationProperties.Name="View or edit the pasted text"
-                                            Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}}" />
+                                </Border>
+                                <Border Height="64" CornerRadius="8" BorderThickness="1" Padding="7,6,26,6"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                        Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Width="40" Height="50" CornerRadius="5" Margin="0,0,9,0" VerticalAlignment="Center"
+                                                Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                            <Grid>
+                                                <TextBlock Text="{Binding TypeLabel}" FontSize="11" FontWeight="SemiBold"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                           Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+                                                <infra:Spinner Width="14" Height="14" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                               Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}" />
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel VerticalAlignment="Center" MaxWidth="200">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Visibility="{Binding ShowsName, Converter={StaticResource BoolToVisibility}}" />
+                                            <TextBlock Text="{Binding Detail}" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <Button Style="{StaticResource SubtleButton}" Padding="0" Margin="0,2,0,0" HorizontalAlignment="Left"
+                                                    Click="EditPasted_Click" Content="View or edit" FontSize="11"
+                                                    ToolTip="View or edit the pasted text" AutomationProperties.Name="View or edit the pasted text"
+                                                    Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="RemoveBadge" CornerRadius="10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
+                                        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Opacity="0">
                                     <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
-                                            MinWidth="20" MinHeight="20" Padding="3" Margin="2,0,0,0" Click="RemoveAttachment_Click"
+                                            MinWidth="20" MinHeight="20" Padding="3" Click="RemoveAttachment_Click"
                                             ToolTip="Remove attachment" AutomationProperties.Name="Remove attachment" />
-                                </StackPanel>
-                            </Border>
+                                </Border>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                </Trigger>
+                                <Trigger SourceName="Card" Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                </Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <!-- Pictures and files the prompt names by path ("Attached image: C:\…", a recalled prompt): dashed cards while
+                     the line is in the box. Sending attaches each one again; × takes its line out. -->
+                <ItemsControl x:Name="ReferenceList" Margin="0,0,0,6" Visibility="Collapsed">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type chat:ReferenceCard}">
+                            <Grid x:Name="Card" Margin="0,0,8,6" ToolTip="{Binding Tooltip}" Background="Transparent">
+                                <Grid.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Copy Image" Click="CopyReferencePicture_Click"
+                                                  Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
+                                        <MenuItem Header="Save Image As…" Click="SaveReferencePicture_Click"
+                                                  Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
+                                        <MenuItem Header="Open Image" Click="OpenReference_Click"
+                                                  Visibility="{Binding IsImage, Converter={StaticResource BoolToVisibility}}" />
+                                        <MenuItem Header="Copy Path" Click="CopyReferencePath_Click" />
+                                        <MenuItem Header="Show in Explorer" Click="RevealReference_Click" />
+                                    </ContextMenu>
+                                </Grid.ContextMenu>
+                                <Rectangle RadiusX="8" RadiusY="8" StrokeThickness="1" StrokeDashArray="4 3"
+                                           Stroke="{DynamicResource TextFillColorTertiaryBrush}" />
+                                <Border Width="64" Height="64" CornerRadius="8" Margin="1" Cursor="Hand" MouseLeftButtonUp="ReferencePicture_Click"
+                                        Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
+                                    <Border.Background>
+                                        <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                    </Border.Background>
+                                </Border>
+                                <Border Height="64" Padding="8,6,26,6"
+                                        Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Width="40" Height="50" CornerRadius="5" Margin="0,0,9,0" VerticalAlignment="Center"
+                                                Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                                            <TextBlock Text="{Binding TypeLabel}" FontSize="11" FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                        <StackPanel VerticalAlignment="Center" MaxWidth="200">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ReferenceDetail" Text="{Binding Detail}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                       Margin="0,2,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="RemoveBadge" CornerRadius="10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
+                                        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Opacity="0">
+                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
+                                            MinWidth="20" MinHeight="20" Padding="3" Click="RemoveReference_Click"
+                                            ToolTip="Take its line out of the prompt" AutomationProperties.Name="Take its line out of the prompt" />
+                                </Border>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                </Trigger>
+                                <Trigger SourceName="Card" Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter TargetName="RemoveBadge" Property="Opacity" Value="1" />
+                                </Trigger>
+                                <DataTrigger Binding="{Binding Missing}" Value="True">
+                                    <Setter TargetName="ReferenceDetail" Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

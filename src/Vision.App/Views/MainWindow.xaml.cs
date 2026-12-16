@@ -390,7 +390,12 @@ public partial class MainWindow : Window
         if (Model.Host.Session(record.ChatId) is { } vm && vm.Id != Model.Host.SelectedId) Model.OpenSession(vm.Id);
         if (Model.Host.Selected is null) return;
         Activate();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(PromptTimeline.Quote(record)));
+        // Its pictures and files come with it as "Attached image:" / "Attached file:" lines: cards in the composer, attached
+        // again when it is sent.
+        var quote = PromptTimeline.Quote(record);
+        var withFiles = AttachedLines.RecallText(quote.TrimEnd(), record.AttachmentFiles);
+        if (withFiles != quote.TrimEnd()) quote = withFiles + "\n\n";
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(quote));
     }
 
     /// <summary>Show the right column on a tab; the same shortcut again hides it.</summary>

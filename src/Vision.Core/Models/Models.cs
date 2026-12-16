@@ -63,6 +63,9 @@ public sealed record MessageAttachment(AttachmentKind Kind, string Name, byte[] 
     public string? Text { get; init; }
     /// <summary>How many parts the file's text was split into (1 = sent whole); null until the message is prepared.</summary>
     public int? Parts { get; init; }
+    /// <summary>The full path the file was read from (picked, dropped, or named by an "Attached file:" line), so a recalled
+    /// prompt can name it again; null for a paste or a picture from the clipboard.</summary>
+    public string? Source { get; init; }
 
     /// <summary>Best-effort MIME type from the filename extension.</summary>
     public string Mime => System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant() switch

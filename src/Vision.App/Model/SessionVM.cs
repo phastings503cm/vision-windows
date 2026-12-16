@@ -39,7 +39,8 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
 
     /// <summary>What a user message carried (files, pictures, large pastes), shown as badges under it — names and summaries,
     /// never content.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments))] private IReadOnlyList<AttachmentBadge> _attachments = [];
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(Typed), nameof(HasTyped))]
+    private IReadOnlyList<AttachmentBadge> _attachments = [];
 
     public bool HasAttachments => Attachments.Count > 0;
 
@@ -106,16 +107,19 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
         }
     }
 
-    /// <summary>What a prompt's bubble shows as text: what was typed, without the paths of the files and folders linked to it.</summary>
-    public string Typed => Parts?.Typed ?? Text;
+    /// <summary>What a prompt's bubble shows as text: what was typed, without the paths of the files and folders linked to it
+    /// — nor, when it carried pictures or files, the "Attached image:" / "Attached file:" lines a recalled prompt wrote at its
+    /// end: the cards under it show those.</summary>
+    public string Typed => Parts?.Typed is { } typed ? (HasAttachments ? AttachedLines.WithoutTrailingLines(typed) : typed) : Text;
 
     /// <summary>The files and folders linked to a prompt, shown as chips (the full path in each one's tooltip).</summary>
     public IReadOnlyList<LinkedPath> Linked => Parts?.Linked ?? [];
 
     public bool HasLinked => Linked.Count > 0;
 
-    /// <summary>False for a prompt that is only linked files and folders: its bubble shows just the chips.</summary>
-    public bool HasTyped => Typed.Length > 0 || !HasLinked;
+    /// <summary>False for a prompt that is only linked files and folders, or only pictures and files: its bubble shows just the
+    /// chips and cards.</summary>
+    public bool HasTyped => Typed.Length > 0 || (!HasLinked && !HasAttachments);
 
     partial void OnTextChanged(string value)
     {

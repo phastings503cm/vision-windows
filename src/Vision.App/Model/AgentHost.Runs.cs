@@ -465,6 +465,22 @@ public sealed partial class AgentHost
         return record;
     }
 
+    /// <summary>The pictures and files a prompt carried go on its record, where they are kept — so recalling it (Ctrl+Up,
+    /// the Prompts panel) writes them out as "Attached image:" / "Attached file:" lines and sending it attaches them again.</summary>
+    private void KeepPromptAttachments(SessionVM vm, IReadOnlyList<AttachmentBadge> badges, IReadOnlyList<long> bytes, AttachmentStore store)
+    {
+        var kept = AttachedLines.Kept(badges, store.ImagePath, bytes);
+        if (kept.Count == 0) return;
+        void Apply()
+        {
+            if (vm.CurrentPrompt is not { AttachmentFiles: null } record) return;
+            record.AttachmentFiles = [.. kept];
+            SavePrompts(vm);
+        }
+        if (_dispatcher.CheckAccess()) Apply();
+        else _dispatcher.BeginInvoke(Apply);
+    }
+
     /// <summary>The prompt's row landed in the transcript: noted, so Jump finds it after a relaunch too.</summary>
     private void PromptEntryLanded(SessionVM vm, string entryId, string displayText)
     {

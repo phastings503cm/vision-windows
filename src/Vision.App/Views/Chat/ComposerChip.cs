@@ -14,7 +14,7 @@ public sealed partial class ComposerChip : ObservableObject
     /// <summary>The attachment, read (its digest filled in) once reading finishes.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Name), nameof(IsReading), nameof(IsPasted), nameof(ShowsName), nameof(Summary), nameof(Label),
-        nameof(Glyph), nameof(Tooltip))]
+        nameof(Glyph), nameof(Tooltip), nameof(TypeLabel), nameof(Size), nameof(Detail))]
     private MessageAttachment _attachment;
 
     /// <summary>A picture's small preview, shown in place of its glyph (click it for the whole picture); null until it is
@@ -26,7 +26,7 @@ public sealed partial class ComposerChip : ObservableObject
     public bool IsImage => Attachment.Kind == AttachmentKind.Image;
 
     /// <summary>How it will be sent on the current route ("sent as text", "sent as image" …); empty while it is read.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Label), nameof(Tooltip))] private string _delivery = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Label), nameof(Tooltip), nameof(Detail))] private string _delivery = "";
 
     public string Name => Attachment.Name;
 
@@ -42,13 +42,22 @@ public sealed partial class ComposerChip : ObservableObject
 
     public string Label => Delivery.Length > 0 && !IsReading ? $"{Summary} · {Delivery}" : Summary;
 
+    /// <summary>The file card's tile: its type in capitals ("PDF"); "TXT" for a large paste.</summary>
+    public string TypeLabel => IsPasted ? "TXT" : AttachmentFormat.TypeLabel(Name);
+
+    /// <summary>"412 KB".</summary>
+    public string Size => AttachmentFormat.Bytes(Attachment.Data.LongLength);
+
+    /// <summary>The card's second line: its size, then what it is and how it goes (a paste's summary has its size already).</summary>
+    public string Detail => IsPasted ? Label : $"{Size} · {Label}";
+
     public string Glyph => IsPasted ? Icons.Document : Attachment.Kind == AttachmentKind.Image ? Icons.Picture : Icons.Attach;
 
     public string Tooltip
     {
         get
         {
-            var lines = new List<string> { IsPasted ? "Pasted text" : Name, Label };
+            var lines = new List<string> { IsPasted ? "Pasted text" : Name, Detail };
             if (Attachment.Digest?.Problem is { } problem) lines.Add(problem);
             if (IsPasted) lines.Add("Click to view or edit it.");
             if (HasThumbnail) lines.Add("Click the picture to enlarge it.");
@@ -73,4 +82,33 @@ public sealed partial class ComposerChip : ObservableObject
         }
         return _parts;
     }
+}
+
+/// <summary>A picture or file the prompt's text names by path ("Attached image: C:\…", "Attached file: C:\…" — a recalled
+/// prompt), shown as a card while the line is in the box: sending the prompt attaches it again. × takes its line out.</summary>
+public sealed partial class ReferenceCard(AttachedPath link) : ObservableObject
+{
+    public AttachedPath Link { get; } = link;
+
+    public string Name => Link.Name;
+
+    public bool IsImage => Link.IsImage;
+
+    public string TypeLabel => AttachmentFormat.TypeLabel(Name);
+
+    /// <summary>The picture, small; null until it is read, and for files.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasThumbnail))] private BitmapSource? _thumbnail;
+
+    public bool HasThumbnail => Thumbnail is not null;
+
+    /// <summary>"412 KB" once read off the disk; "Not found" when nothing is there; empty while it is read.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Detail), nameof(Tooltip))] private string _size = "";
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Detail), nameof(Tooltip))] private bool _missing;
+
+    public string Detail => Missing ? "Not found: goes as its path only"
+        : Size.Length == 0 ? (IsImage ? "Picture" : "File")
+        : $"{Size} · attached again when sent";
+
+    public string Tooltip => $"{Link.Path}\n{Detail}\nNamed by a line in the prompt; × takes the line out.";
 }

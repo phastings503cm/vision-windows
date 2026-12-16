@@ -180,6 +180,16 @@ public static class AttachmentFormat
         return mb.ToString("0.0", CultureInfo.InvariantCulture) + " MB";
     }
 
+    /// <summary>What a file card's tile says: the file's type in capitals ("report.pdf" → "PDF", "setup.dmg" → "DMG"), or
+    /// "FILE" when it has none (or one too long for the tile).</summary>
+    public static string TypeLabel(string name)
+    {
+        var last = name[(name.LastIndexOfAny(['\\', '/']) + 1)..];
+        var dot = last.LastIndexOf('.');
+        var ext = dot > 0 ? last[(dot + 1)..] : "";
+        return ext.Length is > 0 and <= 5 && ext.All(char.IsLetterOrDigit) ? ext.ToUpperInvariant() : "FILE";
+    }
+
     /// <summary>Tokens for a length in UTF-16 units, at four per token, rounded up.</summary>
     public static long Tokens(long length) => (length + AttachmentBudget.CharsPerToken - 1) / AttachmentBudget.CharsPerToken;
 }
@@ -202,6 +212,11 @@ public sealed record AttachmentBadge
     /// before pictures were kept (Vision for macOS doesn't write it, and ignores it).</summary>
     public string? Preview { get; init; }
 
+    /// <summary>The full path a file was attached from (<see cref="MessageAttachment.Source"/>), so a recalled prompt can write
+    /// it out as an "Attached file:" line and send it again. Null for pictures (their copy is <see cref="Preview"/>), pastes,
+    /// and anything sent before paths were kept.</summary>
+    public string? Path { get; init; }
+
     /// <summary>A picture the transcript can show as a thumbnail.</summary>
     [JsonIgnore] public bool HasPreview => Image && Preview is not null;
 
@@ -218,7 +233,10 @@ public sealed record AttachmentBadge
     /// <summary>The badge for an attachment (prepared or not).</summary>
     public static AttachmentBadge Of(MessageAttachment attachment, string? stored = null) =>
         new(attachment.Name, attachment.Digest?.Summary ?? (attachment.Kind == AttachmentKind.Image ? "Image" : "File"),
-            attachment.Kind == AttachmentKind.Image, stored);
+            attachment.Kind == AttachmentKind.Image, stored)
+        {
+            Path = attachment.Kind == AttachmentKind.File && attachment.Digest?.Format != DigestFormat.Pasted ? attachment.Source : null,
+        };
 
     /// <summary>A large paste: its badge names it by its label alone ("Pasted text · 10,214 lines · 412 KB").</summary>
     [JsonIgnore] public bool IsPasted => Label.StartsWith(DigestFormat.Pasted.Label(), StringComparison.Ordinal);

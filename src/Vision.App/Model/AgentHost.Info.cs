@@ -47,7 +47,8 @@ public sealed partial class AgentHost
         {
             foreach (var record in records)
             {
-                var text = record.Text.Trim();
+                // The pictures and files it carried come back as their lines: cards in the composer, attached again on send.
+                var text = AttachedLines.RecallText(record.Text, record.AttachmentFiles).Trim();
                 if (text.Length > 0 && seen.Add(text)) output.Add(text);
             }
         }
