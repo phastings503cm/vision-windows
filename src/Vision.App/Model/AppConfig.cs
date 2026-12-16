@@ -168,6 +168,9 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>Per project folder ("" = chats without a project): the model and thinking level its chats last chose — what a
     /// new chat there starts with (see AgentHost.ChatRoutes.cs).</summary>
     public Dictionary<string, ChatChoice> ProjectChoices { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Project folders (<see cref="ProjectKey"/>) with Auto-merge on: their chats finish code work by merging it
+    /// (see <see cref="Vision.Core.AutoMerge"/>). Off everywhere else. Older builds ignore it.</summary>
+    public HashSet<string> AutoMergeProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Guardian's models enlisted for subagents while signed in (model id → subagents at a time, 0 = the default 2): they
     /// are routes without being saved, so their "Subagent" tick lives here. A saved Guardian route keeps its own flag, which
     /// wins. Older builds ignore it.</summary>
@@ -423,6 +426,22 @@ public sealed partial class AppConfig : ObservableObject
         if (sensitive ? SensitiveProjects.Add(key) : SensitiveProjects.Remove(key)) OnPropertyChanged(nameof(SensitiveProjects));
     }
 
+    /// <summary>Auto-merge is on for this project folder (never for chats without a project).</summary>
+    public bool AutoMerges(string? project)
+    {
+        var key = ProjectKey(project);
+        return key.Length > 0 && AutoMergeProjects.Contains(key);
+    }
+
+    /// <summary>Turn Auto-merge on or off for a project folder, and save it.</summary>
+    public void SetAutoMerge(string? project, bool on)
+    {
+        var key = ProjectKey(project);
+        if (key.Length == 0) return;
+        if (!(on ? AutoMergeProjects.Add(key) : AutoMergeProjects.Remove(key))) return;
+        Persist();
+    }
+
     // MARK: - Secrets (Credential Manager)
 
     public void SetApiKey(string key, ProviderProfile provider)
@@ -642,6 +661,7 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, SessionSkillSelection>? SessionSkills { get; set; }
         public Dictionary<string, CodeState>? CodeStates { get; set; }
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
+        public List<string>? AutoMergeProjects { get; set; }
         public Dictionary<string, int>? GuardianSubagents { get; set; }
         public string? SparkUrl { get; set; }
         public string? SparkUser { get; set; }
@@ -717,6 +737,7 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.SessionSkills ?? []) SessionSkills[k] = v;
             foreach (var (k, v) in stored?.CodeStates ?? []) CodeStates[k] = v;
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
+            foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
             foreach (var (k, v) in stored?.GuardianSubagents ?? []) GuardianSubagents[k] = Math.Clamp(v, 0, 16);
             SparkUrl = stored?.SparkUrl ?? "";
             SparkUser = stored?.SparkUser ?? "";
@@ -893,6 +914,7 @@ public sealed partial class AppConfig : ObservableObject
             SessionSkills = new Dictionary<string, SessionSkillSelection>(SessionSkills),
             CodeStates = new Dictionary<string, CodeState>(CodeStates),
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
+            AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             GuardianSubagents = GuardianSubagents.Count == 0 ? null : new Dictionary<string, int>(GuardianSubagents),
             SparkUrl = SparkUrl,
             SparkUser = SparkUser,

@@ -32,7 +32,9 @@ public partial class ChatView : UserControl
     /// <summary>Follow new output until the user scrolls up to read something.</summary>
     private bool _pinned = true;
     private readonly ObservableCollection<ComposerChip> _attachments = [];
-    private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments)> _drafts = new();
+    /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
+    private readonly ObservableCollection<LinkedPath> _links = [];
+    private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
     private readonly FilesFooter _files = new();
@@ -60,8 +62,19 @@ public partial class ChatView : UserControl
             UpdateSendState();
             RefreshChipDeliveries();
         };
+        LinkList.ItemsSource = _links;
+        _links.CollectionChanged += (_, _) =>
+        {
+            LinkList.Visibility = _links.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateSendState();
+            _gaugeTimer.Stop();
+            _gaugeTimer.Start();
+        };
         // Every way text is pasted (Ctrl+V, Shift+Insert, the context menu) and dropped: a very large block becomes a chip.
         DataObject.AddPastingHandler(Composer, OnComposerPasting);
+        // Every way Paste is asked for (Ctrl+V, Shift+Insert, the context menu): a picture or files on the clipboard attach.
+        CommandManager.AddPreviewExecutedHandler(Composer, OnComposerPasteCommand);
+        CommandManager.AddPreviewCanExecuteHandler(Composer, OnComposerCanPaste);
         Composer.PreviewDragOver += OnComposerDragOver;
         Composer.PreviewDrop += OnComposerDrop;
         _gaugeTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) =>
@@ -102,7 +115,7 @@ public partial class ChatView : UserControl
         {
             if (e.PropertyName == nameof(AppModel.PlanPanelVisible)) UpdateTodoCards();
         };
-        _model.Code.MentionRequested += InsertMention;
+        _model.Code.MentionRequested += MentionInChat;
         _thinking.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) ScrollIfPinned();
@@ -126,7 +139,7 @@ public partial class ChatView : UserControl
     private void Detach()
     {
         if (_session is not { } old) return;
-        _drafts[old.Id] = (Composer.Text, _attachments.ToList());
+        _drafts[old.Id] = (Composer.Text, _attachments.ToList(), _links.ToList());
         old.PropertyChanged -= OnSessionChanged;
         old.Entries.CollectionChanged -= OnEntriesChanged;
         old.PendingGates.CollectionChanged -= OnGatesChanged;
@@ -141,6 +154,7 @@ public partial class ChatView : UserControl
         _phase.Session = _session;
         _files.Session = _session;
         _attachments.Clear();
+        _links.Clear();
         if (_session is not { } session)
         {
             Transcript.ItemsSource = null;
@@ -159,6 +173,7 @@ public partial class ChatView : UserControl
         {
             Composer.Text = draft.Text;
             foreach (var attachment in draft.Attachments) _attachments.Add(attachment);
+            foreach (var link in draft.Links) _links.Add(link);
         }
         else
         {
@@ -314,6 +329,9 @@ public partial class ChatView : UserControl
     /// <summary>The composer's chips as they read ("PDF · 3 pages · sent as text"), for the self-test.</summary>
     internal IReadOnlyList<string> SelfTestChipLabels => _attachments.Select(c => (c.ShowsName ? c.Name + "  " : "") + c.Label).ToList();
 
+    /// <summary>The composer's picture chips whose small preview is showing, for the self-test.</summary>
+    internal int SelfTestChipThumbnails => _attachments.Count(c => c.HasThumbnail);
+
     /// <summary>Attach a file the way a drop does, for the self-test.</summary>
     internal void SelfTestStage(string path) => Stage(path);
 
@@ -466,8 +484,8 @@ public partial class ChatView : UserControl
 
     private void UpdateSendState()
     {
-        SendButton.IsEnabled = Composer.Text.Trim().Length > 0 || _attachments.Count > 0;
-        AddTaskButton.IsEnabled = Composer.Text.Trim().Length > 0;
+        SendButton.IsEnabled = Composer.Text.Trim().Length > 0 || _attachments.Count > 0 || _links.Count > 0;
+        AddTaskButton.IsEnabled = Composer.Text.Trim().Length > 0 || _links.Count > 0;
     }
 
     private void UpdateMeta()
@@ -518,7 +536,7 @@ public partial class ChatView : UserControl
     {
         if (_session is not { } session) return;
         var limit = _model.Host.ContextLimit(session);
-        var used = _model.Host.ContextUsed(session.Id, Composer.Text);
+        var used = _model.Host.ContextUsed(session.Id, ComposedText());
         var fraction = limit > 0 ? Math.Min(1.0, used / (double)limit) : 0;
         GaugeFill.Width = Math.Max(fraction > 0 ? 3 : 0, 64 * fraction);
         var key = fraction >= 0.9 ? "SystemFillColorCriticalBrush" : fraction >= 0.7 ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush";
@@ -785,11 +803,9 @@ public partial class ChatView : UserControl
                 Answer(false);
                 e.Handled = true;
                 break;
-            case Key.V when modifiers == ModifierKeys.Control:
-                if (PasteAttachments()) e.Handled = true;
-                break;
-            case Key.Up when modifiers == ModifierKeys.None && Composer.Text.Length == 0:
-                // Recall the last thing you sent, like a shell (not a huge one: that is what the chip is for).
+            case Key.Up when modifiers == ModifierKeys.None && Composer.Text.Length == 0 && _links.Count == 0:
+                // Recall the last thing you sent, like a shell (not a huge one: that is what the chip is for). Its linked files
+                // and folders come back as their full paths, so not while chips wait: they would go twice.
                 if (_session?.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m.IsUser) is { } last && !PastedText.IsLarge(last.Text))
                 {
                     Composer.Text = last.Text;
@@ -808,7 +824,7 @@ public partial class ChatView : UserControl
         // A last correction on the way out, so a prompt typed fast enough to beat the pause is still corrected.
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
-        var text = Composer.Text.Trim();
+        var text = ComposedText();
         // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
         // 0.21). One that lands after the run ended goes as the next prompt.
         if (session.Running && (text.Length > 0 || _attachments.Count > 0))
@@ -826,6 +842,7 @@ public partial class ChatView : UserControl
                 return;
             }
             _attachments.Clear();
+            _links.Clear();
             Composer.Clear();
             SlashPopup.IsOpen = false;
             _pinned = true;
@@ -844,6 +861,7 @@ public partial class ChatView : UserControl
         var payload = _attachments.Select(c => c.Attachment).ToList();
         Composer.Clear();
         _attachments.Clear();
+        _links.Clear();
         SlashPopup.IsOpen = false;
         EndRecall();
         _pinned = true;
@@ -874,11 +892,12 @@ public partial class ChatView : UserControl
         if (_session is not { } session) return;
         // Corrected the same way a sent prompt is.
         RunAutoCorrect();
-        var text = Composer.Text.Trim();
+        var text = ComposedText();
         if (text.Length == 0 && _attachments.Count == 0) return;
         var payload = _attachments.Select(c => c.Attachment).ToList();
         if (_model.Host.AddToTasks(session.Id, text, attachments: payload) is null) return;
         _attachments.Clear();
+        _links.Clear();
         Composer.Clear();
         SlashPopup.IsOpen = false;
         _pinned = true;
@@ -942,14 +961,54 @@ public partial class ChatView : UserControl
         _model.Send(suggestion.Text, session);
     }
 
-    private void InsertMention(string path)
+    // MARK: - Linked files and folders (issue #3)
+
+    /// <summary>The prompt as it is sent, queued and kept: what is typed, then each linked file and folder by its full path.</summary>
+    private string ComposedText() => PromptPaths.Compose(Composer.Text.Trim(), _links.Select(l => l.Path));
+
+    /// <summary>"Mention in Chat" from the code view or a changed-file chip: the file or folder is linked to the prompt.</summary>
+    private void MentionInChat(string path)
     {
-        var mention = "@" + (path.Contains(' ') ? $"\"{path}\"" : path) + " ";
-        if (Composer.Text.Length > 0 && !Composer.Text.EndsWith(' ')) Composer.Text += " ";
-        Composer.Text += mention;
+        LinkPath(path);
         _model.Code.ShowChat = true;
         FocusComposer();
     }
+
+    /// <summary>Link a file or folder to the prompt by its full path (once): a chip in the composer, the path in the prompt.
+    /// A pasted path on a network share (<paramref name="pasted"/>) is not looked up: with its server away that would hold
+    /// the window for the share's timeout, so it is a folder only when it ends with a separator.</summary>
+    private void LinkPath(string path, bool pasted = false)
+    {
+        if (pasted && PromptPaths.IsNetwork(path))
+        {
+            PromptPaths.AddLink(_links, path, p => p.EndsWith('\\') || p.EndsWith('/'));
+            return;
+        }
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return;
+        }
+        PromptPaths.AddLink(_links, full, Directory.Exists);
+    }
+
+    private void RemoveLink_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is LinkedPath link) _links.Remove(link);
+    }
+
+    private static LinkedPath? LinkOf(object sender) => (sender as FrameworkElement)?.DataContext as LinkedPath;
+
+    private void RevealLinkedPath_Click(object sender, RoutedEventArgs e)
+    {
+        if (LinkOf(sender) is { } link) ShellIntegration.RevealInExplorer(link.Bare);
+    }
+
+    private void CopyLinkedPath_Click(object sender, RoutedEventArgs e) => Copy(LinkOf(sender)?.Path);
 
     // MARK: - Slash hints
 
@@ -1058,21 +1117,20 @@ public partial class ChatView : UserControl
         if ((sender as FrameworkElement)?.DataContext is ComposerChip chip) _attachments.Remove(chip);
     }
 
-    /// <summary>Read a file and queue it; images are re-encoded to PNG so any vision model can read them.</summary>
-    private void Stage(string path)
+    /// <summary>Read a file and queue it; images are re-encoded to PNG so any vision model can read them. A folder — or any
+    /// file when <paramref name="link"/> (dropped with Alt held) — is linked by its path instead of read.</summary>
+    private void Stage(string path, bool link = false)
     {
         try
         {
-            if (Directory.Exists(path))
-            {
-                InsertMention(_model.Code.RelativePath(path));
-                return;
-            }
             var info = new FileInfo(path);
-            if (!info.Exists) return;
-            if (info.Length > MaxAttachmentBytes)
+            var staging = PromptPaths.Stage(Directory.Exists(path), info.Exists ? info.Length : null, link, MaxAttachmentBytes);
+            if (staging == PromptPaths.Staging.Skip) return;
+            if (staging == PromptPaths.Staging.Link)
             {
-                _session?.Note($"{info.Name} is too large to attach ({info.Length / 1024 / 1024} MB). Mention its path instead so the agent can read the part it needs.");
+                LinkPath(path);
+                if (info.Exists && !link && info.Length > MaxAttachmentBytes)
+                    _session?.Note($"{info.Name} is too large to attach ({info.Length / 1024 / 1024} MB), so it is linked by its path instead: the agent can read the part it needs.");
                 return;
             }
             var data = File.ReadAllBytes(path);
@@ -1097,7 +1155,12 @@ public partial class ChatView : UserControl
         var chip = new ComposerChip(attachment);
         _attachments.Add(chip);
         _ = ReadAsync(chip);
+        if (chip.IsImage) _ = LoadThumbnailAsync(chip);
     }
+
+    /// <summary>A picture's chip shows the picture, small (decoded off the UI thread).</summary>
+    private static async Task LoadThumbnailAsync(ComposerChip chip) =>
+        chip.Thumbnail = await ImageThumbnails.DecodeAsync(chip.Attachment.Data, ImageThumbnails.ChipEdge);
 
     /// <summary>Read what is in a file off the UI thread (a PDF page by page, an Office file from its XML, a picture with
     /// OCR), so the chip can say what will be sent and the message goes out without the wait.</summary>
@@ -1150,9 +1213,19 @@ public partial class ChatView : UserControl
             return;
         }
         if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText, autoConvert: true)) return;
-        if (e.DataObject.GetData(DataFormats.UnicodeText, autoConvert: true) is not string text || !PastedText.IsLarge(text)) return;
-        e.CancelCommand();
-        AddPasted(text);
+        if (e.DataObject.GetData(DataFormats.UnicodeText, autoConvert: true) is not string text) return;
+        if (PastedText.IsLarge(text))
+        {
+            e.CancelCommand();
+            AddPasted(text);
+            return;
+        }
+        // Several full paths, one per line (Explorer's "Copy as path"), that are all there: linked, not pasted as text.
+        if (PromptPaths.PasteLinks(text, p => File.Exists(p) || Directory.Exists(p)) is { } paths)
+        {
+            e.CancelCommand();
+            foreach (var path in paths) LinkPath(path, pasted: true);
+        }
     }
 
     /// <summary>
@@ -1238,6 +1311,35 @@ public partial class ChatView : UserControl
         if ((sender as FrameworkElement)?.DataContext is MessageEntryVM message)
             TextViewerWindow.View(Window.GetWindow(this), $"Your message · {AttachmentFormat.Count(AttachmentFormat.LineCount(message.Text), "line", "lines")}", message.Text);
     }
+
+    /// <summary>Paste — Ctrl+V, Shift+Insert or the context menu — with a picture or files on the clipboard attaches them
+    /// instead of pasting text; text pastes as always (a very large block as a chip, OnComposerPasting).</summary>
+    private void OnComposerPasteCommand(object sender, ExecutedRoutedEventArgs e)
+    {
+        if (e.Command == ApplicationCommands.Paste && PasteAttachments()) e.Handled = true;
+    }
+
+    /// <summary>The context menu's Paste is on for a picture or files too, not only for text.</summary>
+    private void OnComposerCanPaste(object sender, CanExecuteRoutedEventArgs e)
+    {
+        if (e.Command != ApplicationCommands.Paste || Composer.IsReadOnly || !ClipboardHasAttachments()) return;
+        e.CanExecute = true;
+        e.Handled = true;
+    }
+
+    private static bool ClipboardHasAttachments()
+    {
+        try
+        {
+            return Clipboard.ContainsFileDropList() || Clipboard.ContainsImage()
+                || PictureClipboardFormats.Any(Clipboard.ContainsData);
+        }
+        catch (ExternalException)
+        {
+            return false;
+        }
+    }
+
 
     /// <summary>
     /// Ctrl+V with pictures or files on the clipboard attaches them instead of pasting text.
@@ -1333,10 +1435,16 @@ public partial class ChatView : UserControl
         DropHint.Visibility = Visibility.Visible;
     }
 
+    /// <summary>A drop links its files when Alt is held and the source allows a link; otherwise they are copied in as usual.</summary>
+    private static bool DropLinks(DragEventArgs e) =>
+        (e.KeyStates & DragDropKeyStates.AltKey) != 0 && (e.AllowedEffects & DragDropEffects.Link) != 0;
+
     protected override void OnDragOver(DragEventArgs e)
     {
         base.OnDragOver(e);
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) && _session is { Running: false } ? DragDropEffects.Copy : DragDropEffects.None;
+        // Alt links what is dropped (as Explorer's Alt makes a shortcut): the cursor says so.
+        e.Effects = !e.Data.GetDataPresent(DataFormats.FileDrop) || _session is not { Running: false } ? DragDropEffects.None
+            : DropLinks(e) ? DragDropEffects.Link : DragDropEffects.Copy;
         e.Handled = true;
     }
 
@@ -1351,7 +1459,8 @@ public partial class ChatView : UserControl
         base.OnDrop(e);
         DropHint.Visibility = Visibility.Collapsed;
         if (_session is not { Running: false } || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
-        foreach (var path in paths) Stage(path);
+        var link = DropLinks(e);
+        foreach (var path in paths) Stage(path, link);
         FocusComposer();
     }
 
@@ -1375,9 +1484,73 @@ public partial class ChatView : UserControl
         }
     }
 
-    private void ToolImage_Click(object sender, MouseButtonEventArgs e)
+    private void ToolImage_Click(object sender, MouseButtonEventArgs e) => OpenToolImage_Click(sender, e);
+
+    private void OpenToolImage_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is BitmapSource image) ImageViewerWindow.Show(Window.GetWindow(this), image);
+        if (ToolPicture(sender) is { } image) ImageViewerWindow.Show(Window.GetWindow(this), image);
+    }
+
+    private void CopyToolImage_Click(object sender, RoutedEventArgs e)
+    {
+        if (ToolPicture(sender) is { } image) ImageClipboard.Copy(image);
+    }
+
+    /// <summary>A tool's picture whole, as it captured it, while its card still keeps it (the newest few do); else the
+    /// thumbnail the transcript shows.</summary>
+    private BitmapSource? ToolPicture(object sender)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BitmapSource thumbnail) return null;
+        var original = _session?.Entries.OfType<ToolEntryVM>().Select(t => t.OriginalOf(thumbnail)).FirstOrDefault(o => o is not null);
+        return original is not null && ImageTools.Load(original) is { } whole ? whole : thumbnail;
+    }
+
+    // MARK: - Pictures in messages and chips
+
+    /// <summary>Where a sent picture is kept with the open chat; null when it is gone.</summary>
+    private string? BadgePicturePath(object sender) =>
+        (sender as FrameworkElement)?.DataContext is AttachmentBadge { HasPreview: true } badge && _session is { } session
+            ? _model.Host.AttachmentStoreFor(session.Id).ImagePath(badge.Preview!)
+            : null;
+
+    /// <summary>A sent picture's thumbnail, decoded off the UI thread; none (just its badge) when the file is gone.</summary>
+    private async void BadgePicture_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Border { Child: Image picture } border || border.DataContext is not AttachmentBadge { HasPreview: true } badge) return;
+        if (picture.Source is not null) return;
+        var image = BadgePicturePath(sender) is { } path ? await ImageThumbnails.LoadAsync(path, ImageThumbnails.MessageEdge) : null;
+        // Its row may have been reused for another message meanwhile.
+        if (!ReferenceEquals(border.DataContext, badge)) return;
+        if (image is null) border.Visibility = Visibility.Collapsed;
+        else picture.Source = image;
+    }
+
+    private void BadgePicture_Click(object sender, MouseButtonEventArgs e) => OpenBadgePicture_Click(sender, e);
+
+    private void OpenBadgePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (BadgePicturePath(sender) is { } path) ImageViewerWindow.Show(Window.GetWindow(this), path);
+    }
+
+    private void CopyBadgePicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (BadgePicturePath(sender) is { } path) ImageClipboard.CopyFile(path);
+    }
+
+    private static ComposerChip? PictureChipOf(object sender) =>
+        (sender as FrameworkElement)?.DataContext is ComposerChip { IsImage: true } chip ? chip : null;
+
+    private void ChipPicture_Click(object sender, MouseButtonEventArgs e) => OpenChipPicture_Click(sender, e);
+
+    private void OpenChipPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image)
+            ImageViewerWindow.Show(Window.GetWindow(this), image, chip.Name);
+    }
+
+    private void CopyChipPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image) ImageClipboard.Copy(image);
     }
 
     private static ToolEntryVM? ToolOf(object sender) => (sender as FrameworkElement)?.DataContext as ToolEntryVM;
@@ -1444,7 +1617,7 @@ public partial class ChatView : UserControl
 
     private void MentionChangedFile_Click(object sender, RoutedEventArgs e)
     {
-        if (ChipOf(sender) is { } chip) InsertMention(_model.Code.RelativePath(chip.Path));
+        if (ChipOf(sender) is { } chip) MentionInChat(chip.Path);
     }
 }
 

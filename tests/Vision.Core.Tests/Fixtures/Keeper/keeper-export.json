@@ -1,0 +1,89 @@
+{
+  "shared_folders": [
+    {
+      "path": "Team Shared",
+      "manage_users": false,
+      "manage_records": false,
+      "can_edit": true,
+      "can_share": false
+    }
+  ],
+  "records": [
+    {
+      "uid": "kFAKEuid000000000000001",
+      "title": "GitHub (work)",
+      "$type": "login",
+      "login": "pat@example.com",
+      "password": "fake-Gh-pass-0001",
+      "login_url": "https://github.com/login",
+      "notes": "Recovery codes are in the safe.\nAsk IT before rotating.",
+      "custom_fields": {
+        "$oneTimeCode": "otpauth://totp/GitHub:pat%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub",
+        "$text:Recovery Email": "pat.backup@example.com"
+      },
+      "folders": [
+        { "folder": "Work" }
+      ]
+    },
+    {
+      "uid": "kFAKEuid000000000000002",
+      "title": "Old Bank",
+      "login": "pat1234",
+      "password": "fake-bank-pass-0002",
+      "login_url": "https://bank.example.com",
+      "custom_fields": {
+        "TFC:Keeper": "otpauth://totp/Old%20Bank:pat1234?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA&algorithm=SHA256&digits=8&period=60",
+        "$securityQuestion::1": [
+          { "question": "First pet?", "answer": "fake-answer-rex" }
+        ]
+      },
+      "folders": [
+        { "shared_folder": "Team Shared", "folder": "Finance" }
+      ]
+    },
+    {
+      "uid": "kFAKEuid000000000000003",
+      "title": "Wi-Fi at home",
+      "$type": "encryptedNotes",
+      "notes": "Network: example-net\nKey: fake-wifi-key-0003"
+    },
+    {
+      "uid": "kFAKEuid000000000000004",
+      "title": "Broken 2FA",
+      "login": "pat",
+      "password": "fake-broken-0004",
+      "custom_fields": {
+        "$oneTimeCode": "otpauth://hotp/Broken?secret=JBSWY3DPEHPK3PXP&counter=3"
+      }
+    },
+    {
+      "uid": "kFAKEuid000000000000005",
+      "title": "Empty card",
+      "$type": "bankCard"
+    },
+    {
+      "uid": "kFAKEuid000000000000006",
+      "title": "GitHub (work)",
+      "login": "pat@example.com",
+      "password": "fake-Gh-pass-0001",
+      "login_url": "https://github.com/login"
+    },
+    {
+      "uid": "kFAKEuid000000000000007",
+      "title": "GitHub (work)",
+      "login": "pat-alt@example.com",
+      "password": "fake-Gh-pass-0007"
+    },
+    {
+      "uid": "kFAKEuid000000000000008",
+      "title": "Café Server",
+      "$type": "serverCredentials",
+      "login": "root",
+      "password": "fake-ssh-pass-0008",
+      "custom_fields": {
+        "$host": { "hostName": "10.0.0.8", "port": "22" },
+        "$pinCode": "4321"
+      }
+    }
+  ]
+}

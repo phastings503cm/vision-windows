@@ -379,4 +379,30 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         Assert.False(vm.Sensitive);
         Assert.Null(host.Log.Row(vm.Id)!.Sensitive);
     });
+
+    [Fact]
+    public void AClaudeCodeChatHearsAboutAutoMergeOnlyWhileItIsOnAndNotInPlanMode() => UiThread.Run(async () =>
+    {
+        var off = Reply(FixtureSession, "One.");
+        var on = Reply(FixtureSession, "Two.");
+        var plan = Reply(FixtureSession, "Three.");
+        var host = MakeHost(PermissionPreset.WorkspaceWrite, off, on, plan);
+        var vm = ClaudeChat(host);
+
+        host.Send("fix the stock count", vm.Id);
+        await Finish(vm);
+        Assert.DoesNotContain("--- Auto-merge ---", ArgAfter(off, "--append-system-prompt"), StringComparison.Ordinal);
+
+        // Switched on: Claude Code's appended note carries the section from the next message.
+        host.Config.SetAutoMerge(vm.WorkspacePath, true);
+        host.Send("and the totals", vm.Id);
+        await Finish(vm);
+        Assert.Contains(AutoMerge.PromptSection, ArgAfter(on, "--append-system-prompt"), StringComparison.Ordinal);
+
+        // Still on, but the chat is now in Plan mode, which merges nothing.
+        vm.Preset = PermissionPreset.Plan;
+        host.Send("what is left?", vm.Id);
+        await Finish(vm);
+        Assert.DoesNotContain("--- Auto-merge ---", ArgAfter(plan, "--append-system-prompt"), StringComparison.Ordinal);
+    });
 }

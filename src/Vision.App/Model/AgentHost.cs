@@ -73,7 +73,7 @@ public sealed partial class AgentHost : ObservableObject
 
     private sealed record EngineKey(string Profile, int Window, ThinkingLevel? Thinking, PermissionPreset Preset,
                                     int Skills, bool ComputerTools, bool Vision, string Shell, long Vault,
-                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended);
+                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge);
 
     /// <summary>Everything about skills one turn needs: what exists, what's on, and the prompt text.</summary>
     private sealed record SkillState(IReadOnlyList<Skill> All, IReadOnlyList<Skill> Active, SkillPromptResult Result, int Signature);
@@ -471,6 +471,8 @@ public sealed partial class AgentHost : ObservableObject
         if (MemoryPromptFor(vm.WorkspacePath, vm.Preset != PermissionPreset.Plan) is { Length: > 0 } memorySection) prompt += "\n\n" + memorySection;
         // The credentials the agent may use, by name — never a value.
         if (VaultPrompt.Section(Vault.All, shell.Kind) is { Length: > 0 } vaultSection) prompt += "\n\n" + vaultSection;
+        // Auto-merge (the project's switch in code mode): only while it is on does the agent hear about merging.
+        prompt = AutoMerge.AddTo(prompt, AutoMergeOn(vm), vm.Preset);
         if (vm.Preset == PermissionPreset.Plan)
             prompt += "\n\n--- Plan mode ---\nDo not modify anything. Research and produce a plan, then call `exit_plan_mode` with it and stop.";
         // The chat's subagent servers are listed once, in the agent tool's description (cached with the tools), not here.
@@ -500,8 +502,9 @@ public sealed partial class AgentHost : ObservableObject
         if (Config.MemoryEnabled)
         {
             // Plan only mode changes nothing — including what is remembered — so there the agent can only look things up.
-            if (vm.Preset == PermissionPreset.Plan) extra.Add(new MemorySearchTool(Memory));
-            else extra.AddRange(MemoryTools.All(Memory));
+            // A note the agent saves records this chat, so the timeline can say where it was learned.
+            if (vm.Preset == PermissionPreset.Plan) extra.AddRange(MemoryTools.ReadOnly(Memory, sessionId));
+            else extra.AddRange(MemoryTools.All(Memory, sessionId, () => vm.Title));
         }
         // While a /goal runs, the model tells the harness it is done (or stuck) with a tool call.
         if (vm.Goal is not null)
@@ -593,6 +596,9 @@ public sealed partial class AgentHost : ObservableObject
         _engines[sessionId] = engine;
         return engine;
     }
+
+    /// <summary>The chat's project has Auto-merge on (a chat without a project never does).</summary>
+    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && Config.AutoMerges(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -701,7 +707,12 @@ public sealed partial class AgentHost : ObservableObject
         if (Session(sessionId) is not { } vm) return;
         if (vm.Running || _runs.ContainsKey(sessionId))
         {
-            vm.Note("The agent is still working; send again when it is done — or press Add to tasks (Enter while it works) to queue it.");
+            // /goal-resume while a /goal still runs: nothing to bring back. (A queue task's rounds set vm.Goal too, but it is not a goal.)
+            if (attachments.Count == 0 && SlashCommand.Parse(text) is SlashCommand.GoalResume && vm.Goal is { } running
+                && !_queueSessions.ContainsKey(vm.Id))
+                vm.Note(GoalRecall.AlreadyRunning(running.Text));
+            else
+                vm.Note("The agent is still working; send again when it is done — or press Add to tasks (Enter while it works) to queue it.");
             return;
         }
         Dispatch(vm, text, attachments);
@@ -929,7 +940,8 @@ public sealed partial class AgentHost : ObservableObject
                     vm.LastGoal = null;
                     var text = dropped is null
                         ? "There is no goal to drop."
-                        : $"Dropped the goal “{TextUtil.Prefix(dropped, 80)}”. What you send next is an ordinary message.";
+                        : $"Dropped the goal “{TextUtil.Prefix(dropped, 80)}”. What you send next is an ordinary message " +
+                          "(`/goal-resume` brings the goal back).";
                     vm.Note(text);
                     if (dropped is not null) Log.RecordItem(vm.Id, "notice", text);
                     UserSpoke(vm.Id);
@@ -958,6 +970,31 @@ public sealed partial class AgentHost : ObservableObject
                 UserSpoke(vm.Id);
                 work = StartRun(vm, ct => RunTurnAsync(vm, goal.Text, [], goal: goal.Text, modelText: null, ct));
                 break;
+
+            case SlashCommand.GoalResume:
+            {
+                // Read from the stored timeline, so a goal stopped (or dropped) before a restart comes back too.
+                if (GoalRecall.Find(LogRows(vm.Entries, vm.Id)) is not { } progress)
+                {
+                    vm.Note(GoalRecall.NothingToResume);
+                    return;
+                }
+                if (ChatServerSwitching(vm))
+                {
+                    RefuseWhileSwitching(vm, "The Spark is switching models right now — send again once it says it's ready.");
+                    return;
+                }
+                // The plan panel shows the goal's own steps again straight away (after a restart, or over a later chat's list).
+                if (progress.Steps.Count > 0) vm.SetTodos(progress.Steps);
+                vm.BlockedGoal = null;
+                var resumed = GoalRecall.Notice(progress);
+                vm.Note(resumed);
+                Log.RecordItem(vm.Id, "notice", resumed);
+                UserSpoke(vm.Id);
+                work = StartRun(vm, ct => RunTurnAsync(vm, progress.Goal, [], goal: progress.Goal, modelText: null, ct, resumingGoal: true,
+                    progress: progress));
+                break;
+            }
 
             case SlashCommand.Queue:
             {
@@ -1064,7 +1101,7 @@ public sealed partial class AgentHost : ObservableObject
     /// Prompts-timeline row and no phases of its own.</param>
     private async Task RunTurnAsync(SessionVM vm, string text, IReadOnlyList<MessageAttachment> attachments,
                                     string? goal, string? modelText, CancellationToken ct, bool resumingGoal = false,
-                                    string? reply = null, bool recall = true, bool automatic = false)
+                                    string? reply = null, bool recall = true, bool automatic = false, GoalProgress? progress = null)
     {
         var sessionId = vm.Id;
         vm.Running = true;
@@ -1083,7 +1120,7 @@ public sealed partial class AgentHost : ObservableObject
         {
             if (goal is not null)
             {
-                if (await RunGoalAsync(vm, goal, resumingGoal, ct, reply, attachments) is GoalOutcome.Blocked blocked)
+                if (await RunGoalAsync(vm, goal, resumingGoal, ct, reply, attachments, progress) is GoalOutcome.Blocked blocked)
                 {
                     outcome = PromptOutcome.NeedsYou;
                     reason = blocked.Reason;
@@ -1110,7 +1147,7 @@ public sealed partial class AgentHost : ObservableObject
             vm.EndStreaming();
             // A deliberate Stop is not a pause for an answer.
             vm.BlockedGoal = null;
-            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal` to pick it back up." : "Stopped.";
+            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal-resume` to carry on from where it stopped." : "Stopped.";
             vm.Note(note);
             Log.RecordItem(sessionId, "notice", note);
         }
@@ -1232,7 +1269,8 @@ public sealed partial class AgentHost : ObservableObject
         var subagentPool = SubagentPoolFor(vm, profile, IsUnattended(sessionId));
         var key = new EngineKey(ProfileKey(profile), window, thinking, vm.Preset, skillState.Signature,
                                 Config.ComputerToolsEnabled, VisionOn(profile) && !WithholdsPictures(vm, profile), shell.Executable, Vault.Revision,
-                                vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool, vm.PinnedRoute is not null, vm), IsUnattended(sessionId));
+                                vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool, vm.PinnedRoute is not null, vm), IsUnattended(sessionId),
+                                AutoMergeOn(vm));
         if (_engineKeys.TryGetValue(sessionId, out var previous))
         {
             // The chat was moved to another model (its model menu): say which one answers from here on.
@@ -1492,7 +1530,10 @@ public sealed partial class AgentHost : ObservableObject
                 break;
 
             case EngineEvent.ToolImages images:
-                vm.AttachImages(images.Id, images.Images.Select(i => ImageTools.Thumbnail(i.Data)).OfType<System.Windows.Media.Imaging.BitmapSource>());
+                vm.AttachImages(images.Id, images.Images
+                    .Select(i => (Thumbnail: ImageTools.Thumbnail(i.Data), Original: i.Data))
+                    .Where(i => i.Thumbnail is not null)
+                    .Select(i => (i.Thumbnail!, (byte[]?)i.Original)));
                 break;
 
             case EngineEvent.FilesChanged changes:

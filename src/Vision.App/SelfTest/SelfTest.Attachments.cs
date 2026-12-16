@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using UglyToad.PdfPig.Content;
@@ -57,21 +58,50 @@ public sealed partial class SelfTest
             var view = window.SelfTestChatView;
             foreach (var file in files) view.SelfTestStage(file);
             view.AddPasted(ProbeText(ProbeLines));
+
+            // A picture on the clipboard, pasted the way the composer's context menu and Shift+Insert do it (the Paste
+            // command, not the Ctrl+V key): it becomes a chip that shows the picture.
+            var picture = RenderPng("CHART", 900, 500);
+            var pictureChip = false;
+            try
+            {
+                Clipboard.SetImage(ImageTools.Load(picture)!);
+                var composer = view.SelfTestComposer;
+                var before = view.SelfTestAttachmentCount;
+                var canPaste = ApplicationCommands.Paste.CanExecute(null, composer);
+                ApplicationCommands.Paste.Execute(null, composer);
+                pictureChip = view.SelfTestAttachmentCount == before + 1;
+                Note($"paste a picture: Paste {(canPaste ? "on" : "OFF")} with only a picture on the clipboard; " +
+                     (pictureChip ? "it became a chip" : "NO chip") + $"; the composer holds {composer.Text.Length} characters");
+                if (!canPaste || !pictureChip) throw new InvalidOperationException("Paste didn't attach the picture on the clipboard");
+            }
+            catch (System.Runtime.InteropServices.ExternalException ex)
+            {
+                Note($"paste a picture: the clipboard was busy ({ex.Message}); skipped");
+            }
             view.SelfTestComposer.Text = "Summarise the report and tell me what the log says about slow requests.";
             await Settle(2500);
             foreach (var label in view.SelfTestChipLabels) Note($"chip: {label}");
+            if (pictureChip)
+            {
+                Note($"picture chips with their preview: {view.SelfTestChipThumbnails}");
+                if (view.SelfTestChipThumbnails != 1) throw new InvalidOperationException("The pasted picture's chip shows no preview");
+            }
             Capture(window, "attachments-composer");
 
             await ShowAndCapture(TextViewerWindow.ForSelfTest("Pasted text", ProbeText(400), editable: true), "pasted-text-viewer");
 
             // As sent: the files prepared for the route (read, split, saved with the chat), and the badges under the message.
             var attachments = files.Select(f => new MessageAttachment(AttachmentKind.File, Path.GetFileName(f), File.ReadAllBytes(f)))
-                .Append(PastedText.Attachment(ProbeText(ProbeLines))).ToList();
+                .Append(PastedText.Attachment(ProbeText(ProbeLines)))
+                .Append(new MessageAttachment(AttachmentKind.Image, "chart.png", picture)).ToList();
             var route = model.Host.AttachmentRouteFor();
             var prepared = await Task.Run(() => AttachmentPrep.Prepare(attachments, 262_144, model.Host.AttachmentStoreFor(chat.Id)));
             var badges = prepared.Badges.Zip(prepared.Attachments,
                 (badge, attachment) => badge with { Label = badge.Label + " · " + AttachmentWire.Delivery(attachment, route).Label() }).ToList();
-            foreach (var badge in badges) Note($"sent: {badge.Name} — {badge.Label}{(badge.Stored is null ? "" : $" (saved as {badge.Stored})")}");
+            foreach (var badge in badges)
+                Note($"sent: {badge.Name} — {badge.Label}{(badge.Stored is null ? "" : $" (saved as {badge.Stored})")}{(badge.Preview is null ? "" : $" (picture kept as {badge.Preview})")}");
+            if (!badges.Any(b => b.HasPreview)) throw new InvalidOperationException("The sent picture's badge has no preview");
             var wire = AttachmentWire.Parts(prepared.Attachments, route);
             Note($"wire on {model.Config.ActiveProvider?.DisplayName}: {string.Join(", ", wire.Select(p => p.GetType().Name))}");
             view.SelfTestComposer.Clear();

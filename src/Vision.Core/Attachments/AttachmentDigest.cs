@@ -189,13 +189,21 @@ public static class AttachmentFormat
 /// <summary>One attachment as the transcript shows it under the user's message, and as the chat's log keeps it — the
 /// file's name and summary, not its content. <see cref="Stored"/> is the name its text is saved under with the chat
 /// (<see cref="AttachmentStore"/>), so a reopened chat can tell the model how to read it again. JSON:
-/// <c>{"name", "label", "image", "stored"}</c>, as Vision for macOS writes it.</summary>
+/// <c>{"name", "label", "image", "stored"}</c>, as Vision for macOS writes it, and <c>"preview"</c> for a picture.</summary>
 public sealed record AttachmentBadge
 {
     public string Name { get; init; } = "";
     public string Label { get; init; } = "";
     public bool Image { get; init; }
     public string? Stored { get; init; }
+
+    /// <summary>A picture's own copy, saved with the chat (<see cref="AttachmentStore.SaveImage"/>, relative to its folder),
+    /// so the transcript can show it small and open it whole after a relaunch too. Null for files and for pictures sent
+    /// before pictures were kept (Vision for macOS doesn't write it, and ignores it).</summary>
+    public string? Preview { get; init; }
+
+    /// <summary>A picture the transcript can show as a thumbnail.</summary>
+    [JsonIgnore] public bool HasPreview => Image && Preview is not null;
 
     public AttachmentBadge() { }
 

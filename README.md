@@ -494,6 +494,13 @@ A paste of more than 400 lines or 20,000 characters becomes a *Pasted text · 10
 attachment instead of text in the box (the pencil views and edits it), and a very long message in an older
 chat shows its first 40 lines, with *Show more* and *Show all* (in a window).
 
+**Linked files and folders** go by their path, not their contents: a dropped folder, files dropped with
+**Alt** held, a file too large to attach, a paste of several full paths (Explorer's *Copy as path*) and
+*Mention in Chat* in the code view. The composer and the sent message show each as a chip — a folder or file
+icon and its name, the whole path in its tooltip (click it to reveal it in Explorer) — while the prompt
+itself ends with each one's full absolute path (`@C:\src\app\`, one per line). So the model reads absolute
+paths, and a prompt recalled as text (Up in an empty box, Copy, the Prompts panel, a task) shows them in full.
+
 **Long chats** are paged: a chat opens on its newest 50 messages and tool cards, with **Load earlier
 messages · 1,950 earlier** above them — scrolling to the top loads the page before, and the message you
 were reading stays where it was on screen. Far back in a chat (or after jumping to an old message), **Load
@@ -526,7 +533,7 @@ editor). The terminal runs under both.
 
 - **File tree** — lazy, filterable (Ctrl+P), live-updating as the agent or a build writes files.
   Right-click to open, reveal in Explorer, rename, create, delete (to the Recycle Bin), open a
-  terminal there, or mention the file in the chat as `@path`.
+  terminal there, or mention the file in the chat (linked by its full path).
 - **Editor** — tabbed, with syntax colours, line numbers, find/replace (Ctrl+F / Ctrl+H), and a
   remembered position per file. Files keep their line endings (CRLF or LF) and byte-order mark. When
   the agent rewrites a file you have open, a clean tab just follows it; a tab with unsaved edits
@@ -647,8 +654,8 @@ a scoped task). On top of those:
   gets just the ones that read.) Several `agent` calls in one turn run at the same time, and
   `delegate` hands a list of independent tasks out and returns every report together. `/agents` shows
   what exists and what is running.
-- **`memory_save`, `memory_search`, `memory_forget`** — the agent's long-term memory (see *Remembered
-  notes*). **`goal_complete`, `goal_blocked`** are offered only while a `/goal` runs.
+- **`memory_save`, `memory_search`, `memory_forget`, `memory_timeline`** — the agent's long-term memory (see
+  *Remembered notes*). **`goal_complete`, `goal_blocked`** are offered only while a `/goal` runs.
 - **Staying on task** — the chat and every subagent are told, plainly: saying is not doing (make the call in the same
   reply), keep going until it is done and checked, report as done only what a tool result showed, and change approach after
   two identical failures. With the computer tools on, how to look as well: only the newest capture is current, a blank
@@ -716,6 +723,25 @@ logs. Each credential is **Agent may use**, **Ask first** (once per chat) or **N
 encrypted for your Windows account with DPAPI; the window shows a fingerprint until you reveal a
 value, which asks for Windows Hello or your Windows password first.
 
+A **One-time code** credential holds the secret behind a two-factor code (the `otpauth://` link in a
+site's QR code, or the key printed under it). The vault works out the current code (RFC 6238: SHA-1,
+SHA-256 or SHA-512, the link's digits and period); the window shows it with the seconds it has left,
+and the agent's `{{vault:NAME}}` becomes that code, never the secret.
+
+**Import from Keeper** (the vault's Import button, Settings › Import & Export, or Session › Import
+Passwords from Keeper) reads a Keeper Security export, JSON or CSV. Each record becomes `TITLE`
+(the password, with its login and website), `TITLE_TOTP` (its two-factor code) and `TITLE_NOTES`
+(notes and custom fields, optional); a second record with the same title becomes `TITLE_2`,
+`TITLE_2_TOTP` and so on. You see every credential first, with what happens to names the vault
+already uses: the same value is never stored twice, and a different one is kept alongside (as
+`TITLE_KEEPER`), replaces yours (keeping the stricter of its access and the import's), or is left
+out, as you choose. It all lands in one save, "Ask first" unless you pick otherwise. Delete the
+export file afterwards: it holds every password in plain text.
+
+Vision builds from before one-time codes can't read a vault that holds one: they show the vault as
+empty (keeping `vault.json` aside as `vault.json.damaged`). Builds from this one on skip only the
+entries they can't read, and keep them.
+
 ## Model outages
 
 When the model server is down, restarting, or switching models, requests are retried automatically
@@ -727,6 +753,7 @@ Press Stop to give up. Nothing already done is lost: tool calls that ran stay in
 | Command | What it does |
 |---|---|
 | `/goal <task>` | Works on the task round after round, with no round limit and nobody typing "continue", until the agent calls its `goal_complete` tool (models that can't call tools end a reply with `GOAL_COMPLETE` instead). If it needs you it calls `goal_blocked` and waits: your next message is the answer, and the goal carries on with it (even after a restart); `/goal stop` drops a paused goal instead. Outages are retried; Ctrl+. stops it. A bare `/goal` picks an unfinished goal back up. |
+| `/goal-resume` | Brings back the chat's last unfinished goal — stopped with Ctrl+., dropped with `/goal stop`, paused, or cut off by a failure or a restart — and carries on from where it was: the rounds count on, its task list comes back, and the agent is told which steps it had finished and what it last wrote, so it doesn't start over. (`/goal resume` works too.) |
 | `/queue` | Starts this chat's task list (or says what it is doing). |
 | `/compact [focus]` | Summarizes the conversation now. Long chats also compact automatically at 75% of the window. |
 | `/think off\|low\|medium\|high\|max\|default` | Thinking level for this chat. |
@@ -874,6 +901,15 @@ standing facts (the window warns when more are pinned than fit). A large `MEMORY
 project is cut to its opening in the prompt and made searchable, so it no longer takes over the window;
 the searchable pieces follow the file (trim the file and they go), and can be deleted in the notes
 window. The switch is at the top of the notes window.
+
+Every note remembers the chat it was learned in. The notes window's **Timeline** view lays them out in the
+order they were learned, newest first under day headings — when each was saved, when it was last changed,
+and in which chat — and a note's details have a link back to that chat while it still exists. The agent
+reads the same timeline with `memory_timeline` ("what did we decide last week", "what came out of that
+chat"): oldest first, narrowed by `since` (today, 7d, 2w, a date), `until`, a topic, or this chat only.
+Pieces of a mirrored `MEMORY.md` are left out — they were read from the file, not learned.
+Only the latest version of a note is kept, so the timeline shows when it was saved and last changed, not
+how its wording changed along the way.
 
 ## Memory, skills and plugins
 

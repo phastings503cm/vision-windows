@@ -44,7 +44,7 @@ public sealed class ToolCache
     private static readonly IReadOnlySet<string> ReadOnly = new HashSet<string>(StringComparer.Ordinal)
     {
         "read_file", "read_many_files", "glob", "grep", "list_directory", "web_fetch", "todo_write", "exit_plan_mode",
-        "use_skill", "vault_search", "memory_search", "memory_save", "memory_forget", "goal_complete",
+        "use_skill", "vault_search", "memory_search", "memory_save", "memory_forget", "memory_timeline", "goal_complete",
         "goal_blocked", "queue_task", "propose_skill",
     };
 

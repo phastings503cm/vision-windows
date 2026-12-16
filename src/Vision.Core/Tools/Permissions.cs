@@ -228,8 +228,43 @@ public sealed partial class PermissionPolicy
         {
             if (command.Contains(m, StringComparison.Ordinal)) return true;
         }
-        return Redirection().IsMatch(command) || WindowsMutating().IsMatch(command);
+        return Redirection().IsMatch(command) || WindowsMutating().IsMatch(command) || GhApiWrites(command);
     }
+
+    /// <summary>"gh api" reaches the same GitHub API the pr commands do (a merge is a PUT to .../pulls/N/merge, auto-merge
+    /// a GraphQL mutation), so it asks unless it only reads: GraphQL without "mutation", or REST that is a GET — said
+    /// with -X/--method, or left to gh, which sends a GET unless fields or a body are given.</summary>
+    private static bool GhApiWrites(string command)
+    {
+        foreach (Match call in GhApiCall().Matches(command))
+        {
+            var endpoint = call.Groups["endpoint"].Value.Trim('\'', '"');
+            var rest = call.Groups["pre"].Value + " " + call.Groups["rest"].Value;
+            if (endpoint.Equals("graphql", StringComparison.OrdinalIgnoreCase))
+            {
+                if (rest.Contains("mutation", StringComparison.OrdinalIgnoreCase)) return true;
+                continue;
+            }
+            var method = GhApiMethod().Match(rest);
+            if (method.Success
+                ? !method.Groups["verb"].Value.Equals("GET", StringComparison.OrdinalIgnoreCase)
+                  && !method.Groups["verb"].Value.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
+                : GhApiBody().IsMatch(rest))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>One "gh api ENDPOINT ..." call, up to the end of its command (flags may come before the endpoint).</summary>
+    [GeneratedRegex(@"\bgh(\.exe)?(\s+(-R|--repo)(\s+|=)\S+)*\s+api(?<pre>(\s+-\S+(\s+[^-\s]\S*)?)*?)\s+(?<endpoint>[^-\s]\S*)(?<rest>[^;&|\n]*)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex GhApiCall();
+
+    [GeneratedRegex(@"(^|\s)(-X|--method)(\s+|=)?['""]?(?<verb>[A-Za-z]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex GhApiMethod();
+
+    [GeneratedRegex(@"(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=|$)", RegexOptions.CultureInvariant)]
+    private static partial Regex GhApiBody();
 
     /// <summary>Output redirected into a file: "&gt; out.txt", "&gt;&gt;log", "2&gt;err.txt". Discarding
     /// ("2&gt;$null", "&gt; nul", "2&gt;&amp;1") is not writing.</summary>
@@ -257,7 +292,10 @@ public sealed partial class PermissionPolicy
         @"|\bnpm\s+(i|install|uninstall|ci|update|publish)\b|\b(yarn|pnpm)\s+(add|remove|install|up|upgrade)\b" +
         @"|\bpip3?\s+(install|uninstall)\b|\bdotnet\s+(add|remove|new|publish|tool\s+install|workload\s+install)\b" +
         @"|\bgit\s+(push|commit|checkout|reset|rebase|merge|clean|stash|pull|switch|restore|rm|mv|tag|cherry-pick|revert|am|apply)\b" +
-        @"|\bgit\s+branch\s+-[dDmM]\b",
+        @"|\bgit\s+branch\s+-[dDmM]\b" +
+        // GitHub pull requests: opening, merging (auto-merge included) and the rest are outward actions, never only reads —
+        // with or without a repository named before or after "pr" ("gh -R owner/repo pr merge 5").
+        @"|\bgh(\.exe)?(\s+(-R|--repo)(\s+|=)\S+)*\s+pr(\s+(-R|--repo)(\s+|=)\S+)*\s+(create|merge|close|reopen|ready|edit|comment|review)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WindowsMutating();
 

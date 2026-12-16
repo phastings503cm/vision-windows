@@ -72,6 +72,8 @@ public sealed class ImportExportPage : UserControl
             Ui.Button("Bring in…", model.ShowExternalImport), Icons.Import));
         page.Children.Add(Ui.Row("A skill folder, zip or GitHub link", "Checked and shown before anything is copied (Settings › Skills).",
             Ui.Button("Import skills…", () => model.ShowSettings(SettingsTab.Skills, SkillsAction.Import)), Icons.Education));
+        page.Children.Add(Ui.Row("Keeper", "Passwords, two-factor codes and notes from a Keeper export (JSON or CSV), into the Credentials Vault. You see them all before anything is saved.",
+            Ui.Button("Import passwords…", () => new Views.Import.KeeperImportWindow(model.Host.Vault) { Owner = Ui.Owner(this) }.ShowDialog()), Icons.Lock));
         page.Children.Add(Ui.Row("Guardian", "Your account's skills, chats and code projects, both ways, and the secrets you opted in for Vision.",
             Ui.Button("Guardian settings…", model.ShowGuardian), Icons.Shield));
         page.Children.Add(Ui.Row("Another computer", "OpenClaw on a server or another PC, read over SSH like an SFTP client — nothing there is changed or run.",

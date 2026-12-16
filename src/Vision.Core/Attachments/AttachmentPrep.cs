@@ -246,7 +246,20 @@ public static class AttachmentPrep
             {
                 var image = attachment with { Text = AttachmentReader.ImageText(attachment.Name, digest.Text), Parts = 1 };
                 output.Add(image);
-                badges.Add(AttachmentBadge.Of(image));
+                // The picture itself is kept with the chat, for the thumbnail under the message (the model isn't told).
+                string? preview = null;
+                if (store is not null)
+                {
+                    try
+                    {
+                        preview = store.SaveImage(image);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        preview = null; // it still goes; the message just shows no thumbnail
+                    }
+                }
+                badges.Add(AttachmentBadge.Of(image) with { Preview = preview });
                 continue;
             }
             string? storedName = null;

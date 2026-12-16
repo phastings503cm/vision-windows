@@ -41,4 +41,89 @@ public sealed class AttachmentImageTests
 
     [Fact]
     public void ASmallPictureKeepsItsSize() => Assert.Equal((300, 200), Size(ImageTools.ToAttachmentPng(Noise(300, 200))!));
+
+    // MARK: Thumbnails and Copy Image
+
+    [Fact]
+    public void AThumbnailIsDecodedSmallAndFrozen()
+    {
+        var png = ImageTools.ToPng(Noise(1200, 600))!;
+        var thumbnail = ImageThumbnails.Decode(png, 300)!;
+        Assert.True(thumbnail.IsFrozen);
+        Assert.Equal((300, 150), (thumbnail.PixelWidth, thumbnail.PixelHeight));
+    }
+
+    [Fact]
+    public async Task ASmallPicturesThumbnailIsNotEnlargedAndJunkHasNone()
+    {
+        var thumbnail = (await ImageThumbnails.DecodeAsync(ImageTools.ToPng(Noise(40, 20))!, ImageThumbnails.ChipEdge))!;
+        Assert.Equal((40, 20), (thumbnail.PixelWidth, thumbnail.PixelHeight));
+        Assert.Null(ImageThumbnails.Decode([1, 2, 3], 100));
+    }
+
+    [Fact]
+    public async Task ASavedPicturesThumbnailIsReadFromDisk()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"vision-thumb-{Guid.NewGuid():N}.png");
+        File.WriteAllBytes(path, ImageTools.ToPng(Noise(800, 800))!);
+        try
+        {
+            var first = (await ImageThumbnails.LoadAsync(path, 200))!;
+            Assert.Equal(200, first.PixelWidth);
+            // Scrolling back to it doesn't decode it again.
+            Assert.Same(first, await ImageThumbnails.LoadAsync(path, 200));
+            Assert.Null(await ImageThumbnails.LoadAsync(path + ".missing", 200));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void CopyImageOffersTheBitmapAPngAndTheFile()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"vision-copy-{Guid.NewGuid():N}.png");
+        File.WriteAllBytes(path, ImageTools.ToPng(Noise(10, 10))!);
+        try
+        {
+            var data = Infrastructure.ImageClipboard.Data(Noise(10, 10), path);
+            Assert.True(data.ContainsImage());
+            Assert.True(data.GetDataPresent("PNG", autoConvert: false));
+            Assert.Equal([path], data.GetFileDropList().Cast<string>());
+            // A picture with no file behind it (a tool's screenshot) is just the picture.
+            Assert.False(Infrastructure.ImageClipboard.Data(Noise(10, 10)).ContainsFileDropList());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+    [Fact]
+    public void AToolsThumbnailIsDecodedSmallLikeAnyOther()
+    {
+        var thumbnail = ImageTools.Thumbnail(ImageTools.ToPng(Noise(1440, 720))!)!;
+        Assert.True(thumbnail.IsFrozen);
+        Assert.Equal((720, 360), (thumbnail.PixelWidth, thumbnail.PixelHeight));
+    }
+
+    [Fact]
+    public void OnlyTheNewestToolCardsKeepTheirPicturesWhole()
+    {
+        var vm = new SessionVM("s1", "Shots", Path.GetTempPath(), Vision.Core.PermissionPreset.FullAccess);
+        var whole = ImageTools.ToPng(Noise(1440, 720))!;
+        var cards = new List<ToolEntryVM>();
+        for (var i = 0; i < SessionVM.CardsWithOriginals + 2; i++)
+        {
+            vm.StartTool($"t{i}", "screenshot", "");
+            vm.AttachImages($"t{i}", [(ImageTools.Thumbnail(whole)!, (byte[]?)whole)]);
+            cards.Add(vm.Entries.OfType<ToolEntryVM>().Last());
+        }
+        // Copy Image on a recent screenshot gives the whole picture; older ones keep only what the transcript shows.
+        Assert.Same(whole, cards[^1].OriginalOf(cards[^1].Images[0]));
+        Assert.Same(whole, cards[2].OriginalOf(cards[2].Images[0]));
+        Assert.Null(cards[1].OriginalOf(cards[1].Images[0]));
+        Assert.Null(cards[0].OriginalOf(cards[0].Images[0]));
+        Assert.All(cards, c => Assert.Single(c.Images));
+    }
 }

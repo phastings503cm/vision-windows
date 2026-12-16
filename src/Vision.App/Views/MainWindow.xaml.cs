@@ -1250,6 +1250,8 @@ public partial class MainWindow : Window
         if (Model.Host.SelectedId is { } id) Model.ExportChat(id, json, this);
         else Dialog.Info("No chat open", "Open the chat you want to export first.");
     }
+    private void ImportKeeper_Click(object sender, RoutedEventArgs e) =>
+        new Import.KeeperImportWindow(Model.Host.Vault) { Owner = this }.ShowDialog();
     private void QueueLog_Click(object sender, RoutedEventArgs e)
     {
         if (Model.Host.SelectedId is not { } chatId) return;
