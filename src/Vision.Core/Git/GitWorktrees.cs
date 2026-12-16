@@ -46,7 +46,7 @@ public sealed class WorktreeException(string message) : Exception(message);
 
 /// <summary>The worktree layer: cut, inspect, commit, merge, clean up. The runner is injectable so tests can script a
 /// fake `git`.</summary>
-public sealed class GitWorktrees
+public sealed partial class GitWorktrees
 {
     public GitWorktrees(GitSync.Runner? runner = null) => Run = runner ?? GitSync.ProcessRunner();
 
@@ -109,7 +109,16 @@ public sealed class GitWorktrees
     }
 
     /// <summary>Cut a new branch and worktree from the branch the main checkout is on.</summary>
-    public async Task<WorktreeRef> Create(string folder, string title)
+    public Task<WorktreeRef> Create(string folder, string title) => Create(folder, Slug(title), BranchPrefix);
+
+    /// <summary>A worktree for a chat's first message: the branch is named after the prompt, under <c>vision/</c> (see
+    /// <see cref="AutoWorktree"/>).</summary>
+    public Task<WorktreeRef> CreateForPrompt(string folder, string prompt) =>
+        Create(folder, AutoWorktree.Slug(prompt), AutoWorktree.BranchPrefix);
+
+    /// <summary>Cut <c>&lt;prefix&gt;&lt;name&gt;</c> (or <c>&lt;name&gt;-2</c>… when that's taken, as a branch or as a folder)
+    /// into <c>&lt;repo&gt;-worktrees\&lt;name&gt;</c>.</summary>
+    public async Task<WorktreeRef> Create(string folder, string slug, string branchPrefix)
     {
         var repo = await MainCheckout(folder) ?? throw new WorktreeException(
             $"{folder} isn't a git repository, so it can't have a worktree.");
@@ -123,24 +132,29 @@ public sealed class GitWorktrees
         var container = Container(repo);
         Directory.CreateDirectory(container);
 
-        var slug = Slug(title);
-        var name = slug;
-        var attempt = 1;
-        while (true)
+        // Another chat may be making a worktree with the same name at this moment (two chats sent the same first message):
+        // git refuses the second (the name is taken, or a lock is held), and it tries the next name.
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var attempts = 1; ; attempts++)
         {
-            // A repository that keeps answering "taken" must not spin: after a hundred tries the title isn't the problem.
-            if (attempt > 100) throw new WorktreeException($"Couldn't find a free name for a worktree of “{title}”.");
-            var branchTaken = await Git(repo, ["rev-parse", "--verify", "--quiet", $"refs/heads/{BranchPrefix}{name}"]);
-            var folderTaken = Directory.Exists(Path.Combine(container, name));
-            if (branchTaken.Code != 0 && !folderTaken) break;
-            attempt++;
-            name = $"{slug}-{attempt}";
+            // Every branch under the prefix at once, rather than one git call per candidate.
+            var listed = await Git(repo, ["for-each-ref", "--format=%(refname)", "refs/heads/" + branchPrefix]);
+            var branches = new HashSet<string>(
+                listed.Output.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(Trimmed),
+                StringComparer.OrdinalIgnoreCase);
+            var name = AutoWorktree.UniqueName(slug, candidate =>
+                claimed.Contains(candidate)
+                || branches.Contains($"refs/heads/{branchPrefix}{candidate}")
+                || Directory.Exists(Path.Combine(container, candidate)));
+            var branch = branchPrefix + name;
+            var path = Path.Combine(container, name);
+            var added = await Git(repo, ["worktree", "add", "-b", branch, path, baseBranch]);
+            if (added.Code == 0) return new WorktreeRef(repo, path, branch, baseBranch);
+            var output = Trimmed(added.Output);
+            if (attempts >= 5 || !(output.Contains("already exists", StringComparison.Ordinal) || output.Contains(".lock", StringComparison.Ordinal)))
+                throw new WorktreeException("Couldn't create the worktree: " + output);
+            claimed.Add(name);
         }
-        var branch = BranchPrefix + name;
-        var path = Path.Combine(container, name);
-        var added = await Git(repo, ["worktree", "add", "-b", branch, path, baseBranch]);
-        if (added.Code != 0) throw new WorktreeException("Couldn't create the worktree: " + Trimmed(added.Output));
-        return new WorktreeRef(repo, path, branch, baseBranch);
     }
 
     // MARK: Status
@@ -178,8 +192,10 @@ public sealed class GitWorktrees
 
     // MARK: Merge
 
-    /// <summary>Merge the worktree's branch into its base branch, in the main checkout.</summary>
-    public async Task<WorktreeMergeOutcome> Merge(WorktreeRef reference, string title)
+    /// <summary>Merge the worktree's branch into its base branch, in the main checkout. <paramref name="fastForward"/> lets
+    /// git move the base up to the branch when it can (an automatic merge after a turn shouldn't add a merge commit each
+    /// time); otherwise there is always a merge commit.</summary>
+    public async Task<WorktreeMergeOutcome> Merge(WorktreeRef reference, string title, bool fastForward = false)
     {
         var current = await Status(reference);
         if (!current.Exists) return new WorktreeMergeOutcome.Refused("The worktree folder is gone: " + reference.WorktreePath);
@@ -201,7 +217,7 @@ public sealed class GitWorktrees
 
         var oneLine = title.Split('\n').FirstOrDefault() ?? title;
         var merged = await Git(reference.RepoPath,
-            ["merge", "--no-ff", "--no-edit", "-m", $"Merge {reference.Branch}: {oneLine}", reference.Branch]);
+            ["merge", fastForward ? "--ff" : "--no-ff", "--no-edit", "-m", $"Merge {reference.Branch}: {oneLine}", reference.Branch]);
         if (merged.Code == 0) return new WorktreeMergeOutcome.Merged(current.Ahead);
 
         var unmerged = await Git(reference.RepoPath, ["diff", "--name-only", "--diff-filter=U"]);

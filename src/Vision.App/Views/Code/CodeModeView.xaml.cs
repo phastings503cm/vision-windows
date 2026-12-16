@@ -264,7 +264,9 @@ public partial class CodeModeView : UserControl
         StatusChanges.Visibility = changes.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         // Auto-merge only means something where there is git to merge with. A switch that is on stays in sight even when
         // no branch can be read (a detached HEAD, say), since its chats are still told to merge and it must be turnable off.
-        var autoMerge = _model.Config.AutoMerges(root);
+        // A chat's worktree open as the project: the switch is its repository's (that is what its chats merge into).
+        var repository = root is null ? null : _model.Host.RepositoryFor(root);
+        var autoMerge = _model.Config.AutoMerges(repository);
         AutoMergeBox.Visibility = branch is null && !autoMerge ? Visibility.Collapsed : Visibility.Visible;
         AutoMergeBox.IsChecked = autoMerge;
         AutoMergeBox.ToolTip = AutoMerge.Help;
@@ -274,8 +276,9 @@ public partial class CodeModeView : UserControl
     private void AutoMerge_Click(object sender, RoutedEventArgs e)
     {
         if (_model.Project is not { } root) return;
-        _model.Config.SetAutoMerge(root, AutoMergeBox.IsChecked == true);
-        AutoMergeBox.IsChecked = _model.Config.AutoMerges(root);
+        var repository = _model.Host.RepositoryFor(root);
+        _model.Config.SetAutoMerge(repository, AutoMergeBox.IsChecked == true);
+        AutoMergeBox.IsChecked = _model.Config.AutoMerges(repository);
     }
 
     private void EditorToggle_Click(object sender, RoutedEventArgs e) => ToggleEditor();

@@ -13,7 +13,9 @@ public static class AutoMerge
     public const string Help =
         "Auto-merge: when the agent finishes code work in this project, it merges it. A pull request it opens gets " +
         "auto-merge turned on (it merges once the checks pass); work on a local branch is merged into the branch it came from " +
-        "once the tests pass. Pushing and merging still ask for your permission, as any outward action does. Off by default.";
+        "once the tests pass. Pushing and merging still ask for your permission, as any outward action does. A chat in its own " +
+        "worktree is merged by Vision itself: each turn that finishes with changes, and with nothing failed, goes into the branch " +
+        "the worktree came from (fast-forwarded when it can be; a conflict is aborted and said). Off by default.";
 
     /// <summary>The system prompt section for the switch.</summary>
     public const string PromptSection =
@@ -29,12 +31,22 @@ public static class AutoMerge
         "- Pushing and merging are outward actions: they go through this chat's permission checks like any other command. If one " +
         "is declined, stop there and say what is left to merge.";
 
+    /// <summary>The section for a chat in its own worktree: there Vision itself merges the branch after each turn that
+    /// finishes with changes and nothing failed (see <see cref="WorktreeAutoMerge"/>), so the agent leaves merging to it.</summary>
+    public const string WorktreePromptSection =
+        "--- Auto-merge ---\n" +
+        "Auto-merge is on, and this chat works in its own git worktree and branch. When your turn finishes with changes and " +
+        "nothing failed, Vision commits what you left uncommitted and merges this branch into the branch it was cut from by " +
+        "itself. Don't merge, rebase or switch branches yourself, and don't push. If the work isn't done or a test fails, say so: " +
+        "a turn that ends with something failing is not merged.";
+
     /// <summary>The section to add to a chat's system prompt, or null: the switch is off, or the chat is in Plan mode (which
-    /// changes nothing, so it merges nothing).</summary>
-    public static string? SectionFor(bool on, PermissionPreset preset) =>
-        on && preset != PermissionPreset.Plan ? PromptSection : null;
+    /// changes nothing, so it merges nothing). A chat in its own worktree (<paramref name="inWorktree"/>) gets the section that
+    /// leaves the merge to Vision.</summary>
+    public static string? SectionFor(bool on, PermissionPreset preset, bool inWorktree = false) =>
+        on && preset != PermissionPreset.Plan ? inWorktree ? WorktreePromptSection : PromptSection : null;
 
     /// <summary>The system prompt with the section added when it applies; otherwise <paramref name="prompt"/> unchanged.</summary>
-    public static string AddTo(string prompt, bool on, PermissionPreset preset) =>
-        SectionFor(on, preset) is { } section ? prompt + "\n\n" + section : prompt;
+    public static string AddTo(string prompt, bool on, PermissionPreset preset, bool inWorktree = false) =>
+        SectionFor(on, preset, inWorktree) is { } section ? prompt + "\n\n" + section : prompt;
 }

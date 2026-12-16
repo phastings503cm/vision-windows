@@ -171,6 +171,10 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>Project folders (<see cref="ProjectKey"/>) with Auto-merge on: their chats finish code work by merging it
     /// (see <see cref="Vision.Core.AutoMerge"/>). Off everywhere else. Older builds ignore it.</summary>
     public HashSet<string> AutoMergeProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Repositories (their main checkout, <see cref="ProjectKey"/>) whose new code chats each get their own worktree
+    /// and branch ("Use worktree" above the composer; see <see cref="Vision.Core.AutoWorktree"/>). Off everywhere else. Older
+    /// builds ignore it.</summary>
+    public HashSet<string> WorktreeProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Guardian's models enlisted for subagents while signed in (model id → subagents at a time, 0 = the default 2): they
     /// are routes without being saved, so their "Subagent" tick lives here. A saved Guardian route keeps its own flag, which
     /// wins. Older builds ignore it.</summary>
@@ -442,6 +446,23 @@ public sealed partial class AppConfig : ObservableObject
         Persist();
     }
 
+    /// <summary>"Use worktree" is on for this repository (keyed by its main checkout).</summary>
+    public bool UsesWorktrees(string? repository)
+    {
+        var key = ProjectKey(repository);
+        return key.Length > 0 && WorktreeProjects.Contains(key);
+    }
+
+    /// <summary>Turn "Use worktree" on or off for a repository (its main checkout), and save it.</summary>
+    public void SetUsesWorktrees(string? repository, bool on)
+    {
+        var key = ProjectKey(repository);
+        if (key.Length == 0) return;
+        if (!(on ? WorktreeProjects.Add(key) : WorktreeProjects.Remove(key))) return;
+        OnPropertyChanged(nameof(WorktreeProjects));
+        Persist();
+    }
+
     // MARK: - Secrets (Credential Manager)
 
     public void SetApiKey(string key, ProviderProfile provider)
@@ -662,6 +683,7 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, CodeState>? CodeStates { get; set; }
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
         public List<string>? AutoMergeProjects { get; set; }
+        public List<string>? WorktreeProjects { get; set; }
         public Dictionary<string, int>? GuardianSubagents { get; set; }
         public string? SparkUrl { get; set; }
         public string? SparkUser { get; set; }
@@ -738,6 +760,7 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.CodeStates ?? []) CodeStates[k] = v;
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
             foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
+            foreach (var p in stored?.WorktreeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) WorktreeProjects.Add(ProjectKey(p));
             foreach (var (k, v) in stored?.GuardianSubagents ?? []) GuardianSubagents[k] = Math.Clamp(v, 0, 16);
             SparkUrl = stored?.SparkUrl ?? "";
             SparkUser = stored?.SparkUser ?? "";
@@ -915,6 +938,7 @@ public sealed partial class AppConfig : ObservableObject
             CodeStates = new Dictionary<string, CodeState>(CodeStates),
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
             AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            WorktreeProjects = WorktreeProjects.Count == 0 ? null : WorktreeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             GuardianSubagents = GuardianSubagents.Count == 0 ? null : new Dictionary<string, int>(GuardianSubagents),
             SparkUrl = SparkUrl,
             SparkUser = SparkUser,

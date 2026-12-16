@@ -1008,6 +1008,17 @@ the branch into the one it was cut from (only while the main checkout is on that
 a conflict is aborted and nothing is left half-merged), removes the worktree and its branch. **Discard This Chat's Worktree…**
 throws it away, on an explicit confirmation.
 
+**Use worktree, like Claude Code.** Tick **Use worktree** above the box of a new code chat (or **File › Use Worktrees for New
+Code Chats**) — shown only in a git repository, remembered per repository, off by default — and each code chat gets its own
+branch and folder, named from its first message (`vision/fix-login-bug`; accents folded, `-2`, `-3`… when a name is taken,
+retried when two chats race for it). The worktree is made when the first message is sent ("Creating worktree…"); that message
+is kept across a quit, and when git can't make one (no commits, a detached HEAD) it waits with the reason: **Send in My
+Checkout**, **Try Again**, or **Edit Message**, which gives it back whole. With **Auto-merge** on for the repository, the app
+merges a worktree chat's branch back into the branch it came from after each turn that finishes with changes and with
+nothing failed — what is uncommitted is committed first, it fast-forwards when it can, and it takes the same safe path as
+Merge This Chat's Worktree (it refuses rather than guess; a conflicting merge is aborted and said). Nothing is pushed. A chat
+that isn't in a worktree keeps Auto-merge's prompt behaviour.
+
 **Session › Add a Folder This Chat Also Works In…** gives a chat extra folders: their `AGENTS.md` and instruction files load
 too (labelled with the folder's name), and writes inside them count as writes inside the project.
 

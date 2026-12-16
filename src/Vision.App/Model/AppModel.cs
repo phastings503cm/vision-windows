@@ -96,6 +96,12 @@ public sealed partial class AppModel : ObservableObject
         // The agent's file writes drive the editor's live reload.
         Host.OnFilesChanged = changes => Code.ApplyExternalChanges(changes);
         Code.ImageRequested += path => ImageRequested?.Invoke(path);
+        // A chat whose first message made it a worktree: when it is the one on screen, the file tree, editor and terminal
+        // follow it there, as they do when a worktree chat is selected.
+        Host.WorktreeAttached += session =>
+        {
+            if (Host.SelectedId == session.Id && session.WorkspacePath is { } path && !SamePath(path, Project)) OpenProject(path, activateSession: false);
+        };
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
@@ -208,8 +214,12 @@ public sealed partial class AppModel : ObservableObject
     {
         // A chat started in Code mode is a Code chat, so it takes that section's preset (which follows the default
         // unless Code mode has been given one of its own).
+        // With "Use worktree" on, one started while another chat's worktree is open starts in the repository itself (and the
+        // code panes go back there with it).
+        var folder = Mode == WorkspaceMode.Code ? Host.NewCodeChatFolder(Project) : Project;
+        if (folder is not null && !SamePath(folder, Project) && Directory.Exists(folder)) OpenProject(folder, activateSession: false);
         var session = Mode == WorkspaceMode.Code
-            ? Host.NewSession(Project, Config.PresetFor(PresetSection.Code))
+            ? Host.NewSession(folder, Config.PresetFor(PresetSection.Code))
             : Host.NewSession(Project);
         Host.EnsureContextProbe();
         return session;
@@ -231,8 +241,9 @@ public sealed partial class AppModel : ObservableObject
         OnPropertyChanged(nameof(SelectedSession));
     }
 
+    /// <summary>Send what was typed. From Code mode a new chat's first message may first get its own worktree ("Use worktree").</summary>
     public void Send(string text, SessionVM session, IReadOnlyList<MessageAttachment>? attachments = null) =>
-        Host.Send(text, session.Id, attachments);
+        Host.Send(text, session.Id, attachments, codeChat: Mode == WorkspaceMode.Code);
 
     // MARK: - Stopping
 
