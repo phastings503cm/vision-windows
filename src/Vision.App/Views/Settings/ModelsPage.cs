@@ -1184,21 +1184,13 @@ public sealed class ProviderEditorWindow : Window
             _status.Text = "The base URL must start with http:// or https://.";
             return;
         }
-        var config = _model.Config;
-        // (Asked before a renamed route is removed below.) A new route becomes the main model; editing an existing one leaves
-        // it the main model, a spare or a subagent server, as it was.
-        var existed = config.Providers.Any(p => p.RouteId == _original.RouteId);
-        var wasActive = _original.RouteId == config.ActiveRoute;
-        if (_original.RouteId != profile.RouteId && existed)
+        // A new route becomes the main model; editing an existing one leaves it in its place and what it was (the main model,
+        // a spare or a subagent server), and its chats follow it to a new name. Another route's name and model is refused.
+        if (_model.Config.SaveEditedRoute(_original, profile, _key.Password) is { } refused)
         {
-            config.RemoveProvider(_original);
-            try { SecretStore.Delete(SecretStore.ProviderTarget(_original.RouteId)); } catch (Exception) { }
+            _status.Text = refused;
+            return;
         }
-        if (!existed || wasActive) config.Activate(profile);
-        else config.Store(profile);
-        config.SetApiKey(_key.Password, profile);
-        // The chats on this route follow it to its new name.
-        if (existed && _original.RouteId != profile.RouteId) config.NoteRouteRenamed(_original.RouteId, profile.RouteId);
         _model.Host.ResetRouteCache();
         DialogResult = true;
     }

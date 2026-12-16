@@ -336,6 +336,31 @@ public sealed partial class AppConfig : ObservableObject
         return copy;
     }
 
+    /// <summary>Save a route from the model editor (<paramref name="original"/> as it was opened, <paramref name="edited"/> as
+    /// saved). An existing route keeps its place in the list and what it was — the primary, a spare or a subagent server
+    /// (<see cref="ReplaceProvider"/>); a new one becomes the primary. A route is known by its name and model, so one that
+    /// another route already has is refused rather than overwriting that route. Returns null when saved, else what to tell
+    /// the user.</summary>
+    public string? SaveEditedRoute(ProviderProfile original, ProviderProfile edited, string apiKey)
+    {
+        var existed = Providers.Any(p => p.RouteId == original.RouteId);
+        if ((edited.RouteId != original.RouteId || !existed) && Providers.FirstOrDefault(p => p.RouteId == edited.RouteId) is { } clash)
+        {
+            var free = UniqueRouteName(edited.Name, edited.Model, original.RouteId);
+            return $"“{clash.Name}” already serves {clash.Model}. Give this route a different name (for example “{free}”).";
+        }
+        if (existed)
+        {
+            ReplaceProvider(original.RouteId, edited, apiKey);
+        }
+        else
+        {
+            Activate(edited);
+            SetApiKey(apiKey, edited);
+        }
+        return null;
+    }
+
     /// <summary>Add or replace a route without changing which one is active (editing a spare or a subagent server must not make it the main model).</summary>
     public void Store(ProviderProfile provider)
     {

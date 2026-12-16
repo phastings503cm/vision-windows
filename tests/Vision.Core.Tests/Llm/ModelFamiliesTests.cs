@@ -36,6 +36,10 @@ public sealed class ModelFamiliesTests
         Assert.True(ModelFamilies.IsKimiK31Pro("kimi-k3.1-pro"));
         Assert.False(ModelFamilies.IsKimiK31Pro("accounts/fireworks/models/kimi-k3"));
         Assert.False(ModelFamilies.IsKimiK31Pro("kimi-k3.1"));
+        // Kimi Code's short ids ("k3", "k3-256k").
+        Assert.True(ModelFamilies.IsKimiK31Pro("k3.1-pro"));
+        Assert.False(ModelFamilies.IsKimiK31Pro("k3"));
+        Assert.False(ModelFamilies.IsKimiK31Pro("k3-256k"));
         Assert.True(ModelFamilies.IsGlm5("accounts/fireworks/models/glm-5p3-flash"));
         Assert.True(ModelFamilies.IsGlm5("glm-5.3"));
         Assert.False(ModelFamilies.IsGlm5("glm-4.6"));
@@ -67,6 +71,7 @@ public sealed class ModelFamiliesTests
         Assert.True(kimiCode.AlwaysThinks);
         Assert.Equal("low", kimiCode.EffortWord(ThinkingLevel.Off));
         Assert.Equal(ThinkingLevel.Off, ModelRequestRules.For(Route("https://api.kimi.com/coding/v1", "k3")).NearestLevel(ThinkingLevel.Off));
+        Assert.Equal("low", ModelRequestRules.For(Route("https://api.kimi.com/coding/v1", "k3.1-pro")).EffortWord(ThinkingLevel.Off));
         Assert.True(ModelRequestRules.For(Route("https://api.moonshot.ai/v1", "kimi-k3.1-pro")).AlwaysThinks);
         // On a server you run, the word goes to the template too, and enable_thinking is never sent.
         var local = Body(Route("http://192.168.1.42:8000/v1", "kimi-k3.1-pro"), ThinkingLevel.Off);

@@ -20,9 +20,14 @@ public static partial class ModelFamilies
         return HostVersionDot().Replace(last, ".");
     }
 
-    /// <summary>Kimi K3.1 Pro (Moonshot's "kimi-k3.1-pro", Fireworks' "kimi-k3p1-pro"): always thinks and takes
-    /// reasoning_effort low/high/max; a request with thinking disabled fails with HTTP 400, so it is never sent one.</summary>
-    public static bool IsKimiK31Pro(string? model) => Normalize(model).StartsWith("kimi-k3.1-pro", StringComparison.Ordinal);
+    /// <summary>Kimi K3.1 Pro (Moonshot's "kimi-k3.1-pro", Fireworks' "kimi-k3p1-pro", and "k3.1-pro" in the short form the
+    /// Kimi Code API uses for its models, as "k3"): always thinks and takes reasoning_effort low/high/max; a request with
+    /// thinking disabled fails with HTTP 400, so it is never sent one.</summary>
+    public static bool IsKimiK31Pro(string? model)
+    {
+        var id = Normalize(model);
+        return id.StartsWith("kimi-k3.1-pro", StringComparison.Ordinal) || id.StartsWith("k3.1-pro", StringComparison.Ordinal);
+    }
 
     /// <summary>GLM-5 and later (GLM-5.3, GLM-5.3 Flash, Fireworks' glm-5p3): always thinks, reasoning_effort low/high/max.</summary>
     public static bool IsGlm5(string? model) => Normalize(model).StartsWith("glm-5", StringComparison.Ordinal);
