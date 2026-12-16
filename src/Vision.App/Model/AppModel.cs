@@ -253,6 +253,33 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>Anything working — a turn, a queue task, or a background agent.</summary>
     public bool AnythingRunning => Host.AnythingRunning;
 
+    /// <summary>Open the chat an active agent works in (a subagent's: the chat that started it), switching first to the mode
+    /// that lists it (<see cref="RevealMode"/>). Agent mode is come into and left the way its buttons do it.</summary>
+    public void Reveal(ActiveAgent agent)
+    {
+        if (Host.Session(agent.SessionId) is not { } session) return;
+        var target = RevealMode(Mode, session.IsAgent);
+        if (target == WorkspaceMode.Agent && Mode != WorkspaceMode.Agent)
+        {
+            Mode = WorkspaceMode.Agent;
+            Host.EnterAgentMode(session);
+        }
+        else if (target != WorkspaceMode.Agent && Mode == WorkspaceMode.Agent)
+        {
+            Host.LeaveAgentMode();
+        }
+        Mode = target;
+        Select(session.Id);
+    }
+
+    /// <summary>The mode that shows a chat the Active Agents list opens: Agent mode for an Agent thread. An ordinary chat stays
+    /// in Chat or Code mode (both list every chat; Windows keeps no separate Code chats) and comes to Chat mode from Agent or
+    /// Automations mode.</summary>
+    public static WorkspaceMode RevealMode(WorkspaceMode current, bool agentThread) =>
+        agentThread ? WorkspaceMode.Agent
+        : current is WorkspaceMode.Agent or WorkspaceMode.Automations ? WorkspaceMode.Chat
+        : current;
+
     /// <summary>Jump to a chat by id (the queue's "Open chat").</summary>
     public void OpenSession(string id)
     {

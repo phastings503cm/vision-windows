@@ -155,6 +155,33 @@ public sealed class SectionPresetTests : IDisposable
         return Task.CompletedTask;
     });
 
+    /// <summary>The Active Agents list opens an Agent thread straight into Agent mode, the way the mode's button comes in:
+    /// leaving goes back to the chat that was open (not the newest), and the thread carries the mode's preset.</summary>
+    [Fact]
+    public void OpeningAnAgentThreadFromActiveAgentsEntersTheModeLikeItsButton() => UiThread.Run(() =>
+    {
+        var project = Path.Combine(_dir, "project");
+        Directory.CreateDirectory(project);
+        var config = new AppConfig(SettingsPath) { Preset = PermissionPreset.WorkspaceWrite.RawValue() };
+        var host = Host(config);
+        var chat = host.NewSession(project);
+        var thread = host.NewAgentThread();
+        host.NewAgentThread();
+        host.NewSession(project); // the newest chat, which is not the one open
+        host.SelectedId = chat.Id;
+        config.SetPresetFor(PresetSection.Agent, PermissionPreset.FullAccess.RawValue());
+
+        Assert.Same(thread, host.EnterAgentMode(thread));
+        Assert.Equal(thread.Id, host.SelectedId);
+        Assert.Equal(PermissionPreset.FullAccess, thread.Preset);
+
+        host.LeaveAgentMode();
+        Assert.Equal(chat.Id, host.SelectedId);
+        // And the mode's button comes back to the thread that was opened.
+        Assert.Equal(thread.Id, host.EnterAgentMode().Id);
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public void MovingAChatToFullAccessChangesWhatItsToolsMayDo() => UiThread.Run(() =>
     {
