@@ -179,6 +179,20 @@ public sealed partial class SelfTest
                  $"({up:F0} px from the end); pinned {view.SelfTestPagingPinned}");
             if (up <= 32 || view.SelfTestPagingPinned) Fail("probe-long-chat", new InvalidOperationException("a scroll up from the end snapped back"));
 
+            // Away from the end, Jump to latest shows over the transcript; new output doesn't pull the reader down.
+            Note($"probe follow: away from the end the jump button reads “{view.SelfTestJumpLabel}”");
+            if (view.SelfTestJumpLabel is null) Fail("probe-long-chat", new InvalidOperationException("no Jump to latest while scrolled away"));
+            var awayAt = scroller.VerticalOffset;
+            for (var i = 0; i < 5; i++) chat.AppendMessage(MessageRole.Assistant, $"while away {i}");
+            await Settle(300);
+            Note($"probe follow: 5 new rows while away moved the transcript {scroller.VerticalOffset - awayAt:F0} px; following {view.SelfTestFollowing}");
+            if (view.SelfTestFollowing || scroller.ScrollableHeight - scroller.VerticalOffset <= 32)
+                Fail("probe-long-chat", new InvalidOperationException("new output pulled a reader who scrolled away down to the end"));
+            view.JumpToLatest();
+            await Settle(400);
+            Note($"probe follow: after Jump to latest — following {view.SelfTestFollowing}, at the end {scroller.VerticalOffset >= scroller.ScrollableHeight - 2}, button {(view.SelfTestJumpLabel is null ? "hidden" : "SHOWN")}");
+            if (!view.SelfTestFollowing || view.SelfTestJumpLabel is not null) Fail("probe-long-chat", new InvalidOperationException("Jump to latest didn't follow the end again"));
+
             // The very long prompt: collapsed, Copy gives it back whole, Show more opens it in its own box, Show less closes it.
             var longRow = chat.Entries.OfType<MessageEntryVM>().First(m => ReferenceEquals(m.Text, longText) || m.Text.Length == longText.Length);
             view.ShowEntry(longRow.Id);

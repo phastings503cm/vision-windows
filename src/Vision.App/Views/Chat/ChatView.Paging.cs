@@ -37,8 +37,8 @@ public partial class ChatView
     private void InitPaging()
     {
         Transcript.PreviewMouseWheel += OnTranscriptWheel;
-        // Show more / Show less on a long message: the reader is reading it, so the transcript stops following its end.
-        Transcript.AddHandler(MessageBody.ToggledEvent, new RoutedEventHandler((_, _) => _pinned = false));
+        // Show more / Show less on a long message: the reader is reading it, so what opens stays where it is.
+        Transcript.AddHandler(MessageBody.ToggledEvent, new RoutedEventHandler((_, _) => ReaderOpened()));
         InitCopy();
         InitFind();
     }
@@ -63,8 +63,10 @@ public partial class ChatView
         DetachWindow();
         _window = new TranscriptWindow<ChatEntryVM>(session.Entries);
         _window.Changed += UpdatePagerRows;
+        _window.Items.CollectionChanged += OnWindowRowsChanged;
         _rows.Collection = _window.Items;
         UpdatePagerRows();
+        RefreshFolding();
     }
 
     private void DetachPaging()
@@ -78,6 +80,7 @@ public partial class ChatView
     {
         if (_window is null) return;
         _window.Changed -= UpdatePagerRows;
+        _window.Items.CollectionChanged -= OnWindowRowsChanged;
         _window.Dispose();
         _window = null;
     }
@@ -105,7 +108,7 @@ public partial class ChatView
                 if (_session is { } session) BuildWindow(session);
                 return;
             }
-            if (_window is not null && _pinned && _window.IsLive) _window.TrimTop(_window.MaxRows);
+            if (_window is not null && _follow.Following && _window.IsLive) _window.TrimTop(_window.MaxRows);
         });
     }
 
@@ -138,8 +141,7 @@ public partial class ChatView
     public void JumpToLatest()
     {
         if (_window is null) return;
-        if (!_window.IsLive || _window.Items.Count > _window.MaxRows) _window.ShowLatest();
-        _pinned = true;
+        FollowLatest(TranscriptFollow.Event.Jump);
         _scroller?.ScrollToEnd();
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () => _scroller?.ScrollToEnd());
     }
@@ -149,9 +151,11 @@ public partial class ChatView
         _paging = true;
         try
         {
-            _pinned = false;
+            Follow(TranscriptFollow.Event.ShownElsewhere);
             var anchor = Anchor();
             var count = page();
+            // The new rows fold before the row being read is held in place, so the fold doesn't move it afterwards.
+            RefreshFolding();
             if (anchor is { } held) Hold(held.Row, held.Top);
             return count;
         }
@@ -225,47 +229,6 @@ public partial class ChatView
         return null;
     }
 
-    /// <summary>When the reader last turned the wheel, pressed a scrolling key or the scrollbar; and whether they are dragging its thumb.</summary>
-    private long _readerScrolledAt = long.MinValue / 2;
-    private bool _readerDragging;
-
-    /// <summary>The transcript is moving because the reader moved it (just now), not because rows were added or laid out.</summary>
-    private bool ReaderScrolling => _readerDragging || Environment.TickCount64 - _readerScrolledAt < 600;
-
-    /// <summary>The view moved up and now sits away from the end: something scrolled it there (content growing or shrinking
-    /// keeps the distance to the end, or moves the view down to it).</summary>
-    private bool MovedAwayFromEnd(ScrollChangedEventArgs e) =>
-        e.VerticalChange < 0 && _scroller is { } scroller && scroller.ScrollableHeight - scroller.VerticalOffset > 32;
-
-    private void WatchReaderScrolling(ScrollViewer scroller)
-    {
-        void Now() => _readerScrolledAt = Environment.TickCount64;
-        scroller.PreviewMouseWheel += (_, _) => Now();
-        scroller.AddHandler(System.Windows.Controls.Primitives.ScrollBar.PreviewMouseLeftButtonDownEvent,
-            new MouseButtonEventHandler((_, e) =>
-            {
-                if (e.OriginalSource is DependencyObject source && FindAncestor<System.Windows.Controls.Primitives.ScrollBar>(source) is not null) Now();
-            }), handledEventsToo: true);
-        scroller.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent,
-            new System.Windows.Controls.Primitives.DragStartedEventHandler((_, _) => _readerDragging = true), handledEventsToo: true);
-        scroller.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
-            new System.Windows.Controls.Primitives.DragCompletedEventHandler((_, _) =>
-            {
-                _readerDragging = false;
-                Now();
-            }), handledEventsToo: true);
-        scroller.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key is Key.PageUp or Key.PageDown or Key.Home or Key.End or Key.Up or Key.Down or Key.Space) Now();
-        };
-    }
-
-    private static T? FindAncestor<T>(DependencyObject? element) where T : DependencyObject
-    {
-        while (element is not null && element is not T) element = element is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
-        return element as T;
-    }
-
     /// <summary>The reader scrolled: at the top, the page before comes in; at the bottom of a window short of the newest row,
     /// the page after.</summary>
     private void PageOnScroll()
@@ -327,8 +290,11 @@ public partial class ChatView
         _paging = true;
         try
         {
-            _pinned = false;
+            Follow(TranscriptFollow.Event.ShownElsewhere);
             _window.ShowAround(index);
+            RefreshFolding();
+            // A call folded into a closed run opens it, so the row jumped to is there to see.
+            if (row is ToolEntryVM { Group: { IsExpanded: false } group }) group.IsExpanded = true;
             Transcript.UpdateLayout();
             if (Container(row) is not { } container) return false;
             var top = container.TranslatePoint(new Point(0, 0), _scroller).Y;
@@ -387,12 +353,12 @@ public partial class ChatView
     }
     internal (ChatEntryVM Row, double Top)? SelfTestPagingAnchor() => Anchor();
     internal FrameworkElement? SelfTestPagingContainer(object row) => Container(row);
-    internal bool SelfTestPagingPinned => _pinned;
-    internal bool SelfTestPagingReader => ReaderScrolling;
+    internal bool SelfTestPagingPinned => _follow.Following;
+    internal bool SelfTestPagingReader => _follow.IsUserScrolling;
     /// <summary>Scroll as the reader would (the wheel, the scrollbar): what <paramref name="scroll"/> does counts as theirs.</summary>
     internal void SelfTestPagingAsReader(Action scroll)
     {
-        _readerScrolledAt = Environment.TickCount64;
+        ReaderInput();
         scroll();
     }
 }

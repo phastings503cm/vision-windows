@@ -173,6 +173,86 @@ public sealed partial class ToolEntryVM(string name, string preview, string? id 
     /// <summary>"Using the pdf skill" for a skill; the tool's label otherwise.</summary>
     public string Label => !IsSkill ? Icons.ToolLabel(Name) : Preview.Length > 0 && Preview != Name ? $"Using the {Preview} skill" : "Using a skill";
     public string Glyph => Icons.ForTool(Name);
+
+    /// <summary>The folded run of finished calls this card belongs to ("Used 9 tools · Read ×4 · …"); null while it is shown on
+    /// its own. Set by <see cref="ToolFolder"/>.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsFoldHead), nameof(IsFolded))] private ToolGroupVM? _group;
+
+    /// <summary>This card is the first of a folded run: the run's one line shows above it.</summary>
+    public bool IsFoldHead => Group is { } group && ReferenceEquals(group.Head, this);
+
+    /// <summary>The card is hidden inside its run's closed line.</summary>
+    public bool IsFolded => Group is { IsExpanded: false };
+
+    internal void NotifyFold()
+    {
+        OnPropertyChanged(nameof(IsFoldHead));
+        OnPropertyChanged(nameof(IsFolded));
+    }
+}
+
+/// <summary>A run of finished tool calls shown as one quiet line — "Used 9 tools · Read ×4 · Edit ×3 · Run ×2" — that opens
+/// to the cards themselves (Vision for macOS 0.22). Known by its first call, so it keeps its place (and whether it is open)
+/// as more calls join it.</summary>
+public sealed partial class ToolGroupVM(string id) : ObservableObject
+{
+    public string Id { get; } = id;
+    public IReadOnlyList<ToolEntryVM> Members { get; private set; } = [];
+    public ToolEntryVM? Head => Members.Count > 0 ? Members[0] : null;
+    [ObservableProperty] private string _summary = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Tooltip))] private bool _isExpanded;
+
+    public string Tooltip => IsExpanded ? "Hide these tool calls" : "Show each tool call and its result";
+
+    internal void SetMembers(IReadOnlyList<ToolEntryVM> members)
+    {
+        Members = members;
+        Summary = ToolFolding.Summary(members.Select(m => m.Label));
+    }
+
+    partial void OnIsExpandedChanged(bool value)
+    {
+        foreach (var member in Members) member.NotifyFold();
+    }
+}
+
+/// <summary>Folds the transcript's runs of finished tool calls into <see cref="ToolGroupVM"/>s (see <see cref="ToolFolding"/>).
+/// The call still running, a failed one, a skill, one with pictures, and one whose card the reader opened before it could
+/// fold stay on their own. UI-thread only.</summary>
+public sealed class ToolFolder
+{
+    private Dictionary<string, ToolGroupVM> _groups = new(StringComparer.Ordinal);
+
+    /// <summary>The runs folded at the last <see cref="Refresh"/>, by their first call's id.</summary>
+    public IReadOnlyDictionary<string, ToolGroupVM> Groups => _groups;
+
+    public static bool Foldable(ChatEntryVM row) =>
+        row is ToolEntryVM { IsOk: true, IsSkill: false } tool && tool.Images.Count == 0
+        // A card opened on its own stays open where it is rather than vanish into a closed line under the reader.
+        && !(tool.IsExpanded && tool.Group is null);
+
+    /// <summary>Fold <paramref name="rows"/> (the rows the transcript shows, in order) again.</summary>
+    public void Refresh(IReadOnlyList<ChatEntryVM> rows)
+    {
+        var foldable = new bool[rows.Count];
+        for (var i = 0; i < rows.Count; i++) foldable[i] = Foldable(rows[i]);
+        var assigned = new ToolGroupVM?[rows.Count];
+        var next = new Dictionary<string, ToolGroupVM>(StringComparer.Ordinal);
+        foreach (var (start, count) in ToolFolding.Runs(foldable))
+        {
+            var members = new List<ToolEntryVM>(count);
+            for (var i = start; i < start + count; i++) members.Add((ToolEntryVM)rows[i]);
+            var group = _groups.GetValueOrDefault(members[0].Id) ?? new ToolGroupVM(members[0].Id);
+            if (!group.Members.SequenceEqual(members)) group.SetMembers(members);
+            next[group.Id] = group;
+            for (var i = start; i < start + count; i++) assigned[i] = group;
+        }
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i] is ToolEntryVM tool && !ReferenceEquals(tool.Group, assigned[i])) tool.Group = assigned[i];
+        }
+        _groups = next;
+    }
 }
 
 /// <summary>The agent's task list.</summary>
@@ -282,6 +362,8 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Best-known size of the current context, in tokens.</summary>
     [ObservableProperty] private int? _contextUsed;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsIdle))] private bool _running;
+    /// <summary>When the running turn started (the working row's elapsed time); null while idle.</summary>
+    [ObservableProperty] private DateTimeOffset? _runStarted;
     [ObservableProperty] private bool _stopping;
     /// <summary>This chat's thinking level; null = the provider's default.</summary>
     [ObservableProperty] private ThinkingLevel? _thinking;
@@ -381,6 +463,15 @@ public sealed partial class SessionVM : ObservableObject
     }
 
     public bool IsIdle => !Running;
+
+    partial void OnRunningChanged(bool value) => RunStarted = value ? DateTimeOffset.Now : null;
+
+    /// <summary>The transcript's folded runs of finished tool calls (kept with the chat, so an opened run stays open when the
+    /// chat is shown again).</summary>
+    public ToolFolder Folding { get; } = new();
+
+    /// <summary>Raised when a tool call finished or its pictures changed: the runs fold again.</summary>
+    public event Action? ToolsChanged;
     public bool IsEmpty => Entries.Count == 0;
     /// <summary>The project folder this chat works in; null for a chat without a project (a regular chat). A scratch folder
     /// is never a project.</summary>
@@ -570,6 +661,7 @@ public sealed partial class SessionVM : ObservableObject
         tool.IsOk = ok;
         if (ReferenceEquals(RunningTool, tool)) RunningTool = null;
         UpdatedAt = DateTimeOffset.Now;
+        ToolsChanged?.Invoke();
         ContentChanged?.Invoke();
     }
 
@@ -598,6 +690,7 @@ public sealed partial class SessionVM : ObservableObject
             if (++kept > CardsWithOriginals) card.DropOriginals();
             if (kept > 30) card.Images.Clear();
         }
+        ToolsChanged?.Invoke();
         ContentChanged?.Invoke();
     }
 
