@@ -364,6 +364,7 @@ public sealed partial class AgentHost : ObservableObject
                         reply.Shield = shield;
                         reply.ShieldDetails = shield;
                     }
+                    if (row.Stats is { } stats && vm.Entries[^1] is MessageEntryVM answer) answer.Stats = stats;
                     break;
                 case "notice": vm.AppendMessage(MessageRole.Notice, row.Text ?? "", row.At); break;
                 case "error": vm.AppendMessage(MessageRole.Error, row.Text ?? "", row.At); break;
@@ -1218,6 +1219,7 @@ public sealed partial class AgentHost : ObservableObject
         var firstBadges = attachments.Select(a => AttachmentBadge.Of(a)).ToList();
         var userEntryId = vm.AppendMessage(MessageRole.User, displayText, attachments: firstBadges);
         Log.RecordItem(sessionId, "user", displayText, attachments: firstBadges);
+        vm.TurnAnswerId = null; // this run's footer goes on its own reply, not on an earlier one
         PromptEntryLanded(vm, userEntryId, displayText);
         // A plan proposed earlier in Plan only mode is old news once the chat works in another mode.
         if (vm.Preset != PermissionPreset.Plan) vm.ProposedPlan = null;
@@ -1494,7 +1496,11 @@ public sealed partial class AgentHost : ObservableObject
                         reply.ShieldDetails = masked.Details;
                     }
                 }
-                if (m.Text.Length > 0) Log.RecordItem(sessionId, "assistant", m.Text, argSummary: shield?.Summary);
+                if (m.Text.Length > 0)
+                {
+                    Log.RecordItem(sessionId, "assistant", m.Text, argSummary: shield?.Summary);
+                    vm.TurnAnswerId = replyId;
+                }
                 vm.EndStreaming();
                 // A plan written in prose ("Here's my plan: 1. … 2. …") shows in the plan panel too, unless
                 // the agent is keeping a live todo list that is still in progress.
@@ -1545,6 +1551,8 @@ public sealed partial class AgentHost : ObservableObject
             case EngineEvent.Finished finished:
                 vm.LastUsage = finished.Usage;
                 vm.EndStreaming();
+                // The footer under the run's last reply: tokens, speed, timing — kept with it in the log.
+                if (finished.Stats is { } stats && vm.SetTurnStats(stats)) Log.SetLastStats(sessionId, stats);
                 // A question-only turn settles its plan on the prose it wrote.
                 PhasesPlanFromProse(vm);
                 break;
@@ -1977,6 +1985,7 @@ public sealed partial class AgentHost : ObservableObject
                 }, m.Text, null, m.Role == MessageRole.Assistant ? m.Shield : null, null, m.Role == MessageRole.Error, entry.At)
                 {
                     Attachments = m.Attachments.Count > 0 ? m.Attachments : null,
+                    Stats = m.Role == MessageRole.Assistant ? m.Stats : null,
                 },
                 ToolEntryVM t => new LogItemRow(sessionId, seq, "tool", t.Summary, t.Name, t.Preview, t.Output, t.IsOk == false, entry.At),
                 // The removed count rides in ArgSummary so a reloaded divider still says how much

@@ -190,6 +190,17 @@ public sealed class TurnRecorder
         }
     }
 
+    /// <summary>The turn so far with each file measured as it is on disk now — what it holds, its lines counted — for the
+    /// changed-files panel while the turn is still running. The record isn't saved (what the files hold now is kept, so their diffs
+    /// can be shown); a file that is back as it was reads as unchanged.</summary>
+    public TurnCheckpoint Measure(DateTimeOffset? at = null)
+    {
+        var copy = Snapshot;
+        foreach (var file in copy.Files) TakeAfter(file);
+        copy.UpdatedAt = at ?? DateTimeOffset.Now;
+        return copy;
+    }
+
     // MARK: Helpers
 
     private void Add(CheckpointFile file)

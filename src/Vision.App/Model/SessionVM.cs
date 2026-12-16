@@ -37,6 +37,14 @@ public sealed partial class MessageEntryVM(MessageRole role, string text, string
 
     public bool HasShield => Shield is not null;
 
+    /// <summary>On a turn's last reply: its tokens, decode speed and timing — the footer under it ("412 tokens · 38.2 tok/s · first
+    /// token 0.8s · 12.4s"). Kept with the reply in the chat's log. Null: no footer.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasStats), nameof(StatsLine), nameof(StatsTip))] private GenerationStats? _stats;
+
+    public bool HasStats => Stats is not null;
+    public string StatsLine => Stats?.Summary() ?? "";
+    public string StatsTip => Stats?.Explanation() ?? "";
+
     /// <summary>What a user message carried (files, pictures, large pastes), shown as badges under it — names and summaries,
     /// never content.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments))] private IReadOnlyList<AttachmentBadge> _attachments = [];
@@ -365,6 +373,9 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Files this turn's tools touched (the evidence counts them per turn, not per chat).</summary>
     public HashSet<string> TurnFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The newest reply of the run going on now: its footer goes on it when the run ends.</summary>
+    public string? TurnAnswerId { get; set; }
+
     /// <summary>Id of the assistant entry currently receiving streamed deltas.</summary>
     public string? StreamingId { get; private set; }
 
@@ -631,7 +642,26 @@ public sealed partial class SessionVM : ObservableObject
         }
         while (ChangedFiles.Count > 40) ChangedFiles.RemoveAt(ChangedFiles.Count - 1);
         ContentChanged?.Invoke();
+        FileEditsChanged?.Invoke();
     }
 
     public void NotifyContentChanged() => ContentChanged?.Invoke();
+
+    /// <summary>Put a run's tokens, speed and timing on its newest reply (<see cref="TurnAnswerId"/>). False when the run wrote no
+    /// reply to put them on.</summary>
+    public bool SetTurnStats(GenerationStats stats)
+    {
+        if (TurnAnswerId is not { } id || Entries.LastOrDefault(e => e.Id == id) is not MessageEntryVM { IsAssistant: true } reply) return false;
+        reply.Stats = stats;
+        ContentChanged?.Invoke();
+        return true;
+    }
+
+    // MARK: - Changed files (the panel; Ctrl+Shift+G)
+
+    /// <summary>Raised when a tool changed files (a turn's record being saved or rewound raises <see cref="AgentHost.CheckpointsChanged"/>).
+    /// The changed-files panel works its rows out again.</summary>
+    public event Action? FileEditsChanged;
+
+    public void NotifyFileEditsChanged() => FileEditsChanged?.Invoke();
 }

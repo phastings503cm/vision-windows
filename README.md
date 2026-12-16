@@ -574,6 +574,17 @@ estimate, attempts, the model and route it ran on, and its evidence. Search it; 
 **All prompts** (Ctrl+Alt+H, or *Session › All Prompts…*) searches every chat on this PC; double-click one
 to open it in its chat. Prompts sent before this version are filled in once from the chats' transcripts.
 
+**Times, speed and changed files.** Every prompt and reply shows its local time (the full date, to the
+second, on hover). A turn's last reply ends with a footer: the tokens the model wrote, how fast
+(*tok/s*, timed from the first streamed token to the end of each reply, so tool time doesn't count), the
+time to the first token and the turn's whole duration — *1,234 tokens · 48.2 tok/s · first token 0.8s ·
+26.0s*, with *~* before a count the server didn't report and that was estimated. It is kept with the reply,
+so a reopened chat shows it. **Changed files** (Ctrl+Shift+G, the page button in the top bar, or the
+*Files* tab beside *Prompts*) lists every file the agent created, edited or deleted — for the latest
+prompt or the whole chat — with an A/M/D badge and its +/− lines, from the turns' checkpoints (the running
+turn is measured as it goes). Select a file for its diff; double-click opens it in code mode (Explorer for
+a file outside the project or deleted). (Vision for macOS uses ⇧⌘E; Ctrl+Shift+E is *Toggle Sidebar* here.)
+
 **Background activity** (Ctrl+Shift+A, or the bolt in the top bar, which counts what is working) — what
 every agent is doing, grouped by chat: each main agent, subagent, background agent and task list, what it
 was given (the goal, the prompt, the plan step), the model and route it runs on and why there (*tried

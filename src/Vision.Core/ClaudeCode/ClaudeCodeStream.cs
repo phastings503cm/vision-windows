@@ -647,7 +647,10 @@ public sealed class ClaudeCodeStream
         };
         if (!Result.IsError && Result.Text.Length > 0 && LastReply.Length == 0) LastReply = Result.Text;
         _activity?.Invoke(null);
-        if (!Result.IsError) _sink(new EngineEvent.Finished(usage));
+        // The footer under the reply: what Claude Code reports — its output tokens and how long the turn took (it doesn't say when
+        // the first token came, or how fast they came).
+        var stats = usage is not null && Result.DurationMs is { } took ? new GenerationStats(usage.CompletionTokens, true, null, null, took / 1000.0) : null;
+        if (!Result.IsError) _sink(new EngineEvent.Finished(usage, stats));
     }
 
     /// <summary>Tool calls that never got a result (the turn was stopped, or the CLI died): close their cards.</summary>
