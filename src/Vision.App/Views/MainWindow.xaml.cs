@@ -838,6 +838,32 @@ public partial class MainWindow : Window
         Bind(Key.L, ModifierKeys.Control, FocusComposer);
         Bind(Key.P, ModifierKeys.Control, GoToFile);
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
+        // Voice input. (Vision for macOS uses ⇧⌘S; here Ctrl+Shift+S is Save All.)
+        Bind(Key.Space, ModifierKeys.Control | ModifierKeys.Shift, ToggleVoiceInput);
+        // Esc stops listening, wherever the keyboard is.
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+            if (VoiceInput.Shared.Phase is not (VoiceInput.VoicePhase.Starting or VoiceInput.VoicePhase.Listening)) return;
+            VoiceInput.Shared.Stop();
+            e.Handled = true;
+        };
+    }
+
+    /// <summary>Ctrl+Shift+Space: listen into the prompt of the chat on screen (opening one, and the chat panel in code
+    /// mode, when needed), or stop.</summary>
+    private void ToggleVoiceInput()
+    {
+        if (VoiceInput.Shared.IsActive)
+        {
+            VoiceInput.Shared.Stop();
+            return;
+        }
+        if (Model.Mode == WorkspaceMode.Automations) Model.Mode = WorkspaceMode.Chat;
+        if (Model.Host.Selected is null) Model.NewChat();
+        if (Model.IsCodeMode) Model.Code.ShowChat = true;
+        // Once the prompt is on screen.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, _chatView.ToggleVoiceInput);
     }
 
     private void NewChat()
@@ -928,10 +954,11 @@ public partial class MainWindow : Window
         "Ctrl+Shift+N\tNew chat without a project",
         "Ctrl+O\tOpen folder",
         "Ctrl+L\tFocus the chat input",
+        "Ctrl+Shift+Space\tVoice input: type the prompt by talking (again, or Esc, stops)",
         "Enter\tSend  ·  Shift+Enter: new line  ·  while the agent works, Enter sends into the turn (it reads it at its next step)",
         "Ctrl+Up / Ctrl+Down\tEarlier prompts, this chat's then every chat's (Alt+Up/Down too)",
         "Ctrl+Enter\tAdd to tasks: it starts by itself when the work before it finishes",
-        "Ctrl+.\tStop the agent  ·  Ctrl+Shift+.: stop all",
+        "Ctrl+.\tStop the agent (and reading aloud)  ·  Ctrl+Shift+.: stop all",
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4\tChat / Code / Agent / Automations",
         "Ctrl+P\tGo to file",
         "Ctrl+B\tToggle file tree",
@@ -1227,6 +1254,14 @@ public partial class MainWindow : Window
     private void FocusComposer_Click(object sender, RoutedEventArgs e) => FocusComposer();
     private void Stop_Click(object sender, RoutedEventArgs e) => Model.StopSelected();
     private void StopAll_Click(object sender, RoutedEventArgs e) => Model.StopAll();
+    private void VoiceInput_Click(object sender, RoutedEventArgs e) => ToggleVoiceInput();
+    private void StopSpeaking_Click(object sender, RoutedEventArgs e) => SpeechReader.Shared.Stop();
+
+    private void EditMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        VoiceMenuItem.Header = VoiceInput.Shared.IsActive ? "Stop _Voice Input" : "Start _Voice Input";
+        StopSpeakingMenuItem.IsEnabled = SpeechReader.Shared.IsSpeaking;
+    }
     private void Memory_Click(object sender, RoutedEventArgs e) => ShowMemory();
     private void Vault_Click(object sender, RoutedEventArgs e) => ShowVault();
     private void ToggleQueue_Click(object sender, RoutedEventArgs e) => ToggleQueuePanel();
@@ -1390,6 +1425,8 @@ public partial class MainWindow : Window
         }
         _closingConfirmed = true;
         SavePlacement();
+        VoiceInput.Shared.Stop();
+        SpeechReader.Shared.Stop();
         foreach (var terminal in Model.Code.Terminals.ToList()) terminal.Dispose();
     }
 
