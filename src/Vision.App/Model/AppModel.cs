@@ -253,6 +253,23 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>Anything working — a turn, a queue task, or a background agent.</summary>
     public bool AnythingRunning => Host.AnythingRunning;
 
+    /// <summary>Open the chat an active agent works in (a subagent's: the chat that started it), switching first to the mode
+    /// that lists it: Agent mode for an agent thread, else Chat mode — unless the chat is already in view in Chat or Code mode.</summary>
+    public void Reveal(ActiveAgent agent)
+    {
+        if (Host.Session(agent.SessionId) is not { } session) return;
+        if (session.IsAgent)
+        {
+            Mode = WorkspaceMode.Agent;
+        }
+        else if (Mode is WorkspaceMode.Agent or WorkspaceMode.Automations)
+        {
+            if (Mode == WorkspaceMode.Agent) Host.LeaveAgentMode();
+            Mode = WorkspaceMode.Chat;
+        }
+        Select(session.Id);
+    }
+
     /// <summary>Jump to a chat by id (the queue's "Open chat").</summary>
     public void OpenSession(string id)
     {

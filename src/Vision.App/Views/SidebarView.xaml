@@ -13,18 +13,8 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Anything running, reachable without opening its chat. -->
-        <Border x:Name="RunningBar" Grid.Row="0" Visibility="Collapsed" Cursor="Hand" Padding="12,7"
-                Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}" MouseLeftButtonUp="RunningBar_Click">
-            <DockPanel>
-                <Button DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Padding="6,2" Click="StopAll_Click"
-                        ToolTip="Stop every running agent (Ctrl+Shift+.)">
-                    <TextBlock Text="Stop All" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
-                </Button>
-                <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock x:Name="RunningText" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-            </DockPanel>
-        </Border>
+        <!-- Active Agents: everything working right now, in every mode, with a stop for each (built in code). -->
+        <ContentControl x:Name="ActiveAgentsHost" Grid.Row="0" Focusable="False" />
 
         <!-- Project -->
         <StackPanel Grid.Row="1">

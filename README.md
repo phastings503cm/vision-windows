@@ -583,6 +583,19 @@ lists the subagents working each step (*↳ Write tests · qwen3-coder on Spark 
 `delegate`) call names with `step` (its number in the plan or its text), else the open step whose words match
 the subagent's task best — and none, rather than a wrong one, when two steps match it equally.
 
+**Active Agents**, at the top of the sidebar in every mode, is everything working right now, with the count on
+the button. Unfold it (it remembers) for the list, grouped: **Chats**, **Code Agents** (chats on Claude Code),
+**Agent Threads**, **Task Lists & Automations**, and **Subagents & Background** — the subagents and background
+agents any chat started, still listed after that chat's own turn ends. Each row has its title, the model (a
+subagent's: the server it runs on), what it is doing (*Execution · Running grep*, *Waiting for your
+permission*) and how long it has been at it. Click a row (or press Enter on it) to open its chat, switching to
+Chat or Agent mode if it lives there; a subagent opens the chat that started it. The stop button (also on the
+row's right-click menu) stops a chat's turn, a background agent on its own, or a task list (its task goes back in
+line); a foreground subagent stops with its chat. **Stop All** is at the bottom — folded, a stop beside the
+button — and asks first. The list reads what the chats already track and refreshes at most twice a second, so a
+streaming answer doesn't redraw the sidebar on every token (`ActiveAgents` in the core, `ActiveAgentsRegistry`
+in the app).
+
 ## Permissions
 
 | Preset | What happens |

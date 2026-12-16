@@ -422,6 +422,66 @@ public sealed class RunsTests : IDisposable
         gate.TrySetResult();
     });
 
+    // MARK: Active Agents (the sidebar list)
+
+    [Fact]
+    public void TheActiveAgentsListShowsAWorkingChatWithItsModelAndPhaseAndStopsIt() => Run(async host =>
+    {
+        var gate = new TaskCompletionSource();
+        _server.Reset((_, _) => new FakeReply.Gated(gate.Task, "ok"));
+        var registry = new ActiveAgentsRegistry(host, TimeSpan.FromMilliseconds(20));
+        registry.Start();
+        try
+        {
+            Assert.Empty(registry.Agents);
+            var chat = Chat(host);
+            host.Send("/goal Ship the report", chat.Id);
+            await WaitUntil("out", () => _server.Seen.Count == 1);
+            // The change schedules the refresh: no one has to ask.
+            await WaitUntil("listed", () => registry.Agents.Count == 1);
+            var agent = registry.Agents.Single();
+            Assert.Equal((ActiveAgentGroup.Chats, chat.Id, "stub-model"), (agent.Group, agent.SessionId, agent.Model));
+            Assert.StartsWith("Goal round 1", agent.Phase);
+            Assert.Equal(chat.Goal!.Started, agent.StartedAt);
+            Assert.Equal(new ActiveAgentStop(ActiveAgentStopKind.Session, chat.Id), agent.Stop);
+
+            host.StopActiveAgent(agent);
+            await WaitUntil("stopped", () => !chat.Running);
+            await WaitUntil("gone from the list", () => registry.Agents.Count == 0);
+        }
+        finally
+        {
+            registry.Stop();
+            gate.TrySetResult();
+        }
+    });
+
+    /// <summary>A stopped turn keeps its phases; a later run that begins none must not read the old turn's start (Mac e2ffee8).</summary>
+    [Fact]
+    public void AStoppedTurnsPhaseDoesNotSetALaterRunsClock() => Run(host =>
+    {
+        var chat = Chat(host);
+        var phase = new TurnPhaseState();
+        phase.BeginPlanning(TaskKind.OpenEnded, 1, DateTimeOffset.Now.AddHours(-1));
+        chat.TurnPhase = phase;
+        var watching = DateTimeOffset.Now.AddHours(-2);
+        var seen = DateTimeOffset.Now;
+        chat.Running = true;
+        try
+        {
+            var agent = ActiveAgents.Collect(host.ActiveAgentSources((_, running) => running ? seen : null), watching).Single();
+            Assert.Equal((seen, "Working"), (agent.StartedAt, agent.Phase));
+            phase.StartedAt = seen.AddSeconds(-1);
+            agent = ActiveAgents.Collect(host.ActiveAgentSources((_, running) => running ? seen : null), watching).Single();
+            Assert.Equal((seen.AddSeconds(-1), "Planning"), (agent.StartedAt, agent.Phase));
+        }
+        finally
+        {
+            chat.Running = false;
+        }
+        return Task.CompletedTask;
+    });
+
     // MARK: Subagents on their route
 
     /// <summary>The fake server, with a hosted worker (api.kimi.com) whose key can't list models — and every request body kept.</summary>

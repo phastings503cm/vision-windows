@@ -366,6 +366,9 @@ public partial class MainWindow : Window
     /// <summary>The self-test hands the menu back after rendering it elsewhere.</summary>
     public void RestoreActivityMenu(ActivityMenu menu) => ActivityPopup.Child = menu;
 
+    /// <summary>The sidebar's Active Agents list, for the self-test.</summary>
+    public ActiveAgentsPanel? SelfTestActiveAgents => Sidebar.AgentsPanel;
+
     /// <summary>What the Prompts panel and All prompts do with a prompt: jump to it in its chat, or quote it in the composer.</summary>
     private PromptActions PromptActions => new(JumpToPrompt, AddPromptToComposer);
 
