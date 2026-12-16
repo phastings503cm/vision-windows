@@ -6,6 +6,7 @@ using Vision.App.Infrastructure;
 using Vision.App.Model;
 using Vision.App.Views;
 using Vision.App.Views.Dialogs;
+using Vision.App.Views.Tray;
 using Vision.Core;
 
 namespace Vision.App;
@@ -13,6 +14,9 @@ namespace Vision.App;
 public partial class App : Application
 {
     private SingleInstance? _instance;
+
+    /// <summary>Arguments other launches handed over before the window was up (null once it is).</summary>
+    private List<string[]>? _waitingArgs = [];
 
     /// <summary>The app's root state, for views that are not handed it directly.</summary>
     public static AppModel Model { get; private set; } = null!;
@@ -33,6 +37,11 @@ public partial class App : Application
 
         var args = e.Args;
 
+        // A vision:// link (Windows runs Vision.exe --link "<link>"): everything after --link is the link, and nothing on this
+        // command line is read as another option.
+        var link = VisionLink.FromArguments(args);
+        if (link is not null) args = [];
+
         // Vision.exe --write-recovery-usb <job.json>: the elevated helper the DGX Spark guide starts to
         // erase and write a recovery USB stick. It shows no window and exits when the job is done, so
         // the main app never needs administrator rights.
@@ -52,15 +61,37 @@ public partial class App : Application
 
         var selfTest = SelfTest.Parse(args);
 
-        // One Vision per user: a second launch ("Open with Vision" on a folder) hands its folder over.
+        // One Vision per user: a second launch ("Open with Vision" on a folder, a link, the Jump List) hands its arguments over and
+        // exits. It never carries on as a second Vision on the same chats and settings: the running one may still be starting (it
+        // listens from its first moment, so that is short), or quitting (then this launch takes its place).
         if (selfTest is null)
         {
             _instance = new SingleInstance(SingleInstance.AppId);
-            if (!_instance.IsFirst && _instance.Forward(args.Length == 0 ? ["--activate"] : args.Select(a => a.StartsWith("--", StringComparison.Ordinal) ? a : Path.GetFullPath(a)).ToArray()))
+            if (!_instance.IsFirst)
             {
-                Shutdown();
-                return;
+                string[] handOver = link is not null ? [VisionLink.ArgumentFlag, link] : args.Length == 0 ? ["--activate"] : args.Select(a => a.StartsWith("--", StringComparison.Ordinal) ? a : Path.GetFullPath(a)).ToArray();
+                if (_instance.Forward(handOver, TimeSpan.FromSeconds(10)))
+                {
+                    Shutdown();
+                    return;
+                }
+                if (!_instance.TakeOver(TimeSpan.FromSeconds(5)))
+                {
+                    // Stuck rather than starting: a link (clicked again, it tries again) and another app's --background say nothing.
+                    if (link is null && !args.Contains(BackgroundArgument, StringComparer.OrdinalIgnoreCase))
+                        WithDialogBeforeTheWindow(() => Dialog.Info($"{AppPaths.FolderName} is already running",
+                            $"{AppPaths.FolderName} is open already but didn't answer. Try again in a moment; if it stays stuck, end " +
+                            $"{AppPaths.FolderName} in Task Manager and start it again."));
+                    Shutdown();
+                    return;
+                }
             }
+            // Arguments handed over before the window is up wait for it.
+            _instance.Listen(forwarded => Dispatcher.BeginInvoke(() =>
+            {
+                if (_waitingArgs is { } waiting) waiting.Add(forwarded);
+                else HandleForwarded(forwarded);
+            }));
         }
 
         if (selfTest is not null)
@@ -109,7 +140,8 @@ public partial class App : Application
 
         // Vision.exe --background: another app is about to hand over a chat. It comes up minimised and doesn't take the focus, and
         // what it would ask at the start waits until it's opened.
-        var background = args.Contains(BackgroundArgument, StringComparer.OrdinalIgnoreCase);
+        // A link starts it the same way: the links that need the window bring it forward.
+        var background = link is not null || args.Contains(BackgroundArgument, StringComparer.OrdinalIgnoreCase);
         if (background)
         {
             window.ShowActivated = false;
@@ -122,7 +154,15 @@ public partial class App : Application
         var folder = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         if (folder is not null && Directory.Exists(folder)) Model.OpenProject(folder);
 
-        _instance?.Listen(forwarded => Dispatcher.BeginInvoke(() => HandleForwarded(forwarded)));
+        // The tray icon and its launcher, vision:// links, and the taskbar's Jump List.
+        TrayController.Install(Model, window);
+        ShellIntegration.ApplyJumpList(this);
+        _ = Task.Run(ShellIntegration.RegisterLinkProtocol);
+        if (link is not null) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => TrayController.Current?.HandleLink(link));
+        // What other launches handed over while this one started, in order, after this launch's own link.
+        var handedOver = _waitingArgs ?? [];
+        _waitingArgs = null;
+        foreach (var forwarded in handedOver) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => HandleForwarded(forwarded));
 
         if (background)
         {
@@ -267,6 +307,12 @@ public partial class App : Application
 
     private void HandleForwarded(string[] args)
     {
+        // A vision:// link opened while Vision runs (a browser, the Jump List): it says itself whether the window comes forward.
+        if (VisionLink.FromArguments(args) is { } link)
+        {
+            TrayController.Current?.HandleLink(link);
+            return;
+        }
         // Another app making sure Vision is running: it is.
         if (args.Contains(BackgroundArgument, StringComparer.OrdinalIgnoreCase)) return;
         if (MainWindow is MainWindow window) window.BringToFront();
@@ -285,6 +331,7 @@ public partial class App : Application
     {
         try
         {
+            TrayController.Current?.Dispose();
             // Leaves each task list's "resume on launch" alone: quitting mid-list picks it back up.
             Model?.Shutdown();
             // Programs the agent started (game engines, dev servers) must not outlive the app that

@@ -108,14 +108,15 @@ public sealed partial class AgentHost
         if (vm.IsAgent) _lastAgentThread = vm.Id;
     }
 
-    /// <summary>Start a new Agent mode thread in the agent's own folder.</summary>
-    public SessionVM NewAgentThread()
+    /// <summary>Start a new Agent mode thread in the agent's own folder (shown, unless <paramref name="select"/> is false: one
+    /// the tray launcher starts works in the background).</summary>
+    public SessionVM NewAgentThread(bool select = true)
     {
-        var vm = NewSession(AgentFolder, Config.PresetFor(PresetSection.Agent));
+        var vm = NewSession(AgentFolder, Config.PresetFor(PresetSection.Agent), select);
         vm.IsAgent = true;
         Log.SetKind(vm.Id, "agent");
         RenameSession(vm.Id, "Agent");
-        _lastAgentThread = vm.Id;
+        if (select) _lastAgentThread = vm.Id;
         var text = "👤 Agent mode: this thread carries on indefinitely, remembers what it learns (save_memory) and keeps the " +
                    "procedures worth repeating as skills. Its working folder is its own scratch space — the user can add " +
                    "project folders to it (Session › Add a Folder This Chat Also Works In…).";

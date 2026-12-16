@@ -101,6 +101,8 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>"system", "light" or "dark".</summary>
     [ObservableProperty] private string _theme = "system";
     [ObservableProperty] private bool _checkForUpdates = true;
+    /// <summary>Ctrl+Alt+Space opens the tray launcher from any app. Off unless turned on: keyboard tools use that key too.</summary>
+    [ObservableProperty] private bool _launcherHotkey;
     [ObservableProperty] private bool _computerToolsEnabled = true;
     /// <summary>Fix spelling and grammar in what the user types in the composer, as they type it.</summary>
     [ObservableProperty] private bool _autoCorrectPrompts = true;
@@ -706,6 +708,7 @@ public sealed partial class AppConfig : ObservableObject
         public string? LastMode { get; set; }
         public string? Theme { get; set; }
         public bool? CheckForUpdates { get; set; }
+        public bool? LauncherHotkey { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Fix spelling and grammar in the composer as the user types.</summary>
         public bool? AutoCorrectPrompts { get; set; }
@@ -797,6 +800,7 @@ public sealed partial class AppConfig : ObservableObject
             LastMode = stored?.LastMode ?? "chat";
             Theme = stored?.Theme ?? "system";
             CheckForUpdates = stored?.CheckForUpdates ?? true;
+            LauncherHotkey = stored?.LauncherHotkey ?? false;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
             PasteAttachmentsEnabled = stored?.PasteAttachmentsEnabled ?? true;
@@ -1028,6 +1032,8 @@ public sealed partial class AppConfig : ObservableObject
             LastMode = LastMode,
             Theme = Theme,
             CheckForUpdates = CheckForUpdates,
+            // Off is the default: only an explicit "yes" is written.
+            LauncherHotkey = LauncherHotkey ? true : null,
             ComputerToolsEnabled = ComputerToolsEnabled,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
             AutoCorrectPrompts = AutoCorrectPrompts ? null : false,

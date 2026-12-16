@@ -130,6 +130,13 @@ Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Vision"; ValueTy
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Vision"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"",0"; Tasks: contextmenu
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Vision\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%V"""; Tasks: contextmenu
 
+; vision:// links (vision://agent?prompt=…) start agents in the running Vision, which asks first. Everything after --link is the
+; link, never another option. The app registers this per user too, for the portable zip (ShellIntegration.RegisterLinkProtocol).
+Root: HKA; Subkey: "Software\Classes\vision"; ValueType: string; ValueName: ""; ValueData: "URL:Vision link"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\vision"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\vision\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKA; Subkey: "Software\Classes\vision\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --link ""%1"""
+
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 

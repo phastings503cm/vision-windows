@@ -16,12 +16,22 @@ public static class Dialog
 
     /// <summary>Ask a question; returns the index of the chosen button (the cancel index when the
     /// window is closed).</summary>
-    public static int Ask(string title, string message, params Choice[] choices)
+    public static int Ask(string title, string message, params Choice[] choices) => Ask(title, message, standalone: false, choices);
+
+    /// <summary>A confirmation asked from outside the window (the tray icon, a link): on top, centred on the screen, and not
+    /// owned by the main window, which may be minimised (a window it owns would be hidden with it).</summary>
+    public static bool ConfirmOnTop(string title, string message, string confirm = "OK", bool destructive = false) =>
+        Ask(title, message, standalone: true, new Choice("Cancel", IsCancel: true), new Choice(confirm, IsDefault: true, IsDestructive: destructive)) == 1;
+
+    public static void InfoOnTop(string title, string message) =>
+        Ask(title, message, standalone: true, new Choice("OK", IsDefault: true, IsCancel: true));
+
+    private static int Ask(string title, string message, bool standalone, params Choice[] choices)
     {
         var cancelIndex = Array.FindIndex(choices, c => c.IsCancel);
         // Unattended runs (the self-test) must never wait on a modal question.
         if (SelfTest.Current is not null) return cancelIndex;
-        var window = Create(title);
+        var window = Create(title, standalone);
         var result = cancelIndex;
         var panel = Body(title, message);
         panel.Children.Add(Buttons(choices, index =>
@@ -67,9 +77,9 @@ public static class Dialog
         return string.IsNullOrEmpty(result) ? null : result;
     }
 
-    private static Window Create(string title)
+    private static Window Create(string title, bool standalone = false)
     {
-        var owner = Owner();
+        var owner = standalone ? null : Owner();
         var window = new Window
         {
             Title = title,
@@ -81,6 +91,12 @@ public static class Dialog
             MinWidth = 380,
             MaxWidth = 560,
         };
+        if (standalone)
+        {
+            window.Topmost = true;
+            window.ShowInTaskbar = true;
+            window.Loaded += (_, _) => window.Activate();
+        }
         window.SetResourceReference(Window.BackgroundProperty, "SolidBackgroundFillColorBaseBrush");
         return window;
     }

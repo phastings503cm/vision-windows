@@ -1073,6 +1073,31 @@ model goes) until you pick another. It never starts with full access, and what b
 `Vision.exe --background` starts the app minimised without taking the focus, for an app about to hand something over. A portable
 copy keeps this folder in its own `data` folder, so other apps only find an installed Vision.
 
+## The tray launcher, vision:// links and the Jump List
+
+Vision's icon in the notification area opens a small launcher: type a task, pick the mode and the project, and **Enter** starts an
+agent in the background (**Ctrl+Enter** runs it as a `/goal`) while the chat on screen stays where it is. Its right-click menu has
+**New agent…**, **What is Vision working on**, **Stop all agents…** (it asks first), **Open Vision** and **Quit Vision**.
+**Ctrl+Alt+Space** opens the launcher from any app once it is turned on in Settings › General. The taskbar icon's Jump List has
+**New agent** and **Run a goal**.
+
+Links start agents too, from a script, a shortcut or a web page:
+
+| Link | What it does |
+|---|---|
+| `vision://agent?prompt=…&project=…&mode=chat\|code\|agent&goal=1` | Starts an agent (`goal=1`: as a `/goal`). Without a prompt it opens the launcher |
+| `vision://goal?prompt=…&project=…` | Starts a `/goal` |
+| `vision://status` | Shows what is working (the activity menu) |
+| `vision://stop-all` | Stops everything, after asking |
+| `vision://open` | Opens the window |
+
+`project` is one of your recent projects, by folder name or full path; nothing else is accepted, and a prompt can't be a slash
+command other than `/goal`. Windows doesn't say which app opened a link — a web page can, and so can a reply the model wrote —
+so a link that would start an agent always asks first, showing the whole task, where it would run and with which permissions.
+That question (and `vision://stop-all`'s) pops up over whatever you are doing, so nothing typed into it says yes: Enter and Esc
+mean Cancel, and its Start button only works a second after it comes to the front. A link that comes while one is asking is
+ignored. The installer registers `vision://` for the user; a portable copy registers itself when it starts.
+
 ## Where things live
 
 | What | Where |
