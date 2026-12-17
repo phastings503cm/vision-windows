@@ -671,6 +671,7 @@ public sealed partial class AppConfig : ObservableObject
         public List<string>? QueueResumeChats { get; set; }
         public bool? QueuePanelOpen { get; set; }
         public double? QueuePanelWidth { get; set; }
+        public string? ChangedFilesScope { get; set; }
         public bool? PlanPanelOpen { get; set; }
         public double? PlanPanelWidth { get; set; }
         public bool? PlanPanelAutoOpen { get; set; }
@@ -747,6 +748,7 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var id in stored?.QueueResumeChats ?? []) QueueResumeChats.Add(id);
             QueuePanelOpen = stored?.QueuePanelOpen ?? false;
             QueuePanelWidth = stored?.QueuePanelWidth ?? 360;
+            ChangedFilesScope = stored?.ChangedFilesScope is "whole" ? "whole" : "latest";
             PlanPanelOpen = stored?.PlanPanelOpen ?? false;
             PlanPanelWidth = stored?.PlanPanelWidth ?? 340;
             PlanPanelAutoOpen = stored?.PlanPanelAutoOpen ?? true;
@@ -924,6 +926,7 @@ public sealed partial class AppConfig : ObservableObject
             QueueResumeChats = QueueResumeChats.Count == 0 ? null : QueueResumeChats.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             QueuePanelOpen = QueuePanelOpen,
             QueuePanelWidth = QueuePanelWidth,
+            ChangedFilesScope = ChangedFilesScope,
             PlanPanelOpen = PlanPanelOpen,
             PlanPanelWidth = PlanPanelWidth,
             PlanPanelAutoOpen = PlanPanelAutoOpen,
