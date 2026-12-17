@@ -160,5 +160,14 @@ public sealed class SpeechToolTests : IDisposable
         var context = ContextFor(_root.Path, PermissionPreset.FullAccess) with { Checkpoint = recorder };
         await new ElevenLabsSpeechTool(Keys(), handler: stub.Handler).ExecuteAsync(Args(new { text = "Hi" }), context, CancellationToken.None);
         Assert.Equal(1, recorder.Count); // kept as "didn't exist" before the write
+        var file = _root["generated/audio/hi.mp3"];
+        Assert.True(File.Exists(file));
+
+        // Rewinding the turn deletes the file it made.
+        var turn = recorder.Finish();
+        Assert.NotNull(turn);
+        var checkpoints = new CheckpointStore(store.Path);
+        CheckpointRewind.Apply(checkpoints, CheckpointRewind.Plan(checkpoints, turn), includeConflicts: false);
+        Assert.False(File.Exists(file));
     }
 }
