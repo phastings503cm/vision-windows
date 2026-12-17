@@ -422,6 +422,9 @@ public sealed class Engine
             if (Cache?.TryGet(call.Name, call.Arguments, Workspace, ResolvePath, messages.Count) is { } cached) return cached;
             // A (foreground) subagent is a whole task, not a quick tool call.
             var timeout = call.Name is AgentTool.ToolName or DelegateTool.ToolName && Config.ToolTimeout < SubagentTimeout ? SubagentTimeout : Config.ToolTimeout;
+            // A shell command has a time limit of its own, which the model may set as high as 600 s: the watchdog waits a
+            // little longer, so the command's own answer (what it printed, which limit ran out) comes back, not a bare "timed out".
+            if (call.Name == RunShellCommandTool.ToolName && RunShellCommandTool.WatchdogLimit(arguments) is var shell && shell > timeout) timeout = shell;
             var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;

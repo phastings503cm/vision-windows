@@ -122,6 +122,68 @@ public sealed class ShellRunnerTests : IDisposable
         Assert.Equal(TimeSpan.FromSeconds(9), ShellRunner.IdleLimit(TimeSpan.FromSeconds(10)));
         Assert.Equal(TimeSpan.FromSeconds(45), ShellRunner.IdleLimit(TimeSpan.FromSeconds(120)));
     }
+
+    /// <summary>Ported from testIdleLimitGrowsWithAnExplicitTimeout: a timeout the model chose says how long quiet stretches
+    /// may be, up to a quarter of it.</summary>
+    [Fact]
+    public void IdleLimitGrowsWithAnExplicitTimeout()
+    {
+        Assert.Equal(45, ShellRunner.IdleLimit(TimeSpan.FromSeconds(600)).TotalSeconds, 3);
+        Assert.Equal(45, ShellRunner.IdleLimit(TimeSpan.FromSeconds(600), explicitTimeout: false).TotalSeconds, 3);
+        Assert.Equal(150, ShellRunner.IdleLimit(TimeSpan.FromSeconds(600), explicitTimeout: true).TotalSeconds, 3);
+        Assert.Equal(45, ShellRunner.IdleLimit(TimeSpan.FromSeconds(120), explicitTimeout: true).TotalSeconds, 3);
+        Assert.Equal(9, ShellRunner.IdleLimit(TimeSpan.FromSeconds(10), explicitTimeout: true).TotalSeconds, 3);
+    }
+
+    /// <summary>Ported from testPromptHeuristic (there is no terminal echo to look at on pipes, so only the line test).</summary>
+    [Theory]
+    [InlineData("Password: ", true)]
+    [InlineData("Compiling 50%\r", true)]
+    [InlineData("Continue? [y/N] ", true)]
+    [InlineData("Linking App\r\n", false)]
+    [InlineData("Build step done\n\u001b[0m", false)] // a colour reset after the newline doesn't make it a prompt
+    [InlineData("", false)]
+    public void PromptHeuristic(string tail, bool prompt) =>
+        Assert.Equal(prompt, ShellRunner.LooksLikePrompt(System.Text.Encoding.UTF8.GetBytes(tail)));
+
+    [Fact]
+    public async Task CommandJobReadsTheCpuTimeACommandUses()
+    {
+        var shell = AgentShell.Default;
+        var busy = Sh.Pick("end=$((SECONDS+2)); while [ $SECONDS -lt $end ]; do :; done",
+            "$end = (Get-Date).AddSeconds(2); while ((Get-Date) -lt $end) { }");
+        using var process = new Process { StartInfo = shell.CreateStartInfo(busy, _cwd.Path) };
+        process.Start();
+        using var job = CommandJob.For(process);
+        if (OperatingSystem.IsWindows()) Assert.True(job.CountsTheTree, "the shell is in a job that counts its whole tree");
+        var first = job.CpuTime();
+        Assert.NotNull(first);
+        await Task.Delay(1_200);
+        var later = job.CpuTime();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotNull(later);
+        Assert.True(later > first + TimeSpan.FromMilliseconds(200), $"{first} then {later}");
+    }
+}
+
+public sealed class AwakeClockTests
+{
+    [Fact]
+    public async Task AwakeClockIsMonotonicAndKeepsTime()
+    {
+        var start = AwakeClock.Now;
+        var previous = start;
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 200)
+        {
+            var now = AwakeClock.Now;
+            Assert.True(now >= previous, $"went back from {previous} to {now}");
+            previous = now;
+            await Task.Delay(10);
+        }
+        var elapsed = AwakeClock.Now - start;
+        Assert.InRange(elapsed.TotalMilliseconds, 150, 2_000);
+    }
 }
 
 /// <summary>Ported: the regression the idle limit targets — a command that prints a prompt and waits
@@ -158,6 +220,78 @@ public sealed class ShellRunnerPromptTests : IDisposable
             // bash prints at once, so the idle limit (5.4 s) fires before the 6 s timeout.
             Assert.True(clock.Elapsed < timeout, $"should stop on the idle limit, not the full timeout ({clock.Elapsed})");
         }
+    }
+
+    private Task<ShellResult> Run(string command, double timeoutSeconds, double idleSeconds) =>
+        ShellRunner.RunAsync(command, _cwd.Path, AgentShell.Default, TimeSpan.FromSeconds(timeoutSeconds),
+            idleLimit: TimeSpan.FromSeconds(idleSeconds));
+
+    /// <summary>PowerShell takes a moment to start; what matters is that the long sleep was cut short.</summary>
+    private static TimeSpan Quickly => TimeSpan.FromSeconds(OperatingSystem.IsWindows() ? 10 : 5);
+
+    [Fact]
+    public async Task AQuietCommandWhoseLastLineEndedIsNotTakenForAPrompt()
+    {
+        var result = await Run(Sh.Pick("echo working; sleep 2.5; echo finished",
+            "Write-Output 'working'; Start-Sleep -Milliseconds 2500; Write-Output 'finished'"), 10, 1);
+        Assert.False(result.TimedOut, result.Output);
+        Assert.Contains("finished", result.Output);
+    }
+
+    [Fact]
+    public async Task APromptWithoutANewlineIsStoppedOnTheIdleLimit()
+    {
+        var clock = Stopwatch.StartNew();
+        var result = await Run(Sh.Pick("printf 'Continue? [y/N] '; sleep 8",
+            "Write-Host -NoNewline 'Continue? [y/N] '; Start-Sleep 8"), 10, 1);
+        Assert.True(result.TimedOut);
+        Assert.True(result.StoppedAtPrompt);
+        Assert.True(clock.Elapsed < Quickly, $"took {clock.Elapsed}");
+        Assert.Contains("Continue?", result.Output);
+    }
+
+    [Fact]
+    public async Task AQuietCommandStillUsingCPUIsLeftToWork()
+    {
+        // Prints without a newline (prompt-like), then computes for ~3 s without printing.
+        var result = await Run(Sh.Pick(
+            "printf 'crunching'; end=$((SECONDS+3)); while [ $SECONDS -lt $end ]; do :; done; echo; echo finished",
+            "Write-Host -NoNewline 'crunching'; $end = (Get-Date).AddSeconds(3); while ((Get-Date) -lt $end) { }; Write-Host ''; Write-Host 'finished'"),
+            15, 1);
+        Assert.False(result.TimedOut, $"killed while it was working: {result.Output}");
+        Assert.Contains("finished", result.Output);
+    }
+
+    [Fact]
+    public async Task AnIdleStopAtAPromptSaysSoAndTheFullTimeoutDoesNot()
+    {
+        var prompt = await Run(Sh.Pick("printf 'Continue? [y/N] '; sleep 8",
+            "Write-Host -NoNewline 'Continue? [y/N] '; Start-Sleep 8"), 10, 1);
+        Assert.True(prompt.TimedOut);
+        Assert.True(prompt.StoppedAtPrompt);
+        var slow = await Run(Sh.Pick("echo start; sleep 8", "Write-Output 'start'; Start-Sleep 8"),
+            OperatingSystem.IsWindows() ? 4 : 2, 1);
+        Assert.True(slow.TimedOut);
+        Assert.False(slow.StoppedAtPrompt, "the full timeout ran out; no prompt was seen");
+    }
+
+    /// <summary>A command still printing when its time runs out is slow, not stuck at a prompt: telling the model it
+    /// "appears to be waiting for interactive input" sends it looking for a prompt that isn't there.</summary>
+    [Fact]
+    public async Task ATimeoutWhileStillPrintingIsNotReportedAsAPrompt()
+    {
+        var context = new ToolContext
+        {
+            Workspace = _cwd.Path,
+            Policy = new PermissionPolicy(PermissionPreset.FullAccess, _cwd.Path),
+            Client = new ScriptedClient(),
+            Registry = new ToolRegistry([]),
+        };
+        var command = Sh.Pick("while :; do echo tick; sleep 0.5; done", "while ($true) { 'tick'; Start-Sleep -Milliseconds 500 }");
+        var result = await new RunShellCommandTool().ExecuteAsync(Args.Json(new { command, timeout = 5 }), context, CancellationToken.None);
+        Assert.Contains("timed out after 5s", result.Output);
+        Assert.DoesNotContain("interactive input", result.Output);
+        Assert.Contains("tick", result.Output);
     }
 }
 
@@ -202,6 +336,29 @@ public sealed class RunShellCommandToolTests : IDisposable
     public async Task CommandIsRequired()
     {
         Assert.Equal("Error: command is required.", await Execute("""{"command":"  "}"""));
+    }
+
+    [Fact]
+    public void ATimeoutIsWordedForTheLimitThatRanOut()
+    {
+        var idle = TimeSpan.FromSeconds(45);
+        Assert.Equal("Command timed out after 120s (it produced no output).\n",
+            RunShellCommandTool.Describe(new ShellResult("", -1, TimedOut: true), 120, idle));
+        Assert.Equal("Stopped — the command appears to be waiting for interactive input (silent at a prompt for ~45s). " +
+                     "Rerun with flags that answer the prompt, or tell the user what input it needs.\nPassword:",
+            RunShellCommandTool.Describe(new ShellResult("Password: ", -1, TimedOut: true, StoppedAtPrompt: true), 120, idle));
+        Assert.Equal("Command timed out after 120s while still running. If it needs longer, rerun with a larger timeout " +
+                     "(up to 600), or start it with process_start and follow it with process_read.\nstep 3 of 9",
+            RunShellCommandTool.Describe(new ShellResult("step 3 of 9\n", -1, TimedOut: true), 120, idle));
+    }
+
+    [Fact]
+    public void TheWatchdogWaitsALittleLongerThanTheCommandsOwnLimit()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(135), RunShellCommandTool.WatchdogLimit("{\"command\":\"x\"}"));
+        Assert.Equal(TimeSpan.FromSeconds(615), RunShellCommandTool.WatchdogLimit("{\"command\":\"x\",\"timeout\":600}"));
+        Assert.Equal(TimeSpan.FromSeconds(615), RunShellCommandTool.WatchdogLimit("{\"command\":\"x\",\"timeout\":9000}"));
+        Assert.Equal(TimeSpan.FromSeconds(20), RunShellCommandTool.WatchdogLimit("{\"command\":\"x\",\"timeout\":1}"));
     }
 
     [Fact]
