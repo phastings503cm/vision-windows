@@ -648,6 +648,8 @@ public sealed partial class AppConfig : ObservableObject
         public string? Theme { get; set; }
         public bool? CheckForUpdates { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
+        /// <summary>Settings › General › Your browser; only a "no" is written (older builds ignore it).</summary>
+        public bool? BrowserToolsEnabled { get; set; }
         /// <summary>Fix spelling and grammar in the composer as the user types.</summary>
         public bool? AutoCorrectPrompts { get; set; }
         /// <summary>Ctrl+V with a picture or files on the clipboard attaches them to the prompt.</summary>
@@ -726,6 +728,7 @@ public sealed partial class AppConfig : ObservableObject
             Theme = stored?.Theme ?? "system";
             CheckForUpdates = stored?.CheckForUpdates ?? true;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
+            BrowserToolsEnabled = stored?.BrowserToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
             PasteAttachmentsEnabled = stored?.PasteAttachmentsEnabled ?? true;
             MachineOwnAppsOnly = stored?.MachineOwnAppsOnly ?? false;
@@ -902,6 +905,7 @@ public sealed partial class AppConfig : ObservableObject
             Theme = Theme,
             CheckForUpdates = CheckForUpdates,
             ComputerToolsEnabled = ComputerToolsEnabled,
+            BrowserToolsEnabled = BrowserToolsEnabled ? null : false,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
             AutoCorrectPrompts = AutoCorrectPrompts ? null : false,
             PasteAttachmentsEnabled = PasteAttachmentsEnabled ? null : false,

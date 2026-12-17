@@ -32,6 +32,7 @@ public sealed class AttachmentTurnTests : IDisposable
         config.Activate(new ProviderProfile(ProviderKind.OpenAICompat, "stub", "http://stub.test/v1", "stub-model"));
         config.Preset = PermissionPreset.FullAccess.RawValue();
         config.ComputerToolsEnabled = false;
+        config.BrowserToolsEnabled = false;
         return new AgentHost(config, log ?? new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
             queueFile: Path.Combine(_dir, "task-queue.json"),
             skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),

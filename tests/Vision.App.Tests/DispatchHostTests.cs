@@ -49,6 +49,7 @@ public sealed class DispatchHostTests : IDisposable
         config.Activate(Main);
         config.Preset = PermissionPreset.WorkspaceWrite.RawValue();
         config.ComputerToolsEnabled = false;
+        config.BrowserToolsEnabled = false;
         return config;
     }
 

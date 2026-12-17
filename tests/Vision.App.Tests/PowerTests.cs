@@ -46,6 +46,7 @@ public sealed class PowerTests : IDisposable
         config.Activate(new ProviderProfile(ProviderKind.OpenAICompat, "stub", "http://stub.test/v1", "stub-model"));
         config.Preset = PermissionPreset.FullAccess.RawValue();
         config.ComputerToolsEnabled = false;
+        config.BrowserToolsEnabled = false;
         config.MemoryEnabled = false;
         return new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
             queueFile: Path.Combine(_dir, "task-queue.json"),

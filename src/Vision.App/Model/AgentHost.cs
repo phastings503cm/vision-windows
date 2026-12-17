@@ -253,6 +253,7 @@ public sealed partial class AgentHost : ObservableObject
         _systemPrompts.Remove(id);
         _grants.Remove(id);
         _machineChats.Remove(id);
+        _browserChats.Remove(id);
         ChatProcesses.Forget(id);
         _vaultGrants.Remove(id);
         _autoContinuations.Remove(id);
@@ -463,6 +464,8 @@ public sealed partial class AgentHost : ObservableObject
         // computer tools are on.
         var prompt = basePrompt + "\n\n" + (context?.PromptSupplement(environment, includeSkills: false, includeWorkingRules: true) ?? environment);
         if (Config.ComputerToolsEnabled) prompt += "\n\n" + WorkingRules.Screen;
+        // The user's own browser, when its tools are on: how to drive it (AgentHost.Browser.cs).
+        prompt += BrowserPromptSection();
         // Skills: always-on rules, the ones the user selected for this chat, and a catalog the
         // model can load from with use_skill.
         if (skillState.Result.Text.Length > 0) prompt += "\n\n" + skillState.Result.Text;
@@ -492,6 +495,7 @@ public sealed partial class AgentHost : ObservableObject
         var agents = CatalogFor(vm);
         var builtins = ToolRegistry.Standard(0, shell, agents, pool).Adding(ExtraTools.Processes());
         if (Config.ComputerToolsEnabled) builtins = builtins.Adding(ExtraTools.Machine(MachineChatFor(vm)));
+        builtins = builtins.Adding(BrowserToolsFor(vm));
         // A regular chat has no project, so no project plugins: only the user's own.
         var extra = new List<IToolExecutor>(PluginLoader.Tools(plain ? UserPlugins() : Plugins, builtins.Names));
         if (skillState.Active.Count > 0) extra.Add(new UseSkillTool(skillState.Active));

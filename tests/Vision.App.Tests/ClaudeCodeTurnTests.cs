@@ -44,6 +44,7 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         foreach (var model in ClaudeCodeRoutes.Models) config.Store(ClaudeCodeRoutes.Route(model.Alias));
         config.Preset = preset.RawValue();
         config.ComputerToolsEnabled = false;
+        config.BrowserToolsEnabled = false;
         return new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
             queueFile: Path.Combine(_dir, "task-queue.json"),
             skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),

@@ -215,6 +215,7 @@ public sealed class GuardianServiceTests : IDisposable
         config.Activate(new ProviderProfile(ProviderKind.OpenAICompat, "stub", "http://stub.test/v1", "stub-model"));
         config.Preset = PermissionPreset.FullAccess.RawValue();
         config.ComputerToolsEnabled = false;
+        config.BrowserToolsEnabled = false;
         model.Reset((_, _) => new FakeReply.Text("Done."));
         host.HttpHandlerForTesting = new Split(fake, model);
         var project = Path.Combine(_dir, "project");
