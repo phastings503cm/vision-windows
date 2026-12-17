@@ -55,7 +55,10 @@ public partial class MainWindow
     private ImageSource BadgeImage(string text)
     {
         const double size = 16;
-        var fill = ThemeService.Brush("SystemFillColorCautionBrush", Color.FromRgb(0xF7, 0x63, 0x0C));
+        // A brush of its own in the theme's colour: freezing the image freezes what it draws with, and the theme's shared brush
+        // must stay as it is (one whose colour follows another resource can't be frozen at all).
+        var caution = Color.FromRgb(0xF7, 0x63, 0x0C);
+        var fill = new SolidColorBrush(ThemeService.Brush("SystemFillColorCautionBrush", caution) is SolidColorBrush theme ? theme.Color : caution);
         var label = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
             new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),
             text.Length > 1 ? 8.5 : 10.5, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
