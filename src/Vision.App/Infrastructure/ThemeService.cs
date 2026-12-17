@@ -265,7 +265,7 @@ public sealed partial class ThemeService
         d["SolidBackgroundFillColorTertiaryBrush"] = raised;
         d["SolidBackgroundFillColorQuarternaryBrush"] = raised;
         // The top bar: a veil over the canvas (Fluent's light one is solid white, which would hide a tinted canvas).
-        d["LayerFillColorAltBrush"] = Solid(0xFFFFFF, dark ? (byte)0x0D : (byte)0x80);
+        d["LayerFillColorAltBrush"] = Solid(0xFFFFFF, dark ? (byte)0x0D : (byte)0xB3);
         if (theme.Sidebar is { } sidebar)
         {
             var fill = Solid(sidebar.Value(dark));
