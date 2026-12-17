@@ -50,6 +50,9 @@
                         <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="Exit_Click" />
                     </MenuItem>
                     <MenuItem Header="_View">
+                        <MenuItem Header="Co_lor Theme…" InputGestureText="Ctrl+Alt+T" Click="ColorTheme_Click"
+                                  ToolTip="Type to filter; Up and Down preview each theme on the window; Enter keeps it, Esc goes back" />
+                        <Separator />
                         <MenuItem Header="_Chat" InputGestureText="Ctrl+1" Click="ChatMode_Click" />
                         <MenuItem Header="C_ode" InputGestureText="Ctrl+2" Click="CodeMode_Click" />
                         <MenuItem Header="A_gent" InputGestureText="Ctrl+3" Click="AgentMode_Click" />

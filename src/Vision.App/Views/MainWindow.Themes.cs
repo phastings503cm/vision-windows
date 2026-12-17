@@ -1,0 +1,42 @@
+using System.Windows;
+using System.Windows.Input;
+using CommunityToolkit.Mvvm.Input;
+
+namespace Vision.App.Views;
+
+// MARK: - The Color Theme quick picker (Ctrl+Alt+T, View › Color Theme…)
+
+public partial class MainWindow
+{
+    private ThemePickerWindow? _themePicker;
+    private static bool _themeKeyEverywhere;
+
+    /// <summary>Ctrl+Alt+T opens the Color Theme picker from this window and from every other one (Settings, the vault…), over
+    /// whichever window is in front.</summary>
+    private void RegisterThemePickerShortcut()
+    {
+        InputBindings.Add(new KeyBinding(new RelayCommand(() => ShowThemePicker()), Key.T, ModifierKeys.Control | ModifierKeys.Alt));
+        if (_themeKeyEverywhere) return;
+        _themeKeyEverywhere = true;
+        CommandManager.RegisterClassInputBinding(typeof(Window), new KeyBinding(new RelayCommand<object?>(_ =>
+        {
+            if (Application.Current?.MainWindow is MainWindow main) main.ShowThemePicker();
+        }), Key.T, ModifierKeys.Control | ModifierKeys.Alt));
+    }
+
+    /// <summary>The Color Theme picker over the window in front: type to filter, Up/Down preview, Enter keeps, Esc goes back.</summary>
+    public void ShowThemePicker()
+    {
+        if (_themePicker is { IsLoaded: true })
+        {
+            _themePicker.Activate();
+            return;
+        }
+        var owner = Application.Current?.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w is not ThemePickerWindow) ?? this;
+        _themePicker = new ThemePickerWindow(Model.Config);
+        _themePicker.Closed += (_, _) => _themePicker = null;
+        _themePicker.ShowOver(owner);
+    }
+
+    private void ColorTheme_Click(object sender, RoutedEventArgs e) => ShowThemePicker();
+}

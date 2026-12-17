@@ -838,6 +838,7 @@ public partial class MainWindow : Window
         Bind(Key.L, ModifierKeys.Control, FocusComposer);
         Bind(Key.P, ModifierKeys.Control, GoToFile);
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
+        RegisterThemePickerShortcut(); // Ctrl+Alt+T: the Color Theme picker, from any window
     }
 
     private void NewChat()
@@ -947,6 +948,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+H\tPrompts (this chat's): every prompt it sent, and how it ended",
         "Ctrl+Alt+H\tAll prompts, across chats",
         "Ctrl+Alt+F\tSearch all chats: every chat on this PC, imported or not",
+        "Ctrl+Alt+T\tColor theme: type to filter, Up/Down to preview, Enter keeps, Esc goes back",
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
