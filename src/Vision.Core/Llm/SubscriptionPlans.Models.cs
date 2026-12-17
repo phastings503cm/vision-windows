@@ -67,7 +67,8 @@ public static partial class SubscriptionPlans
         var moved = new List<ProviderProfile>(routes.Count);
         foreach (var route in routes)
         {
-            if (ForBaseUrl(route.BaseUrl) is not { } found
+            // (A route a hand-edited settings file left without a model is passed over, not a crash at launch.)
+            if (string.IsNullOrEmpty(route.Model) || ForBaseUrl(route.BaseUrl) is not { } found
                 || !RetiredModels.TryGetValue(found.Plan.Id, out var retired)
                 || !retired.TryGetValue(route.Model, out var next))
             {

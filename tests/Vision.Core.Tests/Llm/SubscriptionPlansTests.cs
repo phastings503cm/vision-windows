@@ -351,6 +351,9 @@ public sealed class SubscriptionPlansTests
         Assert.Equal(["k3.1-pro", "k3-256k"], twins.Routes.Select(r => r.Model));
         var gone = new ProviderProfile(ProviderKind.OpenAICompat, "Fireworks AI", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/gpt-oss-120b");
         Assert.Equal("accounts/fireworks/models/glm-5p3-flash", SubscriptionPlans.MovingOffRetiredModels([gone]).Routes[0].Model);
+        // A hand-edited settings file with no model on a plan's route: passed over, never a crash at launch.
+        var blank = new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Code", "https://api.kimi.ai/coding/v1", "k3") { Model = null! };
+        Assert.Empty(SubscriptionPlans.MovingOffRetiredModels([blank]).Moves);
     }
 
     [Fact]
