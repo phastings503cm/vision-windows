@@ -980,7 +980,14 @@ public sealed class ProviderEditorWindow : Window
             }
             async Task Ping(ProviderProfile route, CancellationToken ct)
             {
-                var request = new LlmRequest("", [LlmMessage.User("Reply with OK.")], [], route.Model, MaxTokens: 1);
+                var request = new LlmRequest("", [LlmMessage.User("Reply with OK.")], [], route.Model, MaxTokens: 1)
+                {
+                    // A busy server with Requests at a time set: the test waits its turn like a chat, and says so.
+                    OnSlotWait = ahead => Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_testing) _testResult.Text = ahead is not { } n ? "Testing…" : n == 0 ? "Waiting for a free model slot (next in line)…" : $"Waiting for a free model slot ({n} ahead)…";
+                    }),
+                };
                 await foreach (var _ in ProviderClients.Create(route).StreamAsync(request, ct)) { }
             }
             bool ok;
