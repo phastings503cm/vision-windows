@@ -112,10 +112,12 @@ public sealed class ChildProcessTests : IDisposable
     public async Task CancellationStopsTheProgramAndItsTreeAtOnce()
     {
         var pidFile = _root["grandchild.pid"];
-        // The inner shell is a grandchild: stopping only the direct child would leave it holding the pipe.
+        // The inner shell is a grandchild: stopping only the direct child would leave it holding the pipe. (On Windows its
+        // script goes as -EncodedCommand: quotes passed through cmd /c arrive as \" and would turn it into a plain string.)
+        var inner = Convert.ToBase64String(Encoding.Unicode.GetBytes($"Set-Content -LiteralPath '{pidFile}' -Value $PID; Start-Sleep 30"));
         var script = OperatingSystem.IsWindows()
             ? (Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-               new[] { "/d", "/c", $"powershell -NoLogo -NoProfile -NonInteractive -Command \"Set-Content -LiteralPath '{pidFile}' -Value $PID; Start-Sleep 30\"" })
+               new[] { "/d", "/c", "powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", inner })
             : ("/bin/sh", new[] { "-c", $"sh -c 'echo $$ > \"{pidFile}\"; exec sleep 30' & wait" });
         using var cts = new CancellationTokenSource();
         var call = ChildProcess.RunAsync(script.Item1, script.Item2, TimeSpan.FromSeconds(60), cancellationToken: cts.Token);

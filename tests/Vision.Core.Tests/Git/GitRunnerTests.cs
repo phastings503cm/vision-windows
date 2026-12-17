@@ -127,7 +127,7 @@ public sealed class GitRunnerTests : IDisposable
     {
         var run = GitSync.ProcessRunner();
         var result = await run(_root.Path,
-            ["-c", "alias.vars=!echo \"$GIT_TERMINAL_PROMPT $GCM_INTERACTIVE $GIT_OPTIONAL_LOCKS\"", "vars"], 15, CancellationToken.None);
+            ["-c", "alias.vars=!echo $GIT_TERMINAL_PROMPT $GCM_INTERACTIVE $GIT_OPTIONAL_LOCKS", "vars"], 15, CancellationToken.None);
         Assert.True(result.Code == 0, result.Output);
         Assert.Equal("0 never 0", result.Output.Trim());
     }
