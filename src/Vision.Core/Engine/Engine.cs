@@ -18,8 +18,10 @@ public abstract record EngineEvent
     /// denied, refused or closed unrun never gets one.</summary>
     public sealed record ToolRunning(string Id, string Name) : EngineEvent;
     /// <summary>A tool call finished. Summary is a one-line headline; Output is the full (already
-    /// length-capped) result the UI reveals on demand.</summary>
-    public sealed record ToolFinished(string Id, string Name, bool Ok, string Summary, string Output) : EngineEvent;
+    /// length-capped) result the UI reveals on demand. Edits: the files it created, changed or deleted (see
+    /// <see cref="FileEdits"/>), worked out here so the line diff never runs on the UI thread.</summary>
+    public sealed record ToolFinished(string Id, string Name, bool Ok, string Summary, string Output,
+                                      IReadOnlyList<FileEdit>? Edits = null) : EngineEvent;
     /// <summary>Images a tool produced; the UI shows them on the tool card.</summary>
     public sealed record ToolImages(string Id, IReadOnlyList<MessageAttachment> Images) : EngineEvent;
     /// <summary>Files a tool created, modified, or deleted — the editor reloads on these.</summary>
@@ -63,7 +65,9 @@ public sealed record RunResult(
     GoalStatus? Goal = null,
     /// <summary>True when the run ended because the model made the same call with the same result over
     /// and over (see <see cref="StallTracker"/>) — the harness stops rather than spin.</summary>
-    bool Stalled = false)
+    bool Stalled = false,
+    /// <summary>The turn's tokens, speed and timing (its footer); null when no model call finished.</summary>
+    GenerationStats? Generation = null)
 {
     public string LastReplyText => LastReply ?? FinalText;
 }
@@ -340,6 +344,7 @@ public sealed class Engine
         progress?.NoteReports(reports);
         progress?.Update(messages, progressed: false);
         LlmUsage? usage = null;
+        var meter = new GenerationMeter(DateTimeOffset.UtcNow); // the turn's footer: tokens, speed, first token, duration
         var denied = 0;
         var finalText = "";
         var lastReplyText = "";
@@ -495,8 +500,9 @@ public sealed class Engine
                 : resultOutput;
             messages.Add(LlmMessage.ToolOutput(call.Id, call.Name, truncated));
             progress?.Update(messages);
-            sink(new EngineEvent.ToolFinished(call.Id, call.Name,
-                !resultOutput.StartsWith("Error:", StringComparison.Ordinal), Summary(resultOutput), truncated));
+            var ok = !resultOutput.StartsWith("Error:", StringComparison.Ordinal);
+            sink(new EngineEvent.ToolFinished(call.Id, call.Name, ok, Summary(resultOutput), truncated,
+                FileEdits.OfFinishedCall(call.Name, call.Arguments, resultOutput, ok, result.Files, Workspace, Config.Shell.Kind)));
         }
 
         while (true)
@@ -565,16 +571,19 @@ public sealed class Engine
                 finish = null;
                 try
                 {
+                    meter.CallStarted(DateTimeOffset.UtcNow);
                     await foreach (var ev in client.StreamAsync(request, cancellationToken).ConfigureAwait(false))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         switch (ev)
                         {
                             case LlmStreamEvent.Text t:
+                                meter.Streamed(t.Delta, DateTimeOffset.UtcNow);
                                 text.Append(t.Delta);
                                 sink(new EngineEvent.TextDelta(t.Delta));
                                 break;
                             case LlmStreamEvent.Reasoning r:
+                                meter.Streamed(r.Delta, DateTimeOffset.UtcNow);
                                 sink(new EngineEvent.ReasoningDelta(r.Delta));
                                 break;
                             case LlmStreamEvent.Done d:
@@ -586,6 +595,7 @@ public sealed class Engine
                         }
                     }
                     cancellationToken.ThrowIfCancellationRequested();
+                    meter.CallFinished(turnUsage, calls.Sum(c => c.Name.Length + c.Arguments.Length), DateTimeOffset.UtcNow);
                     // Only a reply that arrived whole counts as recovery — a stream that starts and is
                     // cut off again is another failure.
                     if (failures > 0) sink(new EngineEvent.Recovered(failures));
@@ -593,6 +603,7 @@ public sealed class Engine
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
+                    meter.CallFailed();
                     if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
                     // The server said the request overflowed its real window. If we can still compact,
                     // do it and retry this call. The server's word beats our estimate (which undercounts
@@ -675,7 +686,8 @@ public sealed class Engine
                     continue;
                 }
                 sink(new EngineEvent.Finished(usage));
-                return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText);
+                return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
+                                     Generation: meter.Stats(DateTimeOffset.UtcNow));
             }
             // The reply ran into the output-token limit in the middle of a tool call: its arguments are cut off. Running
             // it would act on half a file, and sending broken JSON back would poison every later request, so each
@@ -696,7 +708,8 @@ public sealed class Engine
                     lastReplyText = $"Stopped: the model's reply was cut off by its output-token limit {truncations} times in a row while it was writing a tool call. " +
                                     "Raise the output limit for this model in Settings, or ask for a smaller change.";
                     sink(new EngineEvent.Finished(usage));
-                    return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText, Stalled: true);
+                    return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText, Stalled: true,
+                                         Generation: meter.Stats(DateTimeOffset.UtcNow));
                 }
                 continue;
             }
@@ -795,7 +808,7 @@ public sealed class Engine
             {
                 sink(new EngineEvent.Finished(usage));
                 return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
-                                     Goal: goal, Stalled: stalled);
+                                     Goal: goal, Stalled: stalled, Generation: meter.Stats(DateTimeOffset.UtcNow));
             }
             if (AppendBackgroundResults(messages, BackgroundAgents))
             {
@@ -812,9 +825,10 @@ public sealed class Engine
             finalText = report;
             lastReplyText = report;
         }
+        var generation = meter.Stats(DateTimeOffset.UtcNow); // (the wrap-up report above is outside the meter, as on the Mac)
         sink(new EngineEvent.Finished(usage));
         return new RunResult(messages, usage, denied, finalText, lastPromptTokens, HitIterationLimit: true,
-                             LastReply: lastReplyText);
+                             LastReply: lastReplyText, Generation: generation);
     }
 
     /// <summary>Whether a reply that announced a next step actually hands the turn back to the person ("… let me know
