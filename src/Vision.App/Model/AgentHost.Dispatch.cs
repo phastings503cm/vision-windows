@@ -66,7 +66,7 @@ public sealed partial class AgentHost
         var preset = Config.AsPreset == PermissionPreset.FullAccess ? PermissionPreset.WorkspaceWrite : Config.AsPreset;
         var vm = NewSession(folder, preset, select: false);
         var title = TextUtil.Prefix(request.Title.Trim(), 120);
-        if (title.Length > 0) RenameSession(vm.Id, title);
+        if (title.Length > 0) RenameSession(vm.Id, title, TitleSource.Fixed);
         if (route is not null)
         {
             vm.RouteId = route.RouteId;

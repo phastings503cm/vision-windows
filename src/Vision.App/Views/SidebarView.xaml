@@ -117,6 +117,7 @@
                             <Grid.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="Rename…" InputGestureText="F2" Click="Rename_Click" />
+                                    <MenuItem Header="Rename with AI" Click="RenameWithAI_Click" />
                                     <MenuItem Header="Stop Agent" Click="StopSession_Click"
                                               Visibility="{Binding Running, Converter={StaticResource BoolToVisibility}}" />
                                     <MenuItem Header="Reveal Project in Explorer" Click="RevealSessionProject_Click"

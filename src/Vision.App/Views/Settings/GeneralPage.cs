@@ -159,6 +159,9 @@ public sealed class GeneralPage : UserControl
             "block of text becomes a “Pasted text” chip instead of a wall of text, so it can be read, edited or removed.",
             Ui.Toggle(config.PasteAttachmentsEnabled, on => config.PasteAttachmentsEnabled = on), Icons.Picture));
 
+        // Chats: how the model names them
+        ChatNamingSection.AddTo(page, config);
+
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
         page.Children.Add(Ui.Row("Let the agent see and use this PC",

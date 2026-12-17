@@ -113,7 +113,7 @@ public sealed partial class AgentHost
             .Select(group =>
             {
                 var vm = NewSession(group.Key.Length == 0 ? null : group.Key, select: false);
-                RenameSession(vm.Id, EarlierTasksTitle);
+                RenameSession(vm.Id, EarlierTasksTitle, TitleSource.Fixed);
                 return (vm.Id, Tasks: group.ToList());
             })
             .ToList();

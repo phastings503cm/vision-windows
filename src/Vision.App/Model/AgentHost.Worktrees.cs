@@ -48,7 +48,7 @@ public sealed partial class AgentHost
             return null;
         }
         var vm = NewSession(reference.WorktreePath, PermissionPreset.WorkspaceWrite);
-        RenameSession(vm.Id, title ?? $"Worktree · {Path.GetFileName(reference.WorktreePath)}");
+        RenameSession(vm.Id, title ?? $"Worktree · {Path.GetFileName(reference.WorktreePath)}", title is null ? TitleSource.Auto : TitleSource.User);
         lock (_chatWorktrees) _chatWorktrees[vm.Id] = reference;
         var text = $"🌿 This chat works in its own worktree: {reference.WorktreePath}, on branch “{reference.Branch}” cut from " +
                    $"“{reference.BaseBranch}”. Nothing here touches the main checkout until you merge it back. When the work is done, " +
