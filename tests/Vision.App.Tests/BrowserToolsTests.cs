@@ -53,14 +53,15 @@ public sealed class BrowserToolsTests : IDisposable
         public Task<string?> PageUrlAsync(BrowserChat chat, long? tab, CancellationToken cancellationToken) => Task.FromResult<string?>(url);
     }
 
-    private AgentHost MakeHost(IBrowserBackend? browser, bool on = true)
+    /// <param name="lookForIt">Leave the browser to the host: Ludworks Browser where it is installed (LWB_BROWSER).</param>
+    private AgentHost MakeHost(IBrowserBackend? browser, bool on = true, bool lookForIt = false)
     {
         var config = new AppConfig(Settings);
         config.Activate(new ProviderProfile(ProviderKind.OpenAICompat, "stub", "http://stub.test/v1", "stub-model"));
         config.Preset = PermissionPreset.WorkspaceWrite.RawValue();
         config.ComputerToolsEnabled = false;
         config.BrowserToolsEnabled = on;
-        return new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
+        var host = new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
             queueFile: Path.Combine(_dir, "task-queue.json"),
             skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),
             vault: new CredentialVault(Path.Combine(_dir, "vault"), new MemoryBlobStore()),
@@ -68,8 +69,9 @@ public sealed class BrowserToolsTests : IDisposable
         {
             HttpHandlerForTesting = _server,
             RetryPolicy = new RetryPolicy { Delay = _ => TimeSpan.FromMilliseconds(50) },
-            Browser = browser,
         };
+        if (!lookForIt) host.Browser = browser;
+        return host;
     }
 
     private static async Task WaitUntil(string what, Func<bool> condition, double seconds = 15)
@@ -157,6 +159,41 @@ public sealed class BrowserToolsTests : IDisposable
         {
             host.StopAll();
             await Task.Delay(50);
+        }
+    });
+
+    [Fact]
+    public void ABrowserInstalledWhileVisionRunsReachesTheChatsAlreadyOpen() => UiThread.Run(async () =>
+    {
+        var profile = Environment.GetEnvironmentVariable("LWB_PROFILE");
+        var program = Environment.GetEnvironmentVariable("LWB_BROWSER");
+        var exe = Path.Combine(_dir, "Ludworks Browser.exe");
+        Environment.SetEnvironmentVariable("LWB_PROFILE", Path.Combine(_dir, "lwb-profile"));
+        Environment.SetEnvironmentVariable("LWB_BROWSER", exe);
+        var host = MakeHost(browser: null, lookForIt: true);
+        try
+        {
+            // Installed on this PC already: there is nothing to find later.
+            if (LudworksBrowser.InstalledApp is not null) return;
+            var vm = host.NewSession(null);
+            host.Send("look something up", vm.Id);
+            await WaitUntil("first reply", () => !vm.Running && _server.Seen.Count == 1);
+            Assert.DoesNotContain(BrowserCatalog.Navigate, _server.Seen[0].Tools);
+
+            // Installed between two messages: the same chat has the tools from the next one.
+            File.WriteAllText(exe, "");
+            host.Send("and now?", vm.Id);
+            await WaitUntil("second reply", () => !vm.Running && _server.Seen.Count == 2);
+            Assert.True(HasBrowserTools(_server.Seen[1]));
+            Assert.Contains(BrowserRules.Ludworks, _server.Seen[1].System, StringComparison.Ordinal);
+            Assert.IsType<LudworksBrowser>(host.Browser);
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+            Environment.SetEnvironmentVariable("LWB_PROFILE", profile);
+            Environment.SetEnvironmentVariable("LWB_BROWSER", program);
         }
     });
 

@@ -16,9 +16,9 @@ internal static class BrowserSettings
         var config = model.Config;
         var state = Ui.Secondary("");
         page.Children.Add(Ui.Section("Your browser"));
-        page.Children.Add(Ui.Row("Let the agent use my browser (browser_* tools)",
-            "The agent drives your own Ludworks Browser — its own tabs, your signed-in sites. Acting on a page asks once per site " +
-            $"(plan mode asks every time). Needs Ludworks Browser with AI agent access on: {LudworksBrowser.AccessHint}.",
+        page.Children.Add(Ui.Row("Let the agent use my browser",
+            "The browser_* tools. The agent drives your own Ludworks Browser — its own tabs, your signed-in sites. Acting on a " +
+            $"page asks once per site (plan mode asks every time). Needs Ludworks Browser with AI agent access on: {LudworksBrowser.AccessHint}.",
             Ui.Toggle(config.BrowserToolsEnabled, on =>
             {
                 config.BrowserToolsEnabled = on;

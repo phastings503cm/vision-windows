@@ -1283,6 +1283,7 @@ public sealed partial class AgentHost : ObservableObject
             else if (!string.Equals(ModelOf(previous.Profile), profile.Model, StringComparison.Ordinal))
                 vm.Note($"The server is now serving `{profile.Model}` (was `{ModelOf(previous.Profile)}`) — switched to it, {Fmt.N(window)}-token window.");
         }
+        LookForBrowser();
         if (!_engines.TryGetValue(sessionId, out var engine) || _engineKeys.GetValueOrDefault(sessionId) != key)
         {
             engine = BuildEngine(vm, MakeChatClient(profile, sessionId), window, thinking, skillState, subagentPool);

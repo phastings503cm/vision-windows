@@ -20,7 +20,12 @@ public sealed partial class AgentHost
     {
         get
         {
-            if (!_browserChosen && _browser is null && LudworksBrowser.InstalledApp is not null) _browser = new LudworksBrowser();
+            if (!_browserChosen && _browser is null && LudworksBrowser.InstalledApp is not null)
+            {
+                _browser = new LudworksBrowser();
+                // Installed while Vision runs: chats built without it get the tools from their next message.
+                _engines.Clear();
+            }
             return _browser;
         }
         set
@@ -32,6 +37,13 @@ public sealed partial class AgentHost
 
     /// <summary>The browser_* tools are switched on and there is a browser to drive.</summary>
     public bool BrowserOn => Config.BrowserToolsEnabled && Browser is not null;
+
+    /// <summary>Before each turn, while the tools are on and Ludworks Browser hasn't been found: looks again, so a browser
+    /// installed while Vision runs reaches the chats already open (their engines are rebuilt with the tools).</summary>
+    private void LookForBrowser()
+    {
+        if (Config.BrowserToolsEnabled) _ = Browser;
+    }
 
     /// <summary>The "Using the browser" block of a chat's prompt, with its leading blank line; "" while the tools are off.</summary>
     private string BrowserPromptSection()
