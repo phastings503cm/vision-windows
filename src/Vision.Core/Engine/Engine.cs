@@ -182,6 +182,9 @@ public sealed record EngineConfig(string Model)
     public int MaxPictures { get; init; } = 8;
     /// <summary>The workspace is the app's own scratch area, not a project the user opened.</summary>
     public bool WorkspaceIsScratch { get; init; }
+    /// <summary>The chat the background processes this run starts belong to (handed to its tools as
+    /// <see cref="ToolContext.ProcessOwner"/>; a subagent keeps its parent's). Null = none.</summary>
+    public string? ProcessOwner { get; init; }
 }
 
 /// <summary>Called before each retry of a failed model call: the host re-resolves the route (the
@@ -410,6 +413,7 @@ public sealed class Engine
             Checkpoint = Checkpoints?.Current,
             Sensitive = Sensitive,
             PrivateSubagentsOnly = PrivateSubagentsOnly,
+            ProcessOwner = Config.ProcessOwner,
         };
 
         // Run one call's executor (after permission and vault checks) with the timeout that fits it.

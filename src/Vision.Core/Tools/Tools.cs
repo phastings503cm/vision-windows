@@ -73,6 +73,9 @@ public sealed record ToolContext
     /// <summary>A Sensitive chat with the shield off: every subagent task it starts counts as sensitive (it runs only on a
     /// private server).</summary>
     public bool PrivateSubagentsOnly { get; init; }
+    /// <summary>The chat whose background processes these tools may see and start (its subagents share it). Another
+    /// chat's processes read as unknown. Null = the chat of the run's async flow (<see cref="ChatProcesses.Current"/>).</summary>
+    public string? ProcessOwner { get; init; }
 }
 
 public enum FileChangeKind { Created, Modified, Deleted }

@@ -254,6 +254,8 @@ public sealed partial class AgentHost : ObservableObject
         _grants.Remove(id);
         _machineChats.Remove(id);
         ChatProcesses.Forget(id);
+        // The servers and watchers it started go with it.
+        StopChatProcesses(id);
         _vaultGrants.Remove(id);
         _autoContinuations.Remove(id);
         _agentQueuedCount.Remove(id);
@@ -566,6 +568,8 @@ public sealed partial class AgentHost : ObservableObject
                 MaxPictures = Config.PicturesPerRequest,
                 // The folder is the app's own scratch area (a chat without a project, or Agent mode's folder), not a project.
                 WorkspaceIsScratch = scratch,
+                // The background processes it starts belong to this chat: its tools see only those.
+                ProcessOwner = sessionId,
             },
             workspace, policy,
             (id, name, detail) => _dispatcher.InvokeAsync(() => AskGateAsync(sessionId, id, name, detail)).Task.Unwrap())
@@ -1803,6 +1807,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         StopAllQueues();
         foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
+        // Stop all means everything, so unlike one chat's Stop it ends the servers the chats started too.
+        foreach (var vm in Sessions.ToList()) StopChatProcesses(vm.Id);
     }
 
     /// <summary>The app is closing: cancel every run and background agent, but keep each running task

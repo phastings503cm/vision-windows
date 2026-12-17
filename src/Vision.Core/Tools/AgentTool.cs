@@ -387,6 +387,8 @@ public sealed class AgentTool : IToolExecutor
             MaxOutputTokens = settings.MaxOutputTokens,
             // Out of steps, a subagent still owes its caller a report.
             WrapUpAtLimit = true,
+            // The processes it starts belong to its chat, like its parent's: it sees and stops the same ones.
+            ProcessOwner = context.ProcessOwner,
             // On a fleet, a server that keeps failing should hand the task on, not be waited on for ever:
             // two quick retries, then the task moves to another server.
             Retry = boundedRetries

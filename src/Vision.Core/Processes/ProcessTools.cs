@@ -27,19 +27,26 @@ public static class ProcessTools
         ];
     }
 
-    /// <summary>One shared "tool" cursor for the agent loop: whatever a read (or process_start's
+    /// <summary>The chat whose processes a call may see: the run's own (its subagents share it), or failing that the
+    /// chat of the async flow the call runs in.</summary>
+    internal static string? Owner(ToolContext context) => context.ProcessOwner ?? ChatProcesses.Current;
+
+    /// <summary>One shared "tool" cursor per chat for the agent loop: whatever a read (or process_start's
     /// first-output peek) reported is consumed, so no bytes are ever sent to the model twice and the
-    /// token budget for a chatty process stays proportional to what it newly prints. Plan mode reads
-    /// on its own cursor.</summary>
+    /// token budget for a chatty process stays proportional to what it newly prints. Keyed by the owning
+    /// chat as well, so two chats never consume each other's output; plan mode reads on its own cursor.</summary>
     internal static string Reader(ToolContext context) =>
-        context.Policy.Preset == PermissionPreset.Plan ? "plan" : "tool";
+        $"{Owner(context) ?? "-"}:{(context.Policy.Preset == PermissionPreset.Plan ? "plan" : "tool")}";
+
+    /// <summary>The most output one answer shows (its tail).</summary>
+    internal const int OutputCap = 16_000;
 
     /// <summary>Keep the tail of long output (~16 KB).</summary>
-    internal static string Cap(string s, int limit = 16_000) =>
+    internal static string Cap(string s, int limit = OutputCap) =>
         s.Length > limit ? $"… [truncated {s.Length - limit} chars] …\n" + TextUtil.Suffix(s, limit) : s;
 
-    internal static string ListLines(ProcessManager manager) =>
-        string.Join("\n", manager.All().Select(p => $"- {p.SummaryLine()}"));
+    internal static string ListLines(ProcessManager manager, string? owner) =>
+        string.Join("\n", manager.All(owner).Select(p => $"- {p.SummaryLine()}"));
 }
 
 // MARK: - process_start
@@ -83,7 +90,12 @@ public sealed class ProcessStartTool(ProcessManager? manager = null) : IToolExec
         BackgroundProcess process;
         try
         {
-            process = _manager.Start(command, cwd, environment, cols, rows, context.Shell, JsonArgs.String(args, "description"));
+            process = _manager.Start(command, cwd, environment, cols, rows, context.Shell, JsonArgs.String(args, "description"),
+                ProcessTools.Owner(context));
+        }
+        catch (ProcessLimitException limit)
+        {
+            return limit.Message;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -129,9 +141,10 @@ public sealed class ProcessReadTool(ProcessManager? manager = null) : IToolExecu
     {
         var args = JsonArgs.Object(arguments);
         var id = JsonArgs.String(args, "id");
-        if (id is null || _manager.Get(id) is not { } process)
+        var owner = ProcessTools.Owner(context);
+        if (id is null || _manager.Get(id, owner) is not { } process)
         {
-            var listed = ProcessTools.ListLines(_manager);
+            var listed = ProcessTools.ListLines(_manager, owner);
             return "Error: no such process" + (listed.Length == 0 ? "" : $". Live processes:\n{listed}");
         }
         id = process.Id;
@@ -140,37 +153,69 @@ public sealed class ProcessReadTool(ProcessManager? manager = null) : IToolExecu
         if (JsonArgs.String(args, "until") is { Length: > 0 } until)
         {
             var timeout = Math.Clamp(JsonArgs.Int(args, "timeout", 20), 1, 120);
-            var deadline = DateTimeOffset.UtcNow.AddSeconds(timeout);
+            // On the awake clock: a PC that sleeps through the wait doesn't count the sleep.
+            var deadline = AwakeClock.Now + TimeSpan.FromSeconds(timeout);
             // Start at the reader's cursor so output printed before this call is matched, not skipped.
             var baseline = process.Cursor(reader) ?? process.EndOffset;
             var collected = "";
-            while (DateTimeOffset.UtcNow < deadline)
+            var droppedEarlier = false;
+            // The end of what has been searched, so a match split across two reads is still found: each pass cleans and
+            // searches only the new output plus this much of the old (not everything again, which grows without end). The
+            // overlap is kept raw and cleaned with the new output, with room to spare: a pseudo console can split an escape
+            // sequence across reads, and cleaning trims the spaces at the end of a line a later read continues.
+            var searchedTail = "";
+            var overlap = until.Length + 256;
+            bool Look(string chunk)
+            {
+                if (chunk.Length == 0) return false;
+                collected += chunk;
+                // Only the end is ever shown (capped at 16K), so a chatty process can't grow this without bound.
+                if (System.Text.Encoding.UTF8.GetByteCount(collected) > ProcessTools.OutputCap * 4)
+                {
+                    collected = TextUtil.Suffix(collected, ProcessTools.OutputCap * 2);
+                    droppedEarlier = true;
+                }
+                var searched = searchedTail + chunk;
+                if (PtyText.Clean(searched).Contains(until, StringComparison.Ordinal)) return true;
+                searchedTail = TextUtil.Suffix(searched, overlap);
+                return false;
+            }
+            string Marked() => droppedEarlier ? "… [earlier output dropped] …\n" + collected : collected;
+            while (AwakeClock.Now < deadline)
             {
                 var (chunk, end, running) = process.TailSince(baseline);
                 baseline = end;
-                collected += chunk;
-                if (PtyText.Clean(collected).Contains(until, StringComparison.Ordinal))
+                if (Look(chunk))
                 {
                     process.Consume(reader, baseline);
-                    return Finish(process, collected, until);
+                    return Finish(process, Marked(), until);
                 }
                 if (!running)
                 {
                     process.Consume(reader, baseline);
-                    return Finish(process, collected, null);
+                    return Finish(process, Marked(), null);
                 }
-                var remaining = deadline - DateTimeOffset.UtcNow;
+                var remaining = deadline - AwakeClock.Now;
                 if (remaining <= TimeSpan.Zero) break;
-                await Task.Delay(remaining < _manager.PollInterval ? remaining : _manager.PollInterval, cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await Task.Delay(remaining < _manager.PollInterval ? remaining : _manager.PollInterval, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Stopped: say so at once, with what came in while waiting (a subagent its parent stopped reads this).
+                    process.Consume(reader, baseline);
+                    return $"Stopped waiting for \"{until}\" from {id}.\nOutput seen while waiting:\n{ProcessTools.Cap(PtyText.Clean(Marked()))}";
+                }
             }
             // One last look: the line may have landed during the final sleep.
             var (last, lastEnd, _) = process.TailSince(baseline);
             baseline = lastEnd;
-            collected += last;
-            var cleaned = PtyText.Clean(collected);
+            var matchedLast = Look(last);
+            var cleaned = PtyText.Clean(Marked());
             process.Consume(reader, baseline);
-            if (cleaned.Contains(until, StringComparison.Ordinal)) return Finish(process, collected, until);
+            if (matchedLast) return Finish(process, Marked(), until);
             var state = process.IsRunning
                 ? "It is still running — keep waiting with a longer timeout, or check whether it is stuck at a prompt (process_write may unblock it)."
                 : "The process has exited.";
@@ -259,7 +304,7 @@ public sealed class ProcessWriteTool(ProcessManager? manager = null) : IToolExec
     {
         var args = JsonArgs.Object(arguments);
         var id = JsonArgs.String(args, "id");
-        if (id is null || _manager.Get(id) is not { } process)
+        if (id is null || _manager.Get(id, ProcessTools.Owner(context)) is not { } process)
             return $"Error: no such process '{id ?? "?"}' — check process_list.";
         id = process.Id;
         if (!process.IsRunning)
@@ -322,7 +367,7 @@ public sealed class ProcessStopTool(ProcessManager? manager = null) : IToolExecu
         var args = JsonArgs.Object(arguments);
         var id = JsonArgs.String(args, "id");
         if (string.IsNullOrWhiteSpace(id)) return "Error: id is required.";
-        if (_manager.Get(id) is not { } process) return $"Error: no such process '{id}'.";
+        if (_manager.Get(id, ProcessTools.Owner(context)) is not { } process) return $"Error: no such process '{id}'.";
         process.Stop(kill: JsonArgs.Bool(args, "force", false));
         await process.WaitForExitAsync(ExitWait, cancellationToken).ConfigureAwait(false);
         return $"Stopped {process.Id}.";
@@ -339,12 +384,12 @@ public sealed class ProcessListTool(ProcessManager? manager = null) : IToolExecu
     public string Name => ToolName;
 
     public ToolSpec Spec { get; } = new(ToolName,
-        "List background processes: id, state, pid, age, command. Use it to recover ids after a break or in a subagent.",
+        "List this chat's background processes: id, state, pid, age, command. Use it to recover ids after a break or in a subagent.",
         """{"type":"object","properties":{}}""");
 
     public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
-        var lines = ProcessTools.ListLines(_manager);
+        var lines = ProcessTools.ListLines(_manager, ProcessTools.Owner(context));
         return Task.FromResult<ToolResult>(lines.Length == 0 ? "No background processes." : $"Background processes:\n{lines}");
     }
 }
