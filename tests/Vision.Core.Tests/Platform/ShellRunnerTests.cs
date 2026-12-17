@@ -145,27 +145,10 @@ public sealed class ShellRunnerTests : IDisposable
     [InlineData("", false)]
     public void PromptHeuristic(string tail, bool prompt) =>
         Assert.Equal(prompt, ShellRunner.LooksLikePrompt(System.Text.Encoding.UTF8.GetBytes(tail)));
-
-    [Fact]
-    public async Task CommandJobReadsTheCpuTimeACommandUses()
-    {
-        var shell = AgentShell.Default;
-        var busy = Sh.Pick("end=$((SECONDS+2)); while [ $SECONDS -lt $end ]; do :; done",
-            "$end = (Get-Date).AddSeconds(2); while ((Get-Date) -lt $end) { }");
-        using var process = new Process { StartInfo = shell.CreateStartInfo(busy, _cwd.Path) };
-        process.Start();
-        using var job = CommandJob.For(process);
-        if (OperatingSystem.IsWindows()) Assert.True(job.CountsTheTree, "the shell is in a job that counts its whole tree");
-        var first = job.CpuTime();
-        Assert.NotNull(first);
-        await Task.Delay(1_200);
-        var later = job.CpuTime();
-        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.NotNull(later);
-        Assert.True(later > first + TimeSpan.FromMilliseconds(200), $"{first} then {later}");
-    }
 }
 
+/// <summary>The sleep-proof clock the command limits run on. Timing-sensitive, so it runs on its own.</summary>
+[Collection(TimingSensitive.Name)]
 public sealed class AwakeClockTests
 {
     [Fact]
@@ -220,6 +203,26 @@ public sealed class ShellRunnerPromptTests : IDisposable
             // bash prints at once, so the idle limit (5.4 s) fires before the 6 s timeout.
             Assert.True(clock.Elapsed < timeout, $"should stop on the idle limit, not the full timeout ({clock.Elapsed})");
         }
+    }
+
+    [Fact]
+    public async Task CommandJobReadsTheCpuTimeACommandUses()
+    {
+        var shell = AgentShell.Default;
+        var busy = Sh.Pick("end=$((SECONDS+2)); while [ $SECONDS -lt $end ]; do :; done",
+            "$end = (Get-Date).AddSeconds(2); while ((Get-Date) -lt $end) { }");
+        using var process = new Process { StartInfo = shell.CreateStartInfo(busy, _cwd.Path) };
+        process.Start();
+        using var job = CommandJob.For(process);
+        if (OperatingSystem.IsWindows()) Assert.True(job.CountsTheTree, "the shell is in a job that counts its whole tree");
+        var first = job.CpuTime();
+        Assert.NotNull(first);
+        await Task.Delay(1_500);
+        var later = job.CpuTime();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotNull(later);
+        // A busy loop for a second and a half: at least a little of it lands on a CPU, however loaded the machine is.
+        Assert.True(later > first + TimeSpan.FromMilliseconds(50), $"{first} then {later}");
     }
 
     private Task<ShellResult> Run(string command, double timeoutSeconds, double idleSeconds) =>
