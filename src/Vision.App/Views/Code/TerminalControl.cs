@@ -207,7 +207,8 @@ public sealed class TerminalControl : FrameworkElement
         var foreground = ThemeColor("TextFillColorPrimaryBrush", dark ? Colors.White : Color.FromRgb(0x1A, 0x1A, 0x1A));
         foreground.A = 255;
         var selectionBack = ThemeColor("AccentFillColorSelectedTextBackgroundBrush", Color.FromRgb(0x00, 0x78, 0xD4));
-        var selectionFore = Colors.White;
+        var selectionFore = ThemeColor("TextOnAccentFillColorPrimaryBrush", Colors.White);
+        selectionFore.A = 255;
         dc.DrawRectangle(Brush(background), null, new Rect(RenderSize));
         if (_session is not { } session) return;
 

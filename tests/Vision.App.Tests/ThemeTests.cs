@@ -84,7 +84,13 @@ public sealed class ThemeTests : IDisposable
             Assert.Equal(Rgb(0x8AB4F8, 0xE6), ColorOf(resources, "AccentFillColorSecondaryBrush"));
             Assert.Equal(Rgb(0x8AB4F8, 0xCC), ColorOf(resources, "AccentFillColorTertiaryBrush"));
             Assert.Equal(Rgb(0x8AB4F8), Assert.IsType<Color>(resources["SystemAccentColor"]));
+            // Fluent's own names for what it draws in the accent: selection in a text box, a selected list item.
+            Assert.Equal(Rgb(0x8AB4F8), ColorOf(resources, "TextControlSelectionHighlightColor"));
+            Assert.Equal(Rgb(0x8AB4F8), ColorOf(resources, "ListBoxItemSelectedBackgroundThemeBrush"));
+            Assert.Equal(Rgb(0x0B1A33), ColorOf(resources, "ListBoxItemSelectedForegroundThemeBrush"));
             Assert.Equal(Rgb(0x0B1A33), ColorOf(resources, "TextOnAccentFillColorPrimaryBrush"));
+            // Selected text sits on the accent: dark on Graphite's light blue, not white.
+            Assert.Equal(Rgb(0x0B1A33), ColorOf(resources, "TextOnAccentFillColorSelectedTextBrush"));
             Assert.False(resources.Contains("TextFillColorPrimaryBrush")); // Graphite keeps Windows' text colour
             return Task.CompletedTask;
         });
@@ -100,6 +106,7 @@ public sealed class ThemeTests : IDisposable
             service.ApplyColorTheme(ThemeCatalog.Theme("fjord"), "system");
 
             Assert.Equal(Rgb(0xECEFF4), ColorOf(resources, "TextFillColorPrimaryBrush"));
+            Assert.Equal(Rgb(0xECEFF4), ColorOf(resources, "WindowForeground")); // what text without a colour of its own inherits
             Assert.Equal(Rgb(0xECEFF4, 0xC0), ColorOf(resources, "TextFillColorSecondaryBrush"));
             Assert.Equal(Rgb(0xECEFF4, 0x8C), ColorOf(resources, "TextFillColorTertiaryBrush"));
             return Task.CompletedTask;

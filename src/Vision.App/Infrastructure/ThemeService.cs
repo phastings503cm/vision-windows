@@ -189,6 +189,19 @@ public sealed partial class ThemeService
         "CheckBoxCheckBackgroundFillChecked", "CheckBoxCheckBackgroundStrokeChecked", "RadioButtonOuterEllipseCheckedFill",
         "RadioButtonOuterEllipseCheckedStroke", "SliderTrackValueFill", "SliderThumbBackground", "ProgressBarForeground",
         "HyperlinkForeground",
+        // Fluent's own names for the rest of what it draws in the accent: selection in text boxes (drawn see-through),
+        // focus underlines, list and menu selection pills, toggles and checks in their other states, link buttons.
+        "TextControlSelectionHighlightColor", "TextControlBorderBrushFocused", "TextControlElevationBorderFocusedBrush",
+        "TextControlFocusedBorderBrush", "ComboBoxBorderBrushFocused", "DatePickerBorderBrushFocused", "DatePickerFocusedBorderBrush",
+        "ComboBoxItemPillFillBrush", "ListViewItemPillFillBrush", "NavigationViewSelectionIndicatorForeground",
+        "TreeViewItemSelectionIndicatorForeground", "ListBoxItemSelectedBackgroundThemeBrush",
+        "ListBoxItemSelectedBackgroundPointerOverThemeBrush", "ListBoxItemSelectedBackgroundPressedThemeBrush",
+        "ListBoxItemBackgroundSelectedPressedThemeBrush", "DataGridRowSelectedBackgroundThemeBrush", "ToggleButtonBackgroundChecked",
+        "ToggleSwitchStrokeOn", "CheckBoxCheckBackgroundFillIndeterminate", "CheckBoxCheckBackgroundStrokeIndeterminate",
+        "CheckBoxCheckBackgroundStrokeCheckedPointerOver", "CheckBoxCheckBackgroundStrokeCheckedPressed",
+        "RadioButtonOuterEllipseCheckedStrokePointerOver", "RadioButtonCheckOuterEllipseCheckedStrokePressed",
+        "HyperlinkButtonForeground", "ProgressRingForegroundThemeBrush", "SystemFillColorAttentionBrush",
+        "CalendarViewSelectedBackground", "CalendarViewSelectedBorderBrush", "CalendarViewTodayBackground",
     ];
 
     /// <summary>The same, pointed at (90 %).</summary>
@@ -197,6 +210,9 @@ public sealed partial class ThemeService
         "AccentFillColorSecondaryBrush", "AccentButtonBackgroundPointerOver", "ToggleSwitchFillOnPointerOver",
         "CheckBoxCheckBackgroundFillCheckedPointerOver", "RadioButtonOuterEllipseCheckedFillPointerOver",
         "SliderTrackValueFillPointerOver", "SliderThumbBackgroundPointerOver", "HyperlinkForegroundPointerOver",
+        "ToggleButtonBackgroundCheckedPointerOver", "ToggleSwitchStrokeOnPointerOver", "CheckBoxCheckBackgroundFillIndeterminatePointerOver",
+        "CheckBoxCheckBackgroundStrokeIndeterminatePointerOver", "RadioButtonCheckOuterEllipseCheckedFillPointerOver",
+        "HyperlinkButtonForegroundPointerOver",
     ];
 
     /// <summary>The same, pressed (80 %).</summary>
@@ -205,6 +221,9 @@ public sealed partial class ThemeService
         "AccentFillColorTertiaryBrush", "AccentTextFillColorTertiaryBrush", "AccentButtonBackgroundPressed",
         "ToggleSwitchFillOnPressed", "CheckBoxCheckBackgroundFillCheckedPressed", "RadioButtonOuterEllipseCheckedFillPressed",
         "SliderTrackValueFillPressed", "SliderThumbBackgroundPressed", "HyperlinkForegroundPressed",
+        "ToggleButtonBackgroundCheckedPressed", "CheckBoxCheckBackgroundFillIndeterminatePressed",
+        "CheckBoxCheckBackgroundStrokeIndeterminatePressed", "RadioButtonCheckOuterEllipseCheckedFillPressed",
+        "HyperlinkButtonForegroundPressed",
     ];
 
     /// <summary>Colour keys for the accent (for brushes that build on them).</summary>
@@ -219,6 +238,9 @@ public sealed partial class ThemeService
     [
         "TextOnAccentFillColorPrimaryBrush", "AccentButtonForeground", "AccentButtonForegroundPointerOver",
         "CheckBoxCheckGlyphForegroundChecked", "RadioButtonCheckGlyphFill", "ToggleSwitchKnobFillOn",
+        "TextOnAccentFillColorSelectedTextBrush", "CheckBoxCheckGlyphForeground", "ToggleButtonForegroundChecked",
+        "ToggleSwitchKnobFillOnPointerOver", "ToggleSwitchKnobFillOnPressed", "DataGridRowSelectedForegroundThemeBrush",
+        "CalendarViewTodayForeground", "ListBoxItemSelectedForegroundThemeBrush",
     ];
 
     /// <summary>Text, for a theme with a text colour of its own.</summary>
@@ -229,6 +251,12 @@ public sealed partial class ThemeService
         "ComboBoxItemForeground", "MenuFlyoutItemForeground", "MenuItemForeground", "CheckBoxForegroundUnchecked",
         "CheckBoxForegroundChecked", "RadioButtonForeground", "ToggleSwitchContentForeground", "ListBoxItemForeground",
         "ListViewItemForeground", "TreeViewItemForeground", "ExpanderHeaderForeground", "ToolTipForeground",
+        // The window's own text colour, which every TextBlock without one of its own inherits, and the rest of Fluent's.
+        "WindowForeground", "ContextMenuForeground", "MenuBarForeground", "ComboBoxForegroundFocused", "ComboBoxForegroundPressed",
+        "ComboBoxForegroundFocusedPressed", "ComboBoxDropDownForeground", "LabelForeground", "ToggleButtonForeground",
+        "RepeatButtonForeground", "CardForeground", "CardForegroundPointerOver", "GroupBoxHeaderForeground", "ToolTipForegroundBrush",
+        "ContentDialogForeground", "MessageBoxForeground", "DataGridColumnHeaderForeground", "GridViewColumnHeaderForeground",
+        "TabViewForeground", "PageForeground", "FrameForeground",
     ];
 
     /// <summary>The theme's colours and typeface as resources, light or dark (in high contrast only the app's own names, from
