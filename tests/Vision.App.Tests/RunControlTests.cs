@@ -354,11 +354,38 @@ public sealed class RunControlTests : RunControlHarness
         Assert.Contains(notices, n => n.StartsWith("Interrupted:", StringComparison.Ordinal) && n.Contains("continue", StringComparison.Ordinal)
                                       && n.Contains("back in the box", StringComparison.Ordinal));
         Assert.Null(next.Log.Session(vm.Id)!.TurnStartedAt); // said once
+        next.WaitForSteerWrites();
+        Assert.True(File.Exists(SteerFile(vm.Id))); // kept until the box has it: the chat may not be opened before the next quit
         Assert.Equal("and the tests", next.TakeReturnedDraft(vm.Id)?.Text); // the unread message is back in the box
+        next.WaitForSteerWrites();
         Assert.False(File.Exists(SteerFile(vm.Id)));
         // Not "running" for ever: the launch settled the prompt the quit cut off.
         await WaitUntil("settled", () => next.PromptStore.Load(vm.Id)?.LastOrDefault()?.Outcome == PromptOutcome.Stopped);
         Assert.Equal(PromptOutcome.Stopped, Assert.Single(next.PromptsOf(chat)).Outcome);
+    });
+
+    [Fact]
+    public void WordsBackInTheBoxThatNobodyTookAreThereAtTheNextLaunch() => Run(async host =>
+    {
+        Server.Reset((_, n) => n == 1 ? new FakeReply.Slow(TimeSpan.FromSeconds(10), "late") : new FakeReply.Text("Done."));
+        var vm = Chat(host, select: false);
+        host.Send("start", vm.Id);
+        await WaitUntil("request in flight", () => Server.Seen.Count == 1);
+        Assert.NotNull(host.Steer(vm.Id, "and the changelog"));
+        host.StopSession(vm.Id);
+        await WaitUntil("stopped", () => !vm.Running);
+        // Back in the box, and the chat was never opened to take it before the app quit.
+        host.WaitForSteerWrites();
+        Assert.Equal("and the changelog", File.ReadAllText(SteerFile(vm.Id)));
+
+        var next = MakeHost();
+        Assert.Equal("and the changelog", next.TakeReturnedDraft(vm.Id)?.Text);
+        // Stopped, not cut off: no "Interrupted" notice.
+        var chat = Assert.Single(next.Sessions, s => s.Id == vm.Id);
+        next.Hydrate(chat);
+        Assert.DoesNotContain(Texts(chat, MessageRole.Notice), n => n.StartsWith("Interrupted:", StringComparison.Ordinal));
+        next.WaitForSteerWrites();
+        Assert.False(File.Exists(SteerFile(vm.Id)));
     });
 
     [Fact]

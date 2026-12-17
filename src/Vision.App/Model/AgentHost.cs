@@ -1790,6 +1790,7 @@ public sealed partial class AgentHost : ObservableObject
     {
         var generation = BeginRun(vm, turn: false);
         vm.Activity = "Writing a skill…";
+        var failed = false;
         try
         {
             var generated = await GenerateSkillAsync(goal, vm, ct: ct);
@@ -1812,10 +1813,12 @@ public sealed partial class AgentHost : ObservableObject
         }
         catch (SensitivityRefusalException refused)
         {
+            failed = true;
             vm.Note(refused.Message, MessageRole.Error);
         }
         catch (Exception error)
         {
+            failed = true;
             vm.Note($"Couldn't write the skill: {Describe(error)}", MessageRole.Error);
         }
         finally
@@ -1823,8 +1826,8 @@ public sealed partial class AgentHost : ObservableObject
             if (IsCurrentRun(vm, generation))
             {
                 EndRun(vm);
-                // Sent while it wrote: nothing read it, so it goes next (or back in the box after a Stop).
-                SettleLeftoverSteering(vm, sendNow: !ct.IsCancellationRequested);
+                // Sent while it wrote: nothing read it, so it goes next (or back in the box after a Stop or an error).
+                SettleLeftoverSteering(vm, sendNow: !ct.IsCancellationRequested && !failed);
             }
         }
     }

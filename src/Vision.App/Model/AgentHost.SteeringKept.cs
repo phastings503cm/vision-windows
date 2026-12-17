@@ -11,6 +11,8 @@ namespace Vision.App.Model;
 //  * a run that ended by itself sends what was left as the next turn; one that was stopped (or failed) puts it back in the box
 //  * until the agent reads it, a copy is kept on disk (drafts\<chat id>.steer.txt beside the conversations), and the next
 //    launch puts it back in the chat's box
+//  * words that went back to a box stay in that file too until the composer has them, so a chat nobody opened before the next
+//    quit still gets them back
 // The words reach the composer through TakeReturnedDraft / ReturnedDraftChanged.
 
 /// <summary>Words (and the files and pictures that went with them) handed back to a chat's composer.</summary>
@@ -27,7 +29,13 @@ public sealed partial class AgentHost
     public event Action<string>? ReturnedDraftChanged;
 
     /// <summary>What went back to the chat's box, taken (the composer puts it in front of whatever it holds); null when nothing did.</summary>
-    public ReturnedDraft? TakeReturnedDraft(string chatId) => _returnedDrafts.Remove(chatId, out var draft) ? draft : null;
+    public ReturnedDraft? TakeReturnedDraft(string chatId)
+    {
+        if (!_returnedDrafts.Remove(chatId, out var draft)) return null;
+        // The composer has it now: the copy on disk keeps only what still waits in a turn.
+        KeepWaitingSteers(chatId);
+        return draft;
+    }
 
     /// <summary>Put words (and attachments) back in the chat's box, in front of anything already waiting to go back.</summary>
     private void ReturnToBox(SessionVM vm, string text, IReadOnlyList<MessageAttachment>? attachments = null)
@@ -40,6 +48,8 @@ public sealed partial class AgentHost
             attachments = [.. attachments, .. earlier.Attachments];
         }
         _returnedDrafts[vm.Id] = new ReturnedDraft(text, attachments);
+        // Kept on disk until the composer takes it: the chat may not be opened before the app quits.
+        KeepWaitingSteers(vm.Id);
         ReturnedDraftChanged?.Invoke(vm.Id);
     }
 
@@ -51,7 +61,8 @@ public sealed partial class AgentHost
         IReadOnlyList<SteerMessage> leftovers;
         lock (_steering) leftovers = _steering.TryGetValue(vm.Id, out var inbox) ? inbox.TakeRemaining() : [];
         if (leftovers.Count == 0) return;
-        ForgetWaitingSteers(vm.Id);
+        // Nothing waits in the turn any more (what goes back to the box is kept again by ReturnToBox).
+        KeepWaitingSteers(vm.Id);
         // Their bubbles go: the words come back as the next prompt, or in the box.
         var ids = leftovers.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var bubble in vm.Entries.Where(e => ids.Contains(e.Id)).ToList()) vm.Entries.Remove(bubble);
@@ -135,20 +146,23 @@ public sealed partial class AgentHost
         }
     }
 
-    /// <summary>Keep what was sent into the chat's running turn and not read yet on disk: until the agent reads it, it is nowhere
-    /// but in memory, and a turn can sit in one tool call for many minutes. Called whenever what is waiting changes; nothing
-    /// waiting forgets the file.</summary>
+    /// <summary>Keep what the chat's box is owed on disk: what was sent into its running turn and not read yet (until the agent
+    /// reads it, it is nowhere but in memory, and a turn can sit in one tool call for many minutes), after anything that went back
+    /// to the box and the composer hasn't taken. Called whenever either changes; nothing owed forgets the file.</summary>
     private void KeepWaitingSteers(string chatId)
     {
         if (Session(chatId) is null) return;
         IReadOnlyList<SteerMessage> waiting;
         lock (_steering) waiting = _steering.TryGetValue(chatId, out var inbox) ? inbox.WaitingMessages : [];
-        if (waiting.Count == 0)
+        var parts = new List<string>();
+        if (_returnedDrafts.TryGetValue(chatId, out var back)) parts.Add(SteerText(back.Text, back.Attachments));
+        parts.AddRange(waiting.Select(m => SteerText(m.Text, m.Attachments)));
+        var text = string.Join("\n\n", parts.Where(t => t.Length > 0));
+        if (text.Length == 0)
         {
             ForgetWaitingSteers(chatId);
             return;
         }
-        var text = string.Join("\n\n", waiting.Select(SteerText).Where(t => t.Length > 0));
         var path = SteersFile(chatId);
         QueueSteerWrite(() =>
         {
@@ -159,9 +173,9 @@ public sealed partial class AgentHost
         });
     }
 
-    /// <summary>A waiting message as the box gets it back: its words, and the name of each file or picture that went with it.</summary>
-    private static string SteerText(SteerMessage message) =>
-        string.Join("\n", new[] { message.Text }.Concat(message.Attachments.Select(a => $"[attached: {a.Name}]")).Where(t => t.Length > 0));
+    /// <summary>Words as the box gets them back after a quit: the words, and the name of each file or picture that went with them.</summary>
+    private static string SteerText(string text, IReadOnlyList<MessageAttachment> attachments) =>
+        string.Join("\n", new[] { text }.Concat(attachments.Select(a => $"[attached: {a.Name}]")).Where(t => t.Length > 0));
 
     /// <summary>Nothing is waiting in this chat's turn any more (read, sent, back in the box, the chat deleted).</summary>
     private void ForgetWaitingSteers(string chatId)
@@ -170,8 +184,9 @@ public sealed partial class AgentHost
         QueueSteerWrite(() => File.Delete(path));
     }
 
-    /// <summary>At launch: messages sent into a turn that the agent hadn't read when the app quit go back into their chats' boxes.
-    /// Each file goes either way. Returns the chats that got one back.</summary>
+    /// <summary>At launch: messages sent into a turn that the agent hadn't read when the app quit (and words that had gone back to a
+    /// box the composer never took) go back into their chats' boxes. A file stays until the composer takes its words; one for a
+    /// chat that is gone, or with nothing in it, goes. Returns the chats that got one back.</summary>
     private IReadOnlySet<string> RestoreWaitingSteers()
     {
         var restored = new HashSet<string>(StringComparer.Ordinal);
@@ -197,7 +212,7 @@ public sealed partial class AgentHost
                     ReturnToBox(vm, text);
                     restored.Add(id);
                 }
-                File.Delete(file);
+                else File.Delete(file);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
