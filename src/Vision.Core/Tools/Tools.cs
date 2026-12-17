@@ -147,6 +147,9 @@ public sealed class ToolRegistry
     /// Added by the app next to a <see cref="Core.BackgroundAgents"/> pool.</summary>
     public static IReadOnlyList<IToolExecutor> BackgroundAgentTools() => [new AgentStatusTool(), new AgentStopTool()];
 
+    /// <summary>The browser_* tools for one chat, sent to <paramref name="backend"/> (see <see cref="BrowserTool"/>).</summary>
+    public static IReadOnlyList<IToolExecutor> BrowserTools(IBrowserBackend backend, BrowserChat chat) => BrowserTool.All(backend, chat);
+
     /// <summary>The built-in tool set. The agent tool is only offered at the top level: subagents
     /// don't spawn subagents (keeps the permission surface and cost predictable). <paramref name="pool"/>
     /// is the chat's subagent servers, which the agent tool lists.</summary>

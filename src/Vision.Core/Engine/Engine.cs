@@ -422,6 +422,8 @@ public sealed class Engine
             if (Cache?.TryGet(call.Name, call.Arguments, Workspace, ResolvePath, messages.Count) is { } cached) return cached;
             // A (foreground) subagent is a whole task, not a quick tool call.
             var timeout = call.Name is AgentTool.ToolName or DelegateTool.ToolName && Config.ToolTimeout < SubagentTimeout ? SubagentTimeout : Config.ToolTimeout;
+            // A browser call may wait for the browser to start, or for the user to let Vision in: it gets its own, longer limit.
+            timeout = BrowserTool.TimeoutFor(executor, timeout);
             var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;
