@@ -19,22 +19,27 @@ public sealed class ThemesPage : UserControl
     private const double CardMax = 280;
     private const double Gap = 16;
 
-    private readonly AppModel _model;
+    private readonly AppConfig _config;
     private readonly StackPanel _page = new() { MaxWidth = 760 };
     private readonly List<WrapPanel> _grids = [];
     private double _cardWidth = CardMax;
 
-    public ThemesPage(AppModel model)
+    public ThemesPage(AppModel model) : this(model.Config)
     {
-        _model = model;
+    }
+
+    /// <summary>The page over <paramref name="config"/> alone (the tests make one without an app).</summary>
+    internal ThemesPage(AppConfig config)
+    {
+        _config = config;
         Build();
         Content = Ui.Scroll(_page);
         Loaded += (_, _) =>
         {
-            _model.Config.PropertyChanged -= OnConfigChanged;
-            _model.Config.PropertyChanged += OnConfigChanged;
+            _config.PropertyChanged -= OnConfigChanged;
+            _config.PropertyChanged += OnConfigChanged;
         };
-        Unloaded += (_, _) => _model.Config.PropertyChanged -= OnConfigChanged;
+        Unloaded += (_, _) => _config.PropertyChanged -= OnConfigChanged;
     }
 
     /// <summary>The theme cards on the page, in catalog order (for the tests).</summary>
@@ -57,7 +62,7 @@ public sealed class ThemesPage : UserControl
     {
         _page.Children.Clear();
         _grids.Clear();
-        var config = _model.Config;
+        var config = _config;
         var current = ThemeCatalog.Theme(config.ColorTheme);
 
         // Header: what's chosen, how to flip through them, and the way back to the default.
@@ -189,8 +194,8 @@ public sealed class ThemesPage : UserControl
     /// <summary>Make <paramref name="theme"/> the app's (saved; ThemeService follows the setting).</summary>
     internal void Choose(AppTheme theme)
     {
-        if (_model.Config.ColorTheme == theme.Id) return;
-        _model.Config.ColorTheme = theme.Id;
+        if (_config.ColorTheme == theme.Id) return;
+        _config.ColorTheme = theme.Id;
     }
 
     /// <summary>A radio button that is only its content (the card draws its own selection).</summary>
