@@ -57,6 +57,19 @@ public sealed class LocalApiServer : IAsyncDisposable
 
     public const string Product = "Vision for Windows";
 
+    /// <summary>How long a client may stay silent mid-request (or not take the response) before its connection is dropped.
+    /// Re-armed for every read and every write, like a socket's receive and send timeouts.</summary>
+    public TimeSpan SocketTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>The most connections served at once; past it, a newly accepted one is closed straight away, so local
+    /// clients that connect and never finish can't pile up sockets and request buffers.</summary>
+    public int MaxConnections { get; init; } = 128;
+
+    private int _open;
+
+    /// <summary>Connections being served right now.</summary>
+    public int OpenConnections => Volatile.Read(ref _open);
+
     // MARK: Lifecycle
 
     /// <summary>Start listening on loopback. Returns the bound port.</summary>
@@ -124,6 +137,12 @@ public sealed class LocalApiServer : IAsyncDisposable
             {
                 break;
             }
+            if (Interlocked.Increment(ref _open) > MaxConnections)
+            {
+                Interlocked.Decrement(ref _open);
+                client.Dispose();
+                continue;
+            }
             _ = Task.Run(() => HandleAsync(client, token), CancellationToken.None);
         }
     }
@@ -136,18 +155,21 @@ public sealed class LocalApiServer : IAsyncDisposable
     {
         using (client)
         {
+            // A silent or stalled client (connects and sends nothing, stops mid-body, never reads the answer) gives up its
+            // connection after the socket timeout; it holds no thread meanwhile, the I/O is asynchronous.
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
             try
             {
                 // Loopback only: the listener is bound to 127.0.0.1, so anything accepted is from this PC. (A socket bound
                 // that way cannot be reached from another machine at all.)
                 using var stream = client.GetStream();
-                stream.ReadTimeout = 30_000;
                 var buffer = new List<byte>();
                 var chunk = new byte[64 * 1024];
                 HttpRequest? request = null;
                 while (true)
                 {
-                    var read = await stream.ReadAsync(chunk, token).ConfigureAwait(false);
+                    idle.CancelAfter(SocketTimeout);
+                    var read = await stream.ReadAsync(chunk, idle.Token).ConfigureAwait(false);
                     if (read <= 0) break;
                     buffer.AddRange(chunk.AsSpan(0, read).ToArray());
                     if (buffer.Count > MaxRequestBytes) return;
@@ -157,7 +179,8 @@ public sealed class LocalApiServer : IAsyncDisposable
                     while (request is not null && request.Body.Length < request.ContentLength)
                     {
                         if (buffer.Count > MaxRequestBytes) return;
-                        var more = await stream.ReadAsync(chunk, token).ConfigureAwait(false);
+                        idle.CancelAfter(SocketTimeout);
+                        var more = await stream.ReadAsync(chunk, idle.Token).ConfigureAwait(false);
                         if (more <= 0) return;
                         buffer.AddRange(chunk.AsSpan(0, more).ToArray());
                         if (SplitHttp(buffer) is not var (newHead, newBody)) return;
@@ -166,13 +189,20 @@ public sealed class LocalApiServer : IAsyncDisposable
                     break;
                 }
                 if (request is null) return;
+                // The model may take as long as it takes: the clock is off while the answer is made.
+                idle.CancelAfter(Timeout.InfiniteTimeSpan);
                 var response = await RouteAsync(request, token).ConfigureAwait(false);
-                await stream.WriteAsync(response, token).ConfigureAwait(false);
-                await stream.FlushAsync(token).ConfigureAwait(false);
+                idle.CancelAfter(SocketTimeout);
+                await stream.WriteAsync(response, idle.Token).ConfigureAwait(false);
+                await stream.FlushAsync(idle.Token).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
             {
-                // A client that hung up is ordinary.
+                // A client that hung up (or went silent) is ordinary.
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _open);
             }
         }
     }
