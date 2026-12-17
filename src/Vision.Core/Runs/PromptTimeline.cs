@@ -490,18 +490,22 @@ public sealed class PromptTimelineStore
         var settled = 0;
         foreach (var id in ChatIds())
         {
-            if (Load(id) is not { } records) continue;
-            var changed = 0;
-            foreach (var record in records.Where(r => r.Outcome == PromptOutcome.Running && r.At < before))
+            // Read and written back under the store's lock, so a chat saving its timeline meanwhile isn't overwritten.
+            lock (_lock)
             {
-                record.Outcome = PromptOutcome.Stopped;
-                record.Reason = reason;
-                changed++;
+                if (Load(id) is not { } records) continue;
+                var changed = 0;
+                foreach (var record in records.Where(r => r.Outcome == PromptOutcome.Running && r.At < before))
+                {
+                    record.Outcome = PromptOutcome.Stopped;
+                    record.Reason = reason;
+                    changed++;
+                }
+                if (changed == 0) continue;
+                // Saved under the chat's own id (the file's name is that id made safe for a file name).
+                Save(records.FirstOrDefault(r => r.ChatId.Length > 0)?.ChatId ?? id, records);
+                settled += changed;
             }
-            if (changed == 0) continue;
-            // Saved under the chat's own id (the file's name is that id made safe for a file name).
-            Save(records.FirstOrDefault(r => r.ChatId.Length > 0)?.ChatId ?? id, records);
-            settled += changed;
         }
         return settled;
     }

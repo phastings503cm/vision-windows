@@ -131,7 +131,7 @@ public sealed partial class AgentHost
     /// <summary>One turn on Claude Code. The user's row is already in the chat; this runs `claude -p` and returns what the
     /// goal loop and the queue read (the reply, the usage).</summary>
     private async Task<RunResult> ClaudeCodeTurnAsync(SessionVM vm, string modelText, IReadOnlyList<MessageAttachment> attachments,
-                                                      ProviderProfile profile, string userEntryId, CancellationToken ct)
+                                                      ProviderProfile profile, string userEntryId, CancellationToken ct, int generation)
     {
         var sessionId = vm.Id;
         var plain = vm.WorkspacePath is null;
@@ -232,10 +232,11 @@ public sealed partial class AgentHost
         var policy = new PermissionPolicy(vm.Preset, workspace);
         Func<string, string>? mapPath = wsl ? ClaudeCodeCli.FromWslPath : null;
 
-        void Sink(EngineEvent evt) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Apply(evt, sessionId));
+        // What a run Force Stop let go of still reports is dropped (its token no longer matches the chat's).
+        void Sink(EngineEvent evt) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => ApplyIfCurrent(evt, sessionId, generation));
         void Activity(string? text) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
         {
-            if (Session(sessionId) is { Running: true } live) live.Activity = text;
+            if (Session(sessionId) is { Running: true } live && IsCurrentRun(live, generation)) live.Activity = text;
         });
         void Notice(string text) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
         {
@@ -334,6 +335,8 @@ public sealed partial class AgentHost
             break;
         }
 
+        // Let go of while Claude Code worked (Force Stop): what it brought back doesn't reach the chat.
+        if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         var stream2 = outcome.Stream;
         var result = outcome.Result;
         if (stream2.Model is { } resolved) vm.TurnModel = resolved;
