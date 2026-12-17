@@ -31,6 +31,7 @@ public sealed class SettingsWindow : Window
         new(SettingsTab.ImportExport, "Import & Export", Icons.Import),
         new(SettingsTab.Plugins, "Plugins", Icons.Puzzle),
         new(SettingsTab.Mcp, "MCP Servers", Icons.Connect),
+        new(SettingsTab.Integrations, "Integrations", Icons.Key),
         new(SettingsTab.Editor, "Editor & Terminal", Icons.Code),
     ];
 
@@ -105,6 +106,7 @@ public sealed class SettingsWindow : Window
             SettingsTab.Skills => new SkillsManagerPage(_model, TakeAction()),
             SettingsTab.Plugins => new PluginsPage(_model),
             SettingsTab.Mcp => new McpServersPage(_model),
+            SettingsTab.Integrations => new IntegrationsPage(_model),
             SettingsTab.Editor => new EditorPage(_model),
             SettingsTab.Guardian => new GuardianPage(_model),
             SettingsTab.ClaudeCode => new ClaudeCodePage(_model),
