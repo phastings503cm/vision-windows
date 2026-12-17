@@ -292,8 +292,9 @@ public static class ChatExportFiles
             Title = transcript.Title,
             Rows = rows,
             Project = transcript.Cwd,
-            StartedAt = ChatRowBuilder.Time(root.Get("createdAt")) ?? rows[0].At,
-            UpdatedAt = ChatRowBuilder.Time(root.Get("updatedAt")) ?? updated ?? rows.Max(r => r.At),
+            StartedAt = ChatRowBuilder.Time(root.Get("createdAt")) ?? TranscriptStamp.Known(rows[0].At),
+            // (Rows stored without a time have none: they never stand for the chat's dates.)
+            UpdatedAt = ChatRowBuilder.Time(root.Get("updatedAt")) ?? updated ?? rows.Select(r => TranscriptStamp.Known(r.At)).Max() ?? DateTimeOffset.Now,
             From = from,
             Notes = source != ChatSource.Vision ? [$"Originally from {source.Label()}"] : [],
         };
