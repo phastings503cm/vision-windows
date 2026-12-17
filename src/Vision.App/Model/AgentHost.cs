@@ -221,6 +221,7 @@ public sealed partial class AgentHost : ObservableObject
         var vm = new SessionVM(id, "New chat", cwd, resolved);
         Sessions.Insert(0, vm);
         Log.Upsert(id, cwd, "New chat", resolved.RawValue());
+        NoteNewChatTitle(vm);
         AssignInitialChoice(vm);
         AssignInitialSensitivity(vm);
         if (select) SelectedId = id;
@@ -250,6 +251,7 @@ public sealed partial class AgentHost : ObservableObject
         _engines.Remove(id);
         _engineKeys.Remove(id);
         _transcripts.Remove(id);
+        ForgetNaming(id);
         _systemPrompts.Remove(id);
         _grants.Remove(id);
         _machineChats.Remove(id);
@@ -291,12 +293,8 @@ public sealed partial class AgentHost : ObservableObject
         PlainChat.Delete(chatId);
     }
 
-    public void RenameSession(string id, string title)
-    {
-        if (Session(id) is not { } vm) return;
-        vm.Title = title;
-        Log.Touch(id, title);
-    }
+    /// <summary>The user renamed a chat (Rename…): the title is theirs, and the harness never changes it again.</summary>
+    public void RenameSession(string id, string title) => RenameSession(id, title, TitleSource.User);
 
     /// <summary>Re-read everything a restore changed (chats, skills, memory, automations) without a restart.</summary>
     public void ReloadAfterRestore()
@@ -318,6 +316,8 @@ public sealed partial class AgentHost : ObservableObject
             var vm = new SessionVM(row.Id, row.Title, cwd, PermissionPresets.FromRaw(row.Preset) ?? PermissionPreset.WorkspaceWrite)
             {
                 UpdatedAt = row.UpdatedAt,
+                TitleSource = TitleSources.FromRaw(row.TitleSource),
+                TitleCheckedAt = row.TitleCheckedAt,
                 // The chat's own model and thinking level (null in a chat from before they were stored).
                 RouteId = row.Route,
                 Thinking = ThinkingLevels.FromRaw(row.Thinking),
@@ -1116,6 +1116,7 @@ public sealed partial class AgentHost : ObservableObject
         // How it ended, for its timeline row and the chat's task list.
         var outcome = PromptOutcome.Completed;
         string? reason = null;
+        var naming = NamingTurnStarted(vm);
         try
         {
             if (goal is not null)
@@ -1138,6 +1139,8 @@ public sealed partial class AgentHost : ObservableObject
                     reason = failure;
                 }
             }
+            // The chat's name may want to follow what the turn did (AgentHost.ChatNaming.cs).
+            ChatTurnFinished(vm, naming, goal, goalCompleted: goal is not null && outcome != PromptOutcome.NeedsYou);
         }
         catch (OperationCanceledException)
         {
@@ -1225,11 +1228,11 @@ public sealed partial class AgentHost : ObservableObject
         if (recallQuery is not null && RecallBlockFor(vm, recallQuery) is { } recalled) modelText = recalled + "\n\n" + modelText;
         // The person rewound a turn since the last one: the model reads those files again instead of trusting its memory.
         if (TakeModelNotes(sessionId) is { } notes) modelText = notes + "\n\n" + modelText;
-        if (vm.Title == "New chat")
+        if (vm.Title == "New chat" && TitleSourceOf(vm) == TitleSource.Auto)
         {
             var first = displayText.Split('\n').FirstOrDefault() ?? displayText;
             var title = TextUtil.Prefix(first.Trim(), 48);
-            if (title.Length > 0) RenameSession(sessionId, title);
+            if (title.Length > 0) RenameSession(sessionId, title, TitleSource.Auto);
         }
 
         // The chat's own model (an older chat that never chose takes the primary now, and keeps it). Re-read what the server
@@ -1801,6 +1804,7 @@ public sealed partial class AgentHost : ObservableObject
 
     public void StopAll()
     {
+        CancelAllNaming();
         StopAllQueues();
         foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
     }
@@ -1810,6 +1814,7 @@ public sealed partial class AgentHost : ObservableObject
     public void Shutdown()
     {
         _shuttingDown = true;
+        CancelAllNaming();
         foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
         // Claude Code turns run in their own process: interrupted, a moment to end, then killed — none outlives Vision.
         ClaudeCodeRunner.StopAll();

@@ -108,7 +108,7 @@ public sealed partial class AgentHost
         var vm = NewSession(AgentFolder, Config.PresetFor(PresetSection.Agent));
         vm.IsAgent = true;
         Log.SetKind(vm.Id, "agent");
-        RenameSession(vm.Id, "Agent");
+        RenameSession(vm.Id, "Agent", TitleSource.Auto);
         _lastAgentThread = vm.Id;
         var text = "👤 Agent mode: this thread carries on indefinitely, remembers what it learns (save_memory) and keeps the " +
                    "procedures worth repeating as skills. Its working folder is its own scratch space — the user can add " +

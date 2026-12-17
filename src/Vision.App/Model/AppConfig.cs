@@ -650,6 +650,8 @@ public sealed partial class AppConfig : ObservableObject
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Fix spelling and grammar in the composer as the user types.</summary>
         public bool? AutoCorrectPrompts { get; set; }
+        /// <summary>Settings › General › Chats › Name chats ("off", "firstReply"; absent = "keepUp", the default).</summary>
+        public string? ChatNaming { get; set; }
         /// <summary>Ctrl+V with a picture or files on the clipboard attaches them to the prompt.</summary>
         public bool? PasteAttachmentsEnabled { get; set; }
         public bool? MachineOwnAppsOnly { get; set; }
@@ -727,6 +729,7 @@ public sealed partial class AppConfig : ObservableObject
             CheckForUpdates = stored?.CheckForUpdates ?? true;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
+            ChatNaming = StoredChatNaming(stored?.ChatNaming);
             PasteAttachmentsEnabled = stored?.PasteAttachmentsEnabled ?? true;
             MachineOwnAppsOnly = stored?.MachineOwnAppsOnly ?? false;
             GuardianPromptSync = stored?.GuardianPromptSync ?? true;
@@ -904,6 +907,7 @@ public sealed partial class AppConfig : ObservableObject
             ComputerToolsEnabled = ComputerToolsEnabled,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
             AutoCorrectPrompts = AutoCorrectPrompts ? null : false,
+            ChatNaming = ChatNamingToStore,
             PasteAttachmentsEnabled = PasteAttachmentsEnabled ? null : false,
             MachineOwnAppsOnly = MachineOwnAppsOnly ? true : null,
             GuardianPromptSync = GuardianPromptSync ? null : false,
