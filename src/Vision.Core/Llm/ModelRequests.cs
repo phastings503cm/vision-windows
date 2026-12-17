@@ -605,10 +605,4 @@ internal sealed class TouchingStream(Stream inner, Action onBytes) : Stream
         if (disposing) inner.Dispose();
         base.Dispose(disposing);
     }
-
-    public override async ValueTask DisposeAsync()
-    {
-        await inner.DisposeAsync().ConfigureAwait(false);
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
 }
