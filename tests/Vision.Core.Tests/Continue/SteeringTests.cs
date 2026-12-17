@@ -21,6 +21,28 @@ public class SteeringTests
     }
 
     [Fact]
+    public void WaitingMessagesSnapshotLeavesThemInPlace()
+    {
+        var inbox = new SteeringInbox();
+        var changes = 0;
+        inbox.Changed += () => changes++;
+        inbox.Post("also do the docs");
+        inbox.Post("and the tests");
+
+        Assert.Equal(["also do the docs", "and the tests"], inbox.WaitingMessages.Select(m => m.Text));
+        Assert.Equal(2, inbox.Count);
+        Assert.Equal(["also do the docs", "and the tests"], inbox.Deliver().Select(m => m.Text));
+        Assert.Empty(inbox.WaitingMessages);
+        // Each post and the delivery said so (what is kept on disk follows them).
+        Assert.Equal(3, changes);
+        inbox.Clear();
+        Assert.Equal(3, changes);
+        inbox.Post("one more");
+        Assert.Single(inbox.TakeRemaining());
+        Assert.Equal(5, changes);
+    }
+
+    [Fact]
     public void DeliveringTakesEverythingOnce()
     {
         var inbox = new SteeringInbox();

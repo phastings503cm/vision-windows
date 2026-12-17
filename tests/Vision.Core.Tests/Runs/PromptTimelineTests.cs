@@ -193,6 +193,28 @@ public sealed class PromptTimelineTests
     // MARK: The file
 
     [Fact]
+    public void SettleUnfinishedStopsOnlyOlderRunningRecords()
+    {
+        using var dir = new TempDirectory("vision-prompts");
+        var store = new PromptTimelineStore(dir["prompt-timeline"]);
+        var launch = Now;
+        store.Save("chat-1", [Record("old", launch.AddSeconds(-60), PromptOutcome.Running), Record("done", launch.AddSeconds(-30), seconds: 10)]);
+        var other = Record("new", launch.AddSeconds(5), PromptOutcome.Running);
+        other.ChatId = "chat-2";
+        store.Save("chat-2", [other]);
+
+        Assert.Equal(1, store.SettleUnfinished(launch));
+        var first = store.Load("chat-1")!;
+        Assert.Equal(PromptOutcome.Stopped, first.Single(r => r.Text == "old").Outcome);
+        Assert.Equal(PromptTimelineStore.QuitBeforeFinishing, first.Single(r => r.Text == "old").Reason);
+        Assert.Equal(PromptOutcome.Completed, first.Single(r => r.Text == "done").Outcome);
+        Assert.Equal(PromptOutcome.Running, store.Load("chat-2")!.Single().Outcome);
+        Assert.Equal(0, store.SettleUnfinished(launch));
+        // No folder yet: nothing to settle.
+        Assert.Equal(0, new PromptTimelineStore(dir["none"]).SettleUnfinished(launch));
+    }
+
+    [Fact]
     public void TheFileIsTheMacsShapeAndReadsBack()
     {
         using var dir = new TempDirectory("vision-prompts");

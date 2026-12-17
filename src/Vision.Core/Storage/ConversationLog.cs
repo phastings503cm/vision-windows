@@ -47,6 +47,9 @@ public sealed record LogSession
     public List<string>? ExtraFolders { get; set; }
     /// <summary>"agent" for an Agent mode thread; null for an ordinary chat (the same field Vision for macOS keeps).</summary>
     public string? Kind { get; set; }
+    /// <summary>When the turn working in this chat began; null when none is. Set while a turn works and cleared when it ends, so
+    /// one still set at launch was cut off by a quit or crash (the same field Vision for macOS keeps).</summary>
+    public DateTimeOffset? TurnStartedAt { get; set; }
 }
 
 /// <summary>Per-session conversation store: one JSON file per session under
@@ -127,6 +130,14 @@ public sealed class ConversationLog
     {
         if (!_rows.TryGetValue(id, out var row) || row.Kind == kind) return;
         row.Kind = kind;
+        Persist(id);
+    }
+
+    /// <summary>Mark a turn working in the chat (<paramref name="at"/>), or none (null). Written only when it changes.</summary>
+    public void SetTurnStarted(string id, DateTimeOffset? at)
+    {
+        if (!_rows.TryGetValue(id, out var row) || row.TurnStartedAt == at) return;
+        row.TurnStartedAt = at;
         Persist(id);
     }
 

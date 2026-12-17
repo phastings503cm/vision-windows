@@ -23,6 +23,30 @@ public sealed class ConversationLogTests : IDisposable
     }
 
     [Fact]
+    public void TurnStartedAtRoundTripsAndOldFilesReadNull()
+    {
+        var log = NewLog();
+        log.Upsert("s1", null, "Working", "workspaceWrite");
+        Assert.Null(NewLog().Session("s1")!.TurnStartedAt);
+        Assert.DoesNotContain("turnStartedAt", File.ReadAllText(Path.Combine(_dir.Path, "s1.json")));
+
+        var started = new DateTimeOffset(2026, 12, 17, 9, 30, 0, TimeSpan.FromHours(-6));
+        log.SetTurnStarted("s1", started);
+        Assert.Equal(started, NewLog().Session("s1")!.TurnStartedAt);
+        Assert.Contains("turnStartedAt", File.ReadAllText(Path.Combine(_dir.Path, "s1.json")));
+
+        log.SetTurnStarted("s1", null);
+        Assert.Null(NewLog().Session("s1")!.TurnStartedAt);
+        // A file written before the field existed reads as no turn working.
+        File.WriteAllText(Path.Combine(_dir.Path, "old.json"),
+            """{"session":{"id":"old","title":"Older","updatedAt":"2026-01-02T03:04:05+00:00"},"items":[]}""");
+        Assert.Null(NewLog().Session("old")!.TurnStartedAt);
+        // A chat that isn't there is left alone.
+        log.SetTurnStarted("missing", started);
+        Assert.Null(NewLog().Session("missing"));
+    }
+
+    [Fact]
     public void SessionsAndItemsSurviveAReload()
     {
         var log = NewLog();

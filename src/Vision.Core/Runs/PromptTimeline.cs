@@ -479,6 +479,33 @@ public sealed class PromptTimelineStore
         }
     }
 
+    /// <summary>What a prompt a quit (or crash) left "running" reads once it is settled.</summary>
+    public const string QuitBeforeFinishing = "Vision quit before it finished.";
+
+    /// <summary>At launch, nothing runs yet: every record still "running" that began before <paramref name="before"/> was cut off
+    /// by a quit or crash, in whichever chat, opened or not. Each is marked stopped (with <paramref name="reason"/>) and its file
+    /// saved; returns how many. Records begun after <paramref name="before"/>, and finished ones, are left alone.</summary>
+    public int SettleUnfinished(DateTimeOffset before, string reason = QuitBeforeFinishing)
+    {
+        var settled = 0;
+        foreach (var id in ChatIds())
+        {
+            if (Load(id) is not { } records) continue;
+            var changed = 0;
+            foreach (var record in records.Where(r => r.Outcome == PromptOutcome.Running && r.At < before))
+            {
+                record.Outcome = PromptOutcome.Stopped;
+                record.Reason = reason;
+                changed++;
+            }
+            if (changed == 0) continue;
+            // Saved under the chat's own id (the file's name is that id made safe for a file name).
+            Save(records.FirstOrDefault(r => r.ChatId.Length > 0)?.ChatId ?? id, records);
+            settled += changed;
+        }
+        return settled;
+    }
+
     /// <summary>Every chat that has a timeline file.</summary>
     public IReadOnlyList<string> ChatIds()
     {
