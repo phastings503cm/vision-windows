@@ -216,7 +216,12 @@ public sealed class ShellRunnerPromptTests : IDisposable
         using var process = new Process { StartInfo = shell.CreateStartInfo(busy, _cwd.Path) };
         process.Start();
         using var job = CommandJob.For(process);
-        if (OperatingSystem.IsWindows()) Assert.True(job.CountsTheTree, "the shell is in a job that counts its whole tree");
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(job.CountsTheTree, "the shell is in a job that counts its whole tree");
+            // Only counting: a program that starts a child with CREATE_BREAKAWAY_FROM_JOB still can.
+            Assert.True(job.AllowsBreakaway, "the job lets its programs break away");
+        }
         var first = job.CpuTime();
         Assert.NotNull(first);
         await Task.Delay(1_500);

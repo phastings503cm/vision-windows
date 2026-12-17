@@ -39,6 +39,10 @@ public sealed class CommandJob : IDisposable
             try
             {
                 job = CreateJobObjectW(IntPtr.Zero, null);
+                // The job is only for counting: a program that starts a child with CREATE_BREAKAWAY_FROM_JOB (as it may
+                // when run outside Vision) must still be able to, so breaking away is allowed. Without this the start fails
+                // with "access denied", which it never did before the command was put in a job.
+                if (!job.IsInvalid) AllowBreakaway(job);
                 if (job.IsInvalid || !AssignProcessToJobObject(job, process.Handle))
                 {
                     job.Dispose();
@@ -77,9 +81,65 @@ public sealed class CommandJob : IDisposable
 
     public void Dispose() => _job?.Dispose();
 
+    /// <summary>Whether a program in the job may start a child outside it (CREATE_BREAKAWAY_FROM_JOB). False when there is
+    /// no job.</summary>
+    internal bool AllowsBreakaway =>
+        _job is { IsInvalid: false, IsClosed: false } job && OperatingSystem.IsWindows()
+        && QueryJobLimits(job, JobObjectExtendedLimitInformation, out var limits,
+                          Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(), IntPtr.Zero)
+        && (limits.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_BREAKAWAY_OK) != 0;
+
+    private static void AllowBreakaway(SafeJobHandle job)
+    {
+        var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        {
+            BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION { LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK },
+        };
+        // A failure only costs the breakaway; the CPU accounting works either way.
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref limits, Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>());
+    }
+
     // MARK: Native
 
     private const int JobObjectBasicAccountingInformation = 1;
+    private const int JobObjectExtendedLimitInformation = 9;
+    private const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
@@ -111,6 +171,16 @@ public sealed class CommandJob : IDisposable
     private static extern bool QueryInformationJobObject(SafeJobHandle hJob, int infoClass,
                                                          out JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info, int length,
                                                          IntPtr returnLength);
+
+    [DllImport("kernel32.dll", EntryPoint = "QueryInformationJobObject", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryJobLimits(SafeJobHandle hJob, int infoClass, out JOBOBJECT_EXTENDED_LIMIT_INFORMATION info,
+                                              int length, IntPtr returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(SafeJobHandle hJob, int infoClass,
+                                                       ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int length);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
