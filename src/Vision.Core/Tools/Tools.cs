@@ -147,6 +147,11 @@ public sealed class ToolRegistry
     /// Added by the app next to a <see cref="Core.BackgroundAgents"/> pool.</summary>
     public static IReadOnlyList<IToolExecutor> BackgroundAgentTools() => [new AgentStatusTool(), new AgentStopTool()];
 
+    /// <summary>The tools for the integrations whose key is saved (none without keys): elevenlabs_speech, meshy_generate_3d.</summary>
+    public static IReadOnlyList<IToolExecutor> IntegrationTools(IntegrationKeys keys, Func<SpeechDefaults>? speechDefaults = null,
+                                                                IReadOnlySet<Integration>? only = null) =>
+        IntegrationRules.Tools(keys, speechDefaults, only);
+
     /// <summary>The built-in tool set. The agent tool is only offered at the top level: subagents
     /// don't spawn subagents (keeps the permission surface and cost predictable). <paramref name="pool"/>
     /// is the chat's subagent servers, which the agent tool lists.</summary>
