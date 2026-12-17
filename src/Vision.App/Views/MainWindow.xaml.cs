@@ -1401,13 +1401,8 @@ public partial class MainWindow : Window
         ThemeService.Instance.Changed += ApplyTitleBarTheme;
     }
 
-    private void ApplyTitleBarTheme()
-    {
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle == IntPtr.Zero) return;
-        var dark = ThemeService.Instance.IsDark ? 1 : 0;
-        DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
-    }
+    // Dark when the theme is, and (Windows 11) the colour theme's canvas and text colour.
+    private void ApplyTitleBarTheme() => ThemeService.ApplyTitleBar(this);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

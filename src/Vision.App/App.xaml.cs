@@ -92,7 +92,9 @@ public partial class App : Application
         {
             try { config.BringLegacySecretsOver(); } catch (Exception ex) { WriteCrashLog(ex, "secrets"); }
         }
-        ThemeService.Instance.Apply(selfTest?.Theme ?? config.Theme);
+        // The colour theme (Settings › Themes) and light or dark, on every window from the first; they follow the settings
+        // from now on. The self-test's --theme and --color-theme are in the settings it prepared.
+        ThemeService.Instance.Attach(config);
         var log = new ConversationLog();
         Model = new AppModel(config, log, Dispatcher);
         // The screen edges glow while a chat uses the computer; Ctrl+Alt+. stops it from any app.

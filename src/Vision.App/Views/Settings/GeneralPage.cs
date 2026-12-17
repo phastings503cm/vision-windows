@@ -21,18 +21,8 @@ public sealed class GeneralPage : UserControl
 
         // Appearance
         page.Children.Add(Ui.Section("Appearance"));
-        var theme = new ComboBox { MinWidth = 170 };
-        foreach (var (value, label) in new[] { ("system", "Use Windows setting"), ("light", "Light"), ("dark", "Dark") })
-            theme.Items.Add(new ComboBoxItem { Content = label, Tag = value, IsSelected = config.Theme == value });
-        theme.SelectionChanged += (_, _) =>
-        {
-            if (theme.SelectedItem is ComboBoxItem { Tag: string value })
-            {
-                config.Theme = value;
-                ThemeService.Instance.Apply(value);
-            }
-        };
-        page.Children.Add(Ui.Row("Theme", "Light, dark, or follow Windows. The accent colour always follows Windows.", theme, Icons.Lightbulb));
+        // Light or dark for the Vision theme; the colour themes are on their own page (Settings › Themes).
+        page.Children.Add(LightOrDarkRow.Build(config));
 
         // Permissions
         page.Children.Add(Ui.Section("Permissions for new chats"));
