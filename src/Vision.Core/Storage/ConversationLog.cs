@@ -17,6 +17,12 @@ public sealed record LogSession
 {
     public required string Id { get; init; }
     public string Title { get; set; } = "New chat";
+    /// <summary>Where the title came from: a <see cref="Vision.Core.TitleSource"/> raw value ("user", "auto", "fixed"). Null in files
+    /// from before it was kept: then it is worked out, in the safe direction, the first time it matters
+    /// (<see cref="ChatNaming.InferredSource"/>). The same field as Vision for macOS.</summary>
+    public string? TitleSource { get; set; }
+    /// <summary>When the model last named the chat, or looked at its name and kept it. Null: never.</summary>
+    public DateTimeOffset? TitleCheckedAt { get; set; }
     public string? Cwd { get; set; }
     public string? Preset { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
@@ -52,7 +58,7 @@ public sealed record LogSession
 /// <summary>Per-session conversation store: one JSON file per session under
 /// %APPDATA%\Vision\conversations. Plain files, so a search tool (or grep) works on them directly.
 /// Not thread-safe: use it from the UI thread.</summary>
-public sealed class ConversationLog
+public sealed partial class ConversationLog
 {
     private readonly string _dir;
     private readonly Dictionary<string, LogSession> _rows = new(StringComparer.Ordinal);
