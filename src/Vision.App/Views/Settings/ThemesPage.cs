@@ -23,6 +23,9 @@ public sealed class ThemesPage : UserControl
     private readonly StackPanel _page = new() { MaxWidth = 760 };
     private readonly List<WrapPanel> _grids = [];
     private double _cardWidth = CardMax;
+    /// <summary>Whether Vision's card was drawn dark (Settings › General's light or dark, or Windows').</summary>
+    private bool _builtDark;
+    private bool _rebuildPending;
 
     public ThemesPage(AppModel model) : this(model.Config)
     {
@@ -38,8 +41,14 @@ public sealed class ThemesPage : UserControl
         {
             _config.PropertyChanged -= OnConfigChanged;
             _config.PropertyChanged += OnConfigChanged;
+            ThemeService.Instance.Changed -= OnThemeChanged;
+            ThemeService.Instance.Changed += OnThemeChanged;
         };
-        Unloaded += (_, _) => _config.PropertyChanged -= OnConfigChanged;
+        Unloaded += (_, _) =>
+        {
+            _config.PropertyChanged -= OnConfigChanged;
+            ThemeService.Instance.Changed -= OnThemeChanged;
+        };
     }
 
     /// <summary>The theme cards on the page, in catalog order (for the tests).</summary>
@@ -48,9 +57,23 @@ public sealed class ThemesPage : UserControl
     private void OnConfigChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is not (nameof(AppConfig.ColorTheme) or nameof(AppConfig.Theme))) return;
+        Rebuild();
+    }
+
+    /// <summary>Windows went light or dark while the page is open: Vision's card shows the side it now takes.</summary>
+    private void OnThemeChanged()
+    {
+        if (ThemeService.Instance.SystemIsDark != _builtDark) Rebuild();
+    }
+
+    private void Rebuild()
+    {
+        if (_rebuildPending) return; // a light/dark choice changes the setting and the theme: one redraw
+        _rebuildPending = true;
         // After the click that chose it has finished; the chosen card keeps the keyboard focus.
         Dispatcher.BeginInvoke(() =>
         {
+            _rebuildPending = false;
             var focused = IsKeyboardFocusWithin;
             Build();
             if (focused) Cards.FirstOrDefault(c => c.IsChecked == true)?.Focus();
@@ -81,7 +104,7 @@ public sealed class ThemesPage : UserControl
         header.Children.Add(Ui.Stack(Ui.Title("Color Theme"), intro));
         _page.Children.Add(header);
 
-        var systemDark = ThemeService.Instance.SystemIsDark;
+        var systemDark = _builtDark = ThemeService.Instance.SystemIsDark;
         foreach (var level in ThemeWildnessText.All)
         {
             var heading = new WrapPanel { Margin = new Thickness(0, 22, 0, 10) };
