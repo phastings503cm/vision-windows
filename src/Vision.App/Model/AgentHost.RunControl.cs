@@ -244,6 +244,12 @@ public sealed partial class AgentHost
     public void ReconcileKeepAwake()
     {
         if (!_watchingAwake) return;
+        // The hold belongs to the thread that sets it, so it is only ever set (and let go) on the UI thread.
+        if (!_dispatcher.CheckAccess())
+        {
+            _dispatcher.BeginInvoke(ReconcileKeepAwake);
+            return;
+        }
         var needed = NeedsToStayAwake;
         if (needed != IsKeepingAwake) HoldAwake(needed);
     }

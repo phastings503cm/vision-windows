@@ -1277,7 +1277,7 @@ public sealed partial class AgentHost : ObservableObject
         }
         // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
         // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
-        await GitSyncBeforeTurnAsync(vm, displayText, ct).ConfigureAwait(false);
+        await GitSyncBeforeTurnAsync(vm, displayText, ct);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         // What this turn runs on, for its timeline row and the activity menu.
