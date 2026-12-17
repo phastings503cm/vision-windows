@@ -362,11 +362,11 @@ public sealed class ChangedFilesPanel : UserControl
 }
 
 /// <summary>A row's data: the file, its path as shown, and the panel that acts on it.</summary>
-internal sealed record ChangedFileItem(ChangedFile File, string Shown, ChangedFilesPanel Panel);
+public sealed record ChangedFileItem(ChangedFile File, string Shown, ChangedFilesPanel Panel);
 
 /// <summary>One file in the panel: what happened to it (A, M or D), where it is, and how many lines went in and out. Built
 /// for whichever item it is given (the list recycles rows).</summary>
-internal sealed class ChangedFileRow : Border
+public sealed class ChangedFileRow : Border
 {
     private readonly Button _diffButton;
     private ChangedFileItem? _item;
