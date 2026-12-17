@@ -115,6 +115,30 @@ public sealed class ActiveAgentsHostTests : RunControlHarness
     });
 
     [Fact]
+    public void AnEarlierTurnsPhaseCardDoesNotSetTheActivityClock() => Run(async host =>
+    {
+        var vm = Chat(host);
+        var old = new TurnPhaseState();
+        old.BeginPlanning(TaskKind.OpenEnded, 1, DateTimeOffset.Now.AddHours(-1));
+        old.End("Stopped before finishing.", DateTimeOffset.Now.AddMinutes(-59));
+        vm.TurnPhase = old;
+        // A run that begins no phases of its own (as /compact does).
+        vm.Running = true;
+        try
+        {
+            var work = host.CurrentWorkFor(vm);
+            Assert.NotNull(work);
+            Assert.True(work.StartedAt > DateTimeOffset.Now.AddSeconds(-5), $"started {work.StartedAt}");
+            Assert.True(Assert.Single(host.ActiveAgentList()).StartedAt > DateTimeOffset.Now.AddSeconds(-5));
+        }
+        finally
+        {
+            vm.Running = false;
+        }
+        await Task.CompletedTask;
+    });
+
+    [Fact]
     public void StoppingARowStopsItTheWayItsOwnControlsWould() => Run(async host =>
     {
         Server.Reset((_, _) => new FakeReply.Slow(TimeSpan.FromSeconds(10), "late"));

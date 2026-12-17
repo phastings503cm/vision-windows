@@ -387,6 +387,16 @@ public sealed partial class AgentHost
         _retryRoute.TryGetValue(vm.Id, out var moved) ? moved.Model
         : vm.TurnModel ?? (ChatRoute(vm) is { } route ? Effective(route).Model : null);
 
+    /// <summary>When the chat's running turn began, by its phase card — null when the card is over, or is an earlier turn's (it
+    /// began well before this run did: a stopped turn keeps its card, and /compact or /skill new begin none of their own).</summary>
+    private DateTimeOffset? CurrentPhaseStart(SessionVM vm)
+    {
+        if (vm.TurnPhase is not { IsOver: false, StartedAt: { } start }) return null;
+        return _runningSince.TryGetValue(vm.Id, out var since) && since > _activeWatchingSince + ActiveAgentSlack && start < since - ActiveAgentSlack
+            ? null
+            : start;
+    }
+
     /// <summary>When <paramref name="id"/> began running; null forgets it (it stopped).</summary>
     private DateTimeOffset? RunningSince(string id, bool running)
     {
