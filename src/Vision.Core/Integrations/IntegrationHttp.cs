@@ -80,6 +80,11 @@ internal static class IntegrationHttp
         {
             throw new IntegrationException($"Couldn't reach {service}: {ex.Message}");
         }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or UriFormatException)
+        {
+            // A link that isn't http(s) (a model URL Meshy answered with, say): HttpClient refuses it before sending anything.
+            throw new IntegrationException($"Couldn't reach {service}: {ex.Message}");
+        }
         finally
         {
             request.Dispose();

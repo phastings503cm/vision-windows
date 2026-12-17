@@ -233,6 +233,23 @@ public sealed class MeshyToolTests : IDisposable
     }
 
     [Fact]
+    public async Task AModelLinkThatCantBeFetchedStillNamesTheTask()
+    {
+        // Meshy answers with a link HttpClient won't follow (not http or https): the answer says so and names the task to pick up.
+        var handler = new FakeHttpHandler(request => request.RequestUri!.Scheme switch
+        {
+            "file" => throw new NotSupportedException("The 'file' scheme is not supported."),
+            _ when request.RequestUri.AbsolutePath.EndsWith("/text-to-3d", StringComparison.Ordinal) => FakeHttpHandler.Json("""{"id":"f-1"}"""),
+            _ => FakeHttpHandler.Json("""{"id":"f-1","status":"SUCCEEDED","progress":100,"output":{"model_urls":{"glb":"file:///etc/model.glb"}}}"""),
+        });
+        var result = await new MeshyGenerate3DTool(Keys(), handler, NoSleep())
+            .ExecuteAsync(Args(new { prompt = "a cup" }), ContextFor(_root.Path, PermissionPreset.FullAccess), CancellationToken.None);
+        Assert.EndsWith("Error: the model was made but couldn't be saved: Couldn't reach Meshy: The 'file' scheme is not supported. " +
+                        "Call again with task_id f-1 to download it without paying again (Meshy keeps it for 3 days).", result.Output, StringComparison.Ordinal);
+        Assert.Empty(result.Files);
+    }
+
+    [Fact]
     public void ALongWaitShowsEightStepsOfItsProgress()
     {
         var log = new MeshyGenerate3DTool.ProgressLog();
