@@ -567,11 +567,12 @@ public sealed class ClaudeCodeStream
                     "TaskCreate" or "TaskUpdate" => TodoWriteTool.Describe(_tasks),
                     _ => content,
                 };
+                IReadOnlyList<FileChange> changes = isError ? [] : ClaudeCodeTools.Changes(tool.Name, tool.Input, result, _mapPath);
                 _sink(new EngineEvent.ToolFinished(id, ClaudeCodeTools.VisionName(tool.Name), !isError,
-                    ClaudeCodeTools.Summary(tool.Name, tool.Input, result, content, isError, _workingDirectory), TextUtil.Prefix(output, 20_000)));
+                    ClaudeCodeTools.Summary(tool.Name, tool.Input, result, content, isError, _workingDirectory), TextUtil.Prefix(output, 20_000),
+                    FileEdits.OfClaudeCodeCall(tool.Name, tool.Input, content, !isError, changes, _workingDirectory)));
                 if (Images(block?["content"]) is { Count: > 0 } images) _sink(new EngineEvent.ToolImages(id, images));
-                if (!isError && ClaudeCodeTools.Changes(tool.Name, tool.Input, result, _mapPath) is { Count: > 0 } changes)
-                    _sink(new EngineEvent.FilesChanged(changes));
+                if (changes.Count > 0) _sink(new EngineEvent.FilesChanged(changes));
             }
         }
     }

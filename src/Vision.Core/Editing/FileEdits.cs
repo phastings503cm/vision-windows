@@ -216,6 +216,32 @@ public static partial class FileEdits
         }
     }
 
+    /// <summary>The edits of a Claude Code tool call (a Claude Code turn runs its own tools): Write and Edit as write_file and edit
+    /// (their arguments have the same names), MultiEdit as the sum of its edits, Bash and PowerShell as commands in those shells.</summary>
+    public static IReadOnlyList<FileEdit> OfClaudeCodeCall(string tool, JsonNode? input, string output, bool ok,
+                                                           IReadOnlyList<FileChange> changes, string? baseFolder)
+    {
+        var arguments = input?.ToJsonString() ?? "{}";
+        switch (tool)
+        {
+            case "MultiEdit" when ok && changes.Count > 0:
+                var added = 0;
+                var removed = 0;
+                foreach (var edit in (input?["edits"] as JsonArray ?? []).OfType<JsonObject>())
+                {
+                    var (a, r) = LineDelta(JsonArgs.String(edit, "old_string") ?? "", JsonArgs.String(edit, "new_string") ?? "");
+                    added += a;
+                    removed += r;
+                }
+                return changes.Select(c => new FileEdit(ChangePath(c), Operation(c.Kind), added, removed)).ToList();
+            case "PowerShell":
+                return OfFinishedCall("run_shell_command", arguments, output, ok, changes, baseFolder, ShellKind.PowerShell);
+            default:
+                var name = tool switch { "Write" => "write_file", "Edit" => "edit", "Bash" => "run_shell_command", _ => tool };
+                return OfFinishedCall(name, arguments, output, ok, changes, baseFolder, ShellKind.Bash);
+        }
+    }
+
     /// <summary>For a tool row stored before edits were kept: what its name and preview (the path, or the command) still tell.
     /// No line counts, and a written file reads as edited (whether it was new isn't known).</summary>
     public static IReadOnlyList<FileEdit> Fallback(string tool, string preview, string? baseFolder, ShellKind shell = ShellKind.Bash)

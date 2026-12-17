@@ -62,6 +62,24 @@ public sealed class FileEditsTests
     }
 
     [Fact]
+    public void ClaudeCodeCallsAreReadToo()
+    {
+        var multi = System.Text.Json.Nodes.JsonNode.Parse(
+            """{"file_path":"C:\\r\\a.cs","edits":[{"old_string":"a","new_string":"b\nc"},{"old_string":"x\ny","new_string":""}]}""");
+        Assert.Equal([Edit(@"C:\r\a.cs", FileEditOperation.Modified, 2, 3)],
+            FileEdits.OfClaudeCodeCall("MultiEdit", multi, "ok", true, [new FileChange(@"C:\r\a.cs", FileChangeKind.Modified)], @"C:\r"));
+        Assert.Equal([Edit(@"C:\r\a.txt", FileEditOperation.Deleted)],
+            FileEdits.OfClaudeCodeCall("PowerShell", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"Remove-Item a.txt"}"""), "", true, [], @"C:\r"));
+        Assert.Equal([Edit(@"C:\r\b.txt", FileEditOperation.Deleted)],
+            FileEdits.OfClaudeCodeCall("Bash", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"rm b.txt"}"""), "", true, [], @"C:\r"));
+        Assert.Equal([Edit(@"C:\r\n.txt", FileEditOperation.Created, 1, 0)],
+            FileEdits.OfClaudeCodeCall("Write", System.Text.Json.Nodes.JsonNode.Parse("""{"file_path":"n.txt","content":"x"}"""), "ok", true,
+                [new FileChange(@"C:\r\n.txt", FileChangeKind.Created)], @"C:\r"));
+        Assert.Empty(FileEdits.OfClaudeCodeCall("Read", null, "1 | a", true, [], @"C:\r"));
+        Assert.Empty(FileEdits.OfClaudeCodeCall("Bash", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"rm b.txt"}"""), "Error", false, [], @"C:\r"));
+    }
+
+    [Fact]
     public void PatchesAreRead()
     {
         var patch = """
