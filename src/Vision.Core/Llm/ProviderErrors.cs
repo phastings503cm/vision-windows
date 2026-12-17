@@ -155,7 +155,7 @@ public static class ZaiErrors
                 return new($"Z.ai says there's no balance or plan for this key on {place} (1113). Check that the GLM Coding Plan is active on this account, or use a General API key with credit.",
                     true, endpoint?.OtherKind());
             case "1211":
-                return new($"Z.ai doesn't know the model `{model}` (1211). Pick one of its models — glm-5.3 is the current one.", true);
+                return new($"Z.ai doesn't know the model `{model}` (1211). Pick one of its models — glm-5.4 is the current one.", true);
             case "1212" or "1220" or "1221" or "1222":
                 return new($"Z.ai refused the request ({code}: {said}).", true);
             case "1301":
@@ -211,13 +211,13 @@ public static class KimiErrors
             case (KnownProvider.KimiCode, 401) when lower.Contains("does not have access", StringComparison.Ordinal):
                 return new($"Your Kimi Code membership doesn't include `{model}`. Use kimi-for-coding, or upgrade the membership.", true);
             case (KnownProvider.KimiCode, 401) when lower.Contains("model id does not exist", StringComparison.Ordinal):
-                return new($"Kimi Code doesn't know the model `{model}`. Use k3, kimi-for-coding or kimi-for-coding-highspeed.", true);
+                return new($"Kimi Code doesn't know the model `{model}`. Use k3.1-pro, k3.1-pro-highspeed, kimi-for-coding or kimi-for-coding-highspeed.", true);
             case (KnownProvider.KimiCode, 403) when lower.Contains("usage limit", StringComparison.Ordinal):
                 return new("The Kimi Code usage limit for this window is used up. Wait for it to reset, or switch this chat to another model.", true);
             case (KnownProvider.Moonshot, 401):
-                return new("Moonshot didn't accept the key. A key works only in the region it was made in (platform.moonshot.ai or platform.moonshot.cn), and a Kimi Code key doesn't work here.", true);
+                return new("Moonshot didn't accept the key. A key works only in the region it was made in (platform.kimi.ai or platform.moonshot.cn), and a Kimi Code key doesn't work here.", true);
             case (KnownProvider.Moonshot, 404) when lower.Contains("model", StringComparison.Ordinal):
-                return new($"Moonshot doesn't serve `{model}` — older Kimi models were retired. kimi-k3 or kimi-k2.7-code are the current ones.", true);
+                return new($"Moonshot doesn't serve `{model}` — older Kimi models were retired. kimi-k3.1-pro or kimi-k3 are the current ones.", true);
             default:
                 return null;
         }

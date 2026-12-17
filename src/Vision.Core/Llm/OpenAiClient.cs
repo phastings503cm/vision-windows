@@ -1117,11 +1117,18 @@ public static class FallbackContextWindow
         ["llama3.3-70b-instruct"] = 131_072, ["llama3.1-8b-instruct"] = 131_072,
         ["glm-4.5"] = 131_072, ["glm-4.5-air"] = 131_072, ["glm-4.6"] = 131_072,
         // The subscription plans' models (see SubscriptionPlans).
-        ["glm-5.3"] = 1_000_000, ["kimi-for-coding"] = 1_000_000, ["k3-256k"] = 262_144, ["k3"] = 1_000_000,
-        // Moonshot's platform (platform.kimi.ai/docs/models, 2026-10-18).
-        ["kimi-k3"] = 1_000_000, ["kimi-k2.7-code"] = 262_144, ["kimi-k2.7-code-highspeed"] = 262_144, ["kimi-k2.6"] = 262_144,
+        ["glm-5.4"] = 1_000_000, ["glm-5.3"] = 1_000_000, ["glm-5.3-flash"] = 1_000_000, ["glm-5"] = 202_752,
+        ["kimi-for-coding"] = 1_000_000, ["k3-256k"] = 262_144, ["k3"] = 1_000_000, ["k3.1-pro"] = 1_048_576, ["k3.1-pro-highspeed"] = 1_048_576,
+        ["kimi-k3.1-pro"] = 1_048_576, ["kimi-k3.1-pro-highspeed"] = 1_048_576, ["kimi-k2.5"] = 262_144,
+        ["qwen3.7-plus"] = 1_000_000, ["qwen3.6-plus"] = 1_000_000, ["qwen3.5-plus"] = 1_000_000, ["minimax-m2.5"] = 196_608,
+        // Moonshot's platform (platform.kimi.ai/docs/models, 2026-10-18; K3 is 1M as Moonshot and Fireworks serve it).
+        ["kimi-k3"] = 1_048_576, ["kimi-k2.7-code"] = 262_144, ["kimi-k2.7-code-highspeed"] = 262_144, ["kimi-k2.6"] = 262_144,
         // DeepSeek's API (api-docs.deepseek.com, 2026-10-19): both 1M.
         ["deepseek-v4-pro"] = 1_048_576, ["deepseek-flash"] = 1_048_576, ["deepseek-v4-flash"] = 1_048_576,
+        // Fireworks AI (accounts/fireworks/models/<name>) and DigitalOcean serverless inference.
+        ["glm-5p3"] = 1_048_576, ["glm-5p3-flash"] = 1_048_576, ["kimi-k3p1-pro"] = 1_048_576,
+        ["minimax-m3"] = 512_000, ["minimax-m3p1-flash"] = 1_048_576, ["gpt-oss-120b"] = 131_072,
+        ["openai-gpt-oss-120b"] = 128_000, ["qwen3.8-max"] = 1_000_000,
     };
 
     /// <summary>Prefix rules on the base name, checked after the exact table.</summary>
@@ -1133,6 +1140,8 @@ public static class FallbackContextWindow
         // figure (e.g. 1M under YaRN).
         ("qwen3.5", 262_144), ("qwen3.6", 262_144), ("qwen3.7", 262_144), ("qwen3.8", 262_144),
         ("qwen3.9", 262_144), ("qwen3-next", 262_144), ("qwen3-coder", 262_144),
+        // Qwen4 (qwen4-max, qwen4-35b-a3b and its family): 256K native; the probe reports a YaRN-stretched window.
+        ("qwen4", 262_144), ("qwen-4", 262_144),
         ("qwen3", 32_768), ("qwen2.5", 32_768), ("qwen2-72b", 131_072),
         ("deepseek-r1", 65_536), ("deepseek-v3", 131_072), ("deepseek-v4", 1_048_576), ("deepseek-flash", 1_048_576), ("deepseek", 65_536),
         ("gpt-4o", 128_000), ("gpt-4.1", 1_048_576), ("gpt-4", 128_000),
@@ -1140,7 +1149,7 @@ public static class FallbackContextWindow
         ("mistral-large", 131_072), ("mistral-small", 131_072),
         ("mixtral", 32_768), ("llama", 131_072), ("smollm", 131_072),
         ("glm-4.5", 131_072), ("glm-4.6", 131_072), ("glm-4", 131_072),
-        ("kimi-k3", 1_000_000), ("kimi-k2.", 262_144),
+        ("kimi-k3", 1_048_576), ("kimi-k2.", 262_144),
     ];
 
     /// <summary>A context window for a model name, or null if unknown.</summary>

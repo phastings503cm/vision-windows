@@ -11,9 +11,10 @@ namespace Vision.App.Views.Guide;
 /// <summary>The pages of "Connect a subscription plan".</summary>
 public enum PlanPage { Choose, Key, Paste, Check, Model, Role, Done }
 
-/// <summary>"Connect a subscription plan": GLM (Z.ai), Kimi (Kimi Code, Moonshot), OpenAI or Qwen (Alibaba Cloud) — which
-/// plan and region, where to get a key and how, pasting it (kept in Windows Credential Manager), checking it, picking the
-/// model, how Vision should use it, and a first hello through it.</summary>
+/// <summary>"Connect a subscription plan": GLM (Z.ai), Kimi (Kimi Code, Moonshot), DeepSeek, OpenAI, Qwen (Alibaba Cloud's
+/// Coding Plan, Token Plan or Model Studio), Fireworks AI, DigitalOcean or Anthropic's API — which plan and region, where to
+/// get a key and how, pasting it (kept in Windows Credential Manager), checking it, picking the model, how Vision should use
+/// it, and a first hello through it.</summary>
 public sealed class PlanGuide : IWizardGuide
 {
     private readonly AppModel _model;
@@ -221,7 +222,7 @@ public sealed class PlanGuide : IWizardGuide
         panel.Children.Add(Steps(plan.KeySteps.ToArray()));
         var buttons = Ui.Buttons(
             Ui.Button($"Open {new Uri(region.KeyPage).Host}", () => ShellIntegration.Open(region.KeyPage), accent: true),
-            plan.SubscribeUrl is { } subscribe && subscribe != region.KeyPage ? Ui.Button("Subscribe", () => ShellIntegration.Open(subscribe)) : null);
+            (region.SubscribePage ?? plan.SubscribeUrl) is { } subscribe && subscribe != region.KeyPage ? Ui.Button("Subscribe", () => ShellIntegration.Open(subscribe)) : null);
         panel.Children.Add(buttons);
         if (region.KeyPageLabel is { } where) panel.Children.Add(Paragraph($"There: {where}.", 12.5, "TextFillColorSecondaryBrush"));
         panel.Children.Add(Note(Tone.Info, plan.KeyHint, "What the key looks like"));
@@ -386,7 +387,7 @@ public sealed class PlanGuide : IWizardGuide
                 Ui.Buttons(switchTo, Ui.Button("Try again", () => _ = CheckAsync(), accent: switchTo is null))));
         }
         else if (_checked)
-            panel.Children.Add(Note(Tone.Success, _listed is { Count: > 0 } listed ? $"Your key works — {listed.Count} model(s) available." : "Your key works.", "It's accepted"));
+            panel.Children.Add(Note(Tone.Success, _listed is { Count: > 0 } ? $"Your key works — {Offered().Count} model(s) available." : "Your key works.", "It's accepted"));
         return panel;
     }
 
@@ -394,26 +395,9 @@ public sealed class PlanGuide : IWizardGuide
 
     private string? _chosen;
 
-    /// <summary>The models to offer: what /models listed (chat models only, for OpenAI), else the plan's presets.</summary>
-    private IReadOnlyList<string> Offered()
-    {
-        var plan = _plan!;
-        if (_listed is not { Count: > 0 } listed) return plan.Models.Select(m => m.Id).ToList();
-        if (plan.Id is SubscriptionPlans.Zai or SubscriptionPlans.DeepSeek or SubscriptionPlans.Anthropic)
-        {
-            // Its own presets first (the recommended one on top), then the rest of what the key can use.
-            var chat = SubscriptionPlans.ChatModels(plan, listed);
-            return plan.Models.Select(m => m.Id).Where(id => chat.Contains(id, StringComparer.OrdinalIgnoreCase))
-                .Concat(chat.Where(id => plan.Models.All(m => !string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))).Order(StringComparer.OrdinalIgnoreCase))
-                .ToList();
-        }
-        if (plan.Id != SubscriptionPlans.OpenAi) return listed.Order(StringComparer.OrdinalIgnoreCase).ToList();
-        string[] notChat = ["embedding", "tts", "whisper", "dall-e", "moderation", "image", "audio", "realtime", "transcribe", "search", "davinci", "babbage", "sora"];
-        return listed.Where(id => !notChat.Any(word => id.Contains(word, StringComparison.OrdinalIgnoreCase)))
-            .OrderByDescending(id => id.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(id => id, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
+    /// <summary>The models to offer: what /models listed (chat models only; the plan's own first), else the plan's presets
+    /// (<see cref="SubscriptionPlans.Offered"/>).</summary>
+    private IReadOnlyList<string> Offered() => SubscriptionPlans.Offered(_plan!, _listed);
 
     private string Recommend()
     {

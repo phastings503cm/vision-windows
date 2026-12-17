@@ -153,7 +153,7 @@ public sealed record ProviderProfile
     /// (<see cref="RoutePrivacy.IsPrivateAddress"/>): your own machines are private, online services aren't. A route
     /// that isn't private gets sensitive details masked before anything is sent.</summary>
     public bool? IsPrivate { get; set; }
-    /// <summary>The plan's terms allow only interactive use (the Qwen Coding Plan): task lists and other unattended
+    /// <summary>The plan's terms allow only interactive use (the Qwen Coding Plan and Token Plan): task lists and other unattended
     /// runs don't use it as the primary. null = no restriction.</summary>
     public bool? InteractiveOnly { get; set; }
 
@@ -213,6 +213,8 @@ public sealed record ProviderProfile
         "cerebras.ai", "perplexity.ai", "amazonaws.com", "api.aws",
         // Subscription and pay-as-you-go plans: Z.ai / BigModel (GLM), Kimi and Moonshot, Alibaba Cloud (Qwen).
         "z.ai", "bigmodel.cn", "kimi.ai", "kimi.com", "moonshot.ai", "moonshot.cn", "aliyuncs.com", "alibabacloud.com",
+        // DigitalOcean's Gradient AI serverless inference (Fireworks AI is listed above).
+        "do-ai.run", "digitalocean.com",
     ];
 
     /// <summary>True for a server you run yourself (vLLM, SGLang, llama.cpp, Ollama, LM Studio ...) as

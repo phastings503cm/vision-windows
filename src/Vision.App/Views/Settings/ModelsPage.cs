@@ -782,7 +782,7 @@ public sealed class ProviderEditorWindow : Window
         _modelName.SelectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateThinkingChoices);
         _vision.IsChecked = profile.Vision ?? ModelRequestRules.For(profile).AcceptsImages ?? true;
         _interactiveOnly.IsChecked = profile.IsInteractiveOnly;
-        _interactiveOnly.ToolTip = "The plan's terms allow only interactive use (the Qwen Coding Plan): task lists and other unattended work won't run on it as the primary.";
+        _interactiveOnly.ToolTip = "The plan's terms allow only interactive use (the Qwen Coding Plan and Token Plan): task lists and other unattended work won't run on it as the primary.";
         _pin = profile.PinnedCertificate;
         _headers.AcceptsReturn = true;
         _headers.Height = 70;

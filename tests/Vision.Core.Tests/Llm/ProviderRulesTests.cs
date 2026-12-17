@@ -128,7 +128,16 @@ public sealed class ProviderRulesTests
 
     /// <summary>Kimi's and the plans' context windows, when the server doesn't report one.</summary>
     [Theory]
-    [InlineData("kimi-k3", 1_000_000)]
+    [InlineData("kimi-k3", 1_048_576)]
+    [InlineData("kimi-k3.1-pro", 1_048_576)]
+    [InlineData("k3.1-pro", 1_048_576)]
+    [InlineData("glm-5.4", 1_000_000)]
+    [InlineData("glm-5", 202_752)]
+    [InlineData("accounts/fireworks/models/glm-5p3", 1_048_576)]
+    [InlineData("accounts/fireworks/models/qwen4-max", 262_144)]
+    [InlineData("qwen3.7-plus", 1_000_000)]
+    [InlineData("qwen3.7", 262_144)]
+    [InlineData("MiniMax-M2.5", 196_608)]
     [InlineData("kimi-k2.7-code", 262_144)]
     [InlineData("kimi-k2.6", 262_144)]
     [InlineData("moonshotai/kimi-k2.6-preview", 262_144)]
@@ -543,8 +552,8 @@ public sealed class ProviderRulesTests
         var limit = ZaiErrors.Explain(429, """{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-10-19 03:00:00"}}""",
             ZaiEndpoint.Coding, "glm-5.3");
         Assert.Equal("The Z.ai plan's usage limit is used up (1308). It resets at 2026-10-19 03:00:00. Wait for it, or switch this chat to another model.", limit!.Message);
-        var unknown = ZaiErrors.Explain(400, """{"error":{"code":"1211","message":"Unknown Model, please check the model code."}}""", ZaiEndpoint.General, "glm-5.4");
-        Assert.Equal("Z.ai doesn't know the model `glm-5.4` (1211). Pick one of its models — glm-5.3 is the current one.", unknown!.Message);
+        var unknown = ZaiErrors.Explain(400, """{"error":{"code":"1211","message":"Unknown Model, please check the model code."}}""", ZaiEndpoint.General, "glm-9");
+        Assert.Equal("Z.ai doesn't know the model `glm-9` (1211). Pick one of its models — glm-5.4 is the current one.", unknown!.Message);
         Assert.Null(ZaiErrors.Explain(429, """{"error":{"code":"1305","message":"The service may be temporarily overloaded"}}""", ZaiEndpoint.Coding, "glm-5.3")); // waited out
         // The real body api.z.ai sends without a key (recorded 2026-10-18).
         Assert.True(ZaiErrors.Explain(401, """{"error":{"code":"1001","message":"Authentication parameter not received in Header, unable to authenticate"}}""",

@@ -6,15 +6,21 @@ namespace Vision.Core;
 // MARK: - Subscription and API plans
 //
 // The hosted plans the "Connect a subscription plan" guide knows how to set up: GLM (Z.ai), Kimi (Kimi Code and
-// Moonshot), OpenAI, Qwen (Alibaba Cloud), DeepSeek, and Anthropic's API with a key. Each says where its API is (per
-// region), where to get a key and how, what the key looks like, which models to offer, and what its terms say.
-// Researched October 2026 (DeepSeek and Anthropic on 2026-10-19: api-docs.deepseek.com; Anthropic's models overview).
+// Moonshot), DeepSeek's API (DeepSeek sells no plan), OpenAI, Qwen (Alibaba Cloud's Coding Plan, Token Plan and Model
+// Studio), two hosts of open models billed per token — Fireworks AI and DigitalOcean's Gradient AI serverless inference —
+// and Anthropic's API with a key. Each says where its API is (per region), where to get a key and how, what the key looks
+// like, which models to offer, and what its terms say. Researched October 2026 (DeepSeek and Anthropic on 2026-10-19:
+// api-docs.deepseek.com; Anthropic's models overview); Z.ai, Kimi, Moonshot, Qwen, Fireworks and DigitalOcean brought up to
+// date in December 2026 with Vision for macOS's PlanCatalog.
 
 /// <summary>Where a plan is served: its API address and the page that hands out keys. For Z.ai the "regions" are its four
 /// endpoints: <paramref name="RouteName"/> names the saved route, <paramref name="Detail"/> is the line under the picker, and
-/// <paramref name="IsSubscription"/> says whether a subscription is needed there.</summary>
+/// <paramref name="IsSubscription"/> says whether a subscription is needed there. <paramref name="SubscribePage"/>: where this
+/// region subscribes, when it isn't the plan's <see cref="SubscriptionPlan.SubscribeUrl"/> (Alibaba sells the Coding Plan on
+/// another site in China).</summary>
 public sealed record PlanRegion(string Id, string Label, string BaseUrl, string KeyPage, string? KeyPageLabel = null,
-                                string? RouteName = null, string? Detail = null, bool? IsSubscription = null);
+                                string? RouteName = null, string? Detail = null, bool? IsSubscription = null,
+                                string? SubscribePage = null);
 
 /// <summary>A model a plan offers, with its context window when known.</summary>
 public sealed record PlanModel(string Id, string? Note = null, int? Context = null);
@@ -44,9 +50,10 @@ public sealed record SubscriptionPlan
     public string? TermsNote { get; init; }
     /// <summary>Anything else worth knowing before using it.</summary>
     public string? Note { get; init; }
-    /// <summary>Keys start with this (the Qwen Coding Plan's sk-sp-).</summary>
+    /// <summary>Keys start with this (the Qwen Coding Plan's and Token Plan's sk-sp-).</summary>
     public string? KeyPrefix { get; init; }
-    /// <summary>The plan's terms allow only interactive use: the route is made interactive-only.</summary>
+    /// <summary>The plan's terms allow only interactive use (the Qwen Coding Plan and Token Plan): the route is made
+    /// interactive-only.</summary>
     public bool InteractiveOnly { get; init; }
     /// <summary>A monthly subscription (Kimi Code, the Qwen Coding Plan, Z.ai's plan) rather than pay-as-you-go: a subagent
     /// server on it costs nothing more per task (a region may say otherwise: <see cref="PlanRegion.IsSubscription"/>). The
@@ -104,12 +111,16 @@ public sealed record SubscriptionPlan
         }
         if (KeyPrefix is { } prefix && !trimmed.StartsWith(prefix, StringComparison.Ordinal))
         {
-            if (Id == SubscriptionPlans.QwenCoding && trimmed.StartsWith("sk-", StringComparison.Ordinal))
-                return "That's a pay-as-you-go Model Studio key (it starts with sk-). The Coding Plan has its own key, starting with sk-sp-, on the Coding Plan page.";
+            // The Coding Plan and the Token Plan: Vision for macOS's words (PlanCatalog.keyProblem).
+            if (Id is SubscriptionPlans.QwenCoding or SubscriptionPlans.QwenToken && trimmed.StartsWith("sk-", StringComparison.Ordinal))
+                return $"That looks like a pay-as-you-go Model Studio key (sk-…). A {(Id == SubscriptionPlans.QwenToken ? "Token" : "Coding")} Plan key starts with sk-sp- — it's on the plan's own page. Or choose “Qwen — Model Studio pay-as-you-go” for this key.";
             return $"Keys for this plan start with {prefix}. Check you copied the right one.";
         }
+        // Coding Plan and Token Plan keys look alike: a pay-as-you-go route names both.
         if (Id == SubscriptionPlans.QwenApi && trimmed.StartsWith("sk-sp-", StringComparison.Ordinal))
-            return "That's a Coding Plan key (it starts with sk-sp-). Choose \"Qwen — Alibaba Cloud Coding Plan\" for it, or use a pay-as-you-go key here.";
+            return "That's a Coding Plan or Token Plan key (sk-sp-…), which works only on its own plan's address. Choose “Qwen — Alibaba Cloud Coding Plan” or “Qwen — Alibaba Cloud Token Plan” for it.";
+        if (Id == SubscriptionPlans.Fireworks && trimmed.StartsWith("fpk_", StringComparison.Ordinal))
+            return "That's a Fire Pass key (fpk_…), which works only on Fire Pass's own route. Make a standard API key (fw_…) on the API Keys page.";
         if (Id == SubscriptionPlans.Zai && trimmed.StartsWith("sk-", StringComparison.Ordinal))
             return "That looks like another service's key. Z.ai keys come from z.ai (or open.bigmodel.cn) and don't start with sk-.";
         return null;
@@ -127,8 +138,14 @@ public static partial class SubscriptionPlans
     public const string MoonshotApi = "moonshot-api";
     public const string OpenAi = "openai";
     public const string QwenCoding = "qwen-coding";
+    /// <summary>Alibaba Cloud's Token Plan (monthly credits, interactive use only).</summary>
+    public const string QwenToken = "qwen-token";
     public const string QwenApi = "qwen-api";
     public const string DeepSeek = "deepseek";
+    /// <summary>Vision for macOS's id for the DeepSeek plan, understood by <see cref="Find"/>.</summary>
+    public const string DeepSeekApi = "deepseek-api";
+    public const string Fireworks = "fireworks";
+    public const string DigitalOcean = "digitalocean";
     public const string Anthropic = "anthropic";
 
     public const string International = "intl";
@@ -136,19 +153,34 @@ public static partial class SubscriptionPlans
 
     private const string ZaiKeys = "https://z.ai/manage-apikey/apikey-list";
     private const string BigModelKeys = "https://open.bigmodel.cn/usercenter/apikeys";
+    /// <summary>A GLM Coding Plan key in China comes from the Coding Plan's own page, not BigModel's pay-as-you-go key page.</summary>
+    private const string BigModelCodingKeys = "https://bigmodel.cn/apikey/coding-plan-per";
+
+    /// <summary>Where each Z.ai endpoint's key comes from, and what to open there.</summary>
+    private static PlanRegion ZaiRegion(ZaiEndpoint e)
+    {
+        var (page, label) = e switch
+        {
+            ZaiEndpoint.Coding => (ZaiKeys, "API Keys (a team plan's are under Coding Plan ▸ Team)"),
+            ZaiEndpoint.ChinaCoding => (BigModelCodingKeys, "Coding Plan ▸ Personal (or Team)"),
+            ZaiEndpoint.ChinaGeneral => (BigModelKeys, "API Keys"),
+            _ => (ZaiKeys, "API Keys"),
+        };
+        return new PlanRegion(e.RawValue(), e.Name(), e.BaseUrl(), page, label, e.RouteName(), e.Detail(), e.IsCoding());
+    }
 
     public static IReadOnlyList<SubscriptionPlan> All { get; } =
     [
         // Z.ai (GLM): one provider, four endpoints. A GLM Coding Plan key works only on the Coding Plan endpoint (on the
         // General API it gets 1113 "Insufficient balance"); a key made at open.bigmodel.cn works only on the China endpoints.
-        // Models from docs.z.ai (2026-10-19): glm-5.3 (1M, always thinks: low/high/max), glm-5.2, glm-5.1, glm-5, glm-4.7,
-        // glm-4.6 (text), glm-5.3-flash / -flashx (vision).
+        // Models from docs.z.ai (2026-10-19, December 2026): glm-5.4 (the flagship: 1M, 128K output, reads images, always
+        // thinks), glm-5.3 (1M, always thinks: low/high/max), glm-5.2, glm-5.1, glm-5, glm-4.7, glm-4.6 (text), glm-5.3-flash
+        // (vision).
         new()
         {
             Id = Zai, IsSubscription = true, Provider = "Z.ai", Name = "Z.ai (GLM)",
-            Summary = "GLM-5.3 and the other GLM models — with a GLM Coding Plan, or pay-as-you-go.",
-            Regions = ZaiEndpoints.All.Select(e => new PlanRegion(e.RawValue(), e.Name(), e.BaseUrl(), e.IsChina() ? BigModelKeys : ZaiKeys,
-                "API Keys", e.RouteName(), e.Detail(), e.IsCoding())).ToList(),
+            Summary = "GLM-5.4, GLM-5.3 and the other GLM models — with a GLM Coding Plan, or pay-as-you-go.",
+            Regions = ZaiEndpoints.All.Select(ZaiRegion).ToList(),
             SubscribeUrl = "https://z.ai/subscribe",
             KeySteps =
             [
@@ -158,42 +190,44 @@ public static partial class SubscriptionPlans
                 "Create a new API key.",
                 "Copy it. It's shown only once, so paste it into Vision straight away.",
             ],
-            KeyHint = "A long string of letters and digits with a dot in the middle (not sk-…). A Coding Plan key works only on the Coding Plan endpoint.",
+            KeyHint = "A long string of letters and digits, usually with a dot in the middle (not sk-…). A Coding Plan key works only on the Coding Plan endpoint, and personal, team and pay-as-you-go keys aren't interchangeable.",
             Models =
             [
+                new("glm-5.4", "the flagship · 1M context · 128K output · reads images · always thinks", 1_000_000),
                 new("glm-5.3", "1M context · always thinks", 1_000_000), new("glm-5.2"), new("glm-5.1"), new("glm-5"), new("glm-4.7"),
-                new("glm-4.6"), new("glm-5.3-flash", "reads images"),
+                new("glm-4.6"), new("glm-5.3-flash", "reads images", 1_000_000),
             ],
             ListsModels = true,
             ChecksWithChat = true,
             RegionLabel = "Endpoint",
-            TermsNote = "Z.ai offers the GLM Coding Plan for use in coding tools; the General API is billed per token.",
+            TermsNote = "Z.ai limits the GLM Coding Plan to the coding tools it names (Claude Code, Cline, OpenCode, Codex and others). Vision isn't on that list, so Z.ai may restrict the plan's benefits when it's used here, and repeated violations can close the account. The General API works with any app. Off-peak use (outside 14:00–18:00 China time on weekdays) counts half.",
             Note = "Coding Plan keys work only on the Coding Plan endpoint, and keys made at open.bigmodel.cn only on the China ones. If the check fails, Vision tries the key on the other endpoints and says which one it belongs to.",
         },
         new()
         {
             Id = KimiCode, IsSubscription = true, Provider = "Kimi", Name = "Kimi Code (subscription)",
-            Summary = "Kimi's coding subscription: K2.8 with up to 1M context, and K3.",
+            Summary = "Kimi's coding subscription: K3.1 Pro and K2.8, with up to 1M context.",
             Regions =
             [
-                new(International, "International", "https://api.kimi.ai/coding/v1", "https://www.kimi.com/code/console"),
-                new(China, "China", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console"),
+                new(International, "International", "https://api.kimi.ai/coding/v1", "https://www.kimi.ai/code/console", "API Keys (up to 5)"),
+                new(China, "China", "https://api.kimi.com/coding/v1", "https://www.kimi.com/code/console", "API Keys (up to 5)"),
             ],
-            SubscribeUrl = "https://www.kimi.com/code/console",
+            SubscribeUrl = "https://www.kimi.com/membership/pricing",
             KeySteps =
             [
-                "Sign in at kimi.com and subscribe to Kimi Code if you haven't yet.",
+                "Sign in at kimi.ai (kimi.com in China) and subscribe to Kimi Code if you haven't yet.",
                 "Open the Kimi Code console — the button below does it.",
                 "Create an API key (you can have up to 5).",
                 "Copy it. Each key is shown only once, so paste it into Vision straight away.",
             ],
             KeyHint = "Starts with sk-.",
+            // K3 and K3 256K retire on 2026-12-18 (see RetiredModels); K3.1 Pro leads.
             Models =
             [
-                new("kimi-for-coding", "K2.8 · up to 1M context", 1_000_000),
-                new("k3"),
-                new("k3-256k", "K3 · 256K context", 262_144),
-                new("kimi-for-coding-highspeed", "faster replies"),
+                new("k3.1-pro", "K3.1 Pro, the flagship; always thinks; up to 1M on Allegretto and up", 1_048_576),
+                new("k3.1-pro-highspeed", "K3.1 Pro, 2–3× faster for about twice the quota; Allegretto and up", 1_048_576),
+                new("kimi-for-coding", "K2.8 Preview, up to 1M", 1_000_000),
+                new("kimi-for-coding-highspeed", "K2.7 Code HighSpeed; Allegretto and up"),
             ],
             TermsNote = "Kimi Code checks which app is calling. Vision identifies itself honestly as Vision and never pretends to be another tool — Kimi's terms call that a violation.",
             Note = "If Kimi says the plan is only for certain coding agents, use the Moonshot pay-as-you-go API instead.",
@@ -201,23 +235,55 @@ public static partial class SubscriptionPlans
         new()
         {
             Id = MoonshotApi, Provider = "Kimi", Name = "Moonshot (Kimi) — pay-as-you-go API",
-            Summary = "Kimi models billed per token from prepaid credit.",
+            Summary = "Kimi K3.1 Pro and K3 on Moonshot's own platform, paid from prepaid credit.",
             Regions =
             [
-                new(International, "International", "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys"),
+                // Moonshot's console moved to platform.kimi.ai; its API address didn't.
+                new(International, "International", "https://api.moonshot.ai/v1", "https://platform.kimi.ai/console/api-keys"),
                 new(China, "China", "https://api.moonshot.cn/v1", "https://platform.moonshot.cn/console/api-keys"),
             ],
             KeySteps =
             [
-                "Sign in at platform.moonshot.ai (platform.moonshot.cn in China) and add credit.",
+                "Sign in at platform.kimi.ai (platform.moonshot.cn in China) and add credit — K3.1 Pro unlocks once the account has topped up at least $1.",
+                "Open the API keys page — the button below does it.",
+                "Create a new API key.",
+                "Copy it. It's shown only once, so paste it into Vision straight away.",
+            ],
+            KeyHint = "Starts with sk-. A key works only in the region it was made in.",
+            // The K2 models are closed to new accounts and retire by the end of December 2026 (see RetiredModels).
+            Models =
+            [
+                new("kimi-k3.1-pro", "K3.1 Pro, the flagship; always thinks", 1_048_576),
+                new("kimi-k3.1-pro-highspeed", "K3.1 Pro, faster", 1_048_576),
+                new("kimi-k3", "K3", 1_048_576),
+            ],
+            ListsModels = true,
+            Note = "Prepaid credit; keys are region-specific. Moonshot is retiring the K2 models by the end of December 2026.",
+        },
+        // DeepSeek (api-docs.deepseek.com, 2026-10-19): deepseek-v4-pro and deepseek-flash (DeepSeek-V4.1-Flash), both 1M
+        // context and up to 384K output, thinking on by default; Flash reads images. OpenAI-compatible at the bare host.
+        // DeepSeek sells no subscription or coding plan: this pay-as-you-go API is the official way in.
+        new()
+        {
+            Id = DeepSeek, Provider = "DeepSeek", Name = "DeepSeek API",
+            Summary = "DeepSeek-V4 Pro and V4.1 Flash on DeepSeek's own API, paid per token from a prepaid balance. (DeepSeek sells no subscription or coding plan.)",
+            Regions = [new(International, "International", "https://api.deepseek.com", "https://platform.deepseek.com/api_keys", "API keys", RouteName: "DeepSeek")],
+            KeySteps =
+            [
+                "Sign in at platform.deepseek.com and top up your balance (Top up).",
                 "Open the API keys page — the button below does it.",
                 "Create a new API key.",
                 "Copy it. It's shown only once, so paste it into Vision straight away.",
             ],
             KeyHint = "Starts with sk-.",
-            Models = [new("kimi-k2.7-code")],
+            KeyPrefix = "sk-",
+            Models =
+            [
+                new("deepseek-v4-pro", "V4 Pro · 1M context · text", 1_048_576),
+                new("deepseek-flash", "V4.1 Flash · 1M context · reads images", 1_048_576),
+            ],
             ListsModels = true,
-            Note = "Prepaid credit. Keys only work in the region they were made in.",
+            TermsNote = "Paid from a prepaid balance, and half price off-peak — everything outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend. DeepSeek has no subscription or coding plan: this API is the official way in. DeepSeek's servers are in China: the route isn't private, so Vision masks sensitive details before sending.",
         },
         new()
         {
@@ -240,31 +306,66 @@ public static partial class SubscriptionPlans
         new()
         {
             Id = QwenCoding, IsSubscription = true, Provider = "Alibaba Cloud", Name = "Qwen — Alibaba Cloud Coding Plan",
-            Summary = "Alibaba's coding subscription: Qwen3.7 Plus and other coding models, for use in coding tools.",
+            Summary = "A monthly plan for Qwen3.7 Plus, Kimi K2.5, GLM-5 and MiniMax M2.5, for working in coding tools yourself.",
+            // Alibaba sells the Coding Plan on one site internationally and another in China: each region says its own.
             Regions =
             [
                 new(International, "International", "https://coding-intl.dashscope.aliyuncs.com/v1",
-                    "https://modelstudio.console.alibabacloud.com/", "Model Studio console → Coding Plan"),
+                    "https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/coding-plan", "Coding Plan",
+                    SubscribePage: "https://common-buy-intl.alibabacloud.com/coding-plan/"),
                 new(China, "China", "https://coding.dashscope.aliyuncs.com/v1",
-                    "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan"),
+                    "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan", "Coding Plan",
+                    SubscribePage: "https://bailian.console.aliyun.com/cn-beijing/subscription/coding-plan"),
             ],
-            SubscribeUrl = "https://modelstudio.console.alibabacloud.com/",
             KeySteps =
             [
                 "Sign in to Alibaba Cloud Model Studio (Bailian in China).",
-                "Open the Coding Plan page and subscribe if you haven't yet.",
+                "Subscribe to the Coding Plan if you haven't yet (common-buy-intl.alibabacloud.com/coding-plan; in China, on the Coding Plan page).",
                 "Create the Coding Plan's API key — it starts with sk-sp-.",
                 "Copy it and paste it into Vision.",
             ],
-            KeyHint = "Starts with sk-sp-. A key that starts with just sk- is a pay-as-you-go key, which doesn't work here.",
+            KeyHint = "Starts with sk-sp-. (A plain sk- key is a pay-as-you-go key.)",
+            KeyPrefix = "sk-sp-",
+            // Only the models the Coding Plan supports today (anything else is an error); the qwen3-coder models left it.
+            Models =
+            [
+                new("qwen3.7-plus", "Reads images", 1_000_000), new("qwen3.6-plus", "Reads images", 1_000_000),
+                new("qwen3.5-plus", "Reads images", 1_000_000), new("kimi-k2.5", "Reads images", 262_144),
+                new("glm-5", Context: 202_752), new("MiniMax-M2.5", "Always thinks", 196_608),
+            ],
+            InteractiveOnly = true,
+            TermsNote = "Alibaba allows the Coding Plan only for interactive use in coding tools — not for automated scripts, app backends or unattended batch work. Vision won't run task lists on it. Pro is $50 a month (CNY 200 in China); Lite is no longer sold.",
+        },
+        // Alibaba Cloud's Token Plan: a newer monthly plan paid in credits, for interactive use in coding tools only (like the
+        // Coding Plan). One region; its key also starts with sk-sp-, but works only on the Token Plan's address.
+        new()
+        {
+            Id = QwenToken, IsSubscription = true, Provider = "Alibaba Cloud", Name = "Qwen — Alibaba Cloud Token Plan",
+            Summary = "Alibaba's newer monthly plan, paid in credits: Qwen4 Max, Qwen3.8 and more, for working in coding tools yourself.",
+            Regions =
+            [
+                new(International, "International", "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+                    "https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal", "Token Plan ▸ Personal",
+                    RouteName: "Qwen Token Plan"),
+            ],
+            SubscribeUrl = "https://modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan/personal",
+            KeySteps =
+            [
+                "Sign in to Alibaba Cloud Model Studio (or create an account).",
+                "Open Token Plan ▸ Personal and subscribe if you haven't yet — the button below does it.",
+                "Create the Token Plan's API key — it starts with sk-sp-.",
+                "Copy it. It's shown only once, so paste it into Vision straight away.",
+            ],
+            KeyHint = "Starts with sk-sp-, like a Coding Plan key — but each works only on its own plan's address.",
             KeyPrefix = "sk-sp-",
             Models =
             [
-                new("qwen3.7-plus"), new("qwen3.6-plus"), new("qwen3-coder-plus"), new("qwen3-coder-next"),
-                new("qwen3.5-plus"), new("kimi-k2.5"), new("glm-5"), new("MiniMax-M2.5"),
+                new("qwen4-max", "Qwen4 Max", 262_144), new("qwen3.8-max", "Qwen3.8 Max", 1_000_000),
+                new("qwen3.8-flash", "Qwen3.8 Flash, uses fewer credits"), new("qwen3.7-plus", "Reads images", 1_000_000),
+                new("glm-5.4", "GLM-5.4", 1_000_000), new("deepseek-v4-pro", "DeepSeek V4 Pro", 1_048_576),
             ],
             InteractiveOnly = true,
-            TermsNote = "Alibaba allows the Coding Plan only for interactive use in coding tools — not for automated scripts or unattended work. Vision won't run task lists on it.",
+            TermsNote = "Like the Coding Plan, the Token Plan is only for interactive use in coding tools — not for automated scripts, app backends or batch work. Vision won't run task lists on it. Lite $6, Essential $10, Standard $18, Pro $43 a month; the key stops working when the plan ends.",
         },
         new()
         {
@@ -289,29 +390,66 @@ public static partial class SubscriptionPlans
             ListsModels = true,
             Note = "Billed per token.",
         },
-        // DeepSeek (api-docs.deepseek.com, 2026-10-19): deepseek-v4-pro and deepseek-flash (DeepSeek-V4.1-Flash), both 1M
-        // context and up to 384K output, thinking on by default; Flash reads images. OpenAI-compatible at the bare host.
+        // Fireworks AI: open models on serverless inference, billed per token. Model ids are full paths; Fireworks retires
+        // serverless models from time to time (gpt-oss-120b left in December 2026), so the guide offers what /models lists.
         new()
         {
-            Id = DeepSeek, Provider = "DeepSeek", Name = "DeepSeek API",
-            Summary = "DeepSeek-V4 Pro and V4.1 Flash on DeepSeek's own API, paid per token from a prepaid balance.",
-            Regions = [new(International, "International", "https://api.deepseek.com", "https://platform.deepseek.com/api_keys", "API keys", RouteName: "DeepSeek")],
+            Id = Fireworks, Provider = "Fireworks AI", Name = "Fireworks AI — pay-as-you-go API",
+            Summary = "Open models — GLM, Kimi, DeepSeek, MiniMax, Qwen — on Fireworks' fast serverless inference, billed per token.",
+            Regions =
+            [
+                new(International, "International", "https://api.fireworks.ai/inference/v1", "https://app.fireworks.ai/settings/users/api-keys",
+                    "API Keys", RouteName: "Fireworks AI"),
+            ],
             KeySteps =
             [
-                "Sign in at platform.deepseek.com and top up your balance (Top up).",
-                "Open the API keys page — the button below does it.",
-                "Create a new API key.",
+                "Sign in at app.fireworks.ai (or create an account) and add a payment method or credit.",
+                "Open the API Keys page — the button below does it.",
+                "Create a new API key (it starts with fw_).",
                 "Copy it. It's shown only once, so paste it into Vision straight away.",
             ],
-            KeyHint = "Starts with sk-.",
-            KeyPrefix = "sk-",
+            KeyHint = "Starts with fw_. (A Fire Pass key, fpk_…, works only on Fire Pass's own route.)",
             Models =
             [
-                new("deepseek-v4-pro", "V4 Pro · 1M context · text", 1_048_576),
-                new("deepseek-flash", "V4.1 Flash · 1M context · reads images", 1_048_576),
+                new("accounts/fireworks/models/glm-5p3", "GLM-5.3, 1M context", 1_048_576),
+                new("accounts/fireworks/models/kimi-k3p1-pro", "Kimi K3.1 Pro, 1M context", 1_048_576),
+                new("accounts/fireworks/models/kimi-k3", "Kimi K3, 1M context", 1_048_576),
+                new("accounts/fireworks/models/deepseek-v4p1-flash-1214", "DeepSeek V4.1 Flash, 1M context", 1_048_576),
+                new("accounts/fireworks/models/glm-5p3-flash", "GLM-5.3 Flash, 1M context", 1_048_576),
+                new("accounts/fireworks/models/minimax-m3p1-flash", "MiniMax M3.1 Flash, 1M context", 1_048_576),
+                new("accounts/fireworks/models/minimax-m3", "MiniMax M3", 512_000),
+                new("accounts/fireworks/models/qwen4-max", "Qwen4 Max", 262_144),
             ],
             ListsModels = true,
-            TermsNote = "Billed per token from the account's prepaid balance (top up at platform.deepseek.com); off-peak hours cost half. DeepSeek's servers are in China: the route isn't private, so Vision masks sensitive details before sending.",
+            TermsNote = "Billed per token. Fireworks retires serverless models from time to time, so Vision offers what /models lists today.",
+        },
+        // DigitalOcean's Gradient AI serverless inference: open models and hosted OpenAI and Anthropic models behind one
+        // endpoint, with a model access key (which can be limited to some models).
+        new()
+        {
+            Id = DigitalOcean, Provider = "DigitalOcean", Name = "DigitalOcean — Gradient AI serverless inference",
+            Summary = "Open models and hosted OpenAI and Anthropic models through one DigitalOcean endpoint, billed per token.",
+            Regions =
+            [
+                new(International, "International", "https://inference.do-ai.run/v1", "https://cloud.digitalocean.com/model-studio/manage-keys",
+                    "Model Access Keys", RouteName: "DigitalOcean"),
+            ],
+            KeySteps =
+            [
+                "Sign in at cloud.digitalocean.com (or create an account) and add a payment method.",
+                "Open Serverless Inference ▸ Model Access Keys — the button below does it.",
+                "Create a model access key. You can limit it to some models; Vision offers the ones it may use.",
+                "Copy it. It's shown only once, so paste it into Vision straight away.",
+            ],
+            KeyHint = "A model access key (usually starts with sk-do-), made under Serverless Inference ▸ Model Access Keys.",
+            Models =
+            [
+                new("glm-5.3", "1M context", 1_000_000), new("kimi-k3", "1M context", 1_048_576),
+                new("deepseek-v4.1-flash", "1M context", 1_048_576), new("qwen3.8-max", "1M context", 1_000_000),
+                new("openai-gpt-oss-120b", "128K context", 128_000),
+            ],
+            ListsModels = true,
+            TermsNote = "Billed per token to your DigitalOcean account. A model access key can be limited to some models — /models lists the ones it may use.",
         },
         // Anthropic's API with a key (the Messages API). A Claude Pro/Max subscription is not an API key: it is used through the
         // official Claude Code app, never by lifting its sign-in.
@@ -345,13 +483,21 @@ public static partial class SubscriptionPlans
     public static SubscriptionPlan? Find(string? id)
     {
         if (id is ZaiCoding or ZaiApi) id = Zai;
+        if (id is DeepSeekApi) id = DeepSeek;
         return All.FirstOrDefault(p => p.Id == id);
     }
 
     /// <summary>The chat models in a provider's model list: OpenAI's chat models, Z.ai's glm-* text and vision models (its list
-    /// also holds image, speech and embedding models), anyone else's as listed.</summary>
+    /// also holds image, speech and embedding models), Fireworks' and DigitalOcean's without the embedding, reranking, speech
+    /// and image models, anyone else's as listed. A list with nothing that chats (a key limited to embeddings, say) gives the
+    /// plan's own models.</summary>
     public static IReadOnlyList<string> ChatModels(SubscriptionPlan plan, IReadOnlyList<string> listed)
     {
+        if (plan.Id is Fireworks or DigitalOcean)
+        {
+            var hosted = listed.Where(IsChatModel).ToList();
+            return hosted.Count == 0 ? plan.Models.Select(m => m.Id).ToList() : hosted;
+        }
         if (plan.Id == Anthropic)
         {
             var claude = listed.Where(id => id.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -419,7 +565,12 @@ public static partial class SubscriptionPlans
         switch (status)
         {
             case 401:
-                return $"The key wasn't accepted — check it's a {plan.Name} key for the {region.Label} region.";
+                // A plan with one region doesn't talk about regions.
+                return plan.HasRegions
+                    ? $"The key wasn't accepted — check it's a {plan.Name} key for the {region.Label} region."
+                    : $"The key wasn't accepted — check it's a {plan.Name} key.";
+            case 402:
+                return $"{plan.Name} says the account's balance has run out (402). Top it up, then try again.";
             case 403 when plan.Id == KimiCode:
                 return lower.Contains("coding agent") || lower.Contains("only") || lower.Contains("not allowed") || lower.Contains("client")
                     ? "Kimi says this plan only works with certain coding agents, and Vision identifies itself honestly rather than pretending to be one of them. Use the Moonshot (Kimi) pay-as-you-go API instead: it works with any app."
