@@ -209,8 +209,10 @@ public sealed class ShellRunnerPromptTests : IDisposable
     public async Task CommandJobReadsTheCpuTimeACommandUses()
     {
         var shell = AgentShell.Default;
-        var busy = Sh.Pick("end=$((SECONDS+2)); while [ $SECONDS -lt $end ]; do :; done",
-            "$end = (Get-Date).AddSeconds(2); while ((Get-Date) -lt $end) { }");
+        // Busy for longer than the test looks (bash's SECONDS ticks whole seconds, so this is 3-4 s): off Windows the time
+        // is the shell's own, which can't be read once it has exited.
+        var busy = Sh.Pick("end=$((SECONDS+4)); while [ $SECONDS -lt $end ]; do :; done",
+            "$end = (Get-Date).AddSeconds(4); while ((Get-Date) -lt $end) { }");
         using var process = new Process { StartInfo = shell.CreateStartInfo(busy, _cwd.Path) };
         process.Start();
         using var job = CommandJob.For(process);
