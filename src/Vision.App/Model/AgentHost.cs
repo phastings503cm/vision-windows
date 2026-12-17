@@ -1424,7 +1424,8 @@ public sealed partial class AgentHost : ObservableObject
     private static string ProfileKey(ProviderProfile p) =>
         string.Join("|", p.Kind, p.Name, p.BaseUrl, p.Model, p.Temperature, p.MaxOutputTokens, p.ContextWindow,
             p.ReasoningEffort, p.Vision, p.ApiKey?.GetHashCode(),
-            p.CustomHeaders is null ? "" : string.Join(",", p.CustomHeaders.OrderBy(h => h.Key).Select(h => $"{h.Key}={h.Value}")));
+            p.CustomHeaders is null ? "" : string.Join(",", p.CustomHeaders.OrderBy(h => h.Key).Select(h => $"{h.Key}={h.Value}")),
+            p.MaxParallelRequests);
 
     private static string ModelOf(string profileKey) => profileKey.Split('|') is { Length: > 3 } parts ? parts[3] : "";
 
@@ -1476,6 +1477,10 @@ public sealed partial class AgentHost : ObservableObject
                 if (_queueSessions.TryGetValue(sessionId, out var taskId)) Queue.Note(taskId, text);
                 break;
             }
+
+            case EngineEvent.WaitingForModelSlot slotWait:
+                ShowSlotWait(vm, slotWait.Ahead);
+                break;
 
             case EngineEvent.AssistantMessage m:
             {

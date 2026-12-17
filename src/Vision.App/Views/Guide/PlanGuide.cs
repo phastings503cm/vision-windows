@@ -334,6 +334,8 @@ public sealed class PlanGuide : IWizardGuide
         catch (LlmException error) when (error.Kind == LlmErrorKind.Http)
         {
             _checkError = error.Message.Length > 0 && error.Message != LlmException.Http(error.StatusCode, error.Body).Message
+                          // A plan's "slow down" or used-up quota in the generic words is explained like any refusal.
+                          && error.Message != LlmException.Throttled(error.StatusCode, error.RetryAfter, error.Body).Message
                 ? error.Message
                 : SubscriptionPlans.ExplainError(plan, region, error.StatusCode, error.Body);
         }
@@ -539,6 +541,7 @@ public sealed class PlanGuide : IWizardGuide
         catch (LlmException error) when (error.Kind == LlmErrorKind.Http)
         {
             _saveError = error.Message != LlmException.Http(error.StatusCode, error.Body).Message
+                         && error.Message != LlmException.Throttled(error.StatusCode, error.RetryAfter, error.Body).Message
                 ? error.Message
                 : SubscriptionPlans.ExplainError(plan, Region, error.StatusCode, error.Body, model);
         }

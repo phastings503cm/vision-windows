@@ -40,6 +40,10 @@ public abstract record EngineEvent
     public sealed record Retrying(int Attempt, TimeSpan Delay, string Reason) : EngineEvent;
     /// <summary>A model call succeeded after <paramref name="Attempts"/> failed tries.</summary>
     public sealed record Recovered(int Attempts) : EngineEvent;
+    /// <summary>The route's server runs only a few requests at a time and all are busy: the model call waits its turn in the
+    /// app (see <see cref="ModelRequestGate"/>). <paramref name="Ahead"/> is how many requests are in line before it (0 =
+    /// next); null once it has its slot and the request goes out.</summary>
+    public sealed record WaitingForModelSlot(int? Ahead) : EngineEvent;
 }
 
 /// <summary>Everything a run returns to its caller.</summary>
@@ -141,8 +145,10 @@ public sealed record EngineConfig(string Model)
     /// <summary>The model's context window in tokens. When set, the run auto-compacts the transcript as
     /// it approaches the limit. Null disables in-run compaction.</summary>
     public int? ContextWindow { get; init; }
-    /// <summary>How many times one run may compact, as a runaway guard (0 = never).</summary>
-    public int MaxCompactions { get; init; } = 4;
+    /// <summary>The most times one run may compact (per segment, see <see cref="ContinueAfterLimit"/>), as a runaway guard
+    /// (0 = never). Null = automatic: a run keeps compacting for as long as compacting makes room (see
+    /// <see cref="CompactionBudget"/>), up to a fifth of its step budget.</summary>
+    public int? MaxCompactions { get; init; }
     /// <summary>Thinking level sent with every model call; null = the provider default.</summary>
     public ThinkingLevel? Thinking { get; init; }
     /// <summary>How many tool-image messages stay in the request; older ones are replaced by a note.</summary>
@@ -344,7 +350,9 @@ public sealed class Engine
         var finalText = "";
         var lastReplyText = "";
         int? lastPromptTokens = null;
-        var compacted = 0;
+        // How many more times this run (segment) may compact.
+        var compactionCeiling = Config.MaxCompactions ?? CompactionBudget.CeilingFor(Config.MaxIterations);
+        var compactions = new CompactionBudget(compactionCeiling);
         // The route can change under a long run: a retry after the Spark swapped models continues on
         // whatever it serves now.
         var client = Client;
@@ -490,9 +498,9 @@ public sealed class Engine
                 else goal = verdict;
             }
             resultOutput = Observe(call, resultOutput, result.Files.Count > 0 || MayChangeThings(call));
-            var truncated = resultOutput.Length > 40_000
-                ? TextUtil.Suffix(resultOutput, 40_000) + "\n[result truncated]"
-                : resultOutput;
+            // The start and the end, with the gap marked; on a small window, only the result's share of it.
+            var (head, tail) = ToolResultBudget.For(Config.ContextWindow);
+            var truncated = TextUtil.MiddleOut(resultOutput, head, tail);
             messages.Add(LlmMessage.ToolOutput(call.Id, call.Name, truncated));
             progress?.Update(messages);
             sink(new EngineEvent.ToolFinished(call.Id, call.Name,
@@ -507,7 +515,7 @@ public sealed class Engine
                 if (Config.MaxCheckpoints > 0 && ++checkpoints >= Config.MaxCheckpoints) break;
                 // A checkpoint, not a stop: keep working with a fresh step and compaction allowance.
                 segmentSteps = 0;
-                compacted = 0;
+                compactions = new CompactionBudget(compactionCeiling);
                 compactFailures = 0;
             }
             segmentSteps++;
@@ -532,7 +540,7 @@ public sealed class Engine
                 // Auto-compaction: keep the request inside the context window. Re-checked on every
                 // attempt — a retry after an outage may still need it, and a failed summarizer gets
                 // another chance.
-                if (Config.ContextWindow is > 0 and var window && Compactor is not null && compacted < Config.MaxCompactions && compactFailures < 2)
+                if (Config.ContextWindow is > 0 and var window && Compactor is not null && compactions.Allowed && compactFailures < 2)
                 {
                     var used = TokenEstimate.Request(SystemPrompt, messages);
                     if (used >= (int)(window * Compaction.TriggerFraction))
@@ -540,7 +548,7 @@ public sealed class Engine
                         if (await TryCompactAsync(messages, used, cancellationToken).ConfigureAwait(false) is { } shrunk)
                         {
                             messages = shrunk;
-                            compacted++;
+                            compactions.Record(CompactionBudget.MadeRoom(window, used, TokenEstimate.Request(SystemPrompt, messages)));
                             Cache?.NoteCompaction();
                             progress?.Update(messages);
                         }
@@ -556,7 +564,11 @@ public sealed class Engine
                 PruneToolImages(messages, Config.MaxToolImageMessages);
                 if (Config.MaxPictures > 0) PrunePictures(messages, Config.MaxPictures);
                 var request = new LlmRequest(SystemPrompt, messages.ToList(), Registry.Specs, model,
-                    Config.Temperature, Config.MaxOutputTokens, Config.Thinking);
+                    Config.Temperature, Config.MaxOutputTokens, Config.Thinking)
+                {
+                    // A server that is out of request slots makes the call wait in the app; the chat hears where it stands.
+                    OnSlotWait = ahead => sink(new EngineEvent.WaitingForModelSlot(ahead)),
+                };
 
                 text.Clear();
                 calls = [];
@@ -589,6 +601,7 @@ public sealed class Engine
                     // Only a reply that arrived whole counts as recovery — a stream that starts and is
                     // cut off again is another failure.
                     if (failures > 0) sink(new EngineEvent.Recovered(failures));
+                    compactions.Answered();
                     break;
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -599,13 +612,17 @@ public sealed class Engine
                     // code and JSON): report at least a full window so the hook compacts even when the
                     // estimate looks fine.
                     if (error is LlmException { Kind: LlmErrorKind.Overflow } && Compactor is not null
-                        && compacted < Config.MaxCompactions)
+                        && compactions.Allowed)
                     {
-                        var used = Math.Max(TokenEstimate.Request(SystemPrompt, messages), Config.ContextWindow ?? 0);
+                        var before = TokenEstimate.Request(SystemPrompt, messages);
+                        var used = Math.Max(before, Config.ContextWindow ?? 0);
                         if (await TryCompactAsync(messages, used, cancellationToken).ConfigureAwait(false) is { } shrunk)
                         {
                             messages = shrunk;
-                            compacted++;
+                            // An overflow straight after a compaction means that compaction didn't make room, whatever the
+                            // estimate says.
+                            compactions.Record(!compactions.Unanswered
+                                               && CompactionBudget.MadeRoom(Config.ContextWindow, before, TokenEstimate.Request(SystemPrompt, messages)));
                             Cache?.NoteCompaction();
                             progress?.Update(messages);
                             continue;
@@ -617,7 +634,9 @@ public sealed class Engine
                     if (RequestRetry.Disposition(error) is RetryDisposition.Limited) limitedFailures++;
                     if (Config.Retry.MaxFailures is { } cap && failures > cap) throw;
                     if (!Config.Retry.ShouldRetry(error, Math.Max(1, limitedFailures))) throw;
-                    var delay = Config.Retry.Delay(failures);
+                    // The backoff, or what the server (or another chat on the route) asked for if longer, spread so chats that
+                    // failed together don't retry together.
+                    var delay = RequestRetry.Wait(Config.Retry.Delay(failures), error);
                     if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
                     sink(new EngineEvent.Retrying(failures, delay, RequestRetry.Reason(error)));
                     if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
@@ -870,7 +889,10 @@ public sealed class Engine
         }
         messages.Add(new LlmMessage(MessageRole.User, WrapUpNotice) { ImageSource = "step limit" });
         var request = new LlmRequest(SystemPrompt, messages.ToList(), Registry.Specs, model,
-            Config.Temperature, Config.MaxOutputTokens, Config.Thinking);
+            Config.Temperature, Config.MaxOutputTokens, Config.Thinking)
+        {
+            OnSlotWait = ahead => sink(new EngineEvent.WaitingForModelSlot(ahead)),
+        };
         var text = new StringBuilder();
         try
         {
