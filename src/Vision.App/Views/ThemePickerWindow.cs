@@ -48,7 +48,6 @@ public sealed class ThemePickerWindow : Window
         _config = config;
         _themes = themes;
         Title = "Color Theme";
-        Width = 540;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -107,7 +106,7 @@ public sealed class ThemePickerWindow : Window
         card.SetResourceReference(Border.BackgroundProperty, "ComposerBrush");
         card.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
         Content = card;
-        Width = 540 + 24;
+        Width = 540 + 24; // the card is 540 wide
 
         _highlighted = config.ColorTheme;
         Render();

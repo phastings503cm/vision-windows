@@ -640,7 +640,7 @@ public sealed class AutomationsView : UserControl
                 {
                     Background = (Brush)FindResource("AccentFillColorDefaultBrush"), CornerRadius = new CornerRadius(3),
                     Padding = new Thickness(3, 0, 3, 0), Margin = new Thickness(0, 1, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
-                    Child = new TextBlock { Text = count.ToString(CultureInfo.CurrentCulture), FontSize = 10, Foreground = Brushes.White },
+                    Child = new TextBlock { Text = count.ToString(CultureInfo.CurrentCulture), FontSize = 10, Foreground = TryFindResource("TextOnAccentFillColorPrimaryBrush") as Brush ?? Brushes.White },
                 });
             else if (hasRun)
                 stack.Children.Add(new Border

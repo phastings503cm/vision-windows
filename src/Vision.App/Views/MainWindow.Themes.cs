@@ -38,5 +38,7 @@ public partial class MainWindow
         _themePicker.ShowOver(owner);
     }
 
-    private void ColorTheme_Click(object sender, RoutedEventArgs e) => ShowThemePicker();
+    // Once the menu has closed and given the focus back, so the picker keeps it.
+    private void ColorTheme_Click(object sender, RoutedEventArgs e) =>
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, ShowThemePicker);
 }

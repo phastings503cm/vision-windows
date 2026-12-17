@@ -236,6 +236,8 @@ public sealed partial class ThemeService
     internal static ResourceDictionary Build(AppTheme theme, bool dark, bool highContrast, FontFamily font)
     {
         var d = new ResourceDictionary { ["ThemeFontFamily"] = font };
+        // Fluent controls that name their font take the theme's too (a Standard theme leaves Fluent's own).
+        if (theme.Typeface != ThemeTypeface.Standard) d["ContentControlThemeFontFamily"] = font;
         if (highContrast)
         {
             d["CanvasBrush"] = SystemColors.WindowBrush;
