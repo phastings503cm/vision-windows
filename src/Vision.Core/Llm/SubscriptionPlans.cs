@@ -283,7 +283,7 @@ public static partial class SubscriptionPlans
                 new("deepseek-flash", "V4.1 Flash · 1M context · reads images", 1_048_576),
             ],
             ListsModels = true,
-            TermsNote = "Paid from a prepaid balance, and half price off-peak — everything outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend. DeepSeek has no subscription or coding plan: this API is the official way in. DeepSeek's servers are in China: the route isn't private, so Vision masks sensitive details before sending.",
+            TermsNote = "Paid from a prepaid balance, and half price off-peak — everything outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend. DeepSeek has no subscription or coding plan: this API is the official way in, and V4.1 Flash off-peak is the cheapest. DeepSeek's servers are in China: the route isn't private, so Vision masks sensitive details before sending.",
         },
         new()
         {

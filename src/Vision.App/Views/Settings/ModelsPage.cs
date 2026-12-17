@@ -1191,7 +1191,7 @@ public sealed class ProviderEditorWindow : Window
             return;
         }
         var config = _model.Config;
-        // (Asked before a renamed route is removed below.) A new route becomes the main model; editing an existing one leaves
+        // (Asked before a renamed route is replaced below.) A new route becomes the main model; editing an existing one leaves
         // it the main model, a spare or a subagent server, as it was.
         var existed = config.Providers.Any(p => p.RouteId == _original.RouteId);
         var wasActive = _original.RouteId == config.ActiveRoute;
