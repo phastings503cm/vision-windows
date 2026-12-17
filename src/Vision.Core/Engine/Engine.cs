@@ -141,8 +141,10 @@ public sealed record EngineConfig(string Model)
     /// <summary>The model's context window in tokens. When set, the run auto-compacts the transcript as
     /// it approaches the limit. Null disables in-run compaction.</summary>
     public int? ContextWindow { get; init; }
-    /// <summary>How many times one run may compact, as a runaway guard (0 = never).</summary>
-    public int MaxCompactions { get; init; } = 4;
+    /// <summary>The most times one run may compact (per segment, see <see cref="ContinueAfterLimit"/>), as a runaway guard
+    /// (0 = never). Null = automatic: a run keeps compacting for as long as compacting makes room (see
+    /// <see cref="CompactionBudget"/>), up to a fifth of its step budget.</summary>
+    public int? MaxCompactions { get; init; }
     /// <summary>Thinking level sent with every model call; null = the provider default.</summary>
     public ThinkingLevel? Thinking { get; init; }
     /// <summary>How many tool-image messages stay in the request; older ones are replaced by a note.</summary>
@@ -344,7 +346,9 @@ public sealed class Engine
         var finalText = "";
         var lastReplyText = "";
         int? lastPromptTokens = null;
-        var compacted = 0;
+        // How many more times this run (segment) may compact.
+        var compactionCeiling = Config.MaxCompactions ?? CompactionBudget.CeilingFor(Config.MaxIterations);
+        var compactions = new CompactionBudget(compactionCeiling);
         // The route can change under a long run: a retry after the Spark swapped models continues on
         // whatever it serves now.
         var client = Client;
@@ -490,9 +494,9 @@ public sealed class Engine
                 else goal = verdict;
             }
             resultOutput = Observe(call, resultOutput, result.Files.Count > 0 || MayChangeThings(call));
-            var truncated = resultOutput.Length > 40_000
-                ? TextUtil.Suffix(resultOutput, 40_000) + "\n[result truncated]"
-                : resultOutput;
+            // The start and the end, with the gap marked; on a small window, only the result's share of it.
+            var (head, tail) = ToolResultBudget.For(Config.ContextWindow);
+            var truncated = TextUtil.MiddleOut(resultOutput, head, tail);
             messages.Add(LlmMessage.ToolOutput(call.Id, call.Name, truncated));
             progress?.Update(messages);
             sink(new EngineEvent.ToolFinished(call.Id, call.Name,
@@ -507,7 +511,7 @@ public sealed class Engine
                 if (Config.MaxCheckpoints > 0 && ++checkpoints >= Config.MaxCheckpoints) break;
                 // A checkpoint, not a stop: keep working with a fresh step and compaction allowance.
                 segmentSteps = 0;
-                compacted = 0;
+                compactions = new CompactionBudget(compactionCeiling);
                 compactFailures = 0;
             }
             segmentSteps++;
@@ -532,7 +536,7 @@ public sealed class Engine
                 // Auto-compaction: keep the request inside the context window. Re-checked on every
                 // attempt — a retry after an outage may still need it, and a failed summarizer gets
                 // another chance.
-                if (Config.ContextWindow is > 0 and var window && Compactor is not null && compacted < Config.MaxCompactions && compactFailures < 2)
+                if (Config.ContextWindow is > 0 and var window && Compactor is not null && compactions.Allowed && compactFailures < 2)
                 {
                     var used = TokenEstimate.Request(SystemPrompt, messages);
                     if (used >= (int)(window * Compaction.TriggerFraction))
@@ -540,7 +544,7 @@ public sealed class Engine
                         if (await TryCompactAsync(messages, used, cancellationToken).ConfigureAwait(false) is { } shrunk)
                         {
                             messages = shrunk;
-                            compacted++;
+                            compactions.Record(CompactionBudget.MadeRoom(window, used, TokenEstimate.Request(SystemPrompt, messages)));
                             Cache?.NoteCompaction();
                             progress?.Update(messages);
                         }
@@ -589,6 +593,7 @@ public sealed class Engine
                     // Only a reply that arrived whole counts as recovery — a stream that starts and is
                     // cut off again is another failure.
                     if (failures > 0) sink(new EngineEvent.Recovered(failures));
+                    compactions.Answered();
                     break;
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -599,13 +604,17 @@ public sealed class Engine
                     // code and JSON): report at least a full window so the hook compacts even when the
                     // estimate looks fine.
                     if (error is LlmException { Kind: LlmErrorKind.Overflow } && Compactor is not null
-                        && compacted < Config.MaxCompactions)
+                        && compactions.Allowed)
                     {
-                        var used = Math.Max(TokenEstimate.Request(SystemPrompt, messages), Config.ContextWindow ?? 0);
+                        var before = TokenEstimate.Request(SystemPrompt, messages);
+                        var used = Math.Max(before, Config.ContextWindow ?? 0);
                         if (await TryCompactAsync(messages, used, cancellationToken).ConfigureAwait(false) is { } shrunk)
                         {
                             messages = shrunk;
-                            compacted++;
+                            // An overflow straight after a compaction means that compaction didn't make room, whatever the
+                            // estimate says.
+                            compactions.Record(!compactions.Unanswered
+                                               && CompactionBudget.MadeRoom(Config.ContextWindow, before, TokenEstimate.Request(SystemPrompt, messages)));
                             Cache?.NoteCompaction();
                             progress?.Update(messages);
                             continue;
