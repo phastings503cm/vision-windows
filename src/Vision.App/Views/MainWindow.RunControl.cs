@@ -118,7 +118,16 @@ public partial class MainWindow
     {
         var (chats, agents) = Model.Host.WorkAtRisk;
         if (QuitGuard.Message(chats, agents) is not { } question) return true;
-        BringToFront();
+        // The question comes up over the window (WPF allows no Show or Activate while a window is closing, but a minimized window
+        // can be restored: a dialog owned by a minimized window wouldn't be seen).
+        try
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        }
+        catch (InvalidOperationException)
+        {
+            // Asked anyway, centred on the screen.
+        }
         var choice = Dialog.Ask(question.Title, question.Detail,
             new Dialog.Choice("Keep Working", IsDefault: true),
             new Dialog.Choice("Quit", IsDestructive: true),
