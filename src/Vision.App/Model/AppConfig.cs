@@ -667,6 +667,7 @@ public sealed partial class AppConfig : ObservableObject
         public string? SparkUser { get; set; }
         public string? SparkPin { get; set; }
         public double? SidebarWidth { get; set; }
+        public bool? SidebarActiveAgentsCollapsed { get; set; }
         public WindowPlacement? Window { get; set; }
         public List<string>? QueueResumeChats { get; set; }
         public bool? QueuePanelOpen { get; set; }
@@ -743,6 +744,7 @@ public sealed partial class AppConfig : ObservableObject
             SparkUser = stored?.SparkUser ?? "";
             SparkPin = stored?.SparkPin;
             SidebarWidth = stored?.SidebarWidth ?? 260;
+            SidebarActiveAgentsCollapsed = stored?.SidebarActiveAgentsCollapsed ?? true;
             Window = stored?.Window;
             foreach (var id in stored?.QueueResumeChats ?? []) QueueResumeChats.Add(id);
             QueuePanelOpen = stored?.QueuePanelOpen ?? false;
@@ -920,6 +922,7 @@ public sealed partial class AppConfig : ObservableObject
             SparkUser = SparkUser,
             SparkPin = SparkPin,
             SidebarWidth = SidebarWidth,
+            SidebarActiveAgentsCollapsed = SidebarActiveAgentsCollapsed,
             Window = Window,
             QueueResumeChats = QueueResumeChats.Count == 0 ? null : QueueResumeChats.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             QueuePanelOpen = QueuePanelOpen,
