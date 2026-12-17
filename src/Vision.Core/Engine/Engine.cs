@@ -188,6 +188,9 @@ public sealed record EngineConfig(string Model)
     public int MaxPictures { get; init; } = 8;
     /// <summary>The workspace is the app's own scratch area, not a project the user opened.</summary>
     public bool WorkspaceIsScratch { get; init; }
+    /// <summary>The chat the background processes this run starts belong to (handed to its tools as
+    /// <see cref="ToolContext.ProcessOwner"/>; a subagent keeps its parent's). Null = none.</summary>
+    public string? ProcessOwner { get; init; }
 }
 
 /// <summary>Called before each retry of a failed model call: the host re-resolves the route (the
@@ -418,6 +421,7 @@ public sealed class Engine
             Checkpoint = Checkpoints?.Current,
             Sensitive = Sensitive,
             PrivateSubagentsOnly = PrivateSubagentsOnly,
+            ProcessOwner = Config.ProcessOwner,
         };
 
         // Run one call's executor (after permission and vault checks) with the timeout that fits it.
@@ -430,6 +434,9 @@ public sealed class Engine
             if (Cache?.TryGet(call.Name, call.Arguments, Workspace, ResolvePath, messages.Count) is { } cached) return cached;
             // A (foreground) subagent is a whole task, not a quick tool call.
             var timeout = call.Name is AgentTool.ToolName or DelegateTool.ToolName && Config.ToolTimeout < SubagentTimeout ? SubagentTimeout : Config.ToolTimeout;
+            // A shell command has a time limit of its own, which the model may set as high as 600 s: the watchdog waits a
+            // little longer, so the command's own answer (what it printed, which limit ran out) comes back, not a bare "timed out".
+            if (call.Name == RunShellCommandTool.ToolName && RunShellCommandTool.WatchdogLimit(arguments) is var shell && shell > timeout) timeout = shell;
             var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;
@@ -1128,34 +1135,11 @@ public sealed class Engine
         }
     }
 
-    private static async Task<ToolResult> ExecuteWithTimeoutAsync(IToolExecutor executor, string arguments, ToolContext context,
-                                                                  TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        // Run on the pool so a tool doing synchronous work never blocks the loop's timer.
-        var work = Task.Run(() => executor.ExecuteAsync(arguments, context, cts.Token), CancellationToken.None);
-        var watchdog = Task.Delay(timeout, cts.Token);
-        var first = await Task.WhenAny(work, watchdog).ConfigureAwait(false);
-        if (first != work)
-        {
-            cts.Cancel();
-            return cancellationToken.IsCancellationRequested
-                ? new ToolResult("Error: cancelled by user.")
-                : new ToolResult($"Error: tool timed out after {(int)timeout.TotalSeconds}s.");
-        }
-        try
-        {
-            return await work.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return new ToolResult("Error: cancelled by user.");
-        }
-        catch (Exception ex)
-        {
-            return new ToolResult($"Error: tool failed: {ex.Message}");
-        }
-    }
+    /// <summary>Runs one call against its time limit and the run's cancellation (see <see cref="ToolWatchdog"/>): one stuck
+    /// tool, even one that ignores cancellation, must not wedge the chat.</summary>
+    private static Task<ToolResult> ExecuteWithTimeoutAsync(IToolExecutor executor, string arguments, ToolContext context,
+                                                            TimeSpan timeout, CancellationToken cancellationToken) =>
+        ToolWatchdog.RunAsync(token => executor.ExecuteAsync(arguments, context, token), timeout, cancellationToken);
 
     /// <summary>The interesting argument of a call — a path, a command, a pattern.</summary>
     public static string Preview(ToolCall call)

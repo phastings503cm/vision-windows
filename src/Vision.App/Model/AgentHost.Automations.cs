@@ -170,6 +170,8 @@ public sealed partial class AgentHost
             ? TextUtil.Prefix(last.Text.Trim(), 200)
             : null;
         lock (_automationLock) _automationRuns.Remove(automation.Id);
+        // The run is over: the servers and watchers it started go too, as when a task-list task's run ends.
+        StopChatProcesses(vm.Id);
         var live = _automations.Automation(automation.Id);
         if (live is not null) _automations.RecordRun(live.Id, DateTimeOffset.Now, status, duration, vm.Id, detail);
         SaveAutomations();

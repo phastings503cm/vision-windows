@@ -260,7 +260,7 @@ public sealed class EngineExecutionTests : IDisposable
         var result = await MakeEngine(client, new ToolRegistry([tool]), toolTimeout: TimeSpan.FromSeconds(1))
             .RunAsync([], "go");
 
-        Assert.Equal("Error: tool timed out after 1s.", result.Messages[2].Content);
+        Assert.StartsWith("Error: tool timed out after 1s.", result.Messages[2].Content);
         Assert.Equal("moved on", result.FinalText);
         // The watchdog cancels the abandoned tool rather than leaving it running.
         await tool.Cancelled.WaitAsync(TimeSpan.FromSeconds(10));

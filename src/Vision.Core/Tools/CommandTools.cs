@@ -31,6 +31,8 @@ public sealed class RunShellCommandTool : IToolExecutor
         if (string.IsNullOrWhiteSpace(command)) return "Error: command is required.";
         var timeoutSec = Math.Clamp(JsonArgs.Int(args, "timeout", 120), 5, 600);
         var timeout = TimeSpan.FromSeconds(timeoutSec);
+        // A timeout the model chose says how long it expects this to take, quiet stretches included.
+        var idle = ShellRunner.IdleLimit(timeout, explicitTimeout: args["timeout"] is not null);
 
         // What the command changes is found through git afterwards (its tracked files), so the turn can be rewound.
         var snapshot = context.Checkpoint?.BeforeShell(context.Workspace);
@@ -39,24 +41,35 @@ public sealed class RunShellCommandTool : IToolExecutor
         try
         {
             result = await ShellRunner.RunAsync(command, context.Workspace, context.Shell, timeout,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken: cancellationToken, idleLimit: idle).ConfigureAwait(false);
         }
         finally
         {
             if (snapshot is not null) changed = context.Checkpoint!.AfterShell(snapshot, ToolName);
         }
-        return new ToolResult(Describe(result, timeoutSec, timeout)) { Files = changed };
+        return new ToolResult(Describe(result, timeoutSec, idle)) { Files = changed };
     }
 
-    private static string Describe(ShellResult result, int timeoutSec, TimeSpan timeout)
+    /// <summary>How long the engine's watchdog gives this call: a little past the command's own limit, so the command's
+    /// answer (what it printed, which limit ran out) comes back instead of a bare "tool timed out".</summary>
+    public static TimeSpan WatchdogLimit(string arguments) =>
+        TimeSpan.FromSeconds(Math.Clamp(JsonArgs.Int(arguments, "timeout", 120), 5, 600) + 15);
+
+    internal static string Describe(ShellResult result, int timeoutSec, TimeSpan idleLimit)
     {
         var text = result.Output.Trim();
         if (result.TimedOut)
         {
-            var idle = (int)ShellRunner.IdleLimit(timeout).TotalSeconds;
-            var note = text.Length == 0
-                ? $"Command timed out after {timeoutSec}s (it produced no output)."
-                : $"Stopped after {timeoutSec}s limit — the command appears to be waiting for interactive input (silent for ~{idle}s). Rerun with flags that answer the prompt, or tell the user what input it needs.";
+            var idle = (int)idleLimit.TotalSeconds;
+            string note;
+            if (text.Length == 0)
+                note = $"Command timed out after {timeoutSec}s (it produced no output).";
+            else if (result.StoppedAtPrompt)
+                note = $"Stopped — the command appears to be waiting for interactive input (silent at a prompt for ~{idle}s). Rerun with flags that answer the prompt, or tell the user what input it needs.";
+            else
+                // The full limit ran out on a command that was still going (or quiet without looking like a prompt):
+                // calling that a prompt would send the model hunting for one that isn't there.
+                note = $"Command timed out after {timeoutSec}s while still running. If it needs longer, rerun with a larger timeout (up to 600), or start it with process_start and follow it with process_read.";
             return $"{note}\n{TerminalText(text)}";
         }
         if (result.ExitCode == -1 && text.StartsWith("Could not start", StringComparison.Ordinal))

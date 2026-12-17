@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Collections.Frozen;
 using System.Text;
 
 namespace Vision.Core;
@@ -33,6 +33,8 @@ public sealed record GitSyncReport
         public sealed record DivergedRebased : Outcome;
         public sealed record NeedsAttention(string Why) : Outcome;
         public sealed record Failed(string Why) : Outcome;
+        /// <summary>The turn was stopped part-way: nothing to say, and nothing that changes the branch was started.</summary>
+        public sealed record Cancelled : Outcome;
     }
 
     public required Outcome Result { get; init; }
@@ -41,7 +43,7 @@ public sealed record GitSyncReport
     /// <summary>The notice to post into the chat (null = nothing worth saying).</summary>
     public string? Notice => Result switch
     {
-        Outcome.NotARepository or Outcome.NoRemote or Outcome.UpToDate => null,
+        Outcome.NotARepository or Outcome.NoRemote or Outcome.UpToDate or Outcome.Cancelled => null,
         Outcome.Pulled pulled => $"🔄 Git sync: pulled {pulled.NewCommits} new commit{(pulled.NewCommits == 1 ? "" : "s")} from origin into “{Branch ?? "?"}”.",
         Outcome.Pushed pushed => $"🔄 Git sync: pushed {pushed.NewCommits} local commit{(pushed.NewCommits == 1 ? "" : "s")} on “{Branch ?? "?"}” to origin.",
         Outcome.DivergedRebased => $"🔄 Git sync: “{Branch ?? "?"}” had diverged from origin — rebased it on top and pushed.",
@@ -55,8 +57,10 @@ public sealed record GitSyncReport
 public sealed class GitSync
 {
     /// <summary>One `git` invocation: args (without the binary), working directory, seconds before the attempt is
-    /// abandoned. Returns the exit code and combined output. A timeout reports as a non-zero code with a message.</summary>
-    public delegate Task<(int Code, string Output)> Runner(string cwd, IReadOnlyList<string> args, double timeout);
+    /// abandoned, and the caller's cancellation. Returns the exit code and combined output. A timeout reports as code 124
+    /// and a cancellation as 130, each with a message naming the subcommand.</summary>
+    public delegate Task<(int Code, string Output)> Runner(string cwd, IReadOnlyList<string> args, double timeout,
+                                                          CancellationToken cancellationToken);
 
     public GitSync(Runner? runner = null) => Run = runner ?? ProcessRunner();
 
@@ -85,10 +89,23 @@ public sealed class GitSync
 
     // MARK: The check
 
-    /// <summary>Fetch and reconcile the branch <paramref name="workspace"/> has checked out.</summary>
-    public async Task<GitSyncReport> CheckAsync(string workspace)
+    /// <summary>Fetch and reconcile the branch <paramref name="workspace"/> has checked out. Stopping the turn part-way
+    /// (<paramref name="cancellationToken"/>) ends the check quietly: reads, fetch and push stop at once, the git call that
+    /// was stopped failing is not news, nothing new is started that changes the branch, and a rebase, merge or commit
+    /// already running is never killed part-way.</summary>
+    public async Task<GitSyncReport> CheckAsync(string workspace, CancellationToken cancellationToken = default)
     {
-        if (!await IsRepo(workspace)) return new GitSyncReport { Result = new GitSyncReport.Outcome.NotARepository() };
+        var report = await ReconcileAsync(workspace, cancellationToken).ConfigureAwait(false);
+        if (cancellationToken.IsCancellationRequested && report.Result is GitSyncReport.Outcome.Failed)
+            return report with { Result = new GitSyncReport.Outcome.Cancelled() };
+        return report;
+    }
+
+    private async Task<GitSyncReport> ReconcileAsync(string workspace, CancellationToken cancellationToken)
+    {
+        Task<(int Code, string Output)> Local(string cwd, IReadOnlyList<string> args) => this.Local(cwd, args, cancellationToken);
+        Task<(int Code, string Output)> Network(string cwd, IReadOnlyList<string> args) => this.Network(cwd, args, cancellationToken);
+        if (!await IsRepo(workspace, cancellationToken)) return new GitSyncReport { Result = new GitSyncReport.Outcome.NotARepository() };
         var remotes = await Local(workspace, ["remote"]);
         if (!remotes.Output.Contains("origin", StringComparison.Ordinal))
             return new GitSyncReport { Result = new GitSyncReport.Outcome.NoRemote() };
@@ -126,11 +143,14 @@ public sealed class GitSync
             }
             else
             {
-                (ahead, behind) = await CountsAgainstRemoteBranch(workspace, branch);
+                (ahead, behind) = await CountsAgainstRemoteBranch(workspace, branch, cancellationToken);
             }
         }
 
         if (behind == 0 && ahead == 0) return new GitSyncReport { Result = new GitSyncReport.Outcome.UpToDate(), Branch = branch };
+        // Stopped: the reads may have been cut short, so don't act on them.
+        if (cancellationToken.IsCancellationRequested)
+            return new GitSyncReport { Result = new GitSyncReport.Outcome.Cancelled(), Branch = branch };
 
         if (behind > 0 && ahead > 0)
         {
@@ -200,9 +220,9 @@ public sealed class GitSync
 
     /// <summary>Ahead/behind for a branch that tracks no upstream, computed against the remote-tracking ref `git fetch` just
     /// created: left counts are origin-only (behind), right are local-only (ahead).</summary>
-    private async Task<(int Ahead, int Behind)> CountsAgainstRemoteBranch(string cwd, string branch)
+    private async Task<(int Ahead, int Behind)> CountsAgainstRemoteBranch(string cwd, string branch, CancellationToken cancellationToken)
     {
-        var count = await Local(cwd, ["rev-list", "--left-right", "--count", $"origin/{branch}...HEAD"]);
+        var count = await Local(cwd, ["rev-list", "--left-right", "--count", $"origin/{branch}...HEAD"], cancellationToken);
         if (count.Code != 0) return (0, 0);
         var parts = count.Output.Trim().Split([' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 2 || !int.TryParse(parts[0], out var behind) || !int.TryParse(parts[1], out var ahead)) return (0, 0);
@@ -242,59 +262,88 @@ public sealed class GitSync
     private static string FirstLine(string s) =>
         s.Trim().Split('\n').FirstOrDefault() ?? "no output";
 
-    private async Task<bool> IsRepo(string cwd)
+    private async Task<bool> IsRepo(string cwd, CancellationToken cancellationToken)
     {
-        var result = await Local(cwd, ["rev-parse", "--is-inside-work-tree"]);
+        var result = await Local(cwd, ["rev-parse", "--is-inside-work-tree"], cancellationToken);
         return result.Code == 0 && result.Output.Trim() == "true";
     }
 
-    private Task<(int Code, string Output)> Local(string cwd, IReadOnlyList<string> args) => Run(cwd, args, LocalTimeout);
-    private Task<(int Code, string Output)> Network(string cwd, IReadOnlyList<string> args) => Run(cwd, args, NetworkTimeout);
+    private Task<(int Code, string Output)> Local(string cwd, IReadOnlyList<string> args, CancellationToken cancellationToken) =>
+        Run(cwd, args, LocalTimeout, cancellationToken);
+    private Task<(int Code, string Output)> Network(string cwd, IReadOnlyList<string> args, CancellationToken cancellationToken) =>
+        Run(cwd, args, NetworkTimeout, cancellationToken);
 
     // MARK: The real runner
 
-    /// <summary>Runs `git` with a process per call. The commands above are quiet by design, so no output is large.</summary>
-    public static Runner ProcessRunner() => async (cwd, args, timeout) =>
+    /// <summary>The most output a git call keeps (a huge diff or status is cut here; git still runs to the end, the rest is
+    /// read and dropped).</summary>
+    internal const int MaxOutput = 8 << 20;
+
+    /// <summary>Runs `git` as a child process (see <see cref="ChildProcess"/>). Output is read while git runs, so a diff or
+    /// status bigger than the pipe buffer never stalls git into a false timeout; the timeout ends git and everything it
+    /// started (hooks, ssh, a credential helper), and cancelling does the same at once — except for a command that changes
+    /// the repository as it goes, which runs to its end or its timeout (see <see cref="ChangesTheRepository"/>).</summary>
+    public static Runner ProcessRunner() => async (cwd, args, timeout, cancellationToken) =>
     {
-        var info = new ProcessStartInfo("git")
+        // No prompts, no pager, no sign-in window: a credential prompt, `less` or Git Credential Manager's dialog would
+        // hold the turn until the timeout.
+        var environment = new Dictionary<string, string?>
         {
-            WorkingDirectory = cwd,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            ["GIT_TERMINAL_PROMPT"] = "0",
+            ["GIT_PAGER"] = "cat",
+            ["PAGER"] = "cat",
+            ["GCM_INTERACTIVE"] = "never",
+            // Stopping a read ends git at once, and on Windows that is TerminateProcess: git gets no chance to remove a
+            // lock it took (the Mac's SIGTERM lets it). `status` takes the index lock just to refresh stat data; with
+            // optional locks off it never does, so Stop during the sync can't leave a stale index.lock that breaks every
+            // git command after it.
+            ["GIT_OPTIONAL_LOCKS"] = "0",
         };
-        // No prompts, no pager: a credential prompt or `less` would hang the turn.
-        info.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        info.Environment["GIT_PAGER"] = "cat";
-        info.Environment["PAGER"] = "cat";
-        foreach (var arg in args) info.ArgumentList.Add(arg);
-        Process? process;
-        try
-        {
-            process = Process.Start(info);
-        }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            return (127, "git could not be launched: " + error.Message);
-        }
-        if (process is null) return (127, "git could not be launched.");
-        using (process)
-        {
-            process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEndAsync();
-            var error_ = process.StandardError.ReadToEndAsync();
-            var finished = process.WaitForExit((int)(timeout * 1000));
-            if (!finished)
-            {
-                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                return (124, $"git {args.FirstOrDefault()} timed out after {(int)timeout}s");
-            }
-            var text = (await output) + (await error_);
-            return (process.ExitCode, text);
-        }
+        // A rebase, merge or commit killed part-way leaves the checkout broken, and the clean-up after it (rebase --abort)
+        // must still run in a stopped turn: those are not cancelled. Reads, fetch and push (whose ref updates land whole
+        // or not at all) stop at once.
+        var token = ChangesTheRepository(args) ? CancellationToken.None : cancellationToken;
+        var result = await ChildProcess.RunAsync("git", args, TimeSpan.FromSeconds(timeout), cwd, environment,
+            mergeError: true, outputCap: MaxOutput, cancellationToken: token).ConfigureAwait(false);
+        if (result.LaunchError is { } launchError) return (127, launchError);
+        if (result.Cancelled) return (130, $"git {Subcommand(args)} was cancelled");
+        if (result.TimedOut) return (124, $"git {Subcommand(args)} timed out after {(int)timeout}s");
+        return (result.Status, Encoding.UTF8.GetString(result.Output));
     };
+
+    /// <summary>Subcommands that change the repository as they go. Reads (status, diff, log, rev-parse) and fetch/push
+    /// (whose ref updates land whole or not at all) are safe to stop at any point; these are not.</summary>
+    internal static readonly FrozenSet<string> RepositoryChangingCommands = new[]
+    {
+        "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull",
+        "rebase", "reset", "restore", "revert", "rm", "stash", "switch", "tag", "worktree",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>Whether <paramref name="args"/> (as given to git, global options first) runs one of
+    /// <see cref="RepositoryChangingCommands"/>.</summary>
+    internal static bool ChangesTheRepository(IReadOnlyList<string> args) =>
+        Subcommand(args) is { } subcommand && RepositoryChangingCommands.Contains(subcommand);
+
+    /// <summary>The subcommand in <paramref name="args"/>, past git's global options (<c>-c name=value</c>, <c>-C path</c>,
+    /// <c>--git-dir</c>, <c>--work-tree</c> and other flags).</summary>
+    internal static string? Subcommand(IReadOnlyList<string> args)
+    {
+        var index = 0;
+        while (index < args.Count)
+        {
+            var arg = args[index];
+            if (arg is "-c" or "-C" or "--git-dir" or "--work-tree")
+            {
+                index += 2; // the option and its value
+                continue;
+            }
+            if (arg.StartsWith('-'))
+            {
+                index++;
+                continue;
+            }
+            return arg;
+        }
+        return null;
+    }
 }

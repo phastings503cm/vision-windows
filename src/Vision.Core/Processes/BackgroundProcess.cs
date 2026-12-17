@@ -81,6 +81,9 @@ public sealed class BackgroundProcess : IProcessSink
     public string Command { get; }
     /// <summary>What the model said the process is for (process_start's description).</summary>
     public string? Description { get; }
+    /// <summary>The chat that started it (null = none): only that chat's tools see it, and it ends when that chat is
+    /// deleted or its task-list run ends.</summary>
+    public string? Owner { get; }
     public DateTimeOffset StartedAt { get; } = DateTimeOffset.Now;
 
     public DateTimeOffset? ExitedAt
@@ -91,11 +94,12 @@ public sealed class BackgroundProcess : IProcessSink
         }
     }
 
-    internal BackgroundProcess(string id, string command, string? description, int ringLimit)
+    internal BackgroundProcess(string id, string command, string? description, int ringLimit, string? owner = null)
     {
         Id = id;
         Command = command;
         Description = description;
+        Owner = owner;
         _buffer = new ByteRing(ringLimit);
     }
 

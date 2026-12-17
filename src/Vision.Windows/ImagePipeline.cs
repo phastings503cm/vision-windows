@@ -61,7 +61,7 @@ public static class ImagePipeline
             var (width, height) = Fit(frame.PixelWidth, frame.PixelHeight, longEdge);
             var fits = width == frame.PixelWidth && height == frame.PixelHeight;
             if (fits && kind is ImageKind.Png or ImageKind.Jpeg)
-                return new PreparedImage(data, fileName, frame.PixelWidth, frame.PixelHeight);
+                return new PreparedImage(data, AttachmentName(fileName, data), frame.PixelWidth, frame.PixelHeight);
             var scaled = Scale(frame, longEdge);
             var jpeg = kind == ImageKind.Jpeg;
             var name = Path.ChangeExtension(fileName, jpeg ? ".jpg" : ".png");
@@ -100,6 +100,20 @@ public static class ImagePipeline
         using var stream = new MemoryStream();
         encoder.Save(stream);
         return stream.ToArray();
+    }
+
+    /// <summary>The attachment name for <paramref name="data"/>: its extension sets the MIME type the model is told, so it
+    /// must match the bytes (a PNG saved as photo.jpg, a JPEG named scan.tiff). A PNG is named .png and a JPEG .jpg unless
+    /// the name already says so; anything else keeps its name.</summary>
+    internal static string AttachmentName(string name, ReadOnlySpan<byte> data)
+    {
+        var extension = Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
+        return Sniff(data) switch
+        {
+            ImageKind.Png => extension == "png" ? name : Path.ChangeExtension(name, ".png"),
+            ImageKind.Jpeg => extension is "jpg" or "jpeg" ? name : Path.ChangeExtension(name, ".jpg"),
+            _ => name,
+        };
     }
 
     internal enum ImageKind { Other, Png, Jpeg, Gif }

@@ -24,6 +24,9 @@ public sealed partial class TerminalSession : ObservableObject, IDisposable
 
     private readonly Dispatcher _dispatcher;
     private PseudoConsoleSession? _console;
+    /// <summary>Set once the shell has exited (from the reader thread), so a shell that ends before Start has kept its
+    /// console is still let go of.</summary>
+    private int _shellExited;
     private bool _started;
     private string _lastTitle = "";
 
@@ -49,8 +52,11 @@ public sealed partial class TerminalSession : ObservableObject, IDisposable
         }
         try
         {
-            _console = PseudoConsoleSession.Start(commandLine, Cwd, cols, rows, output: OnOutput, exited: OnExited);
+            var console = PseudoConsoleSession.Start(commandLine, Cwd, cols, rows, output: OnOutput, exited: OnExited);
+            Interlocked.Exchange(ref _console, console);
             IsRunning = true;
+            // A command line that ended at once may have exited before the console was kept here: let go of it now.
+            if (Volatile.Read(ref _shellExited) != 0) console.Dispose();
         }
         catch (Exception ex)
         {
@@ -86,6 +92,11 @@ public sealed partial class TerminalSession : ObservableObject, IDisposable
     private void OnExited(int code)
     {
         Write($"\r\n\u001B[2m[process exited with code {code}]\u001B[0m\r\n");
+        // A shell that ended by itself (`exit`) gives its pseudo console back now — the process and thread handles, the
+        // pipes, the wait — not when the tab closes. The reference stays, so typing, resizing and closing the tab are
+        // no-ops on it.
+        Interlocked.Exchange(ref _shellExited, 1);
+        Volatile.Read(ref _console)?.Dispose();
         _dispatcher.BeginInvoke(() =>
         {
             IsRunning = false;

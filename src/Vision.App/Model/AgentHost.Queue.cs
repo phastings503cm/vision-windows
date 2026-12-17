@@ -459,8 +459,9 @@ public sealed partial class AgentHost
         vm.EndStreaming();
         _queueSessions.Remove(vm.Id);
         Vision.Windows.MachineControl.Activity.EndRun(vm.Id);
-        // The task is over: nothing it started in the background keeps going.
+        // The task is over: nothing it started in the background keeps going, servers included.
         if (_backgroundPools.TryGetValue(vm.Id, out var pool)) pool.StopAll();
+        StopChatProcesses(vm.Id);
         if (run.ActiveTaskId == taskId) run.ActiveTaskId = null;
         Log.Touch(vm.Id);
         vm.UpdatedAt = DateTimeOffset.Now;

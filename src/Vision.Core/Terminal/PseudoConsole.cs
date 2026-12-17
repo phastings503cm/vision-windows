@@ -239,13 +239,25 @@ public sealed class PseudoConsoleSession : IDisposable
     /// <summary>End the shell and everything it started in this console.</summary>
     public void Kill()
     {
+        // Already let go of (the shell exited and its handles were released): nothing to end.
+        lock (_gate)
+        {
+            if (_disposed) return;
+        }
         // Closing the console sends CTRL_CLOSE_EVENT to every attached process, which is how a
         // terminal window closing ends a running dev server; the shell itself is then terminated
         // if it ignored that.
         ThreadPool.QueueUserWorkItem(_ =>
         {
             CloseConsole();
-            if (!HasExited && _exitEvent?.WaitOne(TimeSpan.FromSeconds(1)) != true) Native.TerminateProcess(_process, 1);
+            try
+            {
+                if (!HasExited && _exitEvent?.WaitOne(TimeSpan.FromSeconds(1)) != true) Native.TerminateProcess(_process, 1);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Released meanwhile (the shell exited and was let go of).
+            }
         });
     }
 
