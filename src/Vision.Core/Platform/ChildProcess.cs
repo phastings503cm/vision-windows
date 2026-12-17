@@ -33,9 +33,13 @@ public static class ChildProcess
     internal static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(2);
     /// <summary>The shortest time limit a run gets.</summary>
     internal static readonly TimeSpan MinimumTimeout = TimeSpan.FromMilliseconds(100);
+    /// <summary>The longest limit a timer can take; a limit at or past it (or <see cref="Timeout.InfiniteTimeSpan"/>) means
+    /// no deadline.</summary>
+    private static readonly TimeSpan LongestLimit = TimeSpan.FromMilliseconds(4_294_967_294d);
 
     /// <summary>Runs <paramref name="file"/> with <paramref name="arguments"/>, waits at most <paramref name="timeout"/>, and
-    /// returns what it printed. Never blocks a thread while waiting. At the deadline the program and everything it started
+    /// returns what it printed (an infinite or huge limit is no deadline). Never blocks a thread while waiting. At the
+    /// deadline the program and everything it started
     /// are ended. Cancelling <paramref name="cancellationToken"/> does the same and returns at once with
     /// <see cref="ChildProcessResult.Cancelled"/> set; a call already cancelled starts nothing. <paramref name="mergeError"/>
     /// sends standard error into <see cref="ChildProcessResult.Output"/>, as a shell's <c>2&gt;&amp;1</c>. In
@@ -93,7 +97,10 @@ public static class ChildProcess
         // Disposed as soon as the run answers: nothing (a timer, a registration) keeps the process and its pipes alive
         // until a deadline long after a quick run has finished.
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(timeout < MinimumTimeout ? MinimumTimeout : timeout);
+        // Past the longest a timer can wait (about 49.7 days) there is no deadline: CancelAfter would throw, with the
+        // program already running and nobody left to end it.
+        if (timeout != Timeout.InfiniteTimeSpan && timeout < LongestLimit)
+            limit.CancelAfter(timeout < MinimumTimeout ? MinimumTimeout : timeout);
         try
         {
             await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);

@@ -161,6 +161,20 @@ public sealed class ChildProcessTests : IDisposable
     }
 
     [Fact]
+    public async Task AnUnboundedLimitIsNoDeadline()
+    {
+        var (file, arguments) = OperatingSystem.IsWindows()
+            ? (Path.Combine(Environment.SystemDirectory, "cmd.exe"), new[] { "/d", "/c", "echo hi" })
+            : ("/bin/echo", new[] { "hi" });
+        foreach (var limit in new[] { TimeSpan.MaxValue, Timeout.InfiniteTimeSpan, TimeSpan.FromDays(100) })
+        {
+            var result = await ChildProcess.RunAsync(file, arguments, limit);
+            Assert.True(result.Ok, $"{limit}: {result.Status} {result.LaunchError} timed out {result.TimedOut}");
+            Assert.Contains("hi", Encoding.UTF8.GetString(result.Output));
+        }
+    }
+
+    [Fact]
     public async Task AFinishedRunDoesNotHoldItsHandlesUntilTheDeadline()
     {
         // Dozens of quick git calls, each with a long limit, must not pile up open handles.
