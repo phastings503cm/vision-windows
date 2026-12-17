@@ -76,6 +76,8 @@ public sealed class IntegrationsPage : UserControl
         private bool _testing;
         private IntegrationCheck? _result;
         private int _maskRead;
+        /// <summary>Counts tests (and saves and removals): only the latest test's answer is shown.</summary>
+        private int _testRun;
 
         // Controls, made once and updated in place (so what is typed, and the focus, survive).
         private readonly TextBlock _tool = Ui.Secondary("", 13);
@@ -85,7 +87,7 @@ public sealed class IntegrationsPage : UserControl
         private readonly PasswordBox _box = new() { Padding = new Thickness(8, 5, 8, 5), VerticalContentAlignment = VerticalAlignment.Center };
         private readonly TextBlock _hint = Ui.Text("", 13, brushKey: "TextFillColorTertiaryBrush", wrap: false);
         private readonly Button _save;
-        private readonly StackPanel _problemLine = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        private readonly DockPanel _problemLine = new() { Margin = new Thickness(0, 8, 0, 0) };
         private readonly TextBlock _problemText = Ui.Text("", 12, brushKey: "SystemFillColorCautionBrush");
         private readonly DockPanel _resultLine = new() { Margin = new Thickness(0, 8, 0, 0) };
         private readonly TextBlock _resultGlyph = Ui.Glyph(Icons.CheckMark, 13);
@@ -150,6 +152,7 @@ public sealed class IntegrationsPage : UserControl
             var warning = Ui.Glyph(Icons.Warning, 13, "SystemFillColorCautionBrush");
             warning.Margin = new Thickness(0, 1, 6, 0);
             warning.VerticalAlignment = VerticalAlignment.Top;
+            DockPanel.SetDock(warning, Dock.Left);
             _problemLine.Children.Add(warning);
             _problemLine.Children.Add(_problemText);
             body.Children.Add(_problemLine);
@@ -276,8 +279,10 @@ public sealed class IntegrationsPage : UserControl
                     "Remove Key", destructive: true))
                 return;
             _maskRead++;
+            _testRun++;
             var failure = _config.SetIntegrationKey(null, _integration);
             _mask = null;
+            _testing = false;
             _result = null;
             _problem = failure;
             Update();
@@ -286,7 +291,8 @@ public sealed class IntegrationsPage : UserControl
         /// <summary>Ask the service whether the saved key works (off the UI thread), and show what it said.</summary>
         private async Task TestAsync()
         {
-            if (_testing) return;
+            // A test of a key saved since replaces the one on its way (whose answer was about the old key).
+            var run = ++_testRun;
             _testing = true;
             _result = null;
             Update();
@@ -304,6 +310,7 @@ public sealed class IntegrationsPage : UserControl
             {
                 check = new IntegrationCheck(false, error.Message);
             }
+            if (run != _testRun) return;
             _testing = false;
             _result = ct.IsCancellationRequested ? null : check;
             Update();
