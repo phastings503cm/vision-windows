@@ -369,7 +369,8 @@ public sealed class ChatNamingHostTests : IDisposable
         _server.NamingScript = _ => new FakeReply.Gated(held.Task, "Lexer Cleanup Work");
         var vm = host.NewSession(null);
         await Ask(host, vm, "look at the parser");
-        await WaitUntil("the request at the model", () => host.NamingAsking(vm.Id));
+        // At the model: the fake server holds it (asking is noted just before the request is sent).
+        await WaitUntil("the request at the model", () => host.NamingAsking(vm.Id) && _server.NamingSeen.Count == 1);
 
         // The user carries on while the model is still thinking about the name: the request is cut off...
         await Ask(host, vm, "and the lexer");
@@ -396,8 +397,9 @@ public sealed class ChatNamingHostTests : IDisposable
         _server.NamingScript = _ => new FakeReply.Gated(held.Task, "Lexer Cleanup Work");
         var vm = host.NewSession(null);
         await Ask(host, vm, "look at the parser");
-        await WaitUntil("the request at the model", () => host.NamingAsking(vm.Id));
+        await WaitUntil("the request at the model", () => host.NamingAsking(vm.Id) && _server.NamingSeen.Count == 1);
         await Ask(host, vm, "and the lexer"); // cut off: backing off now
+        Assert.False(host.NamingPending(vm.Id)); // the turn that cut it off asked nothing
 
         _server.NamingScript = _ => new FakeReply.Text("Parser Refactor Plan");
         host.RenameWithAI(vm.Id);
@@ -507,6 +509,25 @@ public sealed class ChatNamingHostTests : IDisposable
         await WaitUntil("the request gone", () => !host.NamingPending(vm.Id));
         Assert.Empty(_server.NamingSeen);
         Assert.Equal("look at the parser", vm.Title);
+    });
+
+    [Fact]
+    public void CompactingStopsARequestAtTheModel() => Run(async host =>
+    {
+        var held = new TaskCompletionSource(); // the model never answers this one
+        _server.NamingScript = _ => new FakeReply.Gated(held.Task, "Lexer Cleanup Work");
+        var vm = host.NewSession(null);
+        await Ask(host, vm, "look at the parser");
+        await WaitUntil("the request at the model", () => host.NamingAsking(vm.Id) && _server.NamingSeen.Count == 1);
+
+        // /compact is the chat's own work, like a turn, /skill new or a task: the request at the model goes at once.
+        host.Send("/compact", vm.Id);
+        Assert.False(host.NamingAsking(vm.Id));
+        Assert.False(host.NamingPending(vm.Id));
+        await WaitUntil("the compaction over", () => !vm.Running);
+        await Settle();
+        Assert.Equal("look at the parser", vm.Title);
+        Assert.Single(_server.NamingSeen);
     });
 
     [Fact]
