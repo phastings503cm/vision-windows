@@ -328,6 +328,7 @@ public sealed partial class AgentHost : ObservableObject
                 ExtraFolders = row.ExtraFolders is { Count: > 0 } extra ? extra.ToList() : [],
                 IsAgent = string.Equals(row.Kind, "agent", StringComparison.OrdinalIgnoreCase),
                 PinnedRoute = row.PinnedRoute,
+                StartedAt = TranscriptStamp.Known(row.StartedAt),
             };
             FollowMovedRoute(vm); // its route moved off a retired model (AgentHost.RetiredModels.cs)
             Sessions.Add(vm);
@@ -359,9 +360,12 @@ public sealed partial class AgentHost : ObservableObject
         {
             switch (row.Kind)
             {
+                // A message sent into a running turn stays part of that turn, and says the agent read it.
+                case "user" when row.Steered: vm.AppendReadSteering(row.Text ?? "", row.At, row.Attachments); break;
                 case "user": vm.AppendMessage(MessageRole.User, row.Text ?? "", row.At, row.Attachments); break;
                 case "assistant":
                     vm.AppendMessage(MessageRole.Assistant, row.Text ?? "", row.At);
+                    if (row.Stats is { } stats && vm.Entries[^1] is MessageEntryVM answer) answer.Stats = stats;
                     // The shield's line rides in ArgSummary (an assistant row has no arguments).
                     if (row.ArgSummary is { Length: > 0 } shield && vm.Entries[^1] is MessageEntryVM reply)
                     {
@@ -373,6 +377,7 @@ public sealed partial class AgentHost : ObservableObject
                 case "error": vm.AppendMessage(MessageRole.Error, row.Text ?? "", row.At); break;
                 case "tool":
                     vm.AddFinishedTool($"log-{row.Seq}", row.ToolName ?? "tool", row.ArgSummary ?? "", row.Text, row.Output, !row.IsError, row.At);
+                    if (row.Edits is { Count: > 0 } edits && vm.Entries[^1] is ToolEntryVM card) card.Edits = edits;
                     break;
                 case "compaction":
                     vm.Entries.Add(new CompactionEntryVM(int.TryParse(row.ArgSummary, out var removed) ? removed : 0, row.Text ?? "", row.At));
@@ -384,6 +389,7 @@ public sealed partial class AgentHost : ObservableObject
             }
         }
         vm.UpdatedAt = updated;
+        RebuildFileEdits(vm);
         // A goal that paused for an answer before the app closed is still waiting for it.
         if (vm.BlockedGoal is null && PausedGoalIn(vm.Entries) is { } paused) vm.BlockedGoal = paused;
         // The Prompts timeline: read from its file, or backfilled from what was just replayed.
@@ -1336,6 +1342,7 @@ public sealed partial class AgentHost : ObservableObject
         vm.Retry = null;
         _transcripts[sessionId] = result.Messages.ToList();
         vm.LastUsage = result.Usage;
+        ApplyGenerationStats(vm, sessionId, result);
         if (result.Usage is { } used)
         {
             vm.TurnPromptTokens += used.PromptTokens;
@@ -1533,13 +1540,14 @@ public sealed partial class AgentHost : ObservableObject
 
             case EngineEvent.ToolFinished f:
                 vm.FinishTool(f.Id, f.Ok, f.Summary, f.Output);
+                ApplyToolEdits(vm, f);
                 if (f.Name == "propose_skill" && f.Ok && f.Output.Contains("Saved draft", StringComparison.Ordinal))
                 {
                     RefreshDrafts();
                     vm.Note("📝 The agent drafted a skill. It is not active until you approve it — open **Skills** under the composer (or Settings › Skills) to review it.");
                 }
                 var preview = vm.Entries.LastOrDefault(e => e.Id == f.Id) is ToolEntryVM card ? card.Preview : null;
-                Log.RecordItem(sessionId, "tool", f.Summary, f.Name, preview, f.Output, !f.Ok);
+                Log.RecordItem(sessionId, "tool", f.Summary, f.Name, preview, f.Output, !f.Ok, edits: f.Edits);
                 // A tool call is a step of the turn — and means the plan is settled (the model has moved to work).
                 PhasesStep(vm, $"{Icons.ToolLabel(f.Name)} {TextUtil.Prefix((preview ?? f.Summary).Replace('\n', ' '), 120)}" + (f.Ok ? "" : " — failed"));
                 PhasesPlanSettled(vm);
@@ -1984,6 +1992,9 @@ public sealed partial class AgentHost : ObservableObject
         var seq = 0;
         foreach (var entry in entries)
         {
+            // A message sent into a running turn reaches the timeline on disk when the agent reads it (one still waiting, or
+            // handed back to the composer, never did).
+            if (entry is MessageEntryVM { Steering: "sent" or "returned" }) continue;
             var row = entry switch
             {
                 MessageEntryVM m => new LogItemRow(sessionId, seq, m.Role switch
@@ -1995,8 +2006,13 @@ public sealed partial class AgentHost : ObservableObject
                 }, m.Text, null, m.Role == MessageRole.Assistant ? m.Shield : null, null, m.Role == MessageRole.Error, entry.At)
                 {
                     Attachments = m.Attachments.Count > 0 ? m.Attachments : null,
+                    Stats = m.Role == MessageRole.Assistant ? m.Stats : null,
+                    Steered = m.Role == MessageRole.User && m.Steering == "read",
                 },
-                ToolEntryVM t => new LogItemRow(sessionId, seq, "tool", t.Summary, t.Name, t.Preview, t.Output, t.IsOk == false, entry.At),
+                ToolEntryVM t => new LogItemRow(sessionId, seq, "tool", t.Summary, t.Name, t.Preview, t.Output, t.IsOk == false, entry.At)
+                {
+                    Edits = t.Edits.Count > 0 ? t.Edits : null,
+                },
                 // The removed count rides in ArgSummary so a reloaded divider still says how much
                 // was folded away.
                 CompactionEntryVM c => new LogItemRow(sessionId, seq, "compaction", c.Summary, "compaction", c.Removed.ToString(), null, false, entry.At),

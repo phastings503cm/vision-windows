@@ -11,9 +11,11 @@ public static class ChatExport
     public const string Format = "vision-chat";
     public const int FormatVersion = 1;
 
-    /// <summary>The chat as JSON, keys sorted: <c>{cwd, createdAt, exportedAt, format, harness, id, rows:[{argSummary, at, isError,
-    /// kind, output, text, toolName}], source, sourceId, title, updatedAt, version}</c> — times as ISO-8601 with milliseconds,
-    /// absent fields left out, <c>source</c>/<c>sourceId</c> only for an imported chat.</summary>
+    /// <summary>The chat as JSON, keys sorted: <c>{cwd, createdAt, exportedAt, format, harness, id, rows:[{argSummary, at, edits,
+    /// isError, kind, output, stats, steered, text, toolName}], source, sourceId, title, updatedAt, version}</c> — times as ISO-8601
+    /// with milliseconds, absent fields left out (a row stored without a time has no <c>at</c>), <c>source</c>/<c>sourceId</c>
+    /// only for an imported chat. <c>stats</c> (an answer's footer), <c>edits</c> (the files a tool call changed) and
+    /// <c>steered</c> (a message sent into a running turn) are in the shape Guardian keeps them.</summary>
     public static string Json(LogSession session, IEnumerable<LogItemRow> rows, DateTimeOffset? exportedAt = null)
     {
         var list = rows.Where(r => Kinds.Contains(r.Kind)).ToList();
@@ -22,17 +24,21 @@ public static class ChatExport
         {
             var item = new JsonObject();
             if (row.ArgSummary is { } args) item["argSummary"] = args;
-            item["at"] = GuardianClient.Iso(row.At);
+            if (TranscriptStamp.Known(row.At) is { } at) item["at"] = GuardianClient.Iso(at);
+            if (row.Edits is { Count: > 0 } edits) item["edits"] = FileEdit.ListToJson(edits);
             item["isError"] = row.IsError;
             item["kind"] = row.Kind;
             if (row.Output is { } output) item["output"] = output;
+            if (row.Stats is { } stats) item["stats"] = stats.ToJson();
+            if (row.Steered) item["steered"] = true;
             if (row.Text is { } text) item["text"] = text;
             if (row.ToolName is { } tool) item["toolName"] = tool;
             items.Add(item);
         }
         var chat = new JsonObject();
         if (session.Cwd is { Length: > 0 } cwd) chat["cwd"] = cwd;
-        if (list.Count > 0) chat["createdAt"] = GuardianClient.Iso(list[0].At);
+        if ((session.StartedAt ?? list.Select(r => TranscriptStamp.Known(r.At)).FirstOrDefault(at => at is not null)) is { } created)
+            chat["createdAt"] = GuardianClient.Iso(created);
         chat["exportedAt"] = GuardianClient.Iso(exportedAt ?? DateTimeOffset.Now);
         chat["format"] = Format;
         chat["harness"] = GuardianClient.Source;
@@ -63,22 +69,31 @@ public static class ChatExport
             lines.Add($"- Imported from {(ChatSources.FromRaw(origin.Source) ?? ChatSource.Vision).Label()}" + (origin.Id.Length > 0 ? $" ({origin.Id})" : ""));
         if (session.Cwd is { Length: > 0 } cwd) lines.Add("- Folder: " + cwd);
         var messages = list.Count(r => r.Kind is "user" or "assistant");
-        if (list.Count > 0) lines.Add($"- {messages} message{(messages == 1 ? "" : "s")}, {Stamp(list[0].At)} – {Stamp(list[^1].At)}");
+        var times = list.Select(r => TranscriptStamp.Known(r.At)).OfType<DateTimeOffset>().ToList();
+        if (list.Count > 0)
+            lines.Add($"- {messages} message{(messages == 1 ? "" : "s")}" + (times.Count > 0 ? $", {Stamp(times[0])} – {Stamp(times[^1])}" : ""));
         lines.AddRange(["", "---", ""]);
         foreach (var row in list)
         {
             switch (row.Kind)
             {
                 case "user":
-                    lines.AddRange([$"**You** · {Stamp(row.At)}", "", row.Text ?? "", ""]);
+                    lines.AddRange([$"**You**{When(row.At)}" + (row.Steered ? " (sent while the agent worked)" : ""), "", row.Text ?? "", ""]);
                     break;
                 case "assistant":
-                    lines.AddRange([$"**Assistant** · {Stamp(row.At)}", "", row.Text ?? "", ""]);
+                    lines.AddRange([$"**Assistant**{When(row.At)}", "", row.Text ?? "", ""]);
+                    if (row.Stats is { } stats) lines.AddRange([$"_{stats.Summary}_", ""]);
                     break;
                 case "tool":
                     var args = string.IsNullOrEmpty(row.ArgSummary) ? "" : $" `{row.ArgSummary.Replace('`', '\'')}`";
                     var result = row.Text is null ? "" : $" → {row.Text}";
                     lines.AddRange([$"**Tool: {row.ToolName ?? "tool"}**{args}{result}{(row.IsError ? " (failed)" : "")}", ""]);
+                    if (row.Edits is { Count: > 0 } edits)
+                    {
+                        lines.AddRange(edits.Select(e => $"- {e.Operation.Label()} `{e.Path.Replace('`', '\'')}`"
+                            + (e.Added is null && e.Removed is null ? "" : $" (+{e.Added ?? 0} −{e.Removed ?? 0})")));
+                        lines.Add("");
+                    }
                     if (row.Output is { Length: > 0 } output)
                     {
                         var clipped = ChatRowBuilder.Cap(output, ChatRowBuilder.MaxToolOutput);
@@ -91,10 +106,10 @@ public static class ChatExport
                     lines.Add("");
                     break;
                 case "error":
-                    lines.AddRange([$"**Error** · {Stamp(row.At)}", "", row.Text ?? "", ""]);
+                    lines.AddRange([$"**Error**{When(row.At)}", "", row.Text ?? "", ""]);
                     break;
                 case "compaction":
-                    lines.AddRange([$"**Earlier conversation, summarized** · {Stamp(row.At)}", "", row.Text ?? "", ""]);
+                    lines.AddRange([$"**Earlier conversation, summarized**{When(row.At)}", "", row.Text ?? "", ""]);
                     break;
             }
         }
@@ -103,6 +118,9 @@ public static class ChatExport
 
     /// <summary>"2026-10-19 14:02", local time.</summary>
     private static string Stamp(DateTimeOffset at) => at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    /// <summary>" · 2026-10-19 14:02" after a row's heading; nothing for a row stored without a time.</summary>
+    private static string When(DateTimeOffset at) => TranscriptStamp.Known(at) is { } known ? " · " + Stamp(known) : "";
 
     /// <summary>A code fence no run of backticks in <paramref name="text"/> closes early.</summary>
     internal static string Fence(string text)

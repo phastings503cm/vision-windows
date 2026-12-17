@@ -63,6 +63,7 @@
                         <MenuItem Header="Toggle C_hat Panel" InputGestureText="Ctrl+Shift+C" Click="ToggleChatPanel_Click" />
                         <MenuItem Header="Toggle _Plan Panel" InputGestureText="Ctrl+Shift+P" Click="TogglePlan_Click" />
                         <MenuItem Header="P_rompts (this chat's)" InputGestureText="Ctrl+Shift+H" Click="TogglePrompts_Click" />
+                        <MenuItem Header="Changed Fi_les (this chat's)" InputGestureText="Ctrl+Shift+G" Click="ToggleChangedFiles_Click" />
                         <MenuItem Header="Background _Activity" InputGestureText="Ctrl+Shift+A" Click="Activity_Click" />
                         <Separator />
                         <MenuItem Header="Go to _File…" InputGestureText="Ctrl+P" Click="GoToFile_Click" />
@@ -195,6 +196,9 @@
                     <Button x:Name="PromptsButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.History}" Margin="2,0,0,0"
                             ToolTip="Prompts (Ctrl+Shift+H) — every prompt this chat has sent, and how it ended"
                             AutomationProperties.Name="Prompts" Click="TogglePrompts_Click" />
+                    <Button x:Name="ChangedFilesButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Document}" Margin="2,0,0,0"
+                            ToolTip="Changed files (Ctrl+Shift+G) — every file the agent created, edited or deleted in this chat"
+                            AutomationProperties.Name="Changed files" Click="ToggleChangedFiles_Click" />
                     <Button x:Name="PlanButton" Style="{StaticResource IconButton}" Margin="4,0,0,0"
                             ToolTip="Plan (Ctrl+Shift+P) — what the agent is working through"
                             AutomationProperties.Name="Plan" Click="TogglePlan_Click">

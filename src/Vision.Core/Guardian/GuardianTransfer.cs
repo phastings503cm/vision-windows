@@ -9,8 +9,10 @@ namespace Vision.Core;
 //
 // Chats travel in the transcript shape Vision for macOS 0.15.1 exports (GuardianSettings.chatJSON): {id, title, cwd,
 // rows:[{kind, text, toolName, argSummary, output, isError, at}]}, with `at` in Apple's reference-date seconds (what
-// Swift's default JSONEncoder writes) — so a chat exported from either harness imports on the other. Code projects go
-// up as a text manifest; skills as their files.
+// Swift's default JSONEncoder writes) — so a chat exported from either harness imports on the other. Since 0.23 a row may
+// also carry its turn's footer (`stats`, on an assistant row), the files it changed (`edits`, on a tool row) and
+// `steered: true` (a user row sent into a running turn); each is optional, and one that can't be read is dropped, never
+// the row. Code projects go up as a text manifest; skills as their files.
 
 /// <summary>One chat as Guardian stores it.</summary>
 public sealed record GuardianChatTranscript(string Id, string Title, string? Cwd, IReadOnlyList<LogItemRow> Rows);
@@ -36,7 +38,9 @@ public static class GuardianChats
             if (row.ArgSummary is not null) item["argSummary"] = row.ArgSummary;
             if (row.Output is not null) item["output"] = row.Output;
             item["isError"] = row.IsError;
-            item["at"] = Math.Round((row.At - AppleEpoch).TotalSeconds, 3);
+            // A row without a time goes as the Mac's own "no time" (Date.distantPast), which both harnesses read as none.
+            item["at"] = TranscriptStamp.Known(row.At) is { } at ? Math.Round((at - AppleEpoch).TotalSeconds, 3) : AppleDistantPast;
+            AddChatMeta(item, row);
             list.Add(item);
         }
         var chat = new JsonObject { ["id"] = id, ["title"] = title };
@@ -79,7 +83,12 @@ public static class GuardianChats
             }
             if (!Kinds.Contains(kind)) continue;
             output.Add(new LogItemRow(id, output.Count, kind, text, GuardianJson.Text(node["toolName"]), GuardianJson.Text(node["argSummary"]),
-                GuardianJson.Text(node["output"]), GuardianJson.Bool(node["isError"]) == true, ReadDate(node["at"]) ?? DateTimeOffset.Now));
+                GuardianJson.Text(node["output"]), GuardianJson.Bool(node["isError"]) == true, ReadDate(node["at"]) ?? TranscriptStamp.Unknown)
+            {
+                Stats = kind == "assistant" ? GenerationStats.FromJson(node["stats"]) : null,
+                Edits = kind == "tool" ? FileEdit.ListFromJson(node["edits"]) : null,
+                Steered = kind == "user" && GuardianJson.Bool(node["steered"]) == true,
+            });
         }
         return new GuardianChatTranscript(id, GuardianJson.Text(chat["title"]) ?? "Chat from Guardian", GuardianJson.Text(chat["cwd"]), output);
     }
@@ -100,6 +109,17 @@ public static class GuardianChats
             }
         }
         return GuardianJson.Date(node);
+    }
+
+    /// <summary>Swift's Date.distantPast (0001-01-01) in reference-date seconds: what Vision for macOS writes for a row without a time.</summary>
+    private const double AppleDistantPast = -63_114_076_800;
+
+    /// <summary>The optional extras of a row: its footer, its file edits and whether it was sent into a running turn.</summary>
+    internal static void AddChatMeta(JsonObject item, LogItemRow row)
+    {
+        if (row.Stats is { } stats) item["stats"] = stats.ToJson();
+        if (row.Edits is { Count: > 0 } edits) item["edits"] = FileEdit.ListToJson(edits);
+        if (row.Steered) item["steered"] = true;
     }
 
     /// <summary>An id fit to be a file name in the conversations folder (letters, digits, - and _).</summary>

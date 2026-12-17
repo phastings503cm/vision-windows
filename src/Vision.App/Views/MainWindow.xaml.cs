@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private VaultWindow? _vault;
     private readonly QueuePanel _queuePanel;
     private readonly PromptsPanel _promptsPanel;
+    private readonly ChangedFilesPanel _changedFilesPanel;
     private readonly RunPanelHost _runPanel;
     private readonly PlanPanel _planPanel;
     private readonly ActivityMenu _activityMenu;
@@ -55,8 +56,9 @@ public partial class MainWindow : Window
         _queuePanel = new QueuePanel(model) { ShowsCloseButton = false };
         _queuePanel.CloseRequested += () => SetQueuePanel(false);
         _promptsPanel = new PromptsPanel(model, PromptActions);
-        // The right column: the task list and the Prompts timeline, one tab each.
-        _runPanel = new RunPanelHost(_queuePanel, _promptsPanel);
+        _changedFilesPanel = new ChangedFilesPanel(model);
+        // The right column: the task list, the Prompts timeline and the chat's changed files, one tab each.
+        _runPanel = new RunPanelHost(_queuePanel, _promptsPanel, _changedFilesPanel);
         _runPanel.CloseRequested += () => SetQueuePanel(false);
         QueueHost.Content = _runPanel;
         _activityMenu = new ActivityMenu(model);
@@ -819,6 +821,7 @@ public partial class MainWindow : Window
         Bind(Key.M, ModifierKeys.Control | ModifierKeys.Shift, ShowMemory);
         Bind(Key.Q, ModifierKeys.Control | ModifierKeys.Shift, ToggleQueuePanel);
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Shift, () => ToggleRunTab(RunTab.Prompts));
+        Bind(Key.G, ModifierKeys.Control | ModifierKeys.Shift, () => ToggleRunTab(RunTab.Files));
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Alt, ShowAllPrompts);
         Bind(Key.F, ModifierKeys.Control | ModifierKeys.Alt, () => Model.ShowChatSearch());
         Bind(Key.A, ModifierKeys.Control | ModifierKeys.Shift, ToggleActivity);
@@ -945,6 +948,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+M\tMemory & skills",
         "Ctrl+Shift+Q\tTask list (this chat's): what it is doing now, and what is queued",
         "Ctrl+Shift+H\tPrompts (this chat's): every prompt it sent, and how it ended",
+        "Ctrl+Shift+G\tChanged files (this chat's): every file the agent created, edited or deleted",
         "Ctrl+Alt+H\tAll prompts, across chats",
         "Ctrl+Alt+F\tSearch all chats: every chat on this PC, imported or not",
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
@@ -1231,6 +1235,7 @@ public partial class MainWindow : Window
     private void Vault_Click(object sender, RoutedEventArgs e) => ShowVault();
     private void ToggleQueue_Click(object sender, RoutedEventArgs e) => ToggleQueuePanel();
     private void TogglePrompts_Click(object sender, RoutedEventArgs e) => ToggleRunTab(RunTab.Prompts);
+    private void ToggleChangedFiles_Click(object sender, RoutedEventArgs e) => ToggleRunTab(RunTab.Files);
     private void AllPrompts_Click(object sender, RoutedEventArgs e) => ShowAllPrompts();
     private void Activity_Click(object sender, RoutedEventArgs e) => ToggleActivity();
     private void TogglePlan_Click(object sender, RoutedEventArgs e) => TogglePlanPanel();

@@ -10,6 +10,12 @@ public sealed record LogItemRow(string SessionId, int Seq, string Kind, string? 
     public string Id => $"{SessionId}:{Seq}";
     /// <summary>A user row's attachments (names and summaries, not content); null for none.</summary>
     public IReadOnlyList<AttachmentBadge>? Attachments { get; init; }
+    /// <summary>On an assistant row: the turn's tokens, speed and timing (the footer under a turn's last answer).</summary>
+    public GenerationStats? Stats { get; init; }
+    /// <summary>On a tool row: the files the call created, changed or deleted; null for none.</summary>
+    public IReadOnlyList<FileEdit>? Edits { get; init; }
+    /// <summary>On a user row: the message was sent into a running turn (part of that turn, not a prompt of its own).</summary>
+    public bool Steered { get; init; }
 }
 
 /// <summary>Stored session metadata.</summary>
@@ -47,12 +53,15 @@ public sealed record LogSession
     public List<string>? ExtraFolders { get; set; }
     /// <summary>"agent" for an Agent mode thread; null for an ordinary chat (the same field Vision for macOS keeps).</summary>
     public string? Kind { get; set; }
+    /// <summary>When the chat began. Null in files from before it was kept: then it is the first row's time, when that has one
+    /// (the same field as Vision for macOS).</summary>
+    public DateTimeOffset? StartedAt { get; set; }
 }
 
 /// <summary>Per-session conversation store: one JSON file per session under
 /// %APPDATA%\Vision\conversations. Plain files, so a search tool (or grep) works on them directly.
 /// Not thread-safe: use it from the UI thread.</summary>
-public sealed class ConversationLog
+public sealed partial class ConversationLog
 {
     private readonly string _dir;
     private readonly Dictionary<string, LogSession> _rows = new(StringComparer.Ordinal);
@@ -80,8 +89,16 @@ public sealed class ConversationLog
                     _rows[stored.Session.Id] = stored.Session;
                     _items[stored.Session.Id] = (stored.Items ?? [])
                         .Select(i => new LogItemRow(stored.Session.Id, i.Seq, i.Kind, i.Text, i.ToolName, i.ArgSummary,
-                            i.Output, i.IsError, i.At) { Attachments = i.Attachments is { Count: > 0 } badges ? badges : null })
+                            i.Output, i.IsError, i.At ?? TranscriptStamp.Unknown)
+                        {
+                            Attachments = i.Attachments is { Count: > 0 } badges ? badges : null,
+                            Stats = i.Stats,
+                            Edits = i.Edits is { Count: > 0 } edits ? edits : null,
+                            Steered = i.Steered == true,
+                        })
                         .ToList();
+                    // A file from before start times were kept: the chat began with its first row, when that has a time.
+                    stored.Session.StartedAt ??= TranscriptStamp.Known(_items[stored.Session.Id].FirstOrDefault()?.At);
                 }
                 catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
                 {
@@ -103,7 +120,7 @@ public sealed class ConversationLog
     {
         if (!_rows.TryGetValue(id, out var row))
         {
-            row = new LogSession { Id = id, Title = title, Cwd = cwd, Preset = preset, UpdatedAt = DateTimeOffset.Now };
+            row = new LogSession { Id = id, Title = title, Cwd = cwd, Preset = preset, UpdatedAt = DateTimeOffset.Now, StartedAt = DateTimeOffset.Now };
             _rows[id] = row;
         }
         row.Title = title;
@@ -191,6 +208,7 @@ public sealed class ConversationLog
     /// where it came from.</summary>
     public void Import(LogSession session, IReadOnlyList<LogItemRow> rows)
     {
+        session.StartedAt ??= TranscriptStamp.Known(rows.FirstOrDefault()?.At);
         _rows[session.Id] = session;
         _items[session.Id] = rows.Select((r, i) => r with { SessionId = session.Id, Seq = i }).ToList();
         Persist(session.Id);
@@ -199,12 +217,15 @@ public sealed class ConversationLog
     public IReadOnlyList<LogItemRow> LoadItems(string id) => _items.TryGetValue(id, out var list) ? list : [];
 
     public void RecordItem(string id, string kind, string? text, string? toolName = null, string? argSummary = null,
-                           string? output = null, bool isError = false, IReadOnlyList<AttachmentBadge>? attachments = null)
+                           string? output = null, bool isError = false, IReadOnlyList<AttachmentBadge>? attachments = null,
+                           IReadOnlyList<FileEdit>? edits = null, bool steered = false)
     {
         if (!_items.TryGetValue(id, out var list)) _items[id] = list = [];
         list.Add(new LogItemRow(id, list.Count, kind, text, toolName, argSummary, output, isError, DateTimeOffset.Now)
         {
             Attachments = attachments is { Count: > 0 } ? attachments : null,
+            Edits = edits is { Count: > 0 } ? edits : null,
+            Steered = steered,
         });
         Persist(id);
     }
@@ -257,8 +278,12 @@ public sealed class ConversationLog
                 ArgSummary = i.ArgSummary,
                 Output = i.Output,
                 IsError = i.IsError,
-                At = i.At,
+                // A row without a time stays without one (never the placeholder date).
+                At = TranscriptStamp.Known(i.At),
                 Attachments = i.Attachments is { Count: > 0 } badges ? badges.ToList() : null,
+                Stats = i.Stats,
+                Edits = i.Edits is { Count: > 0 } edits ? edits.ToList() : null,
+                Steered = i.Steered ? true : null,
             }).ToList(),
         };
         try
@@ -289,8 +314,19 @@ public sealed class ConversationLog
         public string? ArgSummary { get; set; }
         public string? Output { get; set; }
         public bool IsError { get; set; }
-        public DateTimeOffset At { get; set; }
+        /// <summary>Optional, so a row stored without a time reads (and shows none) instead of failing the whole file.</summary>
+        [JsonConverter(typeof(LenientDateConverter))]
+        public DateTimeOffset? At { get; set; }
         /// <summary>A user row's attachments: <c>[{"name", "label", "image", "stored"}]</c>, as Vision for macOS writes them.</summary>
         public List<AttachmentBadge>? Attachments { get; set; }
+        // The extras read leniently: one a newer build wrote differently loses that extra, never the whole chat.
+        /// <summary>On an assistant row: the turn's footer.</summary>
+        public GenerationStats? Stats { get; set; }
+        /// <summary>On a tool row: the files the call changed (left out when none).</summary>
+        [JsonConverter(typeof(LenientFileEditListConverter))]
+        public List<FileEdit>? Edits { get; set; }
+        /// <summary>True on a message sent into a running turn; absent otherwise (and in older files).</summary>
+        [JsonConverter(typeof(LenientFlagConverter))]
+        public bool? Steered { get; set; }
     }
 }

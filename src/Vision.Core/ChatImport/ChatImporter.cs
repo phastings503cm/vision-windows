@@ -319,6 +319,7 @@ public static class ChatImporter
             Cwd = folderHere ? chat.Project : null,
             Preset = PermissionPreset.WorkspaceWrite.RawValue(),
             UpdatedAt = chat.UpdatedAt,
+            StartedAt = TranscriptStamp.Known(chat.StartedAt),
             Imported = chat.Source == ChatSource.Vision && chat.KeepId is not null
                 ? null // the same Vision chat, back on this PC
                 : new ChatOrigin
