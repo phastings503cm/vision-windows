@@ -23,6 +23,7 @@ public sealed class SettingsWindow : Window
     private static readonly NavItem[] Items =
     [
         new(SettingsTab.General, "General", Icons.Settings),
+        new(SettingsTab.Themes, "Themes", Icons.Palette),
         new(SettingsTab.Models, "AI Models", Icons.Robot),
         new(SettingsTab.Spark, "Model servers", Icons.Bolt),
         new(SettingsTab.Guardian, "Guardian", Icons.Shield),
@@ -111,6 +112,7 @@ public sealed class SettingsWindow : Window
             SettingsTab.Guardian => new GuardianPage(_model),
             SettingsTab.ClaudeCode => new ClaudeCodePage(_model),
             SettingsTab.ImportExport => new ImportExportPage(_model),
+            SettingsTab.Themes => new ThemesPage(_model),
             _ => new GeneralPage(_model),
         };
     }

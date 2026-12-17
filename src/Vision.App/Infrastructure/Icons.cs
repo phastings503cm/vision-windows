@@ -50,6 +50,8 @@ public static class Icons
     public const string Robot = "\uE99A";
     public const string Library = "\uE8F1";
     public const string Lightbulb = "\uEA80";
+    /// <summary>A painter's palette: Settings › Themes and the Color Theme picker.</summary>
+    public const string Palette = "\uE790";
     public const string Cut = "\uE8C6";
     public const string Flag = "\uE7C1";
     public const string Recent = "\uE823";

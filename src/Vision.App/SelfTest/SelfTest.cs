@@ -18,7 +18,7 @@ using MessageRole = Vision.App.Model.MessageRole;
 
 namespace Vision.App;
 
-/// <summary><c>Vision.exe --self-test &lt;folder&gt; [--theme light|dark]</c>: start against a throwaway
+/// <summary><c>Vision.exe --self-test &lt;folder&gt; [--theme light|dark] [--color-theme &lt;id&gt;]</c>: start against a throwaway
 /// data folder and a demo project, fill a chat with every kind of transcript row, and render the main
 /// views and windows to PNGs. CI runs it on Windows as a smoke test of the whole UI (any exception
 /// fails the run); it also produces the screenshots for reviewing a change.</summary>
@@ -45,7 +45,7 @@ public sealed partial class SelfTest
             : Path.Combine(Path.GetTempPath(), "vision-self-test");
         var themeIndex = Array.FindIndex(args, a => a.Equals("--theme", StringComparison.OrdinalIgnoreCase));
         var theme = themeIndex >= 0 && themeIndex + 1 < args.Length ? args[themeIndex + 1] : null;
-        Current = new SelfTest { Output = Path.GetFullPath(output), Theme = theme };
+        Current = new SelfTest { Output = Path.GetFullPath(output), Theme = theme, ColorTheme = ColorThemeArgument(args) };
         return Current;
     }
 
@@ -66,6 +66,7 @@ public sealed partial class SelfTest
             wizardCompleted = true,
             checkForUpdates = false,
             theme = Theme ?? "light",
+            colorTheme = ColorTheme ?? ThemeCatalog.DefaultId,
             recentProjects = Array.Empty<string>(),
         };
         File.WriteAllText(Path.Combine(Home, "settings.json"), JsonSerializer.Serialize(settings));
@@ -134,6 +135,9 @@ public sealed partial class SelfTest
                 var settings = new SettingsWindow(model, tab, null) { Owner = window, Width = 1000, Height = 720 };
                 await ShowAndCapture(settings, $"settings-{tab.ToString().ToLowerInvariant()}");
             }
+
+            // The Color Theme picker previewing a theme on the chat behind it, and the chat in two loud themes.
+            await CaptureThemes(window, model, chat);
 
             // Settings › General scrolled to Computer use: the switches for the agent's mouse and keyboard.
             var general = new SettingsWindow(model, SettingsTab.General, null) { Owner = window, Width = 1000, Height = 720 };
@@ -1124,7 +1128,7 @@ public sealed partial class SelfTest
             bitmap.Render(window);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            var path = Path.Combine(Output, $"{name}-{Theme ?? "light"}.png");
+            var path = Path.Combine(Output, $"{name}-{RunName}.png");
             using (var stream = File.Create(path)) encoder.Save(stream);
             Note($"captured {Path.GetFileName(path)} ({width}x{height})");
         }
@@ -1147,8 +1151,8 @@ public sealed partial class SelfTest
         var application = Application.Current;
         foreach (var session in App.Model.Host.Sessions) session.Running = false;
         foreach (var terminal in App.Model.Code.Terminals.ToList()) terminal.Dispose();
-        _report.Insert(0, $"Vision {AppInfo.Version} self-test, theme {Theme ?? "light"}: {(_failures == 0 ? "OK" : $"{_failures} failure(s)")}");
-        File.WriteAllText(Path.Combine(Output, $"report-{Theme ?? "light"}.txt"), string.Join(Environment.NewLine, _report), Encoding.UTF8);
+        _report.Insert(0, $"Vision {AppInfo.Version} self-test, theme {Theme ?? "light"}{(ColorTheme is null ? "" : $", colour theme {ColorTheme}")}: {(_failures == 0 ? "OK" : $"{_failures} failure(s)")}");
+        File.WriteAllText(Path.Combine(Output, $"report-{RunName}.txt"), string.Join(Environment.NewLine, _report), Encoding.UTF8);
         Console.WriteLine(string.Join(Environment.NewLine, _report));
         application.Shutdown(_failures == 0 ? 0 : 1);
     }

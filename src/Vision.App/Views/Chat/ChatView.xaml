@@ -171,7 +171,7 @@
                     <Setter TargetName="CopyRow" Property="ToolTip" Value="Copy this reply (or Ctrl+C in it with nothing selected)" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Role}" Value="{x:Static model:MessageRole.User}">
-                    <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                    <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource UserBubbleBrush}" />
                     <Setter TargetName="Bubble" Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
                     <Setter TargetName="Bubble" Property="BorderThickness" Value="1" />
                     <Setter TargetName="Bubble" Property="Padding" Value="12,8" />
@@ -845,7 +845,13 @@
                     <Button x:Name="AttachButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Add}" VerticalAlignment="Bottom"
                             Margin="0,0,6,3" Click="Attach_Click" ToolTip="Attach an image or file" />
                     <Border x:Name="ComposerBorder" Grid.Column="1" CornerRadius="8" BorderThickness="1"
-                            Background="{DynamicResource ControlFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                            Background="{DynamicResource ComposerBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                        <!-- The colour theme's composer shows through the box when it's pointed at or typed in too (Fluent's
+                             text box paints its own fill then). -->
+                        <Border.Resources>
+                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                        </Border.Resources>
                         <!-- At most 200 px tall, scrolling inside itself; a paste over 400 lines or 20,000 characters becomes a chip
                              instead of text (PastedText). -->
                         <TextBox x:Name="Composer" AcceptsReturn="True" AcceptsTab="False" TextWrapping="Wrap" MinHeight="38" MaxHeight="200"

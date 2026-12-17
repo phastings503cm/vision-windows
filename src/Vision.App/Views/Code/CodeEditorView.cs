@@ -97,7 +97,7 @@ public sealed class CodeEditorView : UserControl
     private void ApplyTheme()
     {
         var dark = ThemeService.Instance.IsDark;
-        _editor.Background = ThemeService.Brush("SolidBackgroundFillColorBaseBrush", dark ? Color.FromRgb(0x20, 0x20, 0x20) : Colors.White);
+        _editor.Background = ThemeService.Brush("EditorBackgroundBrush", dark ? Color.FromRgb(0x20, 0x20, 0x20) : Colors.White);
         _editor.Foreground = ThemeService.Brush("TextFillColorPrimaryBrush", dark ? Colors.White : Colors.Black);
         _editor.LineNumbersForeground = ThemeService.Brush("TextFillColorTertiaryBrush", Colors.Gray);
         var line = dark ? Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x0C, 0x00, 0x00, 0x00);

@@ -646,6 +646,7 @@ public sealed partial class AppConfig : ObservableObject
         public string? AgentShell { get; set; }
         public string? LastMode { get; set; }
         public string? Theme { get; set; }
+        public string? ColorTheme { get; set; }
         public bool? CheckForUpdates { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Fix spelling and grammar in the composer as the user types.</summary>
@@ -729,6 +730,7 @@ public sealed partial class AppConfig : ObservableObject
             AgentShell = stored?.AgentShell ?? Vision.Core.AgentShell.Auto;
             LastMode = stored?.LastMode ?? "chat";
             Theme = stored?.Theme ?? "system";
+            ColorTheme = ThemeCatalog.Theme(stored?.ColorTheme).Id;
             CheckForUpdates = stored?.CheckForUpdates ?? true;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
@@ -909,6 +911,7 @@ public sealed partial class AppConfig : ObservableObject
             AgentShell = AgentShell,
             LastMode = LastMode,
             Theme = Theme,
+            ColorTheme = ColorTheme,
             CheckForUpdates = CheckForUpdates,
             ComputerToolsEnabled = ComputerToolsEnabled,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.

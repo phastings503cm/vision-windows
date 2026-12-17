@@ -841,6 +841,7 @@ public partial class MainWindow : Window
         Bind(Key.L, ModifierKeys.Control, FocusComposer);
         Bind(Key.P, ModifierKeys.Control, GoToFile);
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
+        RegisterThemePickerShortcut(); // Ctrl+Alt+T: the Color Theme picker, from any window
     }
 
     private void NewChat()
@@ -951,6 +952,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+G\tChanged files (this chat's): every file the agent created, edited or deleted",
         "Ctrl+Alt+H\tAll prompts, across chats",
         "Ctrl+Alt+F\tSearch all chats: every chat on this PC, imported or not",
+        "Ctrl+Alt+T\tColor theme: type to filter, Up/Down to preview, Enter keeps, Esc goes back",
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
@@ -1406,13 +1408,8 @@ public partial class MainWindow : Window
         ThemeService.Instance.Changed += ApplyTitleBarTheme;
     }
 
-    private void ApplyTitleBarTheme()
-    {
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle == IntPtr.Zero) return;
-        var dark = ThemeService.Instance.IsDark ? 1 : 0;
-        DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
-    }
+    // Dark when the theme is, and (Windows 11) the colour theme's canvas and text colour.
+    private void ApplyTitleBarTheme() => ThemeService.ApplyTitleBar(this);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
