@@ -16,7 +16,7 @@ public sealed class ChatProcessTests : IDisposable
     public ChatProcessTests()
     {
         Directory.CreateDirectory(_dir);
-        _server.Reset((seen, _) => seen.LastUser == "serve" && seen.Fresh
+        _server.Reset((seen, _) => seen.Fresh && seen.LastUser.Contains("serve", StringComparison.Ordinal)
             ? new FakeReply.ToolCall("process_start", """{"command":"ping -n 300 127.0.0.1"}""")
             : new FakeReply.Text("Started."));
     }
