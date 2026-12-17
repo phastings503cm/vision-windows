@@ -437,6 +437,8 @@ public sealed class Engine
             // A shell command has a time limit of its own, which the model may set as high as 600 s: the watchdog waits a
             // little longer, so the command's own answer (what it printed, which limit ran out) comes back, not a bare "timed out".
             if (call.Name == RunShellCommandTool.ToolName && RunShellCommandTool.WatchdogLimit(arguments) is var shell && shell > timeout) timeout = shell;
+            // A Meshy model waits as long as the call asked (up to 25 minutes) and then downloads: the model paid for isn't dropped.
+            timeout = MeshyGenerate3DTool.Watchdog(call.Name, arguments, timeout);
             var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;
@@ -1168,6 +1170,8 @@ public sealed class Engine
             case "glob": return S("pattern") ?? call.Name;
             case "grep": return S("pattern") ?? call.Name;
             case "read_many_files": return S("paths") ?? call.Name;
+            case ElevenLabsSpeechTool.ToolName:
+            case MeshyGenerate3DTool.ToolName: return IntegrationRules.Preview(call.Name, args) ?? call.Name;
             default:
                 // Plugin tools: the first string argument is nearly always the interesting one.
                 foreach (var (_, node) in args.OrderBy(kv => kv.Key, StringComparer.Ordinal))

@@ -36,6 +36,8 @@ public sealed partial class AgentHost
         {
             vault = [];
         }
+        // The integrations' API keys too (ElevenLabs, Meshy), should one ever turn up in a chat.
+        vault = [.. vault, .. Config.IntegrationSecrets];
         // The vault's secrets are masked even with the switch off (as in Vision for macOS); with it off and an empty
         // vault there is nothing to do.
         if (!privacy.Mask && vault.Count == 0) return null;

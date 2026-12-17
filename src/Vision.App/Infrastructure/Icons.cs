@@ -87,6 +87,10 @@ public static class Icons
     public const string Next = "\uE893";
     public const string Undo = "\uE7A7";
     public const string Tray = "\uE7B8";
+    /// <summary>Segoe "Audio": speech made with ElevenLabs.</summary>
+    public const string Audio = "\uE8D6";
+    /// <summary>Segoe "Package", a box: a 3D model made with Meshy (Vision for macOS draws a cube).</summary>
+    public const string Model3D = "\uE7B8";
 
     /// <summary>Glyph for a tool call, so a transcript is scannable at a glance.</summary>
     public static string ForTool(string name) => name switch
@@ -111,6 +115,8 @@ public static class Icons
         "agent_status" or "agent_stop" => People,
         "queue_task" => Queue,
         "process_start" or "process_read" or "process_write" or "process_stop" or "process_list" => Terminal,
+        "elevenlabs_speech" => Audio,
+        "meshy_generate_3d" => Model3D,
         _ => Wrench,
     };
 
@@ -149,6 +155,8 @@ public static class Icons
         "agent_status" => "Agent status",
         "agent_stop" => "Stop agent",
         "queue_task" => "Add to task list",
+        "elevenlabs_speech" => "Speech",
+        "meshy_generate_3d" => "3D model",
         _ => name,
     };
 
