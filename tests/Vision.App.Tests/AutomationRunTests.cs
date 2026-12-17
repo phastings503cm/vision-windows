@@ -121,6 +121,22 @@ public sealed class AutomationRunTests : RunControlHarness
     });
 
     [Fact]
+    public void AnAutomationHoldsThePcAwakeUntilItsRunIsRecorded() => Run(async host =>
+    {
+        var holds = new List<bool>();
+        host.KeepAwakeSetterForTesting = holds.Add;
+        host.WatchKeepAwake();
+        Server.Reset((_, _) => new FakeReply.Slow(TimeSpan.FromMilliseconds(400), "Done.\nGOAL_COMPLETE"));
+        var automation = Nightly(host);
+        var vm = await RunNow(host, automation);
+        Assert.True(host.NeedsToStayAwake);
+        Assert.True(host.IsKeepingAwake);
+        await WaitUntil("automation done", () => host.AutomationChatIds.Count == 0 && !vm.Running);
+        await WaitUntil("let go", () => !host.IsKeepingAwake);
+        Assert.Equal([true, false], holds);
+    });
+
+    [Fact]
     public void ABlockedAutomationIsRecordedBlockedAndCanRunAgain() => Run(async host =>
     {
         Server.Reset((_, _) => new FakeReply.Text("Two candidates.\nGOAL_BLOCKED: Which branch should I merge?"));
