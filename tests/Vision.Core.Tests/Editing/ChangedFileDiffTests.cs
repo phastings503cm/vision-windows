@@ -12,7 +12,7 @@ public sealed class ChangedFileDiffTests : IDisposable
     {
         var file = _root.Write("a.txt", "x\n");
         var seen = new List<string>();
-        var result = await ChangedFileDiff.LoadAsync(file, (cwd, args, _) =>
+        var result = await ChangedFileDiff.LoadAsync(file, (cwd, args, _, _) =>
         {
             seen.Add(string.Join(' ', args));
             return Task.FromResult(args[0] switch
@@ -31,7 +31,7 @@ public sealed class ChangedFileDiffTests : IDisposable
     public async Task OutsideARepositoryItSaysSo()
     {
         var file = _root.Write("a.txt", "x\n");
-        var outside = await ChangedFileDiff.LoadAsync(file, (_, _, _) => Task.FromResult((128, "fatal: not a git repository")));
+        var outside = await ChangedFileDiff.LoadAsync(file, (_, _, _, _) => Task.FromResult((128, "fatal: not a git repository")));
         Assert.Equal(ChangedFileDiff.NotInRepository, Assert.IsType<FileDiffResult.Message>(outside).Text);
     }
 
@@ -39,7 +39,7 @@ public sealed class ChangedFileDiffTests : IDisposable
     public async Task AnUntrackedFileIsShownWholeAsNew()
     {
         var file = _root.Write("new.txt", "hello\n");
-        var result = await ChangedFileDiff.LoadAsync(file, (_, args, _) => Task.FromResult(string.Join(' ', args) switch
+        var result = await ChangedFileDiff.LoadAsync(file, (_, args, _, _) => Task.FromResult(string.Join(' ', args) switch
         {
             "rev-parse --show-toplevel" => (0, _root.Path),
             var a when a.StartsWith("ls-files", StringComparison.Ordinal) => (1, "error: pathspec did not match"),
@@ -53,7 +53,7 @@ public sealed class ChangedFileDiffTests : IDisposable
     public async Task ACommittedChangeHasNoDifference()
     {
         var file = _root.Write("a.txt", "x\n");
-        var result = await ChangedFileDiff.LoadAsync(file, (_, _, _) => Task.FromResult((0, "")));
+        var result = await ChangedFileDiff.LoadAsync(file, (_, _, _, _) => Task.FromResult((0, "")));
         Assert.Equal(ChangedFileDiff.NoDifference, Assert.IsType<FileDiffResult.Message>(result).Text);
     }
 
@@ -62,7 +62,7 @@ public sealed class ChangedFileDiffTests : IDisposable
     {
         var gone = Path.Combine(_root.Path, "gone", "deeper", "a.txt");
         string? ranIn = null;
-        await ChangedFileDiff.LoadAsync(gone, (cwd, _, _) =>
+        await ChangedFileDiff.LoadAsync(gone, (cwd, _, _, _) =>
         {
             ranIn ??= cwd;
             return Task.FromResult((128, "fatal"));

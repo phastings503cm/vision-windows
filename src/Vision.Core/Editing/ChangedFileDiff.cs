@@ -18,21 +18,22 @@ public static class ChangedFileDiff
     public const string NotInRepository = "This file isn't in a git repository, so there's no diff to show.";
     public const string NoDifference = "No difference from the last commit — the change may already be committed.";
 
-    public static async Task<FileDiffResult> LoadAsync(string path, GitSync.Runner? run = null)
+    public static async Task<FileDiffResult> LoadAsync(string path, GitSync.Runner? run = null,
+                                                     CancellationToken cancellationToken = default)
     {
         run ??= GitSync.ProcessRunner();
         // Run from the nearest folder that still exists (a deleted file's own folder may be gone too).
         var folder = Path.GetDirectoryName(path);
         while (folder is { Length: > 0 } && !Directory.Exists(folder)) folder = Path.GetDirectoryName(folder);
         if (string.IsNullOrEmpty(folder)) return new FileDiffResult.Message(NotInRepository);
-        var top = await run(folder, ["rev-parse", "--show-toplevel"], 10).ConfigureAwait(false);
+        var top = await run(folder, ["rev-parse", "--show-toplevel"], 10, cancellationToken).ConfigureAwait(false);
         if (top.Code != 0) return new FileDiffResult.Message(NotInRepository);
-        var tracked = await run(folder, ["diff", "--no-color", "HEAD", "--", path], 15).ConfigureAwait(false);
+        var tracked = await run(folder, ["diff", "--no-color", "HEAD", "--", path], 15, cancellationToken).ConfigureAwait(false);
         if (tracked.Code == 0 && tracked.Output.Trim().Length > 0) return new FileDiffResult.Lines(Trimmed(tracked.Output));
-        if (File.Exists(path) && (await run(folder, ["ls-files", "--error-unmatch", "--", path], 10).ConfigureAwait(false)).Code != 0)
+        if (File.Exists(path) && (await run(folder, ["ls-files", "--error-unmatch", "--", path], 10, cancellationToken).ConfigureAwait(false)).Code != 0)
         {
             // Untracked: the whole file is new. (`--no-index` exits 1 when the files differ; git reads /dev/null on Windows too.)
-            var fresh = await run(folder, ["diff", "--no-color", "--no-index", "--", "/dev/null", path], 15).ConfigureAwait(false);
+            var fresh = await run(folder, ["diff", "--no-color", "--no-index", "--", "/dev/null", path], 15, cancellationToken).ConfigureAwait(false);
             if (fresh.Output.Contains("@@", StringComparison.Ordinal)) return new FileDiffResult.Lines(Trimmed(fresh.Output));
         }
         return new FileDiffResult.Message(NoDifference);
