@@ -26,6 +26,16 @@ public sealed class BedrockClient : IProviderClient
     /// thinking hidden, Claude can think for minutes before the first visible byte.</summary>
     public static TimeSpan IdleTimeout { get; set; } = TimeSpan.FromSeconds(600);
 
+    /// <summary>Once the reply has started (the first text, reasoning or tool input arrived), how long it may go without a
+    /// byte before it is given up on and retried: a stream cut off mid-reply by a dead connection otherwise looks like a
+    /// working one for the whole <see cref="IdleTimeout"/>. A test hook as much as a setting.</summary>
+    public static TimeSpan StreamingIdleTimeout { get; set; } = TimeSpan.FromSeconds(150);
+
+    /// <summary>The mid-reply limit per model: <see cref="StreamingIdleTimeout"/>, doubled for a model whose reply had to be cut
+    /// (one that sends a long tool call only once it is whole would otherwise be cut on every try). Never above
+    /// <see cref="IdleTimeout"/> (clamped at use).</summary>
+    internal static readonly StreamIdleLimits IdleLimits = new(TimeSpan.MaxValue);
+
     /// <summary>SigV4 signs both the runtime and the control plane as "bedrock".</summary>
     public const string SigningName = "bedrock";
 
@@ -123,7 +133,19 @@ public sealed class BedrockClient : IProviderClient
     {
         var model = BedrockConverse.ModelId(request, Profile);
         if (string.IsNullOrWhiteSpace(model)) throw LlmException.NoModel();
-        var response = await OpenStreamAsync(request, model, cancellationToken).ConfigureAwait(false);
+        // A route with a request limit (a proxy in front of a small quota) waits for a slot first, in the app.
+        using var slot = await ModelRequestGate.Shared.AcquireAsync(Profile, request.OnSlotWait, cancellationToken).ConfigureAwait(false);
+        // On the network from here: cut with every other request after a long sleep (ModelRequests.CancelAllInFlight).
+        using var inflight = ModelRequests.Track(cancellationToken);
+        HttpResponseMessage response;
+        try
+        {
+            response = await OpenStreamAsync(request, model, inflight.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
+        }
         using (response)
         {
             if (response.Content.Headers.ContentType?.MediaType is { } mediaType
@@ -137,34 +159,62 @@ public sealed class BedrockClient : IProviderClient
             Stream stream;
             try
             {
-                stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                stream = await response.Content.ReadAsStreamAsync(inflight.Token).ConfigureAwait(false);
             }
             catch (HttpRequestException ex)
             {
                 throw LlmException.Connection(ex.Message, ex);
             }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
+            }
 
             var reply = new ConverseReply((type, message) => Map(new BedrockError(0, type, message), model));
-            using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            await using var frames = AwsEventStream.ReadAsync(stream, idle.Token).GetAsyncEnumerator(idle.Token);
-            while (true)
+            // A silence is allowed IdleTimeout before the reply starts (with thinking hidden, Claude can think for minutes),
+            // then the shorter mid-reply limit — on the wall clock, which keeps counting while the PC sleeps.
+            var idleKey = $"{Profile.BaseUrl}|{Profile.AwsRegion}|{model}";
+            var streamingLimit = IdleLimits.Limit(idleKey, StreamingIdleTimeout);
+            if (streamingLimit > IdleTimeout) streamingLimit = IdleTimeout;
+            var clock = new IdleClock(IdleTimeout, streamingLimit / 4);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(inflight.Token);
+            using var stopWatching = new CancellationTokenSource();
+            _ = clock.WatchAsync(() => OpenAiClient.CancelQuietly(idle), stopWatching.Token);
+            try
             {
-                idle.CancelAfter(IdleTimeout);
-                bool more;
-                try
+                await using var frames = AwsEventStream.ReadAsync(new TouchingStream(stream, clock.Touch), idle.Token).GetAsyncEnumerator(idle.Token);
+                while (true)
                 {
-                    more = await frames.MoveNextAsync().ConfigureAwait(false);
+                    bool more;
+                    try
+                    {
+                        more = await frames.MoveNextAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                                               && (ex is OperationCanceledException || ex is IOException or HttpRequestException && idle.IsCancellationRequested))
+                    {
+                        if (inflight.CutForWake) throw LlmException.Connection(ModelRequests.WakeReason, ex);
+                        var (limit, replying) = clock.Fired ?? (IdleTimeout, false);
+                        // Cut mid-reply: the next try on this model may go quiet for longer.
+                        if (replying) IdleLimits.Lengthen(idleKey, limit);
+                        throw LlmException.Sse($"no data from Bedrock for {(int)limit.TotalSeconds} s");
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or IOException or HttpRequestException)
+                    {
+                        throw LlmException.Sse(ex.Message);
+                    }
+                    if (!more) break;
+                    if (reply.Handle(frames.Current) is { } delta)
+                    {
+                        // The reply has started: from now on a long silence means a dead stream, not thinking.
+                        clock.Started(streamingLimit);
+                        yield return delta;
+                    }
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw LlmException.Sse($"no data from Bedrock for {(int)IdleTimeout.TotalSeconds} s");
-                }
-                catch (Exception ex) when (ex is InvalidDataException or IOException or HttpRequestException)
-                {
-                    throw LlmException.Sse(ex.Message);
-                }
-                if (!more) break;
-                if (reply.Handle(frames.Current) is { } delta) yield return delta;
+            }
+            finally
+            {
+                stopWatching.Cancel();
             }
             yield return reply.Finish();
         }

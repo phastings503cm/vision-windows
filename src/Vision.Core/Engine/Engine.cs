@@ -40,6 +40,10 @@ public abstract record EngineEvent
     public sealed record Retrying(int Attempt, TimeSpan Delay, string Reason) : EngineEvent;
     /// <summary>A model call succeeded after <paramref name="Attempts"/> failed tries.</summary>
     public sealed record Recovered(int Attempts) : EngineEvent;
+    /// <summary>The route's server runs only a few requests at a time and all are busy: the model call waits its turn in the
+    /// app (see <see cref="ModelRequestGate"/>). <paramref name="Ahead"/> is how many requests are in line before it (0 =
+    /// next); null once it has its slot and the request goes out.</summary>
+    public sealed record WaitingForModelSlot(int? Ahead) : EngineEvent;
 }
 
 /// <summary>Everything a run returns to its caller.</summary>
@@ -560,7 +564,11 @@ public sealed class Engine
                 PruneToolImages(messages, Config.MaxToolImageMessages);
                 if (Config.MaxPictures > 0) PrunePictures(messages, Config.MaxPictures);
                 var request = new LlmRequest(SystemPrompt, messages.ToList(), Registry.Specs, model,
-                    Config.Temperature, Config.MaxOutputTokens, Config.Thinking);
+                    Config.Temperature, Config.MaxOutputTokens, Config.Thinking)
+                {
+                    // A server that is out of request slots makes the call wait in the app; the chat hears where it stands.
+                    OnSlotWait = ahead => sink(new EngineEvent.WaitingForModelSlot(ahead)),
+                };
 
                 text.Clear();
                 calls = [];
@@ -626,7 +634,9 @@ public sealed class Engine
                     if (RequestRetry.Disposition(error) is RetryDisposition.Limited) limitedFailures++;
                     if (Config.Retry.MaxFailures is { } cap && failures > cap) throw;
                     if (!Config.Retry.ShouldRetry(error, Math.Max(1, limitedFailures))) throw;
-                    var delay = Config.Retry.Delay(failures);
+                    // The backoff, or what the server (or another chat on the route) asked for if longer, spread so chats that
+                    // failed together don't retry together.
+                    var delay = RequestRetry.Wait(Config.Retry.Delay(failures), error);
                     if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
                     sink(new EngineEvent.Retrying(failures, delay, RequestRetry.Reason(error)));
                     if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
@@ -879,7 +889,10 @@ public sealed class Engine
         }
         messages.Add(new LlmMessage(MessageRole.User, WrapUpNotice) { ImageSource = "step limit" });
         var request = new LlmRequest(SystemPrompt, messages.ToList(), Registry.Specs, model,
-            Config.Temperature, Config.MaxOutputTokens, Config.Thinking);
+            Config.Temperature, Config.MaxOutputTokens, Config.Thinking)
+        {
+            OnSlotWait = ahead => sink(new EngineEvent.WaitingForModelSlot(ahead)),
+        };
         var text = new StringBuilder();
         try
         {

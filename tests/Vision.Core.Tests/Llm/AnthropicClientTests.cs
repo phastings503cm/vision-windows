@@ -422,8 +422,10 @@ public sealed class AnthropicClientTests
 
     // MARK: Errors
 
+    // Each refusal on a key of its own: a 429 pauses every chat on its key for a moment (RouteCooldown), and the next case
+    // must reach the server.
     private static async Task<LlmException> Fail(HttpStatusCode status, string body) => await Assert.ThrowsAsync<LlmException>(() =>
-        Collect(new AnthropicClient(Route(), new FakeHttpHandler(_ => FakeHttpHandler.Json(body, status))), Hi()));
+        Collect(new AnthropicClient(Route() with { ApiKey = $"sk-ant-api03-{Guid.NewGuid():N}" }, new FakeHttpHandler(_ => FakeHttpHandler.Json(body, status))), Hi()));
 
     [Fact]
     public async Task ErrorsAreSaidInPlainWordsAndRetriedOnlyWhenWaitingHelps()

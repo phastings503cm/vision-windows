@@ -432,6 +432,9 @@ public sealed class AgentTool : IToolExecutor
                 case EngineEvent.Retrying retrying:
                     roster.Note(runId, $"server not answering ({retrying.Reason}) — retrying");
                     break;
+                case EngineEvent.WaitingForModelSlot { Ahead: { } ahead }:
+                    roster.Note(runId, ahead == 0 ? "waiting for a free model slot (next in line)" : $"waiting for a free model slot ({ahead} ahead)");
+                    break;
                 case EngineEvent.AssistantMessage { Calls.Count: 0 }:
                     roster.Note(runId, "writing the report");
                     break;

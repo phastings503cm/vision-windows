@@ -100,6 +100,10 @@ public sealed partial class OpenAiClient : IProviderClient
         {
             try
             {
+                // A server that runs only a few requests at once: wait for a slot here, where Stop ends the wait and no
+                // network timer is counting it. Then, if another chat on this route was just told to slow down, wait with it.
+                using var slot = await ModelRequestGate.Shared.AcquireAsync(Profile, request.OnSlotWait, cts.Token).ConfigureAwait(false);
+                if (WhileCoolingDown(Profile) is { } cooling) throw cooling;
                 var result = await RunTurnAsync(request,
                     delta => channel.Writer.TryWrite(new LlmStreamEvent.Text(delta)),
                     delta => channel.Writer.TryWrite(new LlmStreamEvent.Reasoning(delta)),
@@ -334,10 +338,12 @@ public sealed partial class OpenAiClient : IProviderClient
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         ApplyHeaders(req);
 
+        // On the network from here: cut with every other request after a long sleep (ModelRequests.CancelAllInFlight).
+        using var inflight = ModelRequests.Track(cancellationToken);
         HttpResponseMessage response;
         try
         {
-            response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, inflight.Token)
                 .ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
@@ -346,9 +352,9 @@ public sealed partial class OpenAiClient : IProviderClient
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Not our Stop: the connect timed out or the system dropped the request — worth a retry,
-            // not a reason to halt a queue.
-            throw LlmException.Connection("the request timed out", ex);
+            // Not our Stop: the connect timed out or the system dropped the request (or the PC woke from a long
+            // sleep) — worth a retry, not a reason to halt a queue.
+            throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
         }
 
         using (response)
@@ -359,7 +365,12 @@ public sealed partial class OpenAiClient : IProviderClient
                 var code = (int)response.StatusCode;
                 // Guardian's proxy says no in its own words (401 sign-in, 402 budget, 403 role, 429 slow down).
                 if (GuardianProxyRefusals.From(Profile, code, body, response.Headers) is { } refusal)
-                    throw GuardianProxyRefusals.ToLlmException(refusal, body);
+                {
+                    var refused = GuardianProxyRefusals.ToLlmException(refusal, body);
+                    // Guardian asked for a pause: every chat on this route waits with this one.
+                    if (refused.RetryAfter is { } pause) RouteCooldown.Shared.HoldFor(RouteCooldown.Key(Profile), pause, code, body);
+                    throw refused;
+                }
                 // DeepSeek (thinking, with tools) wants every earlier turn's reasoning back. When a turn's stand-in isn't taken,
                 // this one turn goes without thinking — where nothing has to come back — rather than failing the chat.
                 if (!isRetry && code == 400 && KnownProviders.Of(Profile) == KnownProvider.DeepSeek && DeepSeekErrors.WantsReasoningBack(body)
@@ -412,8 +423,11 @@ public sealed partial class OpenAiClient : IProviderClient
                     throw LlmException.Overflow(0, "Z.ai: prompt too long (1261)");
                 if (code == 400 && TotalSizeCap().IsMatch(body)) throw LlmException.Overflow(0, TextUtil.Prefix(ParameterRejection.Text(body), 160));
                 // A provider error that means something specific (Z.ai's "no balance" 429 is not a rate limit).
-                if (ProviderExplanation(code, body, RequestModel(request)) is { } explained)
-                    throw LlmException.Rejected(code, explained.Message, body, explained.Permanent);
+                var explained = ProviderExplanation(code, body, RequestModel(request));
+                if (explained is { Permanent: true }) throw LlmException.Rejected(code, explained.Message, body, permanent: true);
+                // "Slow down" (with how long, or a used-up quota): every chat on this route and key waits too.
+                if (ThrottleAndHold(Profile, code, HeaderMap(response), body, explained?.Message) is { } throttled) throw throttled;
+                if (explained is not null) throw LlmException.Rejected(code, explained.Message, body, explained.Permanent);
                 throw LlmException.Http(code, body);
             }
 
@@ -422,39 +436,70 @@ public sealed partial class OpenAiClient : IProviderClient
             Stream stream;
             try
             {
-                stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                stream = await response.Content.ReadAsStreamAsync(inflight.Token).ConfigureAwait(false);
             }
             catch (HttpRequestException ex)
             {
                 throw LlmException.Connection(ex.Message, ex);
             }
-
-            // StreamReader assembles whole lines from raw bytes, so UTF-8 sequences split across
-            // network chunks never break.
-            using var reader = new StreamReader(stream, TextUtil.Utf8NoBom, detectEncodingFromByteOrderMarks: false);
-            using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            while (true)
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
-                idle.CancelAfter(IdleTimeout);
-                string? line;
-                try
+                throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
+            }
+
+            // Once the reply has started, a stream that goes quiet for StreamIdleLimit (longer on a server that needed it)
+            // is cut here and retried, on the wall clock. Before the first output the long per-line timer alone applies:
+            // that silence is the prefill.
+            var idleKey = IdleKey(Profile);
+            var quietLimit = IdleLimits.Limit(idleKey, StreamIdleLimit);
+            if (quietLimit > IdleTimeout) quietLimit = IdleTimeout;
+            var quiet = new StreamIdleWatch(quietLimit);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(inflight.Token);
+            using var stopWatching = new CancellationTokenSource();
+            _ = quiet.WatchAsync(() => CancelQuietly(idle), stopWatching.Token);
+            try
+            {
+                // StreamReader assembles whole lines from raw bytes, so UTF-8 sequences split across
+                // network chunks never break.
+                using var reader = new StreamReader(new TouchingStream(stream, quiet.Touch), TextUtil.Utf8NoBom, detectEncodingFromByteOrderMarks: false);
+                while (true)
                 {
-                    line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(IdleTimeout);
+                    string? line;
+                    try
+                    {
+                        line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                                               && (ex is OperationCanceledException || ex is IOException or HttpRequestException && idle.IsCancellationRequested))
+                    {
+                        // Not our Stop: cut after a long sleep, by the mid-reply watchdog, or by the prefill timer.
+                        if (inflight.CutForWake) throw LlmException.Connection(ModelRequests.WakeReason, ex);
+                        if (quiet.DidFire)
+                        {
+                            // The retry gets longer: this server may be one that holds a long tool call back until it's whole.
+                            IdleLimits.Lengthen(idleKey, quietLimit);
+                            throw LlmException.Sse($"{SilentStreamPrefix} {(long)Math.Round(quietLimit.TotalSeconds, MidpointRounding.AwayFromZero)} s after the reply started");
+                        }
+                        throw LlmException.Sse($"no data from the server for {(int)IdleTimeout.TotalSeconds} s");
+                    }
+                    catch (IOException ex)
+                    {
+                        throw LlmException.Sse(ex.Message);
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        throw LlmException.Sse(ex.Message);
+                    }
+                    if (line is null) break;
+                    ParseLine(line, state, onText, onReasoning);
+                    // Output has started (not just a role header or a keep-alive): from now on, silence counts.
+                    if (state.Text.Length > 0 || state.Reasoning.Length > 0 || state.Pending.Count > 0) quiet.Arm();
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw LlmException.Sse($"no data from the server for {(int)IdleTimeout.TotalSeconds} s");
-                }
-                catch (IOException ex)
-                {
-                    throw LlmException.Sse(ex.Message);
-                }
-                catch (HttpRequestException ex)
-                {
-                    throw LlmException.Sse(ex.Message);
-                }
-                if (line is null) break;
-                ParseLine(line, state, onText, onReasoning);
+            }
+            finally
+            {
+                stopWatching.Cancel();
             }
 
             var status = (int)response.StatusCode;

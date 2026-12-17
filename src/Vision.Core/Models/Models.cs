@@ -156,6 +156,10 @@ public sealed record ProviderProfile
     /// <summary>The plan's terms allow only interactive use (the Qwen Coding Plan): task lists and other unattended
     /// runs don't use it as the primary. null = no restriction.</summary>
     public bool? InteractiveOnly { get; set; }
+    /// <summary>How many requests this route's server may be sent at once (Ollama's OLLAMA_NUM_PARALLEL, llama.cpp's
+    /// --parallel): more wait their turn in the app (see <see cref="ModelRequestGate"/>), where Stop works and no network
+    /// timer runs. null = no limit, the right thing for hosted services and for servers that batch (vLLM, SGLang).</summary>
+    public int? MaxParallelRequests { get; set; }
 
     public ProviderProfile() { }
 
@@ -364,7 +368,13 @@ public sealed record LlmRequest(
     double? Temperature = null,
     int? MaxTokens = null,
     /// <summary>Thinking level for this request; null = the provider profile's default.</summary>
-    ThinkingLevel? Thinking = null);
+    ThinkingLevel? Thinking = null)
+{
+    /// <summary>Who hears about this request waiting for a model slot (see <see cref="ModelRequestGate"/>): how many requests
+    /// are in line before it (0 = next) while it waits, then null once it has its slot. Carried through the copies backups
+    /// and the privacy shield make, so it reaches whichever client sends the request.</summary>
+    [JsonIgnore] public Action<int?>? OnSlotWait { get; init; }
+}
 
 /// <summary>Token counts for one model call (or a whole run). <paramref name="CachedTokens"/> is how much
 /// of the prompt the server served from its prompt cache, when it says so (null = unknown).</summary>
@@ -415,16 +425,33 @@ public sealed class LlmException : Exception
     /// <summary>The client knows retrying cannot help, whatever the status code would suggest (a 404 for
     /// a model that will not appear by waiting — unlike a self-hosted server swapping models).</summary>
     public bool Permanent { get; }
+    /// <summary>The server said to slow down (a 429, or a 503 with Retry-After): see <see cref="Throttled"/>.</summary>
+    public bool IsThrottled { get; }
+    /// <summary>For a throttled refusal: how long the server (or another chat on the same route) asked to wait; null = it
+    /// named no time.</summary>
+    public TimeSpan? RetryAfter { get; }
 
     private LlmException(LlmErrorKind kind, string message, int statusCode = 0, string body = "", int limit = 0,
-                         Exception? inner = null, bool permanent = false) : base(message, inner)
+                         Exception? inner = null, bool permanent = false, bool throttled = false, TimeSpan? retryAfter = null)
+        : base(message, inner)
     {
         Kind = kind;
         StatusCode = statusCode;
         Body = body;
         Limit = limit;
         Permanent = permanent;
+        IsThrottled = throttled;
+        RetryAfter = retryAfter;
     }
+
+    /// <summary>The server said to slow down (429, or a 503 with Retry-After) and how long to wait: from its Retry-After
+    /// header, its rate-limit reset, a used-up quota, or another chat's refusal on the same route (see
+    /// <see cref="RouteCooldown"/>). An HTTP error like <see cref="Http"/> with the same status — retried, failed over and
+    /// explained the same way — after at least that long. <paramref name="message"/> keeps a provider's own plain words
+    /// ("DeepSeek's rate limit was reached …") in place of the generic sentence.</summary>
+    public static LlmException Throttled(int code, TimeSpan? retryAfter, string body, string? message = null) => new(LlmErrorKind.Http,
+        message ?? $"The model server is limiting requests ({code}{(retryAfter is { } wait ? $", try again in {(long)Math.Ceiling(Math.Max(0, wait.TotalSeconds))} s" : "")}): {TextUtil.Prefix(body, 300)}",
+        code, body, throttled: true, retryAfter: retryAfter);
 
     public static LlmException NoModel() => new(LlmErrorKind.NoModel,
         "No model is configured. Run the setup wizard or pick a model in Settings.");

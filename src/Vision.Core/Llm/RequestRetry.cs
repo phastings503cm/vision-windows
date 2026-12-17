@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using System.Text;
 
 namespace Vision.Core;
 
@@ -66,6 +68,152 @@ public static class RequestRetry
 
     /// <summary>How many times an HTTP 500 is retried before it is reported.</summary>
     public const int ServerErrorRetries = 8;
+
+    // MARK: How long to wait
+
+    /// <summary>How long a used-up quota ("insufficient_quota", a plan's "usage limit reached, resets in 5 hours") is left
+    /// alone before trying again. It won't heal in seconds, and twenty chats asking every 30 s for hours is pointless traffic;
+    /// unattended work still resumes on its own once the window resets.</summary>
+    public static readonly TimeSpan QuotaWait = TimeSpan.FromMinutes(15);
+
+    /// <summary>The longest wait a server's hint is taken at: a bad header must not park a chat for a day.</summary>
+    public static readonly TimeSpan LongestHint = TimeSpan.FromHours(1);
+
+    /// <summary>The wait before the next attempt: the policy's backoff, or what the server (or another chat on the same
+    /// route) asked for if that is longer, spread by ±20% so twenty chats that failed together don't retry in lockstep —
+    /// but never shorter than the server's own wait, since trying before it only earns another refusal (and the shared
+    /// cool-down would refuse it anyway). <paramref name="jitter"/> is a test hook (0.8–1.2; random by default).</summary>
+    public static TimeSpan Wait(TimeSpan backoff, Exception error, double? jitter = null)
+    {
+        var spread = Math.Clamp(jitter ?? 0.8 + Random.Shared.NextDouble() * 0.4, 0.8, 1.2);
+        var asked = Hint(error) is { } hint && hint > TimeSpan.Zero ? hint : TimeSpan.Zero;
+        var floor = backoff > asked ? backoff : asked;
+        if (floor < TimeSpan.Zero) floor = TimeSpan.Zero;
+        var spreadOut = floor * spread;
+        return spreadOut > asked ? spreadOut : asked;
+    }
+
+    /// <summary>The wait an error itself asks for, if any: a throttled reply's Retry-After, or the long wait of a used-up
+    /// quota when the server named no time.</summary>
+    public static TimeSpan? Hint(Exception error)
+    {
+        if (error is not LlmException llm) return null;
+        if (llm.RetryAfter is { } wait) return wait < TimeSpan.Zero ? TimeSpan.Zero : wait > LongestHint ? LongestHint : wait;
+        if (llm is { Kind: LlmErrorKind.Http, StatusCode: 429, Permanent: false } && IsQuotaExhausted(llm.Body)) return QuotaWait;
+        return null;
+    }
+
+    /// <summary>Gemini's per-minute limits, Bedrock's tokens-per-minute and the like: they heal in seconds.</summary>
+    private static readonly string[] ShortWindow =
+    [
+        "per minute", "per second", "per-minute", "per-second", "/min", "tokens per", "requests per",
+        "retry in", "retrydelay", "perminute", "persecond",
+    ];
+
+    /// <summary>Whether a 429's body says the quota or plan allowance is used up (as opposed to "slow down"): OpenAI's
+    /// <c>insufficient_quota</c>, "You exceeded your current quota", a coding plan's "usage limit … resets …". A per-minute
+    /// or per-second quota (Bedrock's tokens-per-minute, "quota exceeded for requests per minute") heals in seconds and is
+    /// not one.</summary>
+    public static bool IsQuotaExhausted(string body)
+    {
+        var text = body.ToLowerInvariant();
+        if (text.Contains("insufficient_quota", StringComparison.Ordinal)) return true;
+        // Gemini words its per-minute limits as "You exceeded your current quota" too, and says to retry in seconds
+        // ("Please retry in 41.37s", a RetryInfo retryDelay): those heal in seconds.
+        if (ShortWindow.Any(word => text.Contains(word, StringComparison.Ordinal))) return false;
+        if (text.Contains("exceeded your current quota", StringComparison.Ordinal)) return true;
+        return (text.Contains("usage limit", StringComparison.Ordinal) || text.Contains("quota", StringComparison.Ordinal))
+               && text.Contains("reset", StringComparison.Ordinal);
+    }
+
+    /// <summary>The wait a Retry-After header asks for: a number of seconds, or an HTTP date (a date in the past means
+    /// now). Null when there is none or it can't be read.</summary>
+    public static TimeSpan? RetryAfter(string? header, DateTimeOffset now)
+    {
+        var text = header?.Trim();
+        if (string.IsNullOrEmpty(text)) return null;
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+            return double.IsFinite(seconds) && seconds >= 0 && seconds < TimeSpan.MaxValue.TotalSeconds ? TimeSpan.FromSeconds(seconds) : null;
+        if (DateTimeOffset.TryParseExact(text, HttpDates, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AllowInnerWhite, out var date))
+            return date > now ? date - now : TimeSpan.Zero;
+        return null;
+    }
+
+    /// <summary>RFC 9110's three date forms: IMF-fixdate, RFC 850, and asctime.</summary>
+    private static readonly string[] HttpDates =
+    [
+        "ddd, dd MMM yyyy HH:mm:ss 'GMT'", "ddd, d MMM yyyy HH:mm:ss 'GMT'", "dddd, dd-MMM-yy HH:mm:ss 'GMT'",
+        "ddd MMM d HH:mm:ss yyyy", "ddd MMM dd HH:mm:ss yyyy",
+    ];
+
+    /// <summary>The wait a refused reply's headers ask for: Retry-After (also as retry-after-ms), else the reset time of
+    /// whichever OpenAI-style rate limit is used up (x-ratelimit-remaining-requests: 0 with x-ratelimit-reset-requests: 6m0s,
+    /// and the same for tokens). Header names are matched without regard to case.</summary>
+    public static TimeSpan? RetryAfter(IReadOnlyDictionary<string, string> headers, DateTimeOffset now)
+    {
+        var lower = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in headers) lower[name] = value;
+        if (lower.TryGetValue("retry-after-ms", out var ms)
+            && double.TryParse(ms.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var millis)
+            && double.IsFinite(millis) && millis >= 0 && millis / 1000 < TimeSpan.MaxValue.TotalSeconds)
+            return TimeSpan.FromMilliseconds(millis);
+        if (RetryAfter(lower.GetValueOrDefault("retry-after"), now) is { } named) return named;
+        TimeSpan? reset = null;
+        foreach (var kind in new[] { "requests", "tokens" })
+        {
+            if (!lower.TryGetValue($"x-ratelimit-remaining-{kind}", out var remaining)
+                || !double.TryParse(remaining.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var left) || left != 0)
+                continue;
+            if (lower.TryGetValue($"x-ratelimit-reset-{kind}", out var text) && Duration(text) is { } wait)
+                reset = reset is { } longest && longest > wait ? longest : wait;
+        }
+        return reset;
+    }
+
+    /// <summary>A rate-limit reset written as a duration: "20ms", "1.5s", "6m0s", "1h2m3s", or plain seconds.</summary>
+    internal static TimeSpan? Duration(string text)
+    {
+        text = text.Trim().ToLowerInvariant();
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var plain))
+            return double.IsFinite(plain) && plain >= 0 && plain < TimeSpan.MaxValue.TotalSeconds ? TimeSpan.FromSeconds(plain) : null;
+        double total = 0;
+        var number = new StringBuilder();
+        var matched = false;
+        var index = 0;
+        while (index < text.Length)
+        {
+            var ch = text[index];
+            if (char.IsAsciiDigit(ch) || ch == '.')
+            {
+                number.Append(ch);
+                index++;
+                continue;
+            }
+            if (!double.TryParse(number.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)) return null;
+            if (string.CompareOrdinal(text, index, "ms", 0, 2) == 0)
+            {
+                total += value / 1000;
+                index += 2;
+            }
+            else
+            {
+                switch (ch)
+                {
+                    case 'h': total += value * 3600; break;
+                    case 'm': total += value * 60; break;
+                    case 's': total += value; break;
+                    default: return null;
+                }
+                index++;
+            }
+            number.Clear();
+            matched = true;
+        }
+        return matched && number.Length == 0 && double.IsFinite(total) && total < TimeSpan.MaxValue.TotalSeconds
+            ? TimeSpan.FromSeconds(total)
+            : null;
+    }
 
     /// <summary>Classify a model-call failure.</summary>
     public static RetryDisposition Disposition(Exception error)
@@ -151,6 +299,10 @@ public static class RequestRetry
     {
         switch (error)
         {
+            case LlmException { IsThrottled: true } throttled:
+                return IsQuotaExhausted(throttled.Body)
+                    ? $"the usage quota is used up for now (HTTP {throttled.StatusCode})"
+                    : $"the server is limiting requests (HTTP {throttled.StatusCode})";
             case LlmException { Kind: LlmErrorKind.Http } http:
             {
                 var snippet = http.Body.Trim().Replace("\r", " ").Replace('\n', ' ');

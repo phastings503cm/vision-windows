@@ -468,7 +468,9 @@ public sealed class ProviderRulesTests
         Assert.Equal(429, error.StatusCode);
 
         var rateLimited = Scripted(((HttpStatusCode)429, """{"error":{"code":"1302","message":"Rate limit reached for requests"}}"""));
-        var limit = await Assert.ThrowsAsync<LlmException>(() => Run(Route(ZaiCoding, "glm-5.3"), rateLimited, new RequestAdaptationStore(), []));
+        // On a key of its own: a 429 pauses every chat on its key for a moment (RouteCooldown).
+        var limit = await Assert.ThrowsAsync<LlmException>(() => Run(Route(ZaiCoding, "glm-5.3") with { ApiKey = "rate-limited-key" }, rateLimited,
+            new RequestAdaptationStore(), []));
         Assert.IsType<RetryDisposition.UntilAvailable>(RequestRetry.Disposition(limit));
     }
 
