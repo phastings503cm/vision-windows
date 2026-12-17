@@ -422,6 +422,8 @@ public sealed class Engine
             if (Cache?.TryGet(call.Name, call.Arguments, Workspace, ResolvePath, messages.Count) is { } cached) return cached;
             // A (foreground) subagent is a whole task, not a quick tool call.
             var timeout = call.Name is AgentTool.ToolName or DelegateTool.ToolName && Config.ToolTimeout < SubagentTimeout ? SubagentTimeout : Config.ToolTimeout;
+            // A Meshy model waits as long as the call asked (up to 25 minutes) and then downloads: the model paid for isn't dropped.
+            timeout = MeshyGenerate3DTool.Watchdog(call.Name, arguments, timeout);
             var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;
@@ -1162,6 +1164,8 @@ public sealed class Engine
             case "glob": return S("pattern") ?? call.Name;
             case "grep": return S("pattern") ?? call.Name;
             case "read_many_files": return S("paths") ?? call.Name;
+            case ElevenLabsSpeechTool.ToolName:
+            case MeshyGenerate3DTool.ToolName: return IntegrationRules.Preview(call.Name, args) ?? call.Name;
             default:
                 // Plugin tools: the first string argument is nearly always the interesting one.
                 foreach (var (_, node) in args.OrderBy(kv => kv.Key, StringComparer.Ordinal))
