@@ -27,15 +27,28 @@ public partial class MainWindow
     /// <summary>The Color Theme picker over the window in front: type to filter, Up/Down preview, Enter keeps, Esc goes back.</summary>
     public void ShowThemePicker()
     {
-        if (_themePicker is { IsLoaded: true })
+        // Open, or still coming up (a held Ctrl+Alt+T repeats before the first one has loaded): that one, not a second.
+        if (_themePicker is { } open)
         {
-            _themePicker.Activate();
+            open.Activate();
             return;
         }
         var owner = Application.Current?.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w is not ThemePickerWindow) ?? this;
-        _themePicker = new ThemePickerWindow(Model.Config);
-        _themePicker.Closed += (_, _) => _themePicker = null;
-        _themePicker.ShowOver(owner);
+        var picker = new ThemePickerWindow(Model.Config);
+        _themePicker = picker;
+        picker.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_themePicker, picker)) _themePicker = null;
+        };
+        try
+        {
+            picker.ShowOver(owner);
+        }
+        catch (InvalidOperationException)
+        {
+            // The window in front is closing: no picker this time, and the next Ctrl+Alt+T makes a new one.
+            _themePicker = null;
+        }
     }
 
     // Once the menu has closed and given the focus back, so the picker keeps it.
