@@ -23,6 +23,11 @@ namespace Vision.Core;
 //     reasoning_effort low/high/max (medium → high, xhigh → high); temperature has no effect while thinking; with tools,
 //     every earlier assistant turn's reasoning_content must come back or the API answers 400; Flash reads images, V4 Pro
 //     doesn't; deepseek-v4-flash is the retired name of deepseek-flash)
+//   - December 2026 (Vision for macOS's HostedThinking): GLM-5.4 always thinks like GLM-5.3 and reads images; on Z.ai's own
+//     API the request also says thinking {type: enabled, clear_thinking: false}, keeping the earlier reasoning that goes back
+//     with each turn. Kimi K3.1 Pro (Moonshot's kimi-k3.1-pro, Kimi Code's k3.1-pro and their -highspeed) always thinks
+//     (low/high/max) and fixes its temperature. Fireworks AI: reasoning_effort low/medium/high (Max asks for high), never a
+//     thinking object beside it (Fireworks refuses both together), and each turn's reasoning back.
 // Vision for macOS carries the same table (same ids, same rules): ModelRequestRules.swift.
 
 /// <summary>The services whose rules Vision knows, recognised by address.</summary>
@@ -39,6 +44,8 @@ public enum KnownProvider
     DeepSeek,
     /// <summary>Anthropic's API (api.anthropic.com), reached through the Messages API client.</summary>
     Anthropic,
+    /// <summary>Fireworks AI's serverless inference (api.fireworks.ai): open models under accounts/fireworks/models/….</summary>
+    Fireworks,
     Other,
 }
 
@@ -53,6 +60,7 @@ public static class KnownProviders
         KnownProvider.OpenAI => "OpenAI",
         KnownProvider.DeepSeek => "DeepSeek",
         KnownProvider.Anthropic => "Anthropic",
+        KnownProvider.Fireworks => "Fireworks AI",
         _ => "The model server",
     };
 
@@ -70,6 +78,7 @@ public static class KnownProviders
         if (Under("openai.com")) return KnownProvider.OpenAI;
         if (Under("deepseek.com")) return KnownProvider.DeepSeek;
         if (Under("anthropic.com")) return KnownProvider.Anthropic;
+        if (Under("fireworks.ai")) return KnownProvider.Fireworks;
         return KnownProvider.Other;
     }
 }
@@ -138,11 +147,18 @@ public sealed partial record ModelRequestRules
     /// <summary>With <see cref="EchoReasoning"/>: every assistant message carries its reasoning, not only the ones that called
     /// tools — DeepSeek answers 400 "The `reasoning_content` in the thinking mode must be passed back to the API" otherwise.</summary>
     public bool EchoReasoningEveryTurn { get; init; }
+    /// <summary>With <see cref="EchoReasoning"/>: a turn whose reasoning was lost (rebuilt from text, another model's) goes with
+    /// <see cref="ReasoningEcho.Placeholder"/>. False: only reasoning that was kept goes back (Z.ai, Fireworks — as Vision for
+    /// macOS sends it).</summary>
+    public bool EchoStandIn { get; init; } = true;
+    /// <summary>The request also says <c>thinking: {"type": "enabled", "clear_thinking": false}</c> while the model thinks: Z.ai's
+    /// own API keeps the earlier reasoning (sent back with each turn) in play.</summary>
+    public bool KeepsThinking { get; init; }
 
     /// <summary>Whether these rules already make <paramref name="change"/> (DeepSeek's own API echoes reasoning every turn:
-    /// its refusal there teaches nothing).</summary>
+    /// its refusal there teaches nothing). Rules that send back only kept reasoning can still learn the stand-in.</summary>
     public bool Already(RequestChange change) =>
-        change is RequestChange.EchoReasoning echo && (echo.EveryTurn ? EchoReasoning && EchoReasoningEveryTurn : EchoReasoning);
+        change is RequestChange.EchoReasoning echo && EchoStandIn && (echo.EveryTurn ? EchoReasoning && EchoReasoningEveryTurn : EchoReasoning);
 
     /// <summary>Thinking is switched off for <paramref name="level"/> by <c>thinking.type: "disabled"</c> (a toggle, or an effort
     /// vocabulary with a toggle beside it).</summary>
@@ -221,6 +237,7 @@ public sealed partial record ModelRequestRules
             KnownProvider.Zai => ZaiRules(id),
             KnownProvider.OpenAI => OpenAiRules(id),
             KnownProvider.DeepSeek => DeepSeekRules(id),
+            KnownProvider.Fireworks => FireworksRules(),
             _ => OtherRules(profile, id),
         };
     }
@@ -262,11 +279,18 @@ public sealed partial record ModelRequestRules
         return new() { Provider = KnownProvider.Moonshot, Thinking = ThinkingControl.None, TemperatureRange = (0, 1) };
     }
 
-    /// <summary>The Kimi Code membership API. k3, k3-256k and kimi-for-coding take reasoning_effort low/high/max, and "none"
-    /// turns thinking off; the HighSpeed model always thinks. The temperature isn't documented: like the platform's Kimi
-    /// models, it isn't sent.</summary>
+    /// <summary>The Kimi Code membership API. k3.1-pro and k3.1-pro-highspeed (K3.1 Pro) always think: reasoning_effort
+    /// low/high/max, Off asking for the least. kimi-for-coding (and the retired k3 and k3-256k) take low/high/max, and "none"
+    /// turns thinking off; kimi-for-coding-highspeed always thinks and takes no setting. The temperature isn't documented:
+    /// like the platform's Kimi models, it isn't sent.</summary>
     private static ModelRequestRules KimiCodeRules(string id)
     {
+        if (id.Contains("k3.1", StringComparison.Ordinal))
+            return new()
+            {
+                Provider = KnownProvider.KimiCode, Thinking = ThinkingControl.Effort(LowHighMax), SendsTemperature = false, SendsTopP = false,
+                ForcedToolChoice = false, EchoReasoning = true,
+            };
         if (id.Contains("highspeed", StringComparison.Ordinal))
             return new()
             {
@@ -281,14 +305,15 @@ public sealed partial record ModelRequestRules
         };
     }
 
-    /// <summary>Z.ai / BigModel. GLM-5.3 always thinks, effort low/high/max. GLM-5.2: "none" skips thinking, effort
-    /// high/max. GLM-4.6 … GLM-5.1: thinking on or off. Every GLM: temperature 0…1, at most 131072 output tokens, tool_choice
-    /// "auto" only; the text models take plain-string content only and no images (the -flash and "v" models are the vision
-    /// ones).</summary>
+    /// <summary>Z.ai / BigModel. GLM-5.3, GLM-5.4 and later always think, effort low/high/max. GLM-5.2: "none" skips
+    /// thinking, effort high/max. GLM-4.6 … GLM-5.1: thinking on or off. Every GLM: temperature 0…1, at most 131072 output
+    /// tokens, tool_choice "auto" only; the text models take plain-string content only and no images (GLM-5.4, the -flash and
+    /// the "v" models are the vision ones). While a GLM thinks, the request asks Z.ai to keep the earlier reasoning
+    /// (clear_thinking: false), and each turn's reasoning that was kept goes back with it.</summary>
     private static ModelRequestRules ZaiRules(string id)
     {
         ThinkingControl thinking;
-        if (id.StartsWith("glm-5.3", StringComparison.Ordinal))
+        if (GlmMinor().Match(id) is { Success: true } glm5 && int.TryParse(glm5.Groups[1].Value, out var minor) && minor >= 3)
             thinking = ThinkingControl.Effort(LowHighMax);
         else if (id.StartsWith("glm-5.2", StringComparison.Ordinal))
             thinking = ThinkingControl.Effort(new Dictionary<ThinkingLevel, string>
@@ -297,16 +322,34 @@ public sealed partial record ModelRequestRules
             });
         else
             thinking = ThinkingControl.Toggle;
-        var vision = id.Contains("flash", StringComparison.Ordinal) || GlmVisionModel().IsMatch(id);
+        var vision = id.Contains("flash", StringComparison.Ordinal) || GlmVisionModel().IsMatch(id) || id.StartsWith("glm-5.4", StringComparison.Ordinal);
         return new()
         {
             Provider = KnownProvider.Zai, Thinking = thinking, TemperatureRange = (0, 1), MaxOutputTokens = 131_072,
             ForcedToolChoice = false, TextOnlyContent = !vision, AcceptsImages = vision,
+            EchoReasoning = true, EchoStandIn = false, KeepsThinking = true,
         };
     }
 
     [GeneratedRegex(@"^glm-[0-9.]+v", RegexOptions.CultureInvariant)]
     private static partial Regex GlmVisionModel();
+
+    /// <summary>"glm-5.4" → 4: GLM-5's minor version.</summary>
+    [GeneratedRegex(@"^glm-5\.(\d+)", RegexOptions.CultureInvariant)]
+    private static partial Regex GlmMinor();
+
+    /// <summary>Fireworks AI: reasoning_effort is low, medium or high — Max asks for high — and Off sends none. Never a
+    /// <c>thinking</c> object beside it (Fireworks refuses both together), whichever model, its GLMs included. Each turn's
+    /// reasoning that was kept goes back with it.</summary>
+    private static ModelRequestRules FireworksRules() => new()
+    {
+        Provider = KnownProvider.Fireworks,
+        Thinking = ThinkingControl.Effort(new Dictionary<ThinkingLevel, string>
+        {
+            [ThinkingLevel.Off] = "", [ThinkingLevel.Low] = "low", [ThinkingLevel.Medium] = "medium", [ThinkingLevel.High] = "high",
+        }),
+        EchoReasoning = true, EchoStandIn = false,
+    };
 
     /// <summary>OpenAI: the reasoning models (o1, o3, o4, gpt-5…) take no temperature and want max_completion_tokens.</summary>
     private static ModelRequestRules OpenAiRules(string id)
