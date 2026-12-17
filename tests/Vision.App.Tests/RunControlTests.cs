@@ -234,6 +234,7 @@ public sealed class RunControlTests : RunControlHarness
         Assert.False(AttentionSignal.ShouldFlash(1, 2, active: false)); // once, not per chat
         Assert.Equal("Vision — 2 chats need you", AttentionSignal.Description(2));
         Assert.Equal("Vision — 1 chat needs you", AttentionSignal.Description(1));
+        Assert.Equal("", AttentionSignal.Description(0)); // the window's own title shows again
     }
 
     [Fact]

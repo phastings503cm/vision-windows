@@ -12,7 +12,7 @@ public static class AttentionSignal
     /// adds to the badge without asking again.</summary>
     public static bool ShouldFlash(int old, int @new, bool active) => old == 0 && @new > 0 && !active;
 
-    /// <summary>The taskbar button's tooltip line.</summary>
+    /// <summary>The taskbar button's tooltip line; empty when no chat needs the user, so the tooltip is the window's own title.</summary>
     public static string Description(int count) =>
-        count <= 0 ? "Vision" : count == 1 ? "Vision — 1 chat needs you" : $"Vision — {count} chats need you";
+        count <= 0 ? "" : count == 1 ? "Vision — 1 chat needs you" : $"Vision — {count} chats need you";
 }
