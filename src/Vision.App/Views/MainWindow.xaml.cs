@@ -114,6 +114,8 @@ public partial class MainWindow : Window
         UpdatePlanButton();
         Body.SizeChanged += (_, _) => FitPanels();
         Closing += OnClosing;
+        // The taskbar badge for chats that need the user, and the Active Agents list's link to the activity popup.
+        InitRunControl();
     }
 
     // MARK: - State → chrome
@@ -1381,9 +1383,8 @@ public partial class MainWindow : Window
             e.Cancel = true;
             return;
         }
-        if (Model.AnythingRunning && !Dialog.Confirm("Stop running agents?",
-                $"{Formatting.Plural(Model.Host.RunningCount, "agent is", "agents are")} still working. Quitting stops them.",
-                "Stop and Quit", destructive: true))
+        // Chats or background agents working: Keep Working, Quit or Cancel (MainWindow.RunControl.cs).
+        if (!AskBeforeQuitting())
         {
             e.Cancel = true;
             return;

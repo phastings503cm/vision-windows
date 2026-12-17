@@ -120,6 +120,7 @@ public partial class ChatView : UserControl
         {
             if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) ScrollIfPinned();
         };
+        InitRunControl();
     }
 
     // MARK: - Session
@@ -180,6 +181,8 @@ public partial class ChatView : UserControl
             Composer.Text = "";
         }
         Composer.CaretIndex = Composer.Text.Length;
+        // What went back to the box while it was closed (not read by a stopped turn, or kept across a quit).
+        PickUpReturnedDraft(session);
 
         UpdateStarter();
         UpdateTodoCards();
@@ -476,6 +479,7 @@ public partial class ChatView : UserControl
         StopButton.IsEnabled = _session?.Stopping != true;
         StopGlyph.Text = _session?.Stopping == true ? Icons.Stopwatch : Icons.Stop;
         StopButton.ToolTip = _session?.Stopping == true ? "Stopping…" : "Stop the agent (Ctrl+.)";
+        UpdateForceStop();
         AttachButton.IsEnabled = !running;
         ModelMenuButton.IsEnabled = !running;
         ThinkingButton.IsEnabled = !running;
@@ -879,7 +883,7 @@ public partial class ChatView : UserControl
 
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
-        if (_session is { } session) _model.Host.StopSession(session.Id);
+        if (_session is { } session) StopOrForceStop(session);
     }
 
     private void AddTask_Click(object sender, RoutedEventArgs e) => AddToTasks();
