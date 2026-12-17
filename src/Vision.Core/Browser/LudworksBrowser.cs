@@ -250,7 +250,7 @@ public sealed class LudworksBrowser : IBrowserBackend, IDisposable
             return (null, "its agent-endpoint.json can't be read");
         }
         if (text.StartsWith('﻿')) text = text[1..];
-        if (BrowserCatalog.ParseJson(text) is not JsonObject parsed) return (null, Damaged);
+        if (ObjectOf(text) is not { } parsed) return (null, Damaged);
         var port = WholeNumber(parsed["port"]);
         var token = parsed["token"] is { } node && node.GetValueKind() == JsonValueKind.String ? node.GetValue<string>() : "";
         var pid = WholeNumber(parsed["pid"]);
@@ -410,7 +410,7 @@ public sealed class LudworksBrowser : IBrowserBackend, IDisposable
         {
             var answer = await SendAsync(target, HttpMethod.Get, "/v1/status", null, null, ProbeLimit, cancellationToken).ConfigureAwait(false);
             if (answer.Code != 200) return (null, StatusText(answer.Code, answer.Body, answer.Reason), answer.Code);
-            if (BrowserCatalog.ParseJson(answer.Body) is not JsonObject parsed || parsed["ok"]?.GetValueKind() != JsonValueKind.True)
+            if (ObjectOf(answer.Body) is not { } parsed || parsed["ok"]?.GetValueKind() != JsonValueKind.True)
                 return (null, "it answered oddly", 0);
             bool? access = parsed["access"]?.GetValueKind() switch
             {
@@ -517,7 +517,7 @@ public sealed class LudworksBrowser : IBrowserBackend, IDisposable
     /// <summary>An MCP tool result: {content: [{type: "text", text} | {type: "image", data, mimeType}], isError}.</summary>
     internal static BrowserResult Parse(string body)
     {
-        if (BrowserCatalog.ParseJson(body) is not JsonObject parsed)
+        if (ObjectOf(body) is not { } parsed)
             return BrowserResult.Fail("Ludworks Browser gave an answer that isn't a tool result.");
         var parts = new List<BrowserPart>();
         if (parsed["content"] is JsonArray items)
@@ -546,6 +546,22 @@ public sealed class LudworksBrowser : IBrowserBackend, IDisposable
         return new BrowserResult(parts, parsed["isError"]?.GetValueKind() == JsonValueKind.True);
     }
 
+    /// <summary>What the browser wrote (its endpoint file, an answer) as a JSON object; null when it is something else. A key
+    /// written twice makes it something else here, rather than an error later, when the key is read.</summary>
+    internal static JsonObject? ObjectOf(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text, documentOptions: StrictJson) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static readonly JsonDocumentOptions StrictJson = new() { AllowDuplicateProperties = false };
+
     private static string? Text(JsonNode? node) => node?.GetValueKind() == JsonValueKind.String ? node.GetValue<string>() : null;
 
     /// <summary>Base64 with anything that isn't base64 (line breaks, spaces) skipped; null when it doesn't decode.</summary>
@@ -559,7 +575,7 @@ public sealed class LudworksBrowser : IBrowserBackend, IDisposable
     /// <summary>What an answer other than 200 means; the browser explains it in {"error": "…"}.</summary>
     internal static string StatusText(int code, string body, string? reason = null)
     {
-        var message = BrowserCatalog.ParseJson(body) is JsonObject parsed ? Text(parsed["error"]) ?? "" : "";
+        var message = ObjectOf(body) is { } parsed ? Text(parsed["error"]) ?? "" : "";
         if (message.Length == 0)
         {
             var trimmed = body.Trim();

@@ -124,6 +124,9 @@ public sealed class LudworksBrowserTests : IDisposable
         Assert.Null(browser.ReadEndpoint().Endpoint);
         WriteEndpoint("not json");
         Assert.Equal("its agent-endpoint.json is incomplete or damaged", browser.ReadEndpoint().Why);
+        // A key written twice is damage too (not an error when the key is read).
+        WriteEndpoint($$"""{"port":4242,"port":4243,"token":"{{Token}}","pid":0}""");
+        Assert.Equal("its agent-endpoint.json is incomplete or damaged", browser.ReadEndpoint().Why);
         WriteEndpoint(4242, pid: 99);
         using var gone = Browser(Handler(), alive: false);
         Assert.Equal("it is not running (its agent-endpoint.json is left over)", gone.ReadEndpoint().Why);
@@ -152,6 +155,9 @@ public sealed class LudworksBrowserTests : IDisposable
         Assert.Equal(HttpMethod.Get, handler.Requests[0].Method);
         Assert.Equal("/v1/status", handler.Requests[0].Url.AbsolutePath);
         Answer(new() { ["/v1/status"] = (200, """{"hello":1}""") });
+        Assert.Equal("Ludworks Browser is not reachable: it answered oddly. Start Ludworks Browser and turn on AI agent access: Ludworks Browser → Settings → AI agents.",
+                     (await browser.DescribeAsync()).Text);
+        Answer(new() { ["/v1/status"] = (200, """{"ok":true,"access":true,"access":false}""") });
         Assert.Equal("Ludworks Browser is not reachable: it answered oddly. Start Ludworks Browser and turn on AI agent access: Ludworks Browser → Settings → AI agents.",
                      (await browser.DescribeAsync()).Text);
     }
@@ -197,6 +203,9 @@ public sealed class LudworksBrowserTests : IDisposable
         var parsed = LudworksBrowser.Parse("""{"content":[{"type":"image","data":"not base64!!"},{"type":"image","data":"AQ\nID"},{"type":"audio"}],"isError":true}""");
         Assert.True(parsed.IsError);
         Assert.Equal("(an image that could not be read)", parsed.Content[0].Text);
+        var twice = LudworksBrowser.Parse("""{"content":[{"type":"text","text":"a","text":"b"}]}""");
+        Assert.True(twice.IsError);
+        Assert.Equal("Ludworks Browser gave an answer that isn't a tool result.", twice.Text);
         Assert.Equal(new byte[] { 1, 2, 3 }, parsed.Content[1].Image);
         Assert.Equal("image/png", parsed.Content[1].MimeType);
         Assert.Equal(2, parsed.Content.Count);
