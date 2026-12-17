@@ -1106,34 +1106,11 @@ public sealed class Engine
         }
     }
 
-    private static async Task<ToolResult> ExecuteWithTimeoutAsync(IToolExecutor executor, string arguments, ToolContext context,
-                                                                  TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        // Run on the pool so a tool doing synchronous work never blocks the loop's timer.
-        var work = Task.Run(() => executor.ExecuteAsync(arguments, context, cts.Token), CancellationToken.None);
-        var watchdog = Task.Delay(timeout, cts.Token);
-        var first = await Task.WhenAny(work, watchdog).ConfigureAwait(false);
-        if (first != work)
-        {
-            cts.Cancel();
-            return cancellationToken.IsCancellationRequested
-                ? new ToolResult("Error: cancelled by user.")
-                : new ToolResult($"Error: tool timed out after {(int)timeout.TotalSeconds}s.");
-        }
-        try
-        {
-            return await work.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return new ToolResult("Error: cancelled by user.");
-        }
-        catch (Exception ex)
-        {
-            return new ToolResult($"Error: tool failed: {ex.Message}");
-        }
-    }
+    /// <summary>Runs one call against its time limit and the run's cancellation (see <see cref="ToolWatchdog"/>): one stuck
+    /// tool, even one that ignores cancellation, must not wedge the chat.</summary>
+    private static Task<ToolResult> ExecuteWithTimeoutAsync(IToolExecutor executor, string arguments, ToolContext context,
+                                                            TimeSpan timeout, CancellationToken cancellationToken) =>
+        ToolWatchdog.RunAsync(token => executor.ExecuteAsync(arguments, context, token), timeout, cancellationToken);
 
     /// <summary>The interesting argument of a call — a path, a command, a pattern.</summary>
     public static string Preview(ToolCall call)
