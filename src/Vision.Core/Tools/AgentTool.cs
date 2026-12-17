@@ -435,6 +435,10 @@ public sealed class AgentTool : IToolExecutor
                 case EngineEvent.WaitingForModelSlot { Ahead: { } ahead }:
                     roster.Note(runId, ahead == 0 ? "waiting for a free model slot (next in line)" : $"waiting for a free model slot ({ahead} ahead)");
                     break;
+                case EngineEvent.WaitingForModelSlot:
+                    // It has its slot: the wait must not stay on its row for the whole reply.
+                    roster.Note(runId, "working");
+                    break;
                 case EngineEvent.AssistantMessage { Calls.Count: 0 }:
                     roster.Note(runId, "writing the report");
                     break;
