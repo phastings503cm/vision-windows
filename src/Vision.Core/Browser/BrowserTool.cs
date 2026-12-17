@@ -195,8 +195,9 @@ public sealed class BrowserTool(BrowserToolDef def, IBrowserBackend backend, Bro
         {
             args = BrowserCatalog.Coerce(tool, raw);
         }
-        catch (BrowserArgError error)
+        catch (Exception error) when (error is BrowserArgError or ArgumentException)
         {
+            // (ArgumentException: an object that names a key twice.)
             return new Outcome(BrowserResult.Fail($"{tool}: {error.Message}"), null);
         }
         try
@@ -253,7 +254,7 @@ public sealed class BrowserTool(BrowserToolDef def, IBrowserBackend backend, Bro
         {
             args = BrowserCatalog.Coerce(BrowserCatalog.Batch, raw);
         }
-        catch (BrowserArgError error)
+        catch (Exception error) when (error is BrowserArgError or ArgumentException)
         {
             return new ToolResult($"Error: {BrowserCatalog.Batch}: {error.Message}");
         }

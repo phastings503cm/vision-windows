@@ -240,6 +240,11 @@ public sealed class BrowserToolTests : IDisposable
         Assert.Equal("Error: browser_click: the arguments are not a JSON object.", notAnObject.Output);
         var missing = await Run(Tool(BrowserCatalog.Navigate, browser), "", context);
         Assert.Equal("Error: browser_navigate: url is required.", missing.Output);
+        // A key given twice is the model's mistake to fix, not a crash.
+        var twice = await Run(Tool(BrowserCatalog.Navigate, browser), """{"url":"a.example","url":"b.example"}""", context);
+        Assert.StartsWith("Error: browser_navigate: ", twice.Output, StringComparison.Ordinal);
+        var twiceInABatch = await Run(Tool(BrowserCatalog.Batch, browser), """{"actions":[{"tool":"read","args":{"tab":1,"tab":2}}]}""", context);
+        Assert.StartsWith("Error: ", twiceInABatch.Output, StringComparison.Ordinal);
         Assert.Empty(browser.Calls);
     }
 
