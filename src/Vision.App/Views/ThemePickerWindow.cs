@@ -60,6 +60,9 @@ public sealed class ThemePickerWindow : Window
         var palette = Ui.Glyph(Icons.Palette, 15);
         palette.Margin = new Thickness(0, 0, 8, 0);
         Placeholder.SetText(_query, "Select Color Theme (Up/Down Keys to Preview)");
+        // The card's colour shows through the field while it's typed in (Fluent's text box paints its own fill then).
+        _query.Resources["TextControlBackgroundFocused"] = Brushes.Transparent;
+        _query.Resources["TextControlBackgroundPointerOver"] = Brushes.Transparent;
         AutomationProperties.SetName(_query, "Select Color Theme");
         var search = new DockPanel { Margin = new Thickness(12, 8, 12, 8) };
         DockPanel.SetDock(palette, Dock.Left);

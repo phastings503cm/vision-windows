@@ -836,6 +836,12 @@
                             Margin="0,0,6,3" Click="Attach_Click" ToolTip="Attach an image or file" />
                     <Border x:Name="ComposerBorder" Grid.Column="1" CornerRadius="8" BorderThickness="1"
                             Background="{DynamicResource ComposerBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                        <!-- The colour theme's composer shows through the box when it's pointed at or typed in too (Fluent's
+                             text box paints its own fill then). -->
+                        <Border.Resources>
+                            <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                            <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                        </Border.Resources>
                         <!-- At most 200 px tall, scrolling inside itself; a paste over 400 lines or 20,000 characters becomes a chip
                              instead of text (PastedText). -->
                         <TextBox x:Name="Composer" AcceptsReturn="True" AcceptsTab="False" TextWrapping="Wrap" MinHeight="38" MaxHeight="200"
