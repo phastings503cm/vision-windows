@@ -230,7 +230,9 @@ public static class BrowserUrls
         if (scheme.Equals("file", StringComparison.OrdinalIgnoreCase)) return true;
         if (Parsed(text) is not { } parsed) return false;
         var host = HostName(parsed);
-        return host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal) || host == "::1" || host.StartsWith("127.", StringComparison.Ordinal);
+        // 127/8 only as an address: "127.0.0.1.example.com" is a site like any other.
+        return host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal) || host == "::1"
+               || (host.StartsWith("127.", StringComparison.Ordinal) && IsIPv4(host));
     }
 
     /// <summary>The site a page belongs to, as the user knows it ("github.com"); "" for local pages.</summary>

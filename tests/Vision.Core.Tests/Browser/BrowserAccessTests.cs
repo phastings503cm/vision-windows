@@ -93,6 +93,9 @@ public sealed class BrowserAccessTests
         Assert.True(BrowserUrls.IsLocal("data:text/html,hi"));
         Assert.False(BrowserUrls.IsLocal("http://192.168.1.20/")); // another machine is not this one
         Assert.False(BrowserUrls.IsLocal("https://localhost.example.com/"));
+        Assert.False(BrowserUrls.IsLocal("https://127.0.0.1.example.com/")); // a name, not this computer's address
+        Assert.Equal("127.0.0.1.example.com", BrowserUrls.Site("https://127.0.0.1.example.com/login"));
+        Assert.True(BrowserUrls.IsLocal("http://127.1:8080/")); // short for 127.0.0.1
         Assert.False(BrowserUrls.IsLocal(""));
         // A Windows path or a bare path is not an address (.NET would read either as a file).
         Assert.False(BrowserUrls.IsLocal(@"C:\Users\ada\site\index.html"));
