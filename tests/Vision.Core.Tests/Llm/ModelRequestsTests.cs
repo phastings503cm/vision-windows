@@ -118,6 +118,7 @@ public sealed class ModelRequestsTests : IDisposable
         Assert.Equal(LlmErrorKind.Sse, error.Kind);
         Assert.Contains("(" + OpenAiClient.SilentStreamPrefix, error.Message);
         Assert.IsType<RetryDisposition.UntilAvailable>(RequestRetry.Disposition(error)); // retried like any cut-off stream
+        Assert.True(FailoverClient.IsTimeout(error), "and rests a primary like a timeout");
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(5));
     }
 

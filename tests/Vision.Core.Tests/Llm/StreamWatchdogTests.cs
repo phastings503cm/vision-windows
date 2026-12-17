@@ -106,6 +106,7 @@ public sealed class StreamWatchdogTests : IDisposable
         var error = await Assert.ThrowsAsync<LlmException>(() => TextOf(MakeBedrock(Bedrock(pieces))));
         Assert.Equal(LlmErrorKind.Sse, error.Kind);
         Assert.Contains("(no data from Bedrock for 1 s)", error.Message);
+        Assert.True(FailoverClient.IsTimeout(error));
         Assert.Equal("ab", await TextOf(MakeBedrock(Bedrock(pieces))));
     }
 
@@ -170,6 +171,7 @@ public sealed class StreamWatchdogTests : IDisposable
         ];
         var error = await Assert.ThrowsAsync<LlmException>(() => TextOf(MakeAnthropic(Anthropic(pieces))));
         Assert.Contains("(no data from Anthropic for 1 s)", error.Message);
+        Assert.True(FailoverClient.IsTimeout(error));
         Assert.Equal("ab", await TextOf(MakeAnthropic(Anthropic(pieces))));
     }
 

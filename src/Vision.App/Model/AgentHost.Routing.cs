@@ -62,7 +62,9 @@ public sealed partial class AgentHost
         if (Session(sessionId) is { Sensitive: true }) backups = SensitivityPolicy.AdmittedBackups(backups, ShieldOn).ToList();
         if (backups.Count == 0) return primary;
         return new FailoverClient(primary, backups.Select(b => MakeClient(b, sessionId)).ToList(),
-            notice => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnFailover(sessionId, notice)));
+            notice => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnFailover(sessionId, notice)),
+            // What one chat learns about a primary that stopped answering, every chat on it shares.
+            shareKey: FailoverClient.ShareKey(profile));
     }
 
     /// <summary>The enabled backups for a chat on <paramref name="routeId"/> (that route itself left out), in list order, with
