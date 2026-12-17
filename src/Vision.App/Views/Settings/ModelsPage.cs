@@ -681,6 +681,7 @@ public sealed class ProviderEditorWindow : Window
     private readonly TextBox _temperature = Ui.Field(placeholder: "default", width: 100);
     private readonly TextBox _maxTokens = Ui.Field(placeholder: "default", width: 120);
     private readonly TextBox _context = Ui.Field(placeholder: "auto", width: 120);
+    private readonly TextBox _maxParallel = Ui.Field(placeholder: "no limit", width: 120);
     private readonly ComboBox _thinking = new() { MinWidth = 260 };
     private readonly CheckBox _vision = new() { Content = "The model can read images" };
     private readonly CheckBox _interactiveOnly = new() { Content = "Interactive use only (plan terms)" };
@@ -769,6 +770,7 @@ public sealed class ProviderEditorWindow : Window
         _temperature.Text = profile.Temperature?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
         _maxTokens.Text = profile.MaxOutputTokens?.ToString() ?? "";
         _context.Text = profile.ContextWindow?.ToString() ?? "";
+        _maxParallel.Text = profile.MaxParallelRequests?.ToString() ?? "";
         _chosenEffort = profile.ReasoningEffort;
         _thinking.SelectionChanged += (_, _) =>
         {
@@ -834,6 +836,8 @@ public sealed class ProviderEditorWindow : Window
             WithHint(Labeled("Default thinking", _thinking, "Only the levels this model takes are offered. Each chat can override it (/think)."), _thinkingHint),
             WithHint(Labeled("Temperature", _temperature), _temperatureHint),
             Labeled("Max output tokens", _maxTokens),
+            Labeled("Requests at a time", _maxParallel,
+                "For a server that runs only a few requests at once (Ollama's OLLAMA_NUM_PARALLEL, llama.cpp --parallel): the rest wait their turn in Vision, where Stop works. Leave blank for hosted services and vLLM or SGLang."),
             _vision)));
         form.Children.Add(Ui.Section("Use"));
         var use = Ui.Stack(_interactiveOnly);
@@ -995,7 +999,8 @@ public sealed class ProviderEditorWindow : Window
                 }
                 catch (LlmException error) when (error.Kind == LlmErrorKind.Http
                                                  && SubscriptionPlans.ForBaseUrl(probe.BaseUrl) is { } found
-                                                 && error.Message == LlmException.Http(error.StatusCode, error.Body).Message)
+                                                 && (error.Message == LlmException.Http(error.StatusCode, error.Body).Message
+                                                     || error.Message == LlmException.Throttled(error.StatusCode, error.RetryAfter, error.Body).Message))
                 {
                     var (plan, region) = found;
                     (ok, message) = (false, SubscriptionPlans.ExplainError(plan, region, error.StatusCode, error.Body, model));
@@ -1079,6 +1084,7 @@ public sealed class ProviderEditorWindow : Window
             ApiKey = null,
             Temperature = double.TryParse(_temperature.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : null,
             MaxOutputTokens = int.TryParse(_maxTokens.Text, out var m) && m > 0 ? m : null,
+            MaxParallelRequests = int.TryParse(_maxParallel.Text.Trim(), out var parallel) && parallel > 0 ? parallel : null,
             ContextWindow = int.TryParse(_context.Text.Replace(",", "").Replace("_", ""), out var c) && c > 0 ? c : null,
             ReasoningEffort = _thinking.SelectedItem is ComboBoxItem { Tag: string raw } && raw.Length > 0 ? raw : null,
             // Unticked: no images. Ticked: the default — unless the model is known not to read them (Z.ai's text models), when
