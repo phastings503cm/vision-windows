@@ -661,6 +661,7 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, SessionSkillSelection>? SessionSkills { get; set; }
         public Dictionary<string, CodeState>? CodeStates { get; set; }
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
+        public Dictionary<string, string>? MovedRoutes { get; set; }
         public List<string>? AutoMergeProjects { get; set; }
         public Dictionary<string, int>? GuardianSubagents { get; set; }
         public string? SparkUrl { get; set; }
@@ -709,6 +710,7 @@ public sealed partial class AppConfig : ObservableObject
                 try { File.Copy(_path, _path + ".damaged", overwrite: true); } catch (Exception) { }
             }
             foreach (var p in stored?.Providers is { Count: > 0 } list ? list : ProviderProfile.Presets.ToList()) Providers.Add(p);
+            MoveOffRetiredModels(); // a route on a model its service retired moves to the replacement (AppConfig.RetiredModels.cs)
             ActiveRoute = stored?.ActiveRoute;
             Preset = stored?.Preset ?? PermissionPreset.WorkspaceWrite.RawValue();
             CodePreset = StoredPreset(stored?.CodePreset);
@@ -737,6 +739,7 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.SessionSkills ?? []) SessionSkills[k] = v;
             foreach (var (k, v) in stored?.CodeStates ?? []) CodeStates[k] = v;
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
+            foreach (var (k, v) in stored?.MovedRoutes ?? []) if (!string.IsNullOrEmpty(v)) MovedRoutes[k] = v;
             foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
             foreach (var (k, v) in stored?.GuardianSubagents ?? []) GuardianSubagents[k] = Math.Clamp(v, 0, 16);
             SparkUrl = stored?.SparkUrl ?? "";
@@ -771,6 +774,7 @@ public sealed partial class AppConfig : ObservableObject
         {
             _loading = false;
         }
+        FollowRetiredModelMoves();
         if (migrateSwapper)
         {
             MigrateLegacySwapper();
@@ -914,6 +918,7 @@ public sealed partial class AppConfig : ObservableObject
             SessionSkills = new Dictionary<string, SessionSkillSelection>(SessionSkills),
             CodeStates = new Dictionary<string, CodeState>(CodeStates),
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
+            MovedRoutes = MovedRoutes.Count == 0 ? null : new Dictionary<string, string>(MovedRoutes),
             AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             GuardianSubagents = GuardianSubagents.Count == 0 ? null : new Dictionary<string, int>(GuardianSubagents),
             SparkUrl = SparkUrl,

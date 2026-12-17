@@ -326,6 +326,7 @@ public sealed partial class AgentHost : ObservableObject
                 IsAgent = string.Equals(row.Kind, "agent", StringComparison.OrdinalIgnoreCase),
                 PinnedRoute = row.PinnedRoute,
             };
+            FollowMovedRoute(vm); // its route moved off a retired model (AgentHost.RetiredModels.cs)
             Sessions.Add(vm);
         }
         SortSessions();
