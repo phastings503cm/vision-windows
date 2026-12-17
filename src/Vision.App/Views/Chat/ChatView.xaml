@@ -21,6 +21,7 @@
                 <TextBlock x:Name="Stamp" Grid.Column="1" Style="{StaticResource MetaText}" Margin="0,0,0,3"
                            Text="{Binding At, Converter={StaticResource Stamp}}"
                            ToolTip="{Binding At, Converter={StaticResource Stamp}, ConverterParameter=full}"
+                           Visibility="{Binding HasTime, Converter={StaticResource BoolToVisibility}}"
                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                 <!-- Copy (10-19 #13): the whole message — a prompt as it was sent — shown while the pointer is over the row. -->
                 <chat:CopyButton x:Name="CopyRow" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Height="20"
@@ -145,6 +146,15 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Border>
+                    <!-- Under a turn's last answer: what the turn took (tokens, speed, first token, the whole turn); hover for what each means. -->
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0" Background="Transparent" HorizontalAlignment="Left"
+                                Visibility="{Binding HasStats, Converter={StaticResource BoolToVisibility}}"
+                                ToolTip="{Binding StatsExplanation}" AutomationProperties.Name="{Binding StatsSummary}">
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Stopwatch}" Margin="0,0,5,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        <TextBlock Text="{Binding StatsSummary}" Style="{StaticResource MetaText}" VerticalAlignment="Center"
+                                   Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
             <DataTemplate.Triggers>

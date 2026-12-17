@@ -659,6 +659,7 @@ public sealed partial class GuardianService : ObservableObject
                 var cwd = chat.Cwd is { } folder && Directory.Exists(folder) ? folder : null;
                 log.Upsert(chat.Id, cwd, chat.Title, PermissionPreset.WorkspaceWrite.RawValue());
                 log.Resync(chat.Id, chat.Rows);
+                log.SetStartedAt(chat.Id, TranscriptStamp.Known(chat.Rows.FirstOrDefault()?.At)); // when it began, not when it came back
                 brought++;
             }
             _host.Reload();

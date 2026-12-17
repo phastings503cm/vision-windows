@@ -106,7 +106,14 @@
                      SelectionChanged="ChatList_SelectionChanged" KeyDown="ChatList_KeyDown">
                 <ListBox.ItemTemplate>
                     <DataTemplate DataType="{x:Type model:SessionVM}">
-                        <Grid Background="Transparent" ToolTip="{Binding Title}">
+                        <Grid Background="Transparent">
+                            <!-- The title (it may be cut off) and when the chat started, in this PC's time zone. -->
+                            <Grid.ToolTip>
+                                <MultiBinding Converter="{x:Static model:ChatRowTooltipConverter.Instance}">
+                                    <Binding Path="Title" />
+                                    <Binding Path="StartedAt" />
+                                </MultiBinding>
+                            </Grid.ToolTip>
                             <Grid.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem Header="Rename…" InputGestureText="F2" Click="Rename_Click" />
