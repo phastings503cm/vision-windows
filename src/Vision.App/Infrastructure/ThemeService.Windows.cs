@@ -95,12 +95,12 @@ public sealed partial class ThemeService
     private static FontFamily? _serif;
 
     /// <summary>The font for a theme's typeface. Windows ships no rounded face, so Rounded takes the first rounded family
-    /// installed (Office's Arial Rounded MT Bold, or one the user added) and falls back to Segoe UI Variable Display; Serif is
-    /// Georgia; Monospaced is the app's code font.</summary>
+    /// installed — one the user added, which has a regular weight for body text, before Office's Arial Rounded MT Bold, which
+    /// is bold only — and falls back to Segoe UI Variable Display; Serif is Georgia; Monospaced is the app's code font.</summary>
     public static FontFamily FontFor(ThemeTypeface typeface) => typeface switch
     {
         ThemeTypeface.Rounded => _rounded ??= FontResolver.FirstInstalled(
-            ["Arial Rounded MT Bold", "Nunito", "Varela Round", "Quicksand", "M PLUS Rounded 1c", "Segoe UI Variable Display"])
+            ["Nunito", "Varela Round", "Quicksand", "M PLUS Rounded 1c", "Arial Rounded MT Bold", "Segoe UI Variable Display"])
             ?? SystemFonts.MessageFontFamily,
         ThemeTypeface.Serif => _serif ??= FontResolver.FirstInstalled(["Georgia", "Cambria", "Times New Roman"])
             ?? new FontFamily("Georgia, Times New Roman"),
