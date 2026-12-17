@@ -86,6 +86,10 @@ public sealed partial class TerminalSession : ObservableObject, IDisposable
     private void OnExited(int code)
     {
         Write($"\r\n\u001B[2m[process exited with code {code}]\u001B[0m\r\n");
+        // A shell that ended by itself (`exit`) gives its pseudo console back now — the process and thread handles, the
+        // pipes, the wait — not when the tab closes. The reference stays, so typing, resizing and closing the tab are
+        // no-ops on it.
+        _console?.Dispose();
         _dispatcher.BeginInvoke(() =>
         {
             IsRunning = false;
