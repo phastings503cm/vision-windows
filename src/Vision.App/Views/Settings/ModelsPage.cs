@@ -56,7 +56,7 @@ public sealed class ModelsPage : UserControl
         _model = model;
         var page = new StackPanel { MaxWidth = 820 };
         page.Children.Add(Ui.Title("AI Models"));
-        var intro = Ui.Secondary("Any OpenAI-compatible server works: a Spark Swapper box, a local Ollama or LM Studio, vLLM or SGLang on your LAN, a subscription or API plan (GLM, Kimi, Qwen, OpenAI, DeepSeek), Anthropic's API with a key, or Amazon Bedrock with your AWS sign-in. Signed in to Guardian, your account's models are in every chat's model menu too. API keys are kept in Windows Credential Manager, never in the settings file.");
+        var intro = Ui.Secondary("Any OpenAI-compatible server works: a Spark Swapper box, a local Ollama or LM Studio, vLLM or SGLang on your LAN, a subscription or API plan (GLM, Kimi, Qwen, OpenAI, DeepSeek, Fireworks AI, DigitalOcean), Anthropic's API with a key, or Amazon Bedrock with your AWS sign-in. Signed in to Guardian, your account's models are in every chat's model menu too. API keys are kept in Windows Credential Manager, never in the settings file.");
         intro.Margin = new Thickness(0, 6, 0, 8);
         page.Children.Add(intro);
         var add = Ui.Button("Add ▾", () => { }, accent: true);
@@ -66,7 +66,7 @@ public sealed class ModelsPage : UserControl
             menu.Items.Add(Menus.Item("Spark Swapper (connection code)…", () => model.ShowSwapperGuide(), Icons.Connect));
             menu.Items.Add(Menus.Item("Subscription plan…", () => model.ShowPlanGuide(), Icons.Key));
             menu.Items.Add(Menus.Item("Z.ai (GLM)…", () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, ZaiEndpoint.Coding.RouteName(),
-                ZaiEndpoint.Coding.BaseUrl(), "glm-5.3") { ContextWindow = 1_000_000 }), Icons.Key));
+                ZaiEndpoint.Coding.BaseUrl(), "glm-5.4") { ContextWindow = 1_000_000 }), Icons.Key));
             menu.Items.Add(Menus.Item("DeepSeek…", () => model.ShowPlanGuide(SubscriptionPlans.DeepSeek), Icons.Key));
             menu.Items.Add(Menus.Item("Anthropic API (key)…", () => model.ShowPlanGuide(SubscriptionPlans.Anthropic), Icons.Key));
             menu.Items.Add(Menus.Item("Amazon Bedrock…", () => model.ShowBedrockGuide(), Icons.Cloud));
@@ -789,7 +789,7 @@ public sealed class ProviderEditorWindow : Window
             {
                 _url.Text = ZaiEndpoint.Coding.BaseUrl();
                 if (_name.Text.Trim().Length == 0 || _name.Text.Trim() == "New server") _name.Text = ZaiEndpoint.Coding.RouteName();
-                if (_modelName.Text.Trim().Length == 0) _modelName.Text = "glm-5.3";
+                if (_modelName.Text.Trim().Length == 0) _modelName.Text = "glm-5.4";
             }
             UpdateKeyVisibility();
             UpdateZai();
