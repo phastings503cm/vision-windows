@@ -120,6 +120,18 @@ public sealed class GitRunnerTests : IDisposable
 
     // MARK: The real runner
 
+    /// <summary>git runs without prompts or a sign-in window, and without the optional index lock `status` takes: a read
+    /// Stop ends is TerminateProcess on Windows, which leaves any lock git held behind.</summary>
+    [Fact]
+    public async Task TheGitRunnerAsksNothingAndTakesNoOptionalLocks()
+    {
+        var run = GitSync.ProcessRunner();
+        var result = await run(_root.Path,
+            ["-c", "alias.vars=!echo \"$GIT_TERMINAL_PROMPT $GCM_INTERACTIVE $GIT_OPTIONAL_LOCKS\"", "vars"], 15, CancellationToken.None);
+        Assert.True(result.Code == 0, result.Output);
+        Assert.Equal("0 never 0", result.Output.Trim());
+    }
+
     [Fact]
     public async Task TheGitRunnerSurvivesHugeOutput()
     {

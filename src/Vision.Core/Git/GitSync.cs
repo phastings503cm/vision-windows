@@ -293,6 +293,11 @@ public sealed class GitSync
             ["GIT_PAGER"] = "cat",
             ["PAGER"] = "cat",
             ["GCM_INTERACTIVE"] = "never",
+            // Stopping a read ends git at once, and on Windows that is TerminateProcess: git gets no chance to remove a
+            // lock it took (the Mac's SIGTERM lets it). `status` takes the index lock just to refresh stat data; with
+            // optional locks off it never does, so Stop during the sync can't leave a stale index.lock that breaks every
+            // git command after it.
+            ["GIT_OPTIONAL_LOCKS"] = "0",
         };
         // A rebase, merge or commit killed part-way leaves the checkout broken, and the clean-up after it (rebase --abort)
         // must still run in a stopped turn: those are not cancelled. Reads, fetch and push (whose ref updates land whole
