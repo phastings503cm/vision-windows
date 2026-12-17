@@ -92,6 +92,35 @@ public sealed class GeometryTests
         Assert.Equal(ImagePipeline.ImageKind.Other, ImagePipeline.Sniff([1, 2]));
     }
 
+    /// <summary>Ported from testTheAttachmentNameMatchesTheBytes: the name's extension sets the MIME type the model is told,
+    /// so it follows the bytes, not what the file was called.</summary>
+    [Theory]
+    [InlineData("photo.heic", "png", "photo.png")]
+    [InlineData("shot.png", "png", "shot.png")]
+    [InlineData("photo.JPEG", "jpeg", "photo.JPEG")]
+    [InlineData("scan.tiff", "jpeg", "scan.jpg")]
+    [InlineData("odd.webp", "other", "odd.webp")]
+    [InlineData("saved-as.jpg", "png", "saved-as.png")]
+    [InlineData("named.png", "jpeg", "named.jpg")]
+    public void TheAttachmentNameMatchesTheBytes(string name, string kind, string expected)
+    {
+        byte[] data = kind switch
+        {
+            "png" => TestImages.Png(10, 10),
+            "jpeg" => TestImages.Jpeg(10, 10),
+            _ => [1, 2, 3, 4],
+        };
+        Assert.Equal(expected, ImagePipeline.AttachmentName(name, data));
+    }
+
+    [Fact]
+    public void AFileThatFitsIsSentUnderANameThatMatchesItsBytes()
+    {
+        var prepared = ImagePipeline.PrepareFile(TestImages.Png(10, 10), "photo.jpg");
+        Assert.NotNull(prepared);
+        Assert.Equal("photo.png", prepared.Name);
+    }
+
     [Fact]
     public void AttachmentNamesAreFileSafe()
     {
