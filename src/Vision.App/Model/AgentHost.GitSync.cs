@@ -84,7 +84,8 @@ public sealed partial class AgentHost
         }
         try
         {
-            var report = await _git.CheckAsync(workspace).ConfigureAwait(false);
+            // Stop ends the sync at once (and never part-way through a rebase or merge); a stopped sync says nothing.
+            var report = await _git.CheckAsync(workspace, cancellationToken).ConfigureAwait(false);
             // Nothing to say for the ordinary cases (not a repo, no remote, up to date).
             if (report.Notice is not { Length: > 0 } notice) return;
             cancellationToken.ThrowIfCancellationRequested();

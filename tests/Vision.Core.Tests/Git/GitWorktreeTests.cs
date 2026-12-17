@@ -16,7 +16,7 @@ public sealed class GitWorktreeTests : IDisposable
         public required Func<string, (int Code, string Output)> Answer { get; init; }
         public List<string> Calls { get; } = [];
 
-        public GitWorktrees Make() => new(async (cwd, args, timeout) =>
+        public GitWorktrees Make() => new(async (cwd, args, timeout, cancellationToken) =>
         {
             var joined = string.Join(" ", args);
             lock (Calls) Calls.Add(joined);
@@ -180,7 +180,7 @@ public sealed class GitWorktreeTests : IDisposable
             Answer = args => args.StartsWith("rev-list") ? (0, "0\t2\n")
                 : args.StartsWith("status") ? (0, "")
                 : args.StartsWith("symbolic-ref") ? (0, "main\n")
-                : args.StartsWith("merge --no-ff") ? (0, "")
+                : args.StartsWith("merge -q --no-ff") ? (0, "")
                 : (0, ""),
         };
         var outcome = await fake.Make().Merge(reference, "Fix it");
@@ -197,7 +197,7 @@ public sealed class GitWorktreeTests : IDisposable
                 : args.StartsWith("status --porcelain --untracked-files") ? (0, "")
                 : args.StartsWith("status") ? (0, "")
                 : args.StartsWith("symbolic-ref") ? (0, "main\n")
-                : args.StartsWith("merge --no-ff") ? (1, "CONFLICT\n")
+                : args.StartsWith("merge -q --no-ff") ? (1, "CONFLICT\n")
                 : args.StartsWith("diff --name-only") || args.StartsWith("diff --name-only") ? (0, "src/App.cs\n")
                 : args.StartsWith("rev-parse --verify --quiet MERGE_HEAD") ? (0, "abc")
                 : (0, ""),
@@ -312,6 +312,6 @@ public sealed class GitWorktreeTests : IDisposable
         var fake = new Fake { Answer = _ => (0, "") };
         await fake.Make().CommitAll(reference, "Work in progress");
         Assert.Contains("add -A", fake.Calls);
-        Assert.Contains(fake.Calls, c => c.StartsWith("commit -m"));
+        Assert.Contains(fake.Calls, c => c.StartsWith("commit -q -m"));
     }
 }

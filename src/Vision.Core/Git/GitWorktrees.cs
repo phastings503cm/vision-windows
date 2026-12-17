@@ -53,7 +53,7 @@ public sealed class GitWorktrees
     public GitSync.Runner Run { get; }
     public double Timeout { get; init; } = 60;
 
-    private Task<(int Code, string Output)> Git(string cwd, IReadOnlyList<string> args) => Run(cwd, args, Timeout);
+    private Task<(int Code, string Output)> Git(string cwd, IReadOnlyList<string> args) => Run(cwd, args, Timeout, CancellationToken.None);
     private static string Trimmed(string text) => text.Trim();
 
     // MARK: Paths and names
@@ -172,7 +172,7 @@ public sealed class GitWorktrees
     {
         var add = await Git(reference.WorktreePath, ["add", "-A"]);
         if (add.Code != 0) throw new WorktreeException("git add failed: " + Trimmed(add.Output));
-        var commit = await Git(reference.WorktreePath, ["commit", "-m", message]);
+        var commit = await Git(reference.WorktreePath, ["commit", "-q", "-m", message]);
         if (commit.Code != 0) throw new WorktreeException("git commit failed: " + Trimmed(commit.Output));
     }
 
@@ -201,7 +201,7 @@ public sealed class GitWorktrees
 
         var oneLine = title.Split('\n').FirstOrDefault() ?? title;
         var merged = await Git(reference.RepoPath,
-            ["merge", "--no-ff", "--no-edit", "-m", $"Merge {reference.Branch}: {oneLine}", reference.Branch]);
+            ["merge", "-q", "--no-ff", "--no-edit", "-m", $"Merge {reference.Branch}: {oneLine}", reference.Branch]);
         if (merged.Code == 0) return new WorktreeMergeOutcome.Merged(current.Ahead);
 
         var unmerged = await Git(reference.RepoPath, ["diff", "--name-only", "--diff-filter=U"]);

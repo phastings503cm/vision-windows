@@ -17,7 +17,7 @@ public sealed class GitSyncTests : IDisposable
         public required Func<string, (int Code, string Output)> Answer { get; init; }
         public List<string> Calls { get; } = [];
 
-        public GitSync Make() => new(async (cwd, args, timeout) =>
+        public GitSync Make() => new(async (cwd, args, timeout, cancellationToken) =>
         {
             var joined = string.Join(" ", args);
             lock (Calls) Calls.Add(joined);
