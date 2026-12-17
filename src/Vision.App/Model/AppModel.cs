@@ -133,6 +133,8 @@ public sealed partial class AppModel : ObservableObject
         // on purpose does not.
         Host.ResumeQueueIfNeeded();
         StartDispatchWatch();
+        // After a long sleep, streams that were open are cut and retried at once.
+        StartHealth();
     }
 
     // MARK: - Projects
@@ -247,6 +249,7 @@ public sealed partial class AppModel : ObservableObject
     public void Shutdown()
     {
         _dispatchTimer?.Stop();
+        StopHealth();
         Host.Shutdown();
     }
 
