@@ -232,6 +232,37 @@ public sealed class ShellRunnerPromptTests : IDisposable
         Assert.True(later > first + TimeSpan.FromMilliseconds(50), $"{first} then {later}");
     }
 
+    /// <summary>Handles (Windows) or file descriptors (Linux, macOS) this process holds open.</summary>
+    private static int OpenHandles()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using var self = Process.GetCurrentProcess();
+            return self.HandleCount;
+        }
+        var folder = Directory.Exists("/proc/self/fd") ? "/proc/self/fd" : "/dev/fd";
+        return Directory.GetFileSystemEntries(folder).Length;
+    }
+
+    /// <summary>Ported from testOneShotCommandsGiveBackTheirDescriptors: each command closes its pipes when it ends, not
+    /// when the garbage collector gets to them (a busy chat runs hundreds).</summary>
+    [Fact]
+    public async Task OneShotCommandsGiveBackTheirHandles()
+    {
+        await ShellRunner.RunAsync("echo warm-up", _cwd.Path, AgentShell.Default, TimeSpan.FromSeconds(30));
+        await Task.Delay(300);
+        var before = OpenHandles();
+        for (var i = 0; i < 12; i++)
+        {
+            var result = await ShellRunner.RunAsync($"echo run-{i}", _cwd.Path, AgentShell.Default, TimeSpan.FromSeconds(30));
+            Assert.Equal(0, result.ExitCode);
+        }
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (OpenHandles() - before >= 12 && DateTime.UtcNow < deadline) await Task.Delay(100);
+        // Twelve runs that each kept their two pipes would hold 24 more.
+        Assert.True(OpenHandles() - before < 12, $"{before} open before, {OpenHandles()} after");
+    }
+
     private Task<ShellResult> Run(string command, double timeoutSeconds, double idleSeconds) =>
         ShellRunner.RunAsync(command, _cwd.Path, AgentShell.Default, TimeSpan.FromSeconds(timeoutSeconds),
             idleLimit: TimeSpan.FromSeconds(idleSeconds));
