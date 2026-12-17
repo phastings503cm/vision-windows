@@ -73,7 +73,8 @@ public sealed partial class AgentHost : ObservableObject
 
     private sealed record EngineKey(string Profile, int Window, ThinkingLevel? Thinking, PermissionPreset Preset,
                                     int Skills, bool ComputerTools, bool Vision, string Shell, long Vault,
-                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge);
+                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge,
+                                    string Integrations);
 
     /// <summary>Everything about skills one turn needs: what exists, what's on, and the prompt text.</summary>
     private sealed record SkillState(IReadOnlyList<Skill> All, IReadOnlyList<Skill> Active, SkillPromptResult Result, int Signature);
@@ -478,6 +479,9 @@ public sealed partial class AgentHost : ObservableObject
         // The chat's subagent servers are listed once, in the agent tool's description (cached with the tools), not here.
         // The person's MCP servers that apply here, by name (their own instructions are data, not passed on).
         if (Mcp.PromptSection(vm.WorkspacePath) is { } mcpSection) prompt += "\n\n" + mcpSection;
+        // ElevenLabs and Meshy while their keys are saved: when to use them (the keys themselves never enter the prompt).
+        var integrations = Config.ConfiguredIntegrations;
+        if (IntegrationRules.Block(integrations) is { } integrationsSection) prompt += "\n\n" + integrationsSection;
         var sensitive = IsSensitive(vm);
         if (sensitive) prompt += "\n\n" + SensitivePrompt;
         // Agent mode: the habits that make this a personal agent rather than a one-off session.
@@ -542,6 +546,8 @@ public sealed partial class AgentHost : ObservableObject
             extra.Add(new VaultDeleteTool(Vault, () => VaultRevision = Vault.Revision));
             extra.Add(new ImportMemoryTool(HarnessMemory));
         }
+        // The user's own ElevenLabs and Meshy accounts: a tool each while its key is saved.
+        extra.AddRange(IntegrationToolsFor(integrations));
         // The person's MCP servers' tools (built-ins and the tools above keep their names).
         extra.AddRange(Mcp.ToolsFor(vm.WorkspacePath, builtins.Names.Concat(extra.Select(t => t.Name)).ToList()));
         var registry = builtins.Adding(extra);
@@ -1270,7 +1276,7 @@ public sealed partial class AgentHost : ObservableObject
         var key = new EngineKey(ProfileKey(profile), window, thinking, vm.Preset, skillState.Signature,
                                 Config.ComputerToolsEnabled, VisionOn(profile) && !WithholdsPictures(vm, profile), shell.Executable, Vault.Revision,
                                 vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool, vm.PinnedRoute is not null, vm), IsUnattended(sessionId),
-                                AutoMergeOn(vm));
+                                AutoMergeOn(vm), IntegrationsStamp());
         if (_engineKeys.TryGetValue(sessionId, out var previous))
         {
             // The chat was moved to another model (its model menu): say which one answers from here on.

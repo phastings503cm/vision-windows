@@ -561,6 +561,7 @@ public sealed class ModelsPage : UserControl
         IReadOnlyList<string> vault;
         try { vault = _model.Host.Vault.ValuesForRedaction().Select(v => v.Value).ToList(); }
         catch (Exception) { vault = []; }
+        vault = [.. vault, .. _model.Config.IntegrationSecrets]; // the ElevenLabs and Meshy keys, as the shield masks them
         // With the switch off, the Credentials Vault's values are still masked; nothing else is.
         _tryLabel.Text = privacy.Mask
             ? "What a model that isn't private would get:"
