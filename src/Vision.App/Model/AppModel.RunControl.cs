@@ -17,6 +17,8 @@ public sealed partial class AppModel
         // Leaving Agent mode: the thread that was showing is the one it comes back to.
         else if (Mode == WorkspaceMode.Agent && Host.Selected is { IsAgent: true } thread) Host.NoteAgentThread(thread);
         if (Mode != target) Mode = target;
+        // Code mode with its chat panel hidden: the chat it opens shows.
+        if (target == WorkspaceMode.Code && !Code.ShowChat) Code.ShowChat = true;
         Select(id);
     }
 
