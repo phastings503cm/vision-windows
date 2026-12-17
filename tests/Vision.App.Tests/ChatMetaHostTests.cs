@@ -290,6 +290,24 @@ public sealed class ChatMetaHostTests : IDisposable
         Assert.Equal(reopened.Entries.OfType<MessageEntryVM>().First(m => m.IsUser).Id, reopened.LatestPromptId);
     });
 
+    [Fact]
+    public void AMessageSentMidTurnIsNoPromptOfItsOwnInABackfilledTimeline() => Run(host =>
+    {
+        // Chats without a Prompts timeline file are backfilled from their transcript: a logged mid-turn message is part of
+        // the turn before it, not a prompt.
+        foreach (var id in new[] { "loaded", "listed" })
+        {
+            host.Log.Upsert(id, null, "Old", PermissionPreset.WorkspaceWrite.RawValue());
+            host.Log.RecordItem(id, "user", "go");
+            host.Log.RecordItem(id, "user", "also b", steered: true);
+            host.Log.RecordItem(id, "assistant", "done");
+        }
+        var again = MakeHost();
+        Assert.Equal(["go"], again.PromptsOf(again.Session("loaded")!).Select(r => r.Text));
+        Assert.Equal(["go"], MakeHost().AllPromptRecords().Where(r => r.ChatId == "listed").Select(r => r.Text));
+        return Task.CompletedTask;
+    });
+
     // MARK: The panel
 
     [Fact]

@@ -213,6 +213,15 @@ public static partial class ShellEdits
 
     private static readonly string[] CommonSwitches = ["Verbose", "Debug", "WhatIf", "Confirm", "UseTransaction"];
 
+    /// <summary>The common parameters' own aliases (`-ea SilentlyContinue`), which every cmdlet takes.</summary>
+    private static readonly Dictionary<string, string> CommonAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ea"] = "ErrorAction", ["wa"] = "WarningAction", ["infa"] = "InformationAction", ["proga"] = "ProgressAction",
+        ["ev"] = "ErrorVariable", ["wv"] = "WarningVariable", ["iv"] = "InformationVariable", ["ov"] = "OutVariable",
+        ["ob"] = "OutBuffer", ["pv"] = "PipelineVariable", ["vb"] = "Verbose", ["db"] = "Debug", ["wi"] = "WhatIf",
+        ["cf"] = "Confirm", ["usetx"] = "UseTransaction",
+    };
+
     private static readonly Dictionary<string, string> PathAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["PSPath"] = "LiteralPath", ["LP"] = "LiteralPath",
@@ -280,6 +289,7 @@ public static partial class ShellEdits
         var name = CmdletAliases.GetValueOrDefault(program, program);
         if (!Cmdlets.TryGetValue(name, out var cmdlet)) return;
         var (bound, switches) = Bind(cmdlet, rest);
+        if (switches.Contains("WhatIf")) return; // it only says what it would do
         List<string> Values(params string[] names) => names.SelectMany(n => bound.GetValueOrDefault(n) ?? []).ToList();
         var paths = Values("Path", "LiteralPath");
         switch (name)
@@ -355,6 +365,7 @@ public static partial class ShellEdits
         string? Parameter(string written)
         {
             if (cmdlet.Aliases?.TryGetValue(written, out var aliased) == true) return aliased;
+            if (CommonAliases.TryGetValue(written, out var common)) return common;
             if (all.FirstOrDefault(p => p.Equals(written, StringComparison.OrdinalIgnoreCase)) is { } exact) return exact;
             var matches = all.Where(p => p.StartsWith(written, StringComparison.OrdinalIgnoreCase)).ToList();
             return matches.Count == 1 ? matches[0] : null;

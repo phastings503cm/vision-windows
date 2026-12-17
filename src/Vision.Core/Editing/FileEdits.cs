@@ -227,11 +227,19 @@ public static partial class FileEdits
             case "MultiEdit" when ok && changes.Count > 0:
                 var added = 0;
                 var removed = 0;
-                foreach (var edit in (input?["edits"] as JsonArray ?? []).OfType<JsonObject>())
+                try
                 {
-                    var (a, r) = LineDelta(JsonArgs.String(edit, "old_string") ?? "", JsonArgs.String(edit, "new_string") ?? "");
-                    added += a;
-                    removed += r;
+                    foreach (var edit in ((input as JsonObject)?["edits"] as JsonArray ?? []).OfType<JsonObject>())
+                    {
+                        var (a, r) = LineDelta(JsonArgs.String(edit, "old_string") ?? "", JsonArgs.String(edit, "new_string") ?? "");
+                        added += a;
+                        removed += r;
+                    }
+                }
+                catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+                {
+                    // (Input this can't read: the files still count, without line counts.)
+                    return changes.Select(c => new FileEdit(ChangePath(c), Operation(c.Kind))).ToList();
                 }
                 return changes.Select(c => new FileEdit(ChangePath(c), Operation(c.Kind), added, removed)).ToList();
             case "PowerShell":

@@ -156,6 +156,17 @@ public sealed class ShellEditsTests
     }
 
     [Fact]
+    public void CommonParameterAliasesTakeTheirValuesAndWhatIfChangesNothing()
+    {
+        // `-ea SilentlyContinue` is -ErrorAction's value, not a file to delete.
+        Assert.Equal([Edit(@"C:\repo\old.txt", FileEditOperation.Deleted)], PowerShell("Remove-Item -ea SilentlyContinue old.txt"));
+        Assert.Equal([Edit(@"C:\repo\log.txt", FileEditOperation.Modified)], PowerShell("Add-Content -ev err -wa 0 log.txt 'x'"));
+        Assert.Empty(PowerShell("Remove-Item build -Recurse -WhatIf"));
+        Assert.Empty(PowerShell("Move-Item a.txt b.txt -wi"));
+        Assert.Equal([Edit(@"C:\repo\c.txt", FileEditOperation.Deleted)], PowerShell("Remove-Item c.txt -WhatIf:$false"));
+    }
+
+    [Fact]
     public void BlocksAndTheFolderTheyRunIn()
     {
         Assert.Equal([Edit(@"C:\repo\app\a.txt", FileEditOperation.Deleted)],

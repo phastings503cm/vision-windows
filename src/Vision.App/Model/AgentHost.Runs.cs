@@ -409,6 +409,7 @@ public sealed partial class AgentHost
                 case MessageEntryVM m:
                     yield return new PromptTimeline.Row(m.Role switch
                     {
+                        MessageRole.User when m.Steering is not null => "steered", // sent into a running turn: part of it, not a prompt
                         MessageRole.User => "user",
                         MessageRole.Assistant => "assistant",
                         MessageRole.Notice => "notice",
@@ -584,7 +585,7 @@ public sealed partial class AgentHost
                 output.AddRange(stored);
                 continue;
             }
-            var rows = Log.LoadItems(vm.Id).Select(r => new PromptTimeline.Row(r.Kind, r.Text ?? "", r.At));
+            var rows = Log.LoadItems(vm.Id).Select(r => new PromptTimeline.Row(r.Steered ? "steered" : r.Kind, r.Text ?? "", r.At));
             var records = PromptTimeline.Backfill(vm.Id, rows);
             if (records.Count > 0) PromptStore.Save(vm.Id, records);
             output.AddRange(records);

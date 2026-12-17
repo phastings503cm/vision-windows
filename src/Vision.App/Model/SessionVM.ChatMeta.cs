@@ -43,13 +43,10 @@ public sealed partial class SessionVM
     /// time either.</summary>
     [ObservableProperty] private DateTimeOffset? _startedAt = DateTimeOffset.Now;
 
-    /// <summary>The sidebar row's tooltip: the title (it may be cut off in the row) and when the chat started.</summary>
-    public string RowTooltip => RowTooltipFor(Title, StartedAt);
-
+    /// <summary>The sidebar row's tooltip (<see cref="ChatRowTooltipConverter"/>): the title (it may be cut off in the row) and
+    /// when the chat started.</summary>
     public static string RowTooltipFor(string title, DateTimeOffset? startedAt) =>
         title + (TranscriptStamp.Known(startedAt) is { } started ? "\nStarted " + Formatting.FullStamp(started) : "");
-
-    partial void OnStartedAtChanged(DateTimeOffset? value) => OnPropertyChanged(nameof(RowTooltip));
 
     // MARK: Reply footers
 

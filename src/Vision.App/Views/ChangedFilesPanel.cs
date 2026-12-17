@@ -309,7 +309,8 @@ public sealed class ChangedFilesPanel : UserControl
         {
             result = await Task.Run(() => ChangedFileDiff.LoadAsync(path));
         }
-        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException
+                                          or System.ComponentModel.Win32Exception or ArgumentException)
         {
             result = new FileDiffResult.Message(error.Message);
         }
