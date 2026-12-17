@@ -237,6 +237,7 @@ public sealed class ModelsPage : UserControl
             actions.Children.Add(change);
         }
         actions.Children.Add(Ui.Button("Edit…", () => Edit(provider)));
+        if (!ClaudeCodeRoutes.IsClaudeCode(provider)) actions.Children.Add(DuplicateButton(provider));
         var remove = new Button { Content = Icons.Delete, ToolTip = "Remove", Margin = new Thickness(6, 0, 0, 0) };
         remove.SetResourceReference(StyleProperty, "IconButton");
         remove.Click += (_, _) =>
@@ -391,6 +392,7 @@ public sealed class ModelsPage : UserControl
         {
             if (e.ClickCount == 2) Edit(provider);
         };
+        row.ContextMenu = RouteMenu(provider, remove);
         if (primary) row.SetResourceReference(Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
         if (!enabled) row.Opacity = 0.55;
         return row;
@@ -599,6 +601,43 @@ public sealed class ModelsPage : UserControl
         }
         var editor = new ProviderEditorWindow(_model, provider) { Owner = Ui.Owner(this) };
         if (editor.ShowDialog() == true) Rebuild();
+    }
+
+    /// <summary>What Duplicate does (the copy button's tooltip).</summary>
+    public const string DuplicateHelp = "Duplicate — a copy of this model's setup, key included, to change the model or anything else";
+
+    /// <summary>The copy button between Edit… and Remove. (Not for Claude Code: its Edit opens the Claude Code page, so a copy
+    /// couldn't be changed.)</summary>
+    private Button DuplicateButton(ProviderProfile provider)
+    {
+        var duplicate = new Button { Content = Icons.Copy, ToolTip = DuplicateHelp, Margin = new Thickness(6, 0, 0, 0) };
+        duplicate.SetResourceReference(StyleProperty, "IconButton");
+        System.Windows.Automation.AutomationProperties.SetName(duplicate, "Duplicate");
+        duplicate.Click += (_, _) => Duplicate(provider);
+        return duplicate;
+    }
+
+    /// <summary>A route row's right-click menu: Edit…, Duplicate, and Remove… (which asks, as the button does).</summary>
+    private ContextMenu RouteMenu(ProviderProfile provider, Button remove)
+    {
+        var menu = new ContextMenu();
+        menu.Items.Add(Menus.Item("Edit…", () => Edit(provider)));
+        if (!ClaudeCodeRoutes.IsClaudeCode(provider)) menu.Items.Add(Menus.Item("Duplicate", () => Duplicate(provider), Icons.Copy));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Menus.Item("Remove…", () => remove.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)), Icons.Delete));
+        return menu;
+    }
+
+    /// <summary>Copy a route under a new name (its key too), right below it, and open the copy in the editor to change its
+    /// model or anything else. Cancelling the editor keeps the copy as it is; Remove takes it away again.</summary>
+    private void Duplicate(ProviderProfile provider)
+    {
+        if (_model.Config.DuplicateRoute(provider) is not { } copy) return;
+        _model.Host.ResetRouteCache();
+        _status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        _status.Text = $"Duplicated {provider.Name} as {copy.Name}.";
+        // After the list has shown the copy (the click that asked for it has finished).
+        Dispatcher.BeginInvoke(() => Edit(copy));
     }
 
     /// <summary>The route's AWS sign-in ran out: sign the same profile in again (the browser opens).</summary>
@@ -1158,14 +1197,16 @@ public sealed class ProviderEditorWindow : Window
         var wasActive = _original.RouteId == config.ActiveRoute;
         if (_original.RouteId != profile.RouteId && existed)
         {
-            config.RemoveProvider(_original);
-            try { SecretStore.Delete(SecretStore.ProviderTarget(_original.RouteId)); } catch (Exception) { }
+            // Renamed, or another model: it stays where it was in the list (a duplicated route right below its original), the
+            // primary if it was, with its key under its new identity (the old entry removed) — and the chats on it follow it.
+            config.ReplaceProvider(_original.RouteId, profile, _key.Password);
         }
-        if (!existed || wasActive) config.Activate(profile);
-        else config.Store(profile);
-        config.SetApiKey(_key.Password, profile);
-        // The chats on this route follow it to its new name.
-        if (existed && _original.RouteId != profile.RouteId) config.NoteRouteRenamed(_original.RouteId, profile.RouteId);
+        else
+        {
+            if (!existed || wasActive) config.Activate(profile);
+            else config.Store(profile);
+            config.SetApiKey(_key.Password, profile);
+        }
         _model.Host.ResetRouteCache();
         DialogResult = true;
     }
