@@ -271,7 +271,7 @@ public sealed partial class AppModel : ObservableObject
         BedrockGuideRequested?.Invoke(page, route);
     /// <summary>"Connect my Spark Swapper": paste a connection code (or sign in with an address and login).</summary>
     public void ShowSwapperGuide(bool login = false) => SwapperGuideRequested?.Invoke(login);
-    /// <summary>"Connect a subscription plan": GLM, Kimi, Qwen or OpenAI.</summary>
+    /// <summary>"Connect a subscription plan": GLM, Kimi, Qwen, DeepSeek, OpenAI, Anthropic, Fireworks AI or DigitalOcean.</summary>
     public void ShowPlanGuide(string? plan = null) => PlanGuideRequested?.Invoke(plan);
     public void ShowMemory() => MemoryRequested?.Invoke();
     /// <summary>Open the Rewind window for <paramref name="session"/> (at a turn and file, or its newest).</summary>

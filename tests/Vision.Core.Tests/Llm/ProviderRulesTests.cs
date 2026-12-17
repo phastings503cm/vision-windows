@@ -128,7 +128,16 @@ public sealed class ProviderRulesTests
 
     /// <summary>Kimi's and the plans' context windows, when the server doesn't report one.</summary>
     [Theory]
-    [InlineData("kimi-k3", 1_000_000)]
+    [InlineData("kimi-k3", 1_048_576)]
+    [InlineData("kimi-k3.1-pro", 1_048_576)]
+    [InlineData("k3.1-pro", 1_048_576)]
+    [InlineData("glm-5.4", 1_000_000)]
+    [InlineData("glm-5", 202_752)]
+    [InlineData("accounts/fireworks/models/glm-5p3", 1_048_576)]
+    [InlineData("accounts/fireworks/models/qwen4-max", 262_144)]
+    [InlineData("qwen3.7-plus", 1_000_000)]
+    [InlineData("qwen3.7", 262_144)]
+    [InlineData("MiniMax-M2.5", 196_608)]
     [InlineData("kimi-k2.7-code", 262_144)]
     [InlineData("kimi-k2.6", 262_144)]
     [InlineData("moonshotai/kimi-k2.6-preview", 262_144)]
@@ -165,7 +174,9 @@ public sealed class ProviderRulesTests
         var notes = new MessageAttachment(AttachmentKind.File, "notes.md", "# Notes\nhello"u8.ToArray());
         var body = Body(glm, ThinkingLevel.Off, [LlmMessage.User("look", [image, notes])]);
         Assert.Equal("low", Effort(body)); // never off
-        Assert.Null(body["thinking"]);
+        // Thinking on (it can't be off), and the earlier reasoning kept — Vision sends it back with each turn.
+        Assert.Equal("enabled", ThinkingType(body));
+        Assert.False(body["thinking"]!["clear_thinking"]!.GetValue<bool>());
         Assert.Equal(1.0, body["temperature"]!.GetValue<double>());
         Assert.Equal(131_072, body["max_tokens"]!.GetValue<int>());
         Assert.Null(body["chat_template_kwargs"]); // a hosted API never gets template kwargs
@@ -178,13 +189,39 @@ public sealed class ProviderRulesTests
         Assert.Equal([ThinkingLevel.Low, ThinkingLevel.High, ThinkingLevel.Max], rules.ThinkingLevels);
         Assert.False(rules.AcceptsImages);
         Assert.False(rules.ForcedToolChoice); // tool_choice: only auto
+        Assert.True(rules.EchoReasoning);
+    }
+
+    /// <summary>GLM-5.4, the flagship: always thinks (low/high/max, like GLM-5.3) — Off is never "disabled", which it refuses —
+    /// and reads images, so a picture goes as an image part.</summary>
+    [Fact]
+    public void Glm54OnZaiAlwaysThinksAndReadsImages()
+    {
+        var glm = Route(ZaiCoding, "glm-5.4");
+        Assert.Equal("low", Effort(Body(glm, ThinkingLevel.Off)));
+        Assert.Equal("enabled", ThinkingType(Body(glm, ThinkingLevel.Off)));
+        Assert.Equal("high", Effort(Body(glm, ThinkingLevel.Medium)));
+        Assert.Equal("max", Effort(Body(glm, ThinkingLevel.Max)));
+        var rules = ModelRequestRules.For(glm);
+        Assert.Equal([ThinkingLevel.Low, ThinkingLevel.High, ThinkingLevel.Max], rules.ThinkingLevels);
+        Assert.True(rules.AlwaysThinks);
+        Assert.True(rules.AcceptsImages);
+        Assert.False(rules.TextOnlyContent);
+        var body = Body(glm, messages: [LlmMessage.User("see", [new MessageAttachment(AttachmentKind.Image, "a.png", [1])])]);
+        Assert.Contains("image_url", body["messages"]![0]!["content"]!.ToJsonString());
+        // A later GLM-5 on Z.ai thinks the same way.
+        Assert.True(ModelRequestRules.For(Route(ZaiGeneral, "glm-5.10")).AlwaysThinks);
     }
 
     [Fact]
     public void OlderGlmsToggleAndGlm52SkipsWithNone()
     {
         Assert.Equal("disabled", ThinkingType(Body(Route(ZaiGeneral, "glm-4.7"), ThinkingLevel.Off)));
+        Assert.Null(Body(Route(ZaiGeneral, "glm-4.7"), ThinkingLevel.Off)["thinking"]!["clear_thinking"]);
         Assert.Equal("enabled", ThinkingType(Body(Route(ZaiGeneral, "glm-5.1"), ThinkingLevel.High)));
+        Assert.False(Body(Route(ZaiGeneral, "glm-5.1"), ThinkingLevel.High)["thinking"]!["clear_thinking"]!.GetValue<bool>());
+        Assert.Null(Body(Route(ZaiGeneral, "glm-5.2"), ThinkingLevel.Off)["thinking"]); // "none" skips thinking: no thinking object
+        Assert.Equal("enabled", ThinkingType(Body(Route(ZaiGeneral, "glm-5.2"), ThinkingLevel.Low)));
         Assert.Null(Effort(Body(Route(ZaiGeneral, "glm-4.6"), ThinkingLevel.High))); // reasoning_effort is GLM-5.2 and later only
         Assert.Equal("On", ModelRequestRules.For(Route(ZaiGeneral, "glm-4.7")).Label(ThinkingLevel.High));
         Assert.Equal("none", Effort(Body(Route(ZaiGeneral, "glm-5.2"), ThinkingLevel.Off)));
@@ -203,6 +240,7 @@ public sealed class ProviderRulesTests
         Assert.Equal("low", Effort(local));
         Assert.Equal("low", local["chat_template_kwargs"]!["reasoning_effort"]!.GetValue<string>());
         Assert.Null(local["chat_template_kwargs"]!["enable_thinking"]); // never "switch thinking off"
+        Assert.Null(local["thinking"]); // Z.ai's thinking object is for Z.ai's own API
         var qwenPlan = Body(Route("https://coding-intl.dashscope.aliyuncs.com/v1", "glm-5"), ThinkingLevel.Medium);
         Assert.Equal("high", Effort(qwenPlan));
         Assert.Null(qwenPlan["chat_template_kwargs"]);
@@ -516,8 +554,8 @@ public sealed class ProviderRulesTests
         var limit = ZaiErrors.Explain(429, """{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-10-19 03:00:00"}}""",
             ZaiEndpoint.Coding, "glm-5.3");
         Assert.Equal("The Z.ai plan's usage limit is used up (1308). It resets at 2026-10-19 03:00:00. Wait for it, or switch this chat to another model.", limit!.Message);
-        var unknown = ZaiErrors.Explain(400, """{"error":{"code":"1211","message":"Unknown Model, please check the model code."}}""", ZaiEndpoint.General, "glm-5.4");
-        Assert.Equal("Z.ai doesn't know the model `glm-5.4` (1211). Pick one of its models — glm-5.3 is the current one.", unknown!.Message);
+        var unknown = ZaiErrors.Explain(400, """{"error":{"code":"1211","message":"Unknown Model, please check the model code."}}""", ZaiEndpoint.General, "glm-9");
+        Assert.Equal("Z.ai doesn't know the model `glm-9` (1211). Pick one of its models — glm-5.4 is the current one.", unknown!.Message);
         Assert.Null(ZaiErrors.Explain(429, """{"error":{"code":"1305","message":"The service may be temporarily overloaded"}}""", ZaiEndpoint.Coding, "glm-5.3")); // waited out
         // The real body api.z.ai sends without a key (recorded 2026-10-18).
         Assert.True(ZaiErrors.Explain(401, """{"error":{"code":"1001","message":"Authentication parameter not received in Header, unable to authenticate"}}""",
