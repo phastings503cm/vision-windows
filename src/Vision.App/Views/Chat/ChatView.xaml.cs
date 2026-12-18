@@ -153,6 +153,8 @@ public partial class ChatView : UserControl
     private void Attach()
     {
         AttachWorktreeBar(_session);
+        // The other chat may be in another project, with other skills (ChatView.SkillLists.cs).
+        ForgetSlashSkills();
         _thinking.Session = _session;
         _phase.Session = _session;
         _files.Session = _session;
@@ -433,7 +435,7 @@ public partial class ChatView : UserControl
         try
         {
             var disabled = _model.Config.DisabledSkills;
-            foreach (var skill in _model.Host.Skills(session)
+            foreach (var skill in StarterSkills(session)
                          .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
                          .Take(2))
                 openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
@@ -1013,14 +1015,11 @@ public partial class ChatView : UserControl
             SlashPopup.IsOpen = false;
             return;
         }
-        if (_slashSkillsRevision != _model.Host.SkillsRevision || _slashSkills.Count == 0)
-        {
-            _slashSkillsRevision = _model.Host.SkillsRevision;
-            _slashSkills = _model.Host.Skills(_session);
-        }
+        // Read off the UI thread, fresh after 30 s and on a bare "/"; these hints show again when it lands (ChatView.SkillLists.cs).
+        var slashSkills = SlashSkills(_session, text);
         var disabled = _model.Config.DisabledSkills;
         var matches = SlashCommand.Catalog.Where(c => c.Usage.StartsWith(text, StringComparison.Ordinal)).ToList();
-        matches.AddRange(_slashSkills
+        matches.AddRange(slashSkills
             .Where(s => s.UserInvocable && !s.Shadowed && !disabled.Contains(s.Id) && ("/" + s.Slug).StartsWith(text, StringComparison.Ordinal))
             .Take(8)
             .Select(s => new SlashCommand.Info("/" + s.Slug + (s.ArgumentHint is { } hint ? " " + hint : ""),

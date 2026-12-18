@@ -1708,8 +1708,13 @@ public sealed partial class AgentHost : ObservableObject
     /// <summary>Reload the approval queue (and tell open views to reload).</summary>
     public void RefreshDrafts()
     {
-        PendingDrafts.Clear();
-        foreach (var draft in SkillDrafts.List(SkillLocations)) PendingDrafts.Add(draft);
+        // Replaced only when the queue changed, so the views listing it don't rebuild for nothing (AgentHost.SkillLists.cs).
+        var drafts = SkillDrafts.List(SkillLocations);
+        if (!SameDrafts(PendingDrafts, drafts))
+        {
+            PendingDrafts.Clear();
+            foreach (var draft in drafts) PendingDrafts.Add(draft);
+        }
         SkillsRevision++;
     }
 
