@@ -15,8 +15,9 @@ namespace Vision.App.Views.Chat;
 // The transcript renders a window of the chat's rows (TranscriptWindow): the newest page when the chat opens, a "Load
 // earlier messages" row above it that scrolling to the top also triggers, and — when the window stops short of the newest
 // row (after reading far back, or a jump to an old prompt) — "Load newer messages" and "Jump to latest" below it. Pages
-// come in with the row being read held where it was on screen. A long session followed at its bottom lets go of its oldest
-// rows.
+// come in with the row being read held where it was on screen — not just for a few layout passes, but until it has stayed put
+// for a few frames (rows around it measured, pictures decoded). A long session followed at its bottom lets go of its oldest
+// rows, also while a reply streams. Sending goes back to the newest page.
 
 public partial class ChatView
 {
@@ -28,17 +29,19 @@ public partial class ChatView
     private bool _trimQueued;
     /// <summary>Set while a page is coming in, so the scroll it causes doesn't trigger another.</summary>
     private bool _paging;
-    /// <summary>Scrolling to the top loads a page only once per arrival there: the reader scrolls away and back for the next.</summary>
+    /// <summary>Scrolling near the top loads a page only once per arrival there: the reader scrolls away and back for the next.</summary>
     private bool _edgeArmed = true;
-
-    /// <summary>How near the top (or bottom) of the transcript, in pixels, loads the next page.</summary>
-    private const double EdgeDistance = 48;
+    /// <summary>A page asked for by the reader's scrolling is on its way.</summary>
+    private bool _pageQueued;
+    /// <summary>The row being read, held in place while pages come in (made in InitPaging, with the transcript).</summary>
+    private TranscriptRowHold _rowHold = null!;
 
     private void InitPaging()
     {
+        _rowHold = new TranscriptRowHold(Transcript, _follow, item => item is ChatEntryVM);
         Transcript.PreviewMouseWheel += OnTranscriptWheel;
-        // Show more / Show less on a long message: the reader is reading it, so the transcript stops following its end.
-        Transcript.AddHandler(MessageBody.ToggledEvent, new RoutedEventHandler((_, _) => _pinned = false));
+        // Show more / Show less, a tool card opened: one rule for every click-driven growth (TranscriptScrollDriver).
+        InitFollow();
         InitCopy();
         InitFind();
     }
@@ -69,6 +72,7 @@ public partial class ChatView
 
     private void DetachPaging()
     {
+        EndHold();
         DetachWindow();
         _windowPending = false;
         _rows.Collection = null;
@@ -86,6 +90,7 @@ public partial class ChatView
     {
         _earlierRow.Update(_window?.Earlier ?? 0);
         _newerRow.Update(_window?.Later ?? 0);
+        FollowWindowChanged();
     }
 
     /// <summary>After the chat's rows changed: build the window of a chat opened before its rows were read, once they are in;
@@ -105,7 +110,7 @@ public partial class ChatView
                 if (_session is { } session) BuildWindow(session);
                 return;
             }
-            if (_window is not null && _pinned && _window.IsLive) _window.TrimTop(_window.MaxRows);
+            TrimWhileFollowing();
         });
     }
 
@@ -134,26 +139,24 @@ public partial class ChatView
         return Paged(() => window.LoadLater());
     }
 
-    /// <summary>The newest page again, followed at its end.</summary>
-    public void JumpToLatest()
+    /// <summary>The newest page again, followed at its end (the pill, the pager's "Jump to latest"); with
+    /// <paramref name="sent"/>, the reader's own message (sent, steered, added to the tasks) — the same, from wherever they were.</summary>
+    public void JumpToLatest(bool sent = false)
     {
-        if (_window is null) return;
-        if (!_window.IsLive || _window.Items.Count > _window.MaxRows) _window.ShowLatest();
-        _pinned = true;
-        _scroller?.ScrollToEnd();
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () => _scroller?.ScrollToEnd());
+        // Animated (0.2 s) unless the window had to move to the newest page (TranscriptRowHold.ToLatest).
+        _rowHold.ToLatest(_window, sent);
+        UpdateJumpPill();
     }
 
     private int Paged(Func<int> page)
     {
         _paging = true;
+        // The click on "Load earlier messages" (or the wheel at the top) asked for this: what grows is the page.
+        _follow.ExpansionHandled();
         try
         {
-            _pinned = false;
-            var anchor = Anchor();
-            var count = page();
-            if (anchor is { } held) Hold(held.Row, held.Top);
-            return count;
+            // The row being read stays put — now, and until it has settled; while following, the end stays pinned instead.
+            return _rowHold.KeepInPlace(page);
         }
         finally
         {
@@ -162,125 +165,61 @@ public partial class ChatView
         }
     }
 
-    /// <summary>A page that came in leaves the reader where they were — mid-transcript, so the next arrival at an edge loads the
-    /// next page; still at the edge (nothing could be held), it waits for them to scroll away and back.</summary>
+    /// <summary>A page that came in leaves the reader where they were — more than a screenful from both edges, so the next
+    /// arrival near an edge loads the next page; still near the edge (nothing could be held), it waits for them to scroll away
+    /// and back.</summary>
     private void ArmEdges() =>
-        _edgeArmed = _scroller is { } scroller && scroller.VerticalOffset > EdgeDistance && scroller.VerticalOffset < scroller.ScrollableHeight - EdgeDistance;
+        _edgeArmed = _scroller is { } scroller && scroller.VerticalOffset >= scroller.ViewportHeight
+                     && (_window is not { Later: > 0 } || scroller.ScrollableHeight - scroller.VerticalOffset >= scroller.ViewportHeight);
 
     /// <summary>The first row whose bottom is in view, and how far its top is from the top of the transcript's viewport.</summary>
-    private (ChatEntryVM Row, double Top)? Anchor()
-    {
-        if (_scroller is null || TranscriptPanel() is not { } panel) return null;
-        (ChatEntryVM Row, double Top)? best = null;
-        // In recycling mode the panel's children are not in item order: take the topmost visible one.
-        foreach (var child in panel.Children.OfType<ContentPresenter>())
-        {
-            if (child.Content is not ChatEntryVM row || !child.IsVisible) continue;
-            var top = child.TranslatePoint(new Point(0, 0), _scroller).Y;
-            if (top + child.ActualHeight <= 0) continue;
-            if (best is null || top < best.Value.Top) best = (row, top);
-        }
-        return best;
-    }
-
-    /// <summary>Scroll so <paramref name="row"/>'s top is <paramref name="top"/> pixels below the viewport's top again. The
-    /// panel estimates rows it hasn't laid out, so this corrects until the row lands (a few passes at most).</summary>
-    private void Hold(ChatEntryVM row, double top)
-    {
-        if (_scroller is null) return;
-        for (var pass = 0; pass < 4; pass++)
-        {
-            Transcript.UpdateLayout();
-            if (Container(row) is not { } container) return;
-            var now = container.TranslatePoint(new Point(0, 0), _scroller).Y;
-            var drift = now - top;
-            if (Math.Abs(drift) < 0.5) return;
-            _scroller.ScrollToVerticalOffset(_scroller.VerticalOffset + drift);
-        }
-        Transcript.UpdateLayout();
-    }
+    private (ChatEntryVM Row, double Top)? Anchor() =>
+        _rowHold.Anchor() is { Row: ChatEntryVM row } anchor ? (row, anchor.Top) : null;
 
     /// <summary>The row's container, laid out first if it is outside what the panel has realized.</summary>
-    private FrameworkElement? Container(object row)
-    {
-        if (Transcript.ItemContainerGenerator.ContainerFromItem(row) is FrameworkElement ready) return ready;
-        var index = Transcript.Items.IndexOf(row);
-        if (index < 0 || TranscriptPanel() is not { } panel) return null;
-        panel.BringIndexIntoViewPublic(index);
-        Transcript.UpdateLayout();
-        return Transcript.ItemContainerGenerator.ContainerFromItem(row) as FrameworkElement;
-    }
+    private FrameworkElement? Container(object row) => _rowHold.Container(row);
 
-    private VirtualizingStackPanel? TranscriptPanel() => FindChild<VirtualizingStackPanel>(Transcript);
+    private void EndHold() => _rowHold.End();
 
-    private static T? FindChild<T>(DependencyObject root) where T : DependencyObject
-    {
-        var count = VisualTreeHelper.GetChildrenCount(root);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T found) return found;
-            if (FindChild<T>(child) is { } deeper) return deeper;
-        }
-        return null;
-    }
+    /// <summary>Whether rows are being held in place for a page that just came in.</summary>
+    internal bool IsHoldingRows => _rowHold.IsHolding;
 
-    /// <summary>When the reader last turned the wheel, pressed a scrolling key or the scrollbar; and whether they are dragging its thumb.</summary>
-    private long _readerScrolledAt = long.MinValue / 2;
-    private bool _readerDragging;
-
-    /// <summary>The transcript is moving because the reader moved it (just now), not because rows were added or laid out.</summary>
-    private bool ReaderScrolling => _readerDragging || Environment.TickCount64 - _readerScrolledAt < 600;
-
-    /// <summary>The view moved up and now sits away from the end: something scrolled it there (content growing or shrinking
-    /// keeps the distance to the end, or moves the view down to it).</summary>
-    private bool MovedAwayFromEnd(ScrollChangedEventArgs e) =>
-        e.VerticalChange < 0 && _scroller is { } scroller && scroller.ScrollableHeight - scroller.VerticalOffset > 32;
-
-    private void WatchReaderScrolling(ScrollViewer scroller)
-    {
-        void Now() => _readerScrolledAt = Environment.TickCount64;
-        scroller.PreviewMouseWheel += (_, _) => Now();
-        scroller.AddHandler(System.Windows.Controls.Primitives.ScrollBar.PreviewMouseLeftButtonDownEvent,
-            new MouseButtonEventHandler((_, e) =>
-            {
-                if (e.OriginalSource is DependencyObject source && FindAncestor<System.Windows.Controls.Primitives.ScrollBar>(source) is not null) Now();
-            }), handledEventsToo: true);
-        scroller.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent,
-            new System.Windows.Controls.Primitives.DragStartedEventHandler((_, _) => _readerDragging = true), handledEventsToo: true);
-        scroller.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
-            new System.Windows.Controls.Primitives.DragCompletedEventHandler((_, _) =>
-            {
-                _readerDragging = false;
-                Now();
-            }), handledEventsToo: true);
-        scroller.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key is Key.PageUp or Key.PageDown or Key.Home or Key.End or Key.Up or Key.Down or Key.Space) Now();
-        };
-    }
-
-    private static T? FindAncestor<T>(DependencyObject? element) where T : DependencyObject
-    {
-        while (element is not null && element is not T) element = element is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
-        return element as T;
-    }
-
-    /// <summary>The reader scrolled: at the top, the page before comes in; at the bottom of a window short of the newest row,
-    /// the page after.</summary>
+    /// <summary>The reader's own scroll moved or ended: within a screenful of the top, the page before comes in; within a screenful of
+    /// the bottom of a window short of the newest row, the page after. Not while rows are held in place for a page that just came
+    /// in, nor for a scroll that ended still following (it goes back to the end: nothing above is about to be read).</summary>
     private void PageOnScroll()
     {
-        if (_paging || _scroller is null || _window is null) return;
-        var nearTop = _scroller.VerticalOffset <= EdgeDistance;
-        var nearBottom = _scroller.VerticalOffset >= _scroller.ScrollableHeight - EdgeDistance;
-        if (!nearTop && !nearBottom)
+        if (_paging || _pageQueued || _rowHold.IsHolding || _scroller is null || _window is null) return;
+        if (_follow.Following && !_follow.IsUserScrolling) return;
+        var edge = PageToLoad(_scroller.VerticalOffset, _scroller.ScrollableHeight, _scroller.ViewportHeight, _window.Earlier, _window.Later);
+        if (edge is null)
         {
             _edgeArmed = true;
             return;
         }
-        if (!_edgeArmed) return;
-        if (nearTop && _window.Earlier > 0) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadEarlier());
-        else if (nearBottom && _window.Later > 0) Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadNewer());
+        if (!_edgeArmed || edge == 0) return;
+        Func<int> load = edge < 0 ? LoadEarlier : LoadNewer;
+        _pageQueued = true;
+        // On a later dispatcher turn, never while a scroll change is being handled.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _pageQueued = false;
+            load();
+        });
+    }
+
+    /// <summary>Which page the reader's scroll asks for: -1 the page before (the visible top within a screenful of the window's
+    /// top), +1 the page after (the visible bottom within a screenful of the bottom of a window short of the newest row), 0 near
+    /// an edge with nothing past it, null when near neither.</summary>
+    internal static int? PageToLoad(double offset, double scrollable, double viewport, int earlier, int later)
+    {
+        var nearTop = offset < viewport;
+        // (The bottom of a window that reaches the newest row is the end of the chat: nothing to load there.)
+        var nearBottom = later > 0 && scrollable - offset < viewport;
+        if (!nearTop && !nearBottom) return null;
+        if (nearTop && earlier > 0) return -1;
+        if (nearBottom) return 1;
+        return 0;
     }
 
     /// <summary>The wheel turned up at the very top (or down at the very bottom) moves no scrollbar, so it raises no scroll
@@ -304,8 +243,19 @@ public partial class ChatView
 
     /// <summary>Show the row <paramref name="entryId"/> of this chat — moving the window to it when it is outside — with its
     /// top <paramref name="below"/> pixels into the transcript, and flash it. False when the chat no longer has it (compacted
-    /// away).</summary>
+    /// away). Tool ids can repeat ("call-0" every turn): this is the newest row by that id.</summary>
     public bool ShowEntry(string entryId, double below = 40)
+    {
+        if (_session is not { } session) return false;
+        for (var i = session.Entries.Count - 1; i >= 0; i--)
+        {
+            if (session.Entries[i].Id == entryId) return ShowEntry(session.Entries[i], below);
+        }
+        return false;
+    }
+
+    /// <summary>Show <paramref name="row"/> itself (Find's match), whatever other rows share its id.</summary>
+    public bool ShowEntry(ChatEntryVM row, double below = 40)
     {
         if (_session is not { } session || _scroller is null) return false;
         if (_window is null)
@@ -315,28 +265,32 @@ public partial class ChatView
             BuildWindow(session);
         }
         if (_window is null) return false;
-        var index = -1;
-        for (var i = session.Entries.Count - 1; i >= 0; i--)
-        {
-            if (session.Entries[i].Id != entryId) continue;
-            index = i;
-            break;
-        }
+        var index = IndexOfRow(session.Entries, row);
         if (index < 0) return false;
-        var row = session.Entries[index];
+        // The reader is taken somewhere else in the chat: they read there.
+        EndHold();
+        _jumpedAt = Environment.TickCount64;
+        _follow.Send(new TranscriptFollow.Event.BreakAway());
         _paging = true;
         try
         {
-            _pinned = false;
-            _window.ShowAround(index);
-            Transcript.UpdateLayout();
-            if (Container(row) is not { } container) return false;
-            var top = container.TranslatePoint(new Point(0, 0), _scroller).Y;
-            _scroller.ScrollToVerticalOffset(_scroller.VerticalOffset + top - below);
-            Hold(row, below);
+            var shown = false;
+            _follow.Programmatic(() =>
+            {
+                _window.ShowAround(index);
+                Transcript.UpdateLayout();
+                if (Container(row) is not { } container) return;
+                var top = container.TranslatePoint(new Point(0, 0), _scroller).Y;
+                _scroller.ScrollToVerticalOffset(_scroller.VerticalOffset + top - below);
+                _rowHold.Hold(row, below);
+                shown = true;
+            });
+            if (!shown) return false;
+            // Kept there until it has settled (the rows around it measured, pictures decoded).
+            _rowHold.Start(row, below);
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
             {
-                if (Transcript.ItemContainerGenerator.ContainerFromItem(row) is FrameworkElement shown) FlashRow(shown);
+                if (Transcript.ItemContainerGenerator.ContainerFromItem(row) is FrameworkElement container) FlashRow(container);
             });
             return true;
         }
@@ -344,7 +298,19 @@ public partial class ChatView
         {
             _paging = false;
             ArmEdges();
+            UpdateJumpPill();
         }
+    }
+
+    /// <summary>Where <paramref name="row"/> itself is in <paramref name="rows"/> (by reference: ids can repeat), searching from
+    /// the newest; -1 when it isn't there.</summary>
+    internal static int IndexOfRow(IList<ChatEntryVM> rows, ChatEntryVM row)
+    {
+        for (var i = rows.Count - 1; i >= 0; i--)
+        {
+            if (ReferenceEquals(rows[i], row)) return i;
+        }
+        return -1;
     }
 
     /// <summary>A brief accent wash over a row that was jumped to.</summary>
@@ -387,12 +353,12 @@ public partial class ChatView
     }
     internal (ChatEntryVM Row, double Top)? SelfTestPagingAnchor() => Anchor();
     internal FrameworkElement? SelfTestPagingContainer(object row) => Container(row);
-    internal bool SelfTestPagingPinned => _pinned;
-    internal bool SelfTestPagingReader => ReaderScrolling;
+    internal bool SelfTestPagingPinned => _follow.Following;
+    internal bool SelfTestPagingReader => _follow.IsUserScrolling;
     /// <summary>Scroll as the reader would (the wheel, the scrollbar): what <paramref name="scroll"/> does counts as theirs.</summary>
     internal void SelfTestPagingAsReader(Action scroll)
     {
-        _readerScrolledAt = Environment.TickCount64;
+        _follow.BeginReaderScroll();
         scroll();
     }
 }

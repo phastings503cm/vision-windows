@@ -17,7 +17,6 @@ public partial class ChatView
     private void CheckpointHeader_Click(object sender, MouseButtonEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is not CheckpointEntryVM row) return;
-        _pinned = false;
         row.IsExpanded = !row.IsExpanded;
     }
 

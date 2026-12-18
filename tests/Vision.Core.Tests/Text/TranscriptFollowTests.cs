@@ -295,6 +295,28 @@ public sealed class TranscriptFollowTests
     }
 
     [Fact]
+    public void AWindowShortOfTheEndNeverFollowsTillTheEndIsBackInIt()
+    {
+        // After a jump to an old row the window stops short of the newest row: its bottom is not the end of the chat.
+        var follow = new TranscriptFollow();
+        follow.Handle(Began(At(0)));
+        Assert.False(follow.Handle(new TranscriptFollow.Event.WindowChanged(false)));
+        Assert.False(follow.Following);
+        Assert.True(follow.IsUserScrolling); // the scroll under way goes on
+        Assert.False(follow.Handle(Ended(At(0)))); // at the window's bottom: still not following
+        Assert.False(follow.Following);
+        Assert.False(follow.Handle(new TranscriptFollow.Event.UserExpanded(At(0))));
+        Assert.False(follow.Following);
+        // The newest page again (Jump to latest): following, and coming down to the end follows as before.
+        follow.Handle(new TranscriptFollow.Event.WindowChanged(true));
+        Assert.True(follow.Handle(new TranscriptFollow.Event.JumpRequested()));
+        follow.Handle(Scrolled(At(400)));
+        Assert.False(follow.Following);
+        follow.Handle(Scrolled(At(0)));
+        Assert.True(follow.Following);
+    }
+
+    [Fact]
     public void ABreakAwayStopsFollowingAndEndsAScrollUnderWay()
     {
         // Find or a jump from Prompts took the reader to an old row: they read there.

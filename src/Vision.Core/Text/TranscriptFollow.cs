@@ -64,6 +64,10 @@ public sealed record TranscriptFollow
         /// <summary>The app took the reader somewhere else in the chat (Find, a jump from Prompts): they read there, so the
         /// transcript stops following. (Windows only: the Mac's jumps go through its own window paging.)</summary>
         public sealed record BreakAway : Event;
+        /// <summary>The transcript's window of rows reaches the chat's newest row, or (false) stops short of it — after a jump
+        /// to an old row, or reading back past what a window holds. A window short of the end can't follow: its bottom is
+        /// not the end of the chat. (Windows only.)</summary>
+        public sealed record WindowChanged(bool EndInWindow) : Event;
     }
 
     /// <summary>Following is on until the person scrolls away from the end.</summary>
@@ -73,6 +77,9 @@ public sealed record TranscriptFollow
     public Gesture? CurrentGesture { get; private set; }
 
     public bool IsUserScrolling => CurrentGesture is not null;
+
+    /// <summary>The chat's newest row is in the transcript's window (see <see cref="Event.WindowChanged"/>).</summary>
+    public bool EndInWindow { get; private set; } = true;
 
     /// <summary>Applies an event; returns whether the transcript should be pinned to the bottom now.</summary>
     public bool Handle(Event e)
@@ -103,7 +110,7 @@ public sealed record TranscriptFollow
             case Event.ContentChanged or Event.EarlierRowsAdded:
                 return Following && CurrentGesture is null;
             case Event.UserExpanded expanded:
-                Following = expanded.Position.DistanceFromBottom <= Threshold;
+                Following = EndInWindow && expanded.Position.DistanceFromBottom <= Threshold;
                 // The click's gesture (if still open) is measured from here, by the rule for the state it left us in.
                 if (CurrentGesture is not null) CurrentGesture = new Gesture(expanded.Position, Following);
                 return false;
@@ -120,6 +127,14 @@ public sealed record TranscriptFollow
             case Event.BreakAway:
                 Following = false;
                 CurrentGesture = null;
+                return false;
+            case Event.WindowChanged window:
+                EndInWindow = window.EndInWindow;
+                if (EndInWindow || !Following) return false;
+                // The end left the window under the reader: they are reading, not following (a scroll under way goes on,
+                // measured by the real distance from here).
+                Following = false;
+                if (CurrentGesture is { } open) CurrentGesture = open with { WasFollowing = false };
                 return false;
             default:
                 return false;
@@ -149,7 +164,7 @@ public sealed record TranscriptFollow
 
     private void UserMoved(Position position)
     {
-        var now = EffectiveDistance(position, CurrentGesture) <= Threshold;
+        var now = EndInWindow && EffectiveDistance(position, CurrentGesture) <= Threshold;
         if (now == Following) return;
         Following = now;
         // Measure the rest of the gesture from here, by the rule for the new state.

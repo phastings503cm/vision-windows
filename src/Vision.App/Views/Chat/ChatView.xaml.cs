@@ -29,8 +29,6 @@ public partial class ChatView : UserControl
     private readonly AppModel _model;
     private SessionVM? _session;
     private ScrollViewer? _scroller;
-    /// <summary>Follow new output until the user scrolls up to read something.</summary>
-    private bool _pinned = true;
     private readonly ObservableCollection<ComposerChip> _attachments = [];
     /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
     private readonly ObservableCollection<LinkedPath> _links = [];
@@ -196,13 +194,8 @@ public partial class ChatView : UserControl
         UpdateRunningTool();
         UpdateGauge();
         UpdateSensitiveStrip();
-        _pinned = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            _scroller?.ScrollToEnd();
-            // Virtualized rows measure as they appear; a second pass lands on the true bottom.
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () => _scroller?.ScrollToEnd());
-        });
+        // Its newest page, followed at its end (ChatView.Follow.cs).
+        ChatShown();
     }
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
@@ -212,6 +205,7 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.Running):
             case nameof(SessionVM.Stopping):
                 UpdateComposerState();
+                UpdateJumpPill();
                 break;
             case nameof(SessionVM.Preset):
             case nameof(SessionVM.Thinking):
@@ -241,6 +235,7 @@ public partial class ChatView : UserControl
             // "Waiting for the mouse…" (see SessionVM.ShowMachineWait) rides on the activity line.
             case nameof(SessionVM.Activity):
                 UpdateRunningTool();
+                UpdateJumpPill();
                 break;
         }
     }
@@ -251,6 +246,7 @@ public partial class ChatView : UserControl
         if (e.NewItems is { } added && added.OfType<TodosEntryVM>().Any()) UpdateTodoCards();
         PageOnEntriesChanged();
         ScrollIfPinned();
+        UpdateJumpPill();
     }
 
     /// <summary>The plan card in the transcript shrinks to "Plan updated — 3 of 7 done · Show" while the plan panel is open,
@@ -263,11 +259,7 @@ public partial class ChatView : UserControl
 
     private void ShowTodoCard_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is TodosEntryVM card)
-        {
-            _pinned = false;
-            card.Expanded = true;
-        }
+        if ((sender as FrameworkElement)?.DataContext is TodosEntryVM card) card.Expanded = true;
     }
 
     private void OnGatesChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateGate();
@@ -310,15 +302,11 @@ public partial class ChatView : UserControl
     public void RelayoutTranscript()
     {
         if (Transcript.ItemsSource is not { } source) return;
-        var pinned = _pinned;
+        var pinned = _follow.Following;
         var offset = _scroller?.VerticalOffset ?? 0;
         Transcript.ItemsSource = null;
         Transcript.ItemsSource = source;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (pinned) _scroller?.ScrollToEnd();
-            else _scroller?.ScrollToVerticalOffset(offset);
-        });
+        PinWhileSettling(pinned ? null : () => _scroller?.ScrollToVerticalOffset(offset));
     }
 
     // MARK: - Self-test hooks
@@ -376,39 +364,23 @@ public partial class ChatView : UserControl
         if (_scroller is not null) return;
         _scroller = Transcript.Template.FindName("Scroller", Transcript) as ScrollViewer;
         if (_scroller is null) return;
-        _scroller.ScrollChanged += (_, e) =>
-        {
-            // ScrollChanged bubbles: every text box and document inside a row raises its own as it is laid out (its extent
-            // and viewport grow), and taken for the transcript's, each one snapped a pinned transcript back to its end — the
-            // wheel couldn't move a long chat up. Only the transcript's own scroll viewer counts.
-            if (!ReferenceEquals(e.OriginalSource, _scroller)) return;
-            // The user scrolled (the wheel, the scrollbar, a key — even when rows laid out on the way changed the extent in the
-            // same pass, which used to snap a pinned transcript straight back to its end), or only the offset changed: stay put
-            // unless they came back to the bottom (of the newest page).
-            if ((e.VerticalChange != 0 && (ReaderScrolling || MovedAwayFromEnd(e))) || (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0))
-            {
-                _pinned = _scroller.VerticalOffset >= _scroller.ScrollableHeight - 32 && _window is not { IsLive: false };
-                PageOnScroll();
-            }
-            else if (_pinned)
-            {
-                _scroller.ScrollToEnd();
-            }
-        };
-        WatchReaderScrolling(_scroller);
+        // The reader's scrolling told apart from the content growing, and the end pinned while following (TranscriptScrollDriver).
+        _follow.Attach(_scroller);
     }
 
     private bool _scrollQueued;
 
     private void ScrollIfPinned()
     {
-        // A streamed reply changes the transcript many times a second: one scroll per frame is enough.
-        if (!_pinned || _scroller is null || _scrollQueued) return;
+        // A streamed reply changes the transcript many times a second: one look per dispatcher turn is enough.
+        if (!_follow.Following || _scroller is null || _scrollQueued) return;
         _scrollQueued = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _scrollQueued = false;
-            if (_pinned) _scroller?.ScrollToEnd();
+            // Back down at the end while a long reply streams: pages read earlier go now, not when the next row comes.
+            TrimWhileFollowing();
+            _follow.ContentChanged();
         });
     }
 
@@ -849,8 +821,8 @@ public partial class ChatView : UserControl
             _links.Clear();
             Composer.Clear();
             SlashPopup.IsOpen = false;
-            _pinned = true;
-            ScrollIfPinned();
+            // Your own message: the newest page, its end in view, following again.
+            JumpToLatest(sent: true);
             return;
         }
         if (text.Length == 0 && _attachments.Count == 0) return;
@@ -868,9 +840,8 @@ public partial class ChatView : UserControl
         _links.Clear();
         SlashPopup.IsOpen = false;
         EndRecall();
-        _pinned = true;
         _model.Send(text, session, payload);
-        ScrollIfPinned();
+        JumpToLatest(sent: true);
     }
 
     /// <summary>Whether what was typed goes to the chat's model: a message, or a command that sends the conversation.</summary>
@@ -904,8 +875,7 @@ public partial class ChatView : UserControl
         _links.Clear();
         Composer.Clear();
         SlashPopup.IsOpen = false;
-        _pinned = true;
-        ScrollIfPinned();
+        JumpToLatest(sent: true);
     }
 
     /// <summary>
@@ -963,6 +933,7 @@ public partial class ChatView : UserControl
             return;
         }
         _model.Send(suggestion.Text, session);
+        JumpToLatest(sent: true);
     }
 
     // MARK: - Linked files and folders (issue #3)
@@ -1473,19 +1444,13 @@ public partial class ChatView : UserControl
     private void ToolHeader_Click(object sender, MouseButtonEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is ToolEntryVM { HasOutput: true, IsFinished: true } tool)
-        {
-            _pinned = false;
             tool.IsExpanded = !tool.IsExpanded;
-        }
     }
 
     private void Compaction_Click(object sender, MouseButtonEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is CompactionEntryVM note)
-        {
-            _pinned = false;
             note.IsExpanded = !note.IsExpanded;
-        }
     }
 
     private void ToolImage_Click(object sender, MouseButtonEventArgs e) => OpenToolImage_Click(sender, e);
