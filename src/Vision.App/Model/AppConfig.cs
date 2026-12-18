@@ -95,8 +95,6 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>"system", "light" or "dark".</summary>
     [ObservableProperty] private string _theme = "system";
     [ObservableProperty] private bool _checkForUpdates = true;
-    /// <summary>Ctrl+Alt+Space opens the tray launcher from any app. Off unless turned on: keyboard tools use that key too.</summary>
-    [ObservableProperty] private bool _launcherHotkey;
     [ObservableProperty] private bool _computerToolsEnabled = true;
     /// <summary>Fix spelling and grammar in what the user types in the composer, as they type it.</summary>
     [ObservableProperty] private bool _autoCorrectPrompts = true;
@@ -665,6 +663,9 @@ public sealed partial class AppConfig : ObservableObject
         public string? ColorTheme { get; set; }
         public bool? CheckForUpdates { get; set; }
         public bool? LauncherHotkey { get; set; }
+        /// <summary>Settings › General › Windows › Keep running in the notification area (AppConfig.Tray.cs); only a "yes" is written.</summary>
+        public bool? KeepRunningInTray { get; set; }
+        public bool? TrayNoticeShown { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Settings › General › Your browser; only a "no" is written (older builds ignore it).</summary>
         public bool? BrowserToolsEnabled { get; set; }
@@ -759,6 +760,8 @@ public sealed partial class AppConfig : ObservableObject
             ColorTheme = ThemeCatalog.Theme(stored?.ColorTheme).Id;
             CheckForUpdates = stored?.CheckForUpdates ?? true;
             LauncherHotkey = stored?.LauncherHotkey ?? false;
+            KeepRunningInTray = stored?.KeepRunningInTray ?? false;
+            TrayNoticeShown = stored?.TrayNoticeShown ?? false;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             BrowserToolsEnabled = stored?.BrowserToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
@@ -947,6 +950,8 @@ public sealed partial class AppConfig : ObservableObject
             CheckForUpdates = CheckForUpdates,
             // Off is the default: only an explicit "yes" is written.
             LauncherHotkey = LauncherHotkey ? true : null,
+            KeepRunningInTray = KeepRunningInTray ? true : null,
+            TrayNoticeShown = TrayNoticeShown ? true : null,
             ComputerToolsEnabled = ComputerToolsEnabled,
             BrowserToolsEnabled = BrowserToolsEnabled ? null : false,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.

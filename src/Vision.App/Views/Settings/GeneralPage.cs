@@ -269,20 +269,8 @@ public sealed class GeneralPage : UserControl
             {
                 if (!ShellIntegration.SetFolderMenu(on)) Dialog.Info("Couldn't change the Explorer menu", "Windows refused the registry change.");
             }), Icons.Folder));
-        // Whether the key works, not only whether it's on: another app may have taken it since it was turned on.
-        var hotkeyNote = Ui.Status(Tray.TrayController.Current?.HotkeyProblem ?? "", "SystemFillColorCautionBrush");
-        hotkeyNote.Visibility = hotkeyNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        page.Children.Add(Ui.Row("Ctrl+Alt+Space opens the launcher",
-            "From any app, open the tray icon's New agent launcher: type a task, Enter starts it in the background. Off unless you " +
-            "turn it on, because some keyboard tools use this key too.",
-            Ui.Toggle(config.LauncherHotkey, on =>
-            {
-                config.LauncherHotkey = on;
-                var problem = Tray.TrayController.Current?.ApplyHotkey();
-                hotkeyNote.Text = problem ?? "";
-                hotkeyNote.Visibility = problem is null ? Visibility.Collapsed : Visibility.Visible;
-                if (problem is not null) Dialog.Info("Ctrl+Alt+Space doesn't work here", problem);
-            }), Icons.Keyboard, below: hotkeyNote));
+        // The notification-area icon: closing the window can leave Vision running there, and Ctrl+Alt+Space opens its launcher.
+        foreach (var row in TrayRows.Make(config)) page.Children.Add(row);
         page.Children.Add(Ui.Row("Check for updates", "Look for a newer release on startup. Nothing downloads without you clicking through.",
             Ui.Toggle(config.CheckForUpdates, on => config.CheckForUpdates = on), Icons.Download));
 

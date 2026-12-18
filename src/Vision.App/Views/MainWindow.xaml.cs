@@ -1395,6 +1395,12 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_closingConfirmed) return;
+        // Keep running in the notification area: the window's X only hides it (MainWindow.Tray.cs).
+        if (HideInsteadOfClosing())
+        {
+            e.Cancel = true;
+            return;
+        }
         if (!Model.Code.ConfirmCloseAll())
         {
             e.Cancel = true;
