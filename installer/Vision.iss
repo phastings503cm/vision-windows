@@ -297,3 +297,20 @@ begin
       Log('Could not remove all of the former install: ' + Dir);
   end;
 end;
+
+// vision:// links this user's Vision registered itself (ShellIntegration.RegisterLinkProtocol writes HKCU\Software\Classes\vision
+// when links don't already open the copy that runs). [Registry] above removes the installer's own; this removes a per-user one
+// that opens this install too, so no link is left pointing at a program that is gone. One that opens another copy (a portable
+// one) is left alone.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command: String;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  if RegQueryStringValue(HKCU, 'Software\Classes\vision\shell\open\command', '', Command) and
+     (Pos(Lowercase(AddBackslash(ExpandConstant('{app}')) + '{#AppExe}'), Lowercase(Command)) > 0) then
+  begin
+    if RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\vision') then
+      Log('Removed this user''s vision:// links, which opened this install');
+  end;
+end;
