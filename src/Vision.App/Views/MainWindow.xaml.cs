@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private VaultWindow? _vault;
     private readonly QueuePanel _queuePanel;
     private readonly PromptsPanel _promptsPanel;
+    private readonly ChangedFilesPanel _changedFilesPanel;
     private readonly RunPanelHost _runPanel;
     private readonly PlanPanel _planPanel;
     private readonly ActivityMenu _activityMenu;
@@ -55,8 +56,9 @@ public partial class MainWindow : Window
         _queuePanel = new QueuePanel(model) { ShowsCloseButton = false };
         _queuePanel.CloseRequested += () => SetQueuePanel(false);
         _promptsPanel = new PromptsPanel(model, PromptActions);
-        // The right column: the task list and the Prompts timeline, one tab each.
-        _runPanel = new RunPanelHost(_queuePanel, _promptsPanel);
+        _changedFilesPanel = new ChangedFilesPanel(model);
+        // The right column: the task list, the Prompts timeline and the chat's changed files, one tab each.
+        _runPanel = new RunPanelHost(_queuePanel, _promptsPanel, _changedFilesPanel);
         _runPanel.CloseRequested += () => SetQueuePanel(false);
         QueueHost.Content = _runPanel;
         _activityMenu = new ActivityMenu(model);
@@ -114,6 +116,14 @@ public partial class MainWindow : Window
         UpdatePlanButton();
         Body.SizeChanged += (_, _) => FitPanels();
         Closing += OnClosing;
+        // The taskbar badge for chats that need the user, and the Active Agents list's link to the activity popup.
+        InitRunControl();
+        // Use worktree in the File menu, the worktree bar's Merge, and the Chat Archive (MainWindow.Worktrees.cs).
+        InitWorktrees();
+        // Voice input (Ctrl+Shift+Space) into the prompt or the focused box, Esc to stop, and the Session menu's voice items.
+        InitVoice();
+        // The turn footer's Review and prompts links (MainWindow.ConversationLook.cs).
+        InitConversationLook();
     }
 
     // MARK: - State → chrome
@@ -332,10 +342,10 @@ public partial class MainWindow : Window
 
     private void UpdateRunning()
     {
-        var session = Model.Host.Selected;
-        StopButton.Visibility = session is { Running: true } ? Visibility.Visible : Visibility.Collapsed;
-        StopButton.IsEnabled = session is { Stopping: false };
-        StopLabel.Text = session is { Stopping: true } ? "Stopping…" : "Stop";
+        // The top bar's Stop button, which came and went with every turn, is gone (Vision for macOS 0.22): Ctrl+., the
+        // composer's Stop, the sidebar's row and Active Agents still stop a turn. The panel buttons show whether their panel
+        // is open instead (MainWindow.ToolbarTidy.cs).
+        UpdatePanelButtons();
     }
 
     /// <summary>The top bar's live count of what is working (main agents, subagents, task lists).</summary>
@@ -582,6 +592,7 @@ public partial class MainWindow : Window
         var banner = Model.Host.Banner;
         BannerCard.Visibility = banner is null ? Visibility.Collapsed : Visibility.Visible;
         BannerText.Text = banner ?? "";
+        BannerText.ToolTip = banner; // a long one is cut at three lines
         BannerSetupButton.Visibility = !Model.Config.IsConfigured ? Visibility.Visible : Visibility.Collapsed;
         BannerAwsButton.Visibility = Model.Host.AwsSignInProfile is not null ? Visibility.Visible : Visibility.Collapsed;
         BannerAwsButton.IsEnabled = !_signingInToAws;
@@ -819,6 +830,7 @@ public partial class MainWindow : Window
         Bind(Key.M, ModifierKeys.Control | ModifierKeys.Shift, ShowMemory);
         Bind(Key.Q, ModifierKeys.Control | ModifierKeys.Shift, ToggleQueuePanel);
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Shift, () => ToggleRunTab(RunTab.Prompts));
+        Bind(Key.G, ModifierKeys.Control | ModifierKeys.Shift, () => ToggleRunTab(RunTab.Files));
         Bind(Key.H, ModifierKeys.Control | ModifierKeys.Alt, ShowAllPrompts);
         Bind(Key.F, ModifierKeys.Control | ModifierKeys.Alt, () => Model.ShowChatSearch());
         Bind(Key.A, ModifierKeys.Control | ModifierKeys.Shift, ToggleActivity);
@@ -838,6 +850,8 @@ public partial class MainWindow : Window
         Bind(Key.L, ModifierKeys.Control, FocusComposer);
         Bind(Key.P, ModifierKeys.Control, GoToFile);
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
+        RegisterThemePickerShortcut(); // Ctrl+Alt+T: the Color Theme picker, from any window
+        RegisterVoiceShortcut(); // Ctrl+Shift+Space: voice input
     }
 
     private void NewChat()
@@ -932,6 +946,7 @@ public partial class MainWindow : Window
         "Ctrl+Up / Ctrl+Down\tEarlier prompts, this chat's then every chat's (Alt+Up/Down too)",
         "Ctrl+Enter\tAdd to tasks: it starts by itself when the work before it finishes",
         "Ctrl+.\tStop the agent  ·  Ctrl+Shift+.: stop all",
+        "Ctrl+Shift+Space\tVoice input: type by talking into the prompt  ·  again or Esc stops",
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4\tChat / Code / Agent / Automations",
         "Ctrl+P\tGo to file",
         "Ctrl+B\tToggle file tree",
@@ -945,12 +960,15 @@ public partial class MainWindow : Window
         "Ctrl+Shift+M\tMemory & skills",
         "Ctrl+Shift+Q\tTask list (this chat's): what it is doing now, and what is queued",
         "Ctrl+Shift+H\tPrompts (this chat's): every prompt it sent, and how it ended",
+        "Ctrl+Shift+G\tChanged files (this chat's): every file the agent created, edited or deleted",
         "Ctrl+Alt+H\tAll prompts, across chats",
         "Ctrl+Alt+F\tSearch all chats: every chat on this PC, imported or not",
+        "Ctrl+Alt+T\tColor theme: type to filter, Up/Down to preview, Enter keeps, Esc goes back",
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
         "Ctrl+,\tSettings",
+        "Ctrl+Alt+Space\tFrom any app: the tray's New agent launcher (turn it on in Settings › General)",
         "",
         "In the chat: Ctrl+F finds text anywhere in it (Enter: older match, Shift+Enter: newer); Ctrl+C in a message with nothing selected copies the whole message.",
         "In the terminal: Ctrl+Shift+C / Ctrl+Shift+V copy and paste; Ctrl+C copies when text is selected.",
@@ -1073,8 +1091,10 @@ public partial class MainWindow : Window
         if (Model.Host.Session(chatId) is not { } vm) return;
         Model.OpenSession(chatId);
         Activate();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, async () =>
         {
+            // A long chat may still be loading in the background: the row is looked for in its whole timeline, once it is in.
+            await Model.Host.HydrateAwaitedAsync(vm);
             var rows = Model.Host.Log.LoadItems(chatId);
             if (rows.FirstOrDefault(r => r.Seq == seq) is not { } row) return;
             var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction" };
@@ -1196,7 +1216,7 @@ public partial class MainWindow : Window
     private void SaveAll_Click(object sender, RoutedEventArgs e) => Model.Code.SaveAll();
     private void CloseEditor_Click(object sender, RoutedEventArgs e) => CloseEditor();
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettings();
-    private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+    private void Exit_Click(object sender, RoutedEventArgs e) => QuitVision();
     private void ChatMode_Click(object sender, RoutedEventArgs e)
     {
         if (Model.IsAgentMode) Model.Host.LeaveAgentMode();
@@ -1231,6 +1251,7 @@ public partial class MainWindow : Window
     private void Vault_Click(object sender, RoutedEventArgs e) => ShowVault();
     private void ToggleQueue_Click(object sender, RoutedEventArgs e) => ToggleQueuePanel();
     private void TogglePrompts_Click(object sender, RoutedEventArgs e) => ToggleRunTab(RunTab.Prompts);
+    private void ToggleChangedFiles_Click(object sender, RoutedEventArgs e) => ToggleRunTab(RunTab.Files);
     private void AllPrompts_Click(object sender, RoutedEventArgs e) => ShowAllPrompts();
     private void Activity_Click(object sender, RoutedEventArgs e) => ToggleActivity();
     private void TogglePlan_Click(object sender, RoutedEventArgs e) => TogglePlanPanel();
@@ -1376,14 +1397,19 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_closingConfirmed) return;
+        // Keep running in the notification area: the window's X only hides it (MainWindow.Tray.cs).
+        if (HideInsteadOfClosing())
+        {
+            e.Cancel = true;
+            return;
+        }
         if (!Model.Code.ConfirmCloseAll())
         {
             e.Cancel = true;
             return;
         }
-        if (Model.AnythingRunning && !Dialog.Confirm("Stop running agents?",
-                $"{Formatting.Plural(Model.Host.RunningCount, "agent is", "agents are")} still working. Quitting stops them.",
-                "Stop and Quit", destructive: true))
+        // Chats or background agents working: Keep Working, Quit or Cancel (MainWindow.RunControl.cs).
+        if (!AskBeforeQuitting())
         {
             e.Cancel = true;
             return;
@@ -1401,13 +1427,8 @@ public partial class MainWindow : Window
         ThemeService.Instance.Changed += ApplyTitleBarTheme;
     }
 
-    private void ApplyTitleBarTheme()
-    {
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle == IntPtr.Zero) return;
-        var dark = ThemeService.Instance.IsDark ? 1 : 0;
-        DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));
-    }
+    // Dark when the theme is, and (Windows 11) the colour theme's canvas and text colour.
+    private void ApplyTitleBarTheme() => ThemeService.ApplyTitleBar(this);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

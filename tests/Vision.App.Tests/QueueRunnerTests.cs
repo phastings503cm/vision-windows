@@ -53,6 +53,7 @@ public sealed class QueueRunnerTests : IDisposable
             config.Activate(new ProviderProfile(ProviderKind.OpenAICompat, "stub", "http://stub.test/v1", "stub-model"));
             config.Preset = PermissionPreset.FullAccess.RawValue();
             config.ComputerToolsEnabled = false;
+            config.BrowserToolsEnabled = false;
             _config = config;
         }
         var host = new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
@@ -664,6 +665,7 @@ public sealed class QueueRunnerTests : IDisposable
             };
             Assert.DoesNotContain(secret, shown); // not on screen
         }
+        host.Log.Flush(wait: true); // (the log gathers a chat's changes for a moment before writing them)
         foreach (var file in Directory.EnumerateFiles(Path.Combine(_dir, "log"), "*", SearchOption.AllDirectories))
             Assert.DoesNotContain(secret, File.ReadAllText(file));
         Assert.Equal(1, host.Vault.Entry("DEPLOY_TOKEN")?.UseCount);

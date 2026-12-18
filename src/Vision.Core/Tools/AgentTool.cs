@@ -387,6 +387,8 @@ public sealed class AgentTool : IToolExecutor
             MaxOutputTokens = settings.MaxOutputTokens,
             // Out of steps, a subagent still owes its caller a report.
             WrapUpAtLimit = true,
+            // The processes it starts belong to its chat, like its parent's: it sees and stops the same ones.
+            ProcessOwner = context.ProcessOwner,
             // On a fleet, a server that keeps failing should hand the task on, not be waited on for ever:
             // two quick retries, then the task moves to another server.
             Retry = boundedRetries
@@ -431,6 +433,13 @@ public sealed class AgentTool : IToolExecutor
                     break;
                 case EngineEvent.Retrying retrying:
                     roster.Note(runId, $"server not answering ({retrying.Reason}) — retrying");
+                    break;
+                case EngineEvent.WaitingForModelSlot { Ahead: { } ahead }:
+                    roster.Note(runId, ahead == 0 ? "waiting for a free model slot (next in line)" : $"waiting for a free model slot ({ahead} ahead)");
+                    break;
+                case EngineEvent.WaitingForModelSlot:
+                    // It has its slot: the wait must not stay on its row for the whole reply.
+                    roster.Note(runId, "working");
                     break;
                 case EngineEvent.AssistantMessage { Calls.Count: 0 }:
                     roster.Note(runId, "writing the report");

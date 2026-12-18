@@ -143,11 +143,15 @@ public sealed class PromptRecord
     public DateTimeOffset? EntryAt { get; set; }
     /// <summary>Reconstructed from a transcript written before the timeline existed.</summary>
     public bool Backfilled { get; set; }
+    /// <summary>The pictures and files the prompt carried, as its message's badges (with where each is kept), so a prompt
+    /// recalled from another chat brings them back as lines. Empty for a prompt that carried none (and older files).</summary>
+    public List<AttachmentBadge> Attachments { get; set; } = [];
 
     public PromptRecord Clone()
     {
         var copy = (PromptRecord)MemberwiseClone();
         copy.Evidence = [.. Evidence];
+        copy.Attachments = [.. Attachments];
         return copy;
     }
 
@@ -245,10 +249,36 @@ public static class PromptTimeline
         if (words.Length == 0) return records.ToList();
         return records.Where(record =>
         {
-            var haystack = string.Join("\n", record.Text, record.CompletionNote ?? "", record.Reason ?? "", record.Headline,
-                record.Source.Label(), chatTitles?.GetValueOrDefault(record.ChatId) ?? "", record.Model ?? "").ToLowerInvariant();
+            var haystack = SearchText(record, chatTitles?.GetValueOrDefault(record.ChatId));
             return words.All(w => haystack.Contains(w, StringComparison.Ordinal));
         }).ToList();
+    }
+
+    /// <summary>What a search looks through for one prompt, lowercased: its words, how it ended, its chat's title and its model.
+    /// Worth keeping per prompt: All Prompts searches thousands of them as the user types.</summary>
+    public static string SearchText(PromptRecord record, string? chatTitle) =>
+        string.Join("\n", record.Text, record.CompletionNote ?? "", record.Reason ?? "", record.Headline,
+            record.Source.Label(), chatTitle ?? "", record.Model ?? "").ToLowerInvariant();
+
+    /// <summary>The prompts every word of <paramref name="query"/> is in (any case), in the order given, stopping at
+    /// <paramref name="limit"/> rather than looking through everything. <paramref name="searchText"/> gives a prompt's
+    /// <see cref="SearchText"/>, usually kept from before.</summary>
+    public static IReadOnlyList<PromptRecord> Search(IEnumerable<PromptRecord> records, string query, Func<PromptRecord, string> searchText,
+                                                     int limit)
+    {
+        var words = query.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var found = new List<PromptRecord>();
+        foreach (var record in records)
+        {
+            if (found.Count >= limit) break;
+            if (words.Length > 0)
+            {
+                var haystack = searchText(record);
+                if (!words.All(w => haystack.Contains(w, StringComparison.Ordinal))) continue;
+            }
+            found.Add(record);
+        }
+        return found;
     }
 
     // MARK: Talking about an earlier prompt
@@ -310,8 +340,9 @@ public static class PromptTimeline
     /// <summary>One stored transcript row, as the backfill reads it (kind: user, assistant, notice, error, tool, compaction).</summary>
     public sealed record Row(string Kind, string Text, DateTimeOffset At);
 
-    /// <summary>The harness's own user rows — continuations that belong to the prompt before them.</summary>
-    private static readonly string[] Continuations =
+    /// <summary>The harness's own user rows — continuations that belong to the prompt before them (and, for the transcript,
+    /// prompts the app sent by itself: <see cref="TranscriptFollow.IsAutomaticPrompt"/>).</summary>
+    internal static readonly string[] Continuations =
     [
         "↻ round", "↻ validation", "🤖 Background agents finished", "🎯 /goal (resuming)", "📋 Task (resuming)", "🚀 queue (resuming)",
     ];
@@ -395,14 +426,21 @@ public static class PromptTimeline
 
 /// <summary>The timeline files: <c>&lt;directory&gt;\&lt;chatId&gt;.json</c> = <c>{schema, chatID, prompts}</c>. Written
 /// atomically; a file that can't be read is set aside (renamed <c>.unreadable-&lt;time&gt;.json</c>), never overwritten.</summary>
-public sealed class PromptTimelineStore
+public sealed partial class PromptTimelineStore
 {
     public const string Schema = "vision.prompts/1";
     public const string FolderName = "prompt-timeline";
 
     private readonly Lock _lock = new();
 
-    public PromptTimelineStore(string directory) => Folder = directory;
+    public PromptTimelineStore(string directory)
+    {
+        Folder = directory;
+        // Another store on this folder in this process (a relaunched host) writes what it gathered first, so this one reads
+        // the timelines as they are (PromptTimelineStore.Writes.cs).
+        FlushOthersOn(directory);
+        Register();
+    }
 
     public string Folder { get; }
 
@@ -415,11 +453,15 @@ public sealed class PromptTimelineStore
         return cleaned.Length == 0 ? "_" : cleaned;
     }
 
-    /// <summary>The chat's records, oldest first; null when it has no timeline file yet (backfill it).</summary>
+    /// <summary>The chat's records, oldest first; null when it has no timeline file yet (backfill it). Changes still waiting to
+    /// be written are what it reads. A file that isn't a timeline is moved aside (never written over); one that can't be moved
+    /// keeps the chat's timeline from being saved at all this session.</summary>
     public List<PromptRecord>? Load(string chatId)
     {
         lock (_lock)
         {
+            var key = SafeName(chatId);
+            if (_pending.TryGetValue(key, out var waiting)) return waiting.Records.Select(r => r.Clone()).OrderBy(r => r.At).ToList();
             var path = FilePath(chatId);
             string text;
             try
@@ -431,44 +473,47 @@ public sealed class PromptTimelineStore
             {
                 return null;
             }
+            // What is there already counts as the last write: a big timeline gathers its changes longer from the start.
+            _lastWrittenBytes.TryAdd(key, Encoding.UTF8.GetByteCount(text));
             if (Decode(text) is { } records) return records.OrderBy(r => r.At).ToList();
-            try
-            {
-                var aside = Path.Combine(Folder, $"{SafeName(chatId)}.unreadable-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.json");
-                File.Move(path, aside);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // Left where it is; the next save would replace it, so keep that from happening by returning an empty list
-                // the caller backfills — the transcript still holds every prompt.
-            }
+            SetAside(key, path);
             return null;
         }
     }
 
+    /// <summary>Keep the chat's records: written <see cref="WriteDelay"/> later (longer for a big timeline), off this thread,
+    /// the newest snapshot replacing any older one still waiting. <see cref="Flush(string)"/> writes at once.</summary>
     public void Save(string chatId, IEnumerable<PromptRecord> records)
     {
+        TimeSpan? delay;
+        var key = SafeName(chatId);
         lock (_lock)
         {
-            try
-            {
-                System.IO.Directory.CreateDirectory(Folder);
-                var path = FilePath(chatId);
-                var temp = path + ".tmp";
-                File.WriteAllText(temp, Encode(chatId, PromptTimeline.Capped(records)));
-                File.Move(temp, path, overwrite: true);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // The records stay in memory; the next change tries again.
-            }
+            // An unreadable file that couldn't be moved aside is never written over.
+            if (_unwritable.Contains(key)) return;
+            _pending[key] = (chatId, PromptTimeline.Capped(records.Select(r => r.Clone())));
+            delay = _queued.Add(key) ? GatherDelayLocked(key) : null;
         }
+        if (delay is not { } wait) return;
+        if (wait <= TimeSpan.Zero) WritePending(key);
+        else _ = Task.Delay(wait).ContinueWith(_ => WritePending(key), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     public void Delete(string chatId)
     {
+        var key = SafeName(chatId);
+        long generation;
         lock (_lock)
         {
+            // What was waiting goes too, and a write already under way can't bring the file back.
+            _pending.Remove(key);
+            _queued.Remove(key);
+            _lastWrittenBytes.Remove(key);
+            generation = NextGenerationLocked(key);
+        }
+        lock (_writeLock)
+        {
+            _writtenGeneration[key] = generation;
             try
             {
                 File.Delete(FilePath(chatId));
@@ -479,16 +524,48 @@ public sealed class PromptTimelineStore
         }
     }
 
-    /// <summary>Every chat that has a timeline file.</summary>
+    /// <summary>What a prompt a quit (or crash) left "running" reads once it is settled.</summary>
+    public const string QuitBeforeFinishing = "Vision quit before it finished.";
+
+    /// <summary>At launch, nothing runs yet: every record still "running" that began before <paramref name="before"/> was cut off
+    /// by a quit or crash, in whichever chat, opened or not. Each is marked stopped (with <paramref name="reason"/>) and its file
+    /// saved; returns how many. Records begun after <paramref name="before"/>, and finished ones, are left alone.</summary>
+    public int SettleUnfinished(DateTimeOffset before, string reason = QuitBeforeFinishing)
+    {
+        var settled = 0;
+        foreach (var id in ChatIds())
+        {
+            // Read and written back under the store's lock, so a chat saving its timeline meanwhile isn't overwritten.
+            lock (_lock)
+            {
+                if (Load(id) is not { } records) continue;
+                var changed = 0;
+                foreach (var record in records.Where(r => r.Outcome == PromptOutcome.Running && r.At < before))
+                {
+                    record.Outcome = PromptOutcome.Stopped;
+                    record.Reason = reason;
+                    changed++;
+                }
+                if (changed == 0) continue;
+                // Saved under the chat's own id (the file's name is that id made safe for a file name).
+                Save(records.FirstOrDefault(r => r.ChatId.Length > 0)?.ChatId ?? id, records);
+                settled += changed;
+            }
+        }
+        return settled;
+    }
+
+    /// <summary>Every chat that has a timeline file (or one waiting to be written).</summary>
     public IReadOnlyList<string> ChatIds()
     {
         lock (_lock)
         {
-            if (!System.IO.Directory.Exists(Folder)) return [];
+            var waiting = _pending.Keys.ToList();
+            if (!System.IO.Directory.Exists(Folder)) return waiting;
             return System.IO.Directory.EnumerateFiles(Folder, "*.json")
                 .Select(Path.GetFileName).OfType<string>()
                 .Where(n => !n.Contains(".unreadable-", StringComparison.Ordinal))
-                .Select(n => n[..^5]).ToList();
+                .Select(n => n[..^5]).Concat(waiting).Distinct(StringComparer.Ordinal).ToList();
         }
     }
 
@@ -539,6 +616,7 @@ public sealed class PromptTimelineStore
         Put("turnID", r.TurnId);
         Put("entryText", r.EntryText);
         Put("entryAt", r.EntryAt is { } e2 ? Iso(e2) : null);
+        Put("attachments", r.Attachments.Count == 0 ? null : EncodeAttachments(r.Attachments));
         var json = new JsonObject();
         foreach (var (key, value) in o) json[key] = value;
         return json;
@@ -586,6 +664,7 @@ public sealed class PromptTimelineStore
                 EntryAt = Date(o, "entryAt"),
                 Backfilled = o["backfilled"] is JsonValue b && b.TryGetValue<bool>(out var flag) && flag,
             };
+            record.Attachments = DecodeAttachments(o["attachments"]);
             if (o["evidence"] is JsonArray evidence)
             {
                 foreach (var item in evidence.OfType<JsonObject>())
@@ -595,6 +674,37 @@ public sealed class PromptTimelineStore
                 }
             }
             output.Add(record);
+        }
+        return output;
+    }
+
+    /// <summary>A record's attachments: <c>[{"name", "label", "image", "stored"?, "preview"?, "kept"?}]</c>, sorted keys.</summary>
+    private static JsonArray EncodeAttachments(IEnumerable<AttachmentBadge> badges) =>
+        new(badges.Select(b =>
+        {
+            var item = new JsonObject { ["image"] = b.Image };
+            if (b.Kept is { } kept) item["kept"] = kept;
+            item["label"] = b.Label;
+            item["name"] = b.Name;
+            if (b.Preview is { } preview) item["preview"] = preview;
+            if (b.Stored is { } stored) item["stored"] = stored;
+            return (JsonNode)item;
+        }).ToArray());
+
+    /// <summary>The attachments a record names; a key missing or of another shape reads as none.</summary>
+    private static List<AttachmentBadge> DecodeAttachments(JsonNode? node)
+    {
+        if (node is not JsonArray array) return [];
+        var output = new List<AttachmentBadge>();
+        foreach (var item in array.OfType<JsonObject>())
+        {
+            if (Str(item, "name") is not { } name) continue;
+            output.Add(new AttachmentBadge(name, Str(item, "label") ?? "",
+                item["image"] is JsonValue image && image.TryGetValue<bool>(out var isImage) && isImage, Str(item, "stored"))
+            {
+                Preview = Str(item, "preview"),
+                Kept = Str(item, "kept"),
+            });
         }
         return output;
     }

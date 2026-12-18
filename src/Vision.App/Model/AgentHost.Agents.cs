@@ -327,6 +327,9 @@ public sealed partial class AgentHost
 
     private void AutoOpenPlan(SessionVM vm)
     {
+        // A chat that just talks keeps the panel shut (its to-do list is a line in the transcript) — before the once-per-chat
+        // chance is spent.
+        if (!vm.TurnPlanned) return;
         // A plan made in a chat that isn't open is not announced yet: the window would decline it, and the one chance would
         // be gone by the time the user gets there. It is announced with the first update they are there for.
         if (!Config.PlanPanelAutoOpen || vm.Id != SelectedId) return;

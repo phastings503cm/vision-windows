@@ -68,4 +68,53 @@ public class PseudoConsoleTests
         session.Resize(80, 20);
         session.Write("exit\r");
     }
+
+    /// <summary>Ported from testAShellThatExitsClosesItsPtyWithoutTerminate: a shell that ends by itself and is let go of in
+    /// its exit callback (as a terminal tab now does) gives back its process and thread handles, pipes and wait.</summary>
+    [WindowsFact]
+    public async Task AShellThatExitsGivesBackItsHandles()
+    {
+        var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        async Task RunOnce()
+        {
+            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            PseudoConsoleSession? session = null;
+            session = PseudoConsoleSession.Start($"\"{cmd}\" /d /c echo done", Path.GetTempPath(), 80, 24,
+                output: (_, _) => { },
+                exited: _ =>
+                {
+                    // Released from the reader thread, the way TerminalSession and ConPtyProcess do it.
+                    Volatile.Read(ref session)?.Dispose();
+                    exited.TrySetResult();
+                });
+            await exited.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            session.Dispose(); // a second Dispose (closing the tab later) is a no-op
+        }
+        await RunOnce(); // warm up
+        await Task.Delay(500);
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        self.Refresh();
+        var before = self.HandleCount;
+        for (var i = 0; i < 20; i++) await RunOnce();
+        await Task.Delay(2_000);
+        self.Refresh();
+        Assert.True(self.HandleCount - before < 40, $"{before} handles before, {self.HandleCount} after");
+    }
+
+    [WindowsFact]
+    public async Task AReleasedSessionIgnoresWriteResizeKillAndDispose()
+    {
+        var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = PseudoConsoleSession.Start($"\"{cmd}\" /d /c exit /b 3", Path.GetTempPath(), 80, 24,
+            exited: code => exited.TrySetResult(code));
+        Assert.Equal(3, await exited.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+        session.Dispose();
+        session.Write("echo after\r");
+        session.Resize(100, 30);
+        session.Kill();
+        session.Dispose();
+        await Task.Delay(1_500); // anything Kill queued has run, without throwing on a pool thread
+        Assert.True(session.HasExited);
+    }
 }

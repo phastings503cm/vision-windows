@@ -41,6 +41,10 @@ public sealed partial class SelfTest
             var watch = Stopwatch.StartNew();
             var rows = LongChatRows(chat.Id, out var longText);
             model.Host.Log.Resync(chat.Id, rows);
+            // As a chat from an earlier launch: on disk, its timeline not in memory (opening it reads it, off the UI thread).
+            model.Host.Log.Release(chat.Id);
+            model.Host.Log.WaitForQueuedWrites();
+            chat.Loaded = false;
             Note($"probe long chat: {LongChatMessages:N0} messages + {rows.Count - LongChatMessages:N0} tool cards ({rows.Count:N0} rows), one message " +
                  $"of {LongChatLongLines:N0} lines ({Encoding.UTF8.GetByteCount(longText) / 1024:N0} KB); stored in {watch.ElapsedMilliseconds:N0} ms");
 
@@ -48,6 +52,9 @@ public sealed partial class SelfTest
             // Open it the way a click in the sidebar does: the view attaches, then the rows are replayed into the chat.
             watch.Restart();
             model.Select(chat.Id);
+            // A chat this long is read and replayed in the background and lands in one change.
+            var deadline = Stopwatch.StartNew();
+            while (!chat.Loaded && deadline.Elapsed < TimeSpan.FromSeconds(30)) await Dispatcher.Yield(DispatcherPriority.Background);
             var selectMs = watch.ElapsedMilliseconds;
             window.UpdateLayout();
             var layoutMs = watch.ElapsedMilliseconds;
@@ -165,7 +172,7 @@ public sealed partial class SelfTest
             await Settle(300);
             Note($"probe paging: 400 more rows while following the end — the window holds {pager.Items.Count} ({pager.Earlier:N0} earlier); " +
                  $"at the end: {scroller.VerticalOffset >= scroller.ScrollableHeight - 2}");
-            if (pager.Items.Count > pager.MaxRows + pager.PageSize) Fail("probe-long-chat", new InvalidOperationException("the live window kept growing"));
+            if (pager.Lines > pager.MaxRows + pager.PageSize) Fail("probe-long-chat", new InvalidOperationException("the live window kept growing"));
 
             // A scroll up that no input marked as the reader's (UI Automation, a screen reader) also stays away from the end. Where
             // exactly it lands is the virtualizing panel's (it re-estimates rows it hasn't laid out), so the check is that it
@@ -178,6 +185,10 @@ public sealed partial class SelfTest
             Note($"probe paging: a scroll up 600 px from the end without input stayed {end - scroller.VerticalOffset:F0} px up " +
                  $"({up:F0} px from the end); pinned {view.SelfTestPagingPinned}");
             if (up <= 32 || view.SelfTestPagingPinned) Fail("probe-long-chat", new InvalidOperationException("a scroll up from the end snapped back"));
+            // Away from the end, the pill over the bottom of the transcript leads back to it.
+            Note($"probe paging: away from the end, the jump pill says “{view.SelfTestJumpPill ?? "(hidden)"}”");
+            if (view.SelfTestJumpPill?.StartsWith("Jump to", StringComparison.Ordinal) != true)
+                Fail("probe-long-chat", new InvalidOperationException("no Jump to latest pill while the transcript isn't following"));
 
             // The very long prompt: collapsed, Copy gives it back whole, Show more opens it in its own box, Show less closes it.
             var longRow = chat.Entries.OfType<MessageEntryVM>().First(m => ReferenceEquals(m.Text, longText) || m.Text.Length == longText.Length);

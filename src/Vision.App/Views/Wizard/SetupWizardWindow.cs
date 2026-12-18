@@ -19,7 +19,7 @@ namespace Vision.App.Views.Wizard;
 /// Spark in its box to a working connection, shown in this same window in place of the normal steps — and
 /// the quicker guides: a Spark Swapper's connection code (<see cref="SwapperConnectGuide"/>), a subscription
 /// plan (<see cref="PlanGuide"/>), and Amazon Bedrock.</summary>
-public sealed class SetupWizardWindow : Window, IGuideHost
+public sealed partial class SetupWizardWindow : Window, IGuideHost
 {
     private enum Step { Welcome, Backend, Connection, Model, Tuning, Permissions, Project, Done }
 
@@ -642,10 +642,10 @@ public sealed class SetupWizardWindow : Window, IGuideHost
         panel.Children.Add(Choice(Icons.Connect, "Connect my Spark Swapper (connection code)",
             "Your DGX Spark or Strix Halo already runs Spark Swapper? Paste the code from its Connect tab: the model, switching and the security certificate are set up in one go.",
             false, () => StartSwapperGuide()));
-        panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic",
-            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan. A guide shows where to get the key.",
+        panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, DeepSeek, OpenAI, Anthropic",
+            "Use your Z.ai, Kimi or Alibaba Cloud plan, or a DeepSeek, OpenAI, Anthropic, Fireworks AI or DigitalOcean API key. A guide shows where to get the key.",
             false, () => StartPlanGuide()));
-        panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.3 with a Coding Plan or API key",
+        panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.4 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",
             false, () => StartPlanGuide(SubscriptionPlans.Zai)));
         panel.Children.Add(DeepSeekChoice());
@@ -717,10 +717,10 @@ public sealed class SetupWizardWindow : Window, IGuideHost
         panel.Children.Add(Choice(Icons.Connect, "My Spark Swapper (DGX Spark or Strix Halo)",
             "Paste the connection code from the Swapper's Connect tab. Sets up the model, switching, and the security certificate in one go.",
             false, () => StartSwapperGuide()));
-        panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, OpenAI, DeepSeek, Anthropic",
-            "Use your Z.ai, Kimi, Alibaba Cloud, OpenAI, DeepSeek or Anthropic plan. A guide shows where to get the key.",
+        panel.Children.Add(Choice(Icons.Key, "A subscription or API plan — GLM, Kimi, Qwen, DeepSeek, OpenAI, Anthropic",
+            "Use your Z.ai, Kimi or Alibaba Cloud plan, or a DeepSeek, OpenAI, Anthropic, Fireworks AI or DigitalOcean API key. A guide shows where to get the key.",
             false, () => StartPlanGuide()));
-        panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.3 with a Coding Plan or API key",
+        panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.4 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",
             false, () => StartPlanGuide(SubscriptionPlans.Zai)));
         panel.Children.Add(DeepSeekChoice());
@@ -962,10 +962,13 @@ public sealed class SetupWizardWindow : Window, IGuideHost
         }
     }
 
-    private static bool LooksToolCapable(string id)
+    /// <summary>A hint, not a guarantee — the families that reliably emit tool calls.</summary>
+    private static readonly string[] ToolFamilies = ["qwen", "deepseek", "gpt-4", "gpt-5", "llama-3", "llama3", "mistral", "command-r", "glm", "gpt-oss"];
+
+    internal static bool LooksToolCapable(string id)
     {
         var lowered = id.ToLowerInvariant();
-        return new[] { "qwen", "deepseek", "gpt-4", "gpt-5", "llama-3", "llama3", "mistral", "command-r", "glm", "gpt-oss" }.Any(lowered.Contains);
+        return ToolFamilies.Any(lowered.Contains);
     }
 
     private UIElement ModelStep()
@@ -985,29 +988,8 @@ public sealed class SetupWizardWindow : Window, IGuideHost
         else
         {
             panel.Children.Add(Lead($"These are the models {BaseUrl} reports."));
-            var list = new StackPanel();
-            foreach (var candidate in _discovered)
-            {
-                var radio = new RadioButton { GroupName = "model", IsChecked = candidate == _modelId, Margin = new Thickness(0, 3, 0, 3) };
-                var name = Ui.Text(candidate, 12.5, wrap: false);
-                name.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-                var content = Ui.Stack(Orientation.Horizontal, name);
-                if (LooksToolCapable(candidate))
-                {
-                    var badge = Views.Skills.SkillVisuals.Badge("tools", Color.FromRgb(0x10, 0x7C, 0x10));
-                    badge.Margin = new Thickness(8, 0, 0, 0);
-                    content.Children.Add(badge);
-                }
-                radio.Content = content;
-                var value = candidate;
-                radio.Checked += (_, _) =>
-                {
-                    _modelId = value;
-                    typed.Text = value;
-                };
-                list.Children.Add(radio);
-            }
-            panel.Children.Add(Ui.Card(new ScrollViewer { Content = list, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
+            // Built as it scrolls, with a filter when the server reports a long list (SetupWizardWindow.ModelList.cs).
+            foreach (var part in ModelList(typed)) panel.Children.Add(part);
             typed.Margin = new Thickness(0, 8, 0, 0);
             panel.Children.Add(typed);
         }

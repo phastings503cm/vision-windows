@@ -21,6 +21,28 @@ public class SteeringTests
     }
 
     [Fact]
+    public void WaitingMessagesSnapshotLeavesThemInPlace()
+    {
+        var inbox = new SteeringInbox();
+        var changes = 0;
+        inbox.Changed += () => changes++;
+        inbox.Post("also do the docs");
+        inbox.Post("and the tests");
+
+        Assert.Equal(["also do the docs", "and the tests"], inbox.WaitingMessages.Select(m => m.Text));
+        Assert.Equal(2, inbox.Count);
+        Assert.Equal(["also do the docs", "and the tests"], inbox.Deliver().Select(m => m.Text));
+        Assert.Empty(inbox.WaitingMessages);
+        // Each post and the delivery said so (what is kept on disk follows them).
+        Assert.Equal(3, changes);
+        inbox.Clear();
+        Assert.Equal(3, changes);
+        inbox.Post("one more");
+        Assert.Single(inbox.TakeRemaining());
+        Assert.Equal(5, changes);
+    }
+
+    [Fact]
     public void DeliveringTakesEverythingOnce()
     {
         var inbox = new SteeringInbox();
@@ -77,5 +99,28 @@ public class SteeringTests
         inbox.Post("dropped");
         inbox.Clear();
         Assert.False(inbox.HasWaiting);
+    }
+
+    // Ported from StatusReplyTests.swift: a message a status reply answered is taken back; one it only acknowledged reaches the
+    // agent with a note of what the user was told.
+    [Fact]
+    public void AnAnsweredMessageIsTakenBackAndARelayedOneCarriesANote()
+    {
+        var inbox = new SteeringInbox();
+        var changes = 0;
+        inbox.Changed += () => changes++;
+        var asked = inbox.Post("how's it going?");
+        var change = inbox.Post("use the other table");
+        Assert.True(inbox.IsWaiting(asked.Id));
+        Assert.True(inbox.Withdraw(asked.Id));
+        Assert.False(inbox.Withdraw(asked.Id)); // gone once
+        Assert.False(inbox.IsWaiting(asked.Id));
+        Assert.Equal(3, changes); // two posts and the withdrawal: the copy kept on disk follows them
+        Assert.True(inbox.Annotate(change.Id, StatusReply.RelayNote("Got it.")));
+        var delivered = inbox.Deliver();
+        Assert.Equal([change.Id], delivered.Select(m => m.Id));
+        Assert.StartsWith("use the other table\n\n(While you were busy", delivered[0].Text);
+        Assert.Equal("use the other table", StatusReply.WithoutRelayNote(delivered[0].Text));
+        Assert.False(inbox.Annotate(change.Id, "late")); // already read by the agent
     }
 }

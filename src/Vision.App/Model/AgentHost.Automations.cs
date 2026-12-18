@@ -19,6 +19,14 @@ public sealed partial class AgentHost
     private System.Threading.Timer? _automationTimer;
     private readonly Lock _automationLock = new();
     private readonly Dictionary<string, (Automation Automation, string ChatId, DateTimeOffset Started)> _automationRuns = new(StringComparer.Ordinal);
+    /// <summary>Chat id → the automation running in it, while its run works (so Stop, Force Stop and deleting the chat reach it).</summary>
+    private readonly Dictionary<string, string> _automationChats = new(StringComparer.Ordinal);
+
+    /// <summary>Whether <paramref name="chatId"/> is an automation's run that is still working.</summary>
+    public bool IsAutomationChat(string chatId) => _automationChats.ContainsKey(chatId);
+
+    /// <summary>The chats running an automation now.</summary>
+    public IReadOnlyCollection<string> AutomationChatIds => _automationChats.Keys;
 
     /// <summary>The automation list (the same object the Automations view edits).</summary>
     public AutomationStore Automations => _automations;
@@ -132,53 +140,72 @@ public sealed partial class AgentHost
         // Its project, when the folder is still there; else the chat's own scratch folder (no project).
         var cwd = automation.ProjectPath is { Length: > 0 } project && System.IO.Directory.Exists(project) ? project : null;
         var vm = NewSession(cwd, Config.PresetFor(PresetSection.Automations), select: false);
-        RenameSession(vm.Id, automation.Name);
+        RenameSession(vm.Id, automation.Name, TitleSource.Fixed);
         vm.PhasesEnabled = true;
         var started = DateTimeOffset.Now;
         lock (_automationLock) _automationRuns[automation.Id] = (automation, vm.Id, started);
+        // Registered as a run before it starts: Stop, Stop All, Force Stop and deleting the chat all reach it, and it is recorded
+        // once, by whichever of them (or its own end) comes first.
+        _automationChats[vm.Id] = automation.Id;
         vm.Note($"Automation “{automation.Name}” — {automation.Schedule.Label}. Running in this chat; its history lands in Automations.");
         Log.RecordItem(vm.Id, "notice", $"Automation “{automation.Name}” started ({automation.Schedule.Label}).");
         _automations.RecordRun(automation.Id, started, "running", null, vm.Id, "started");
         SaveAutomations();
         AutomationStarted?.Invoke(automation, vm.Id);
+        ReconcileKeepAwake();
 
-        // Watch the run: the chat's own turn ending is the run ending.
-        vm.PropertyChanged += Handler;
+        // The chat's own turn ending is the run ending (see AfterAutomationTurn).
         Dispatch(vm, "/goal " + automation.Prompt, []);
-
-        void Handler(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName != nameof(SessionVM.Running) || vm.Running) return;
-            vm.PropertyChanged -= Handler;
-            // The goal may end and be resumed (a round that paused): only a chat that is still idle a moment later counts.
-            _dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => FinishAutomation(automation, vm, started));
-        }
+        // Refused before it began (its model server is switching models): it never ran, and the automation can run again.
+        if (!vm.Running && !_runs.ContainsKey(vm.Id))
+            EndAutomationRun(vm, "failed", vm.Entries.OfType<MessageEntryVM>().LastOrDefault()?.Text is { } why ? TextUtil.Prefix(why.Trim(), 200) : null);
     }
 
-    /// <summary>Record how a run ended. Called once the chat has stopped working.</summary>
-    private void FinishAutomation(Automation automation, SessionVM vm, DateTimeOffset started)
+    /// <summary>An automation's turn ended (RunTurnAsync, while it is still the chat's run): record how. A goal that pauses for the
+    /// user is recorded blocked and lets go of the automation, so the next scheduled run isn't held up by it.</summary>
+    private void AfterAutomationTurn(SessionVM vm, PromptOutcome outcome, string? reason)
     {
-        if (vm.Running || vm.BlockedGoal is not null)
-        {
-            // A goal that paused for the user is not finished; the run's answer lands when the goal ends.
-            if (vm.Running) { vm.PropertyChanged += Resume; return; }
-        }
-        var duration = (DateTimeOffset.Now - started).TotalSeconds;
-        var failed = vm.Entries.LastOrDefault() is MessageEntryVM { Role: MessageRole.Error };
-        var status = failed ? "failed" : "completed";
-        var detail = vm.Entries.LastOrDefault(e => e is MessageEntryVM { Role: MessageRole.Assistant or MessageRole.Error }) is MessageEntryVM last
+        if (!IsAutomationChat(vm.Id)) return;
+        var lastReply = vm.Entries.LastOrDefault(e => e is MessageEntryVM { Role: MessageRole.Assistant or MessageRole.Error }) is MessageEntryVM last
             ? TextUtil.Prefix(last.Text.Trim(), 200)
             : null;
-        lock (_automationLock) _automationRuns.Remove(automation.Id);
-        var live = _automations.Automation(automation.Id);
+        var (status, detail) = outcome switch
+        {
+            PromptOutcome.NeedsYou => ("blocked", reason ?? lastReply),
+            PromptOutcome.Stopped => ("stopped", (string?)null),
+            PromptOutcome.Failed => ("failed", reason ?? lastReply),
+            _ => ("completed", lastReply),
+        };
+        EndAutomationRun(vm, status, detail);
+    }
+
+    /// <summary>An automation's run is over (it ended, was stopped, or its chat let it go): record it and let the automation run
+    /// again. Once per run — whoever gets here first records how it ended.</summary>
+    private void EndAutomationRun(SessionVM vm, string status, string? detail)
+    {
+        if (!_automationChats.Remove(vm.Id, out var automationId)) return;
+        DateTimeOffset started;
+        Automation? automation;
+        lock (_automationLock)
+        {
+            (automation, started) = _automationRuns.Remove(automationId, out var run) ? (run.Automation, run.Started) : (null, DateTimeOffset.Now);
+        }
+        // The run is over: the servers and watchers it started go too, as when a task-list task's run ends.
+        StopChatProcesses(vm.Id);
+        var duration = (DateTimeOffset.Now - started).TotalSeconds;
+        var live = _automations.Automation(automationId);
         if (live is not null) _automations.RecordRun(live.Id, DateTimeOffset.Now, status, duration, vm.Id, detail);
         SaveAutomations();
-        AutomationRunFinished?.Invoke(live ?? automation, status, detail);
-
-        void Resume(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        ReconcileKeepAwake();
+        if ((live ?? automation) is { } finished) AutomationRunFinished?.Invoke(finished, status, detail);
+        // Every run is a new chat: it lets its memory go once its run has wound down (it reads back from disk when opened), and
+        // only the newest runs of the automation stay in the sidebar (AgentHost.AutomationRuns.cs).
+        var name = (live ?? automation)?.Name;
+        _dispatcher.BeginInvoke(() =>
         {
-            if (e.PropertyName == nameof(SessionVM.Running) && !vm.Running) FinishAutomation(automation, vm, started);
-        }
+            EvictIdle(vm.Id);
+            if (name is not null) ArchiveOldAutomationRuns(name);
+        }, System.Windows.Threading.DispatcherPriority.Background);
     }
 
     /// <summary>Set once the app is closing: no new automation starts.</summary>

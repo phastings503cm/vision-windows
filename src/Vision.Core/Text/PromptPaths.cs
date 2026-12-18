@@ -15,7 +15,11 @@ namespace Vision.Core;
 /// so the prompt — and the model reading it — can tell it is a folder.</summary>
 public sealed record LinkedPath(string Path)
 {
-    public bool IsFolder => Path.EndsWith('\\') || Path.EndsWith('/');
+    /// <summary>A picture named by its path ("Attached image: C:\…\shot.png", see <see cref="PromptPaths.ImagePrefix"/>): sent as
+    /// a picture with the prompt again while the file is there. A picture linked like any file ("@C:\…\shot.png") is not.</summary>
+    public bool IsImage { get; init; }
+
+    public bool IsFolder => !IsImage && (Path.EndsWith('\\') || Path.EndsWith('/'));
 
     /// <summary>The path without a folder's closing separator (a drive or the root keeps its own).</summary>
     public string Bare
@@ -42,7 +46,12 @@ public sealed record LinkedPath(string Path)
     }
 
     /// <summary>The chip's tooltip: the whole path, then what it is.</summary>
-    public string Tooltip => $"{Path}\n{(IsFolder ? "Folder" : "File")} linked by its path: the agent reads it from there.";
+    public string Tooltip => IsImage
+        ? $"{Path}\nPicture named by its path: sent as a picture with the prompt while the file is there."
+        : $"{Path}\n{(IsFolder ? "Folder" : "File")} linked by its path: the agent reads it from there.";
+
+    /// <summary>A picture named by its path.</summary>
+    public static LinkedPath Image(string path) => new(path) { IsImage = true };
 }
 
 public static partial class PromptPaths
@@ -98,19 +107,40 @@ public static partial class PromptPaths
     public static string Mention(string path) => "@" + (path.Any(char.IsWhiteSpace) ? $"\"{path}\"" : path);
 
     /// <summary>The prompt as it is sent and kept: what was typed, a blank line, then each linked path on a line of its own.</summary>
-    public static string Compose(string typed, IEnumerable<string> paths)
+    public static string Compose(string typed, IEnumerable<string> paths) => ComposeLinks(typed, paths.Select(p => new LinkedPath(p)));
+
+    /// <summary>The prompt as it is sent and kept: what was typed (its trailing white space trimmed), a blank line, then a
+    /// line per link (<see cref="Line"/>). A link whose line the text already carries anywhere — a recalled prompt sent again
+    /// with its chip — isn't written twice, and a text that already ends with link lines gets the new ones right under them,
+    /// so a prompt is always one block of links at its end. With nothing typed the lines are the whole prompt.</summary>
+    public static string ComposeLinks(string typed, IEnumerable<LinkedPath> links)
     {
-        var lines = paths.Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Select(Mention).ToList();
-        if (lines.Count == 0) return typed;
+        var body = typed.TrimEnd();
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var endsWithLinks = false;
+        foreach (var line in body.Split('\n'))
+        {
+            var found = LinksOn(line.Trim());
+            endsWithLinks = found is not null;
+            foreach (var link in found ?? []) present.Add(Key(link));
+        }
+        var lines = links.Where(l => l.Path.Length > 0 && present.Add(Key(l))).Select(Line).ToList();
+        if (lines.Count == 0) return body;
         var block = string.Join("\n", lines);
-        return typed.Length == 0 ? block : typed + "\n\n" + block;
+        if (body.Length == 0) return block;
+        return body + (endsWithLinks ? "\n" : "\n\n") + block;
     }
+
+    /// <summary>What makes two links the same: the kind (a picture line or a path link) and the path, in any case, a folder
+    /// with or without its closing separator.</summary>
+    private static string Key(LinkedPath link) => (link.IsImage ? "image|" : "path|") + link.Bare;
 
     /// <summary>A prompt taken apart for the transcript: what was typed, and the files and folders linked after it.</summary>
     public sealed record Parts(string Typed, IReadOnlyList<LinkedPath> Linked);
 
-    /// <summary>Undo <see cref="Compose"/>: the trailing lines made only of "@path" mentions of full paths are the links,
-    /// the rest is what was typed. A mention inside a sentence stays part of the text.</summary>
+    /// <summary>Undo <see cref="Compose"/>: the trailing lines made only of "@path" mentions of full paths (or "Attached image:"
+    /// lines, and the Mac's "Attached file:" / "Attached folder:" lines) are the links, the rest is what was typed. A mention
+    /// inside a sentence stays part of the text.</summary>
     public static Parts Split(string text)
     {
         var starts = new List<int> { 0 };
@@ -130,7 +160,7 @@ public static partial class PromptPaths
                 if (linked.Count == 0) continue;
                 break;
             }
-            if (Mentions(line) is not { } mentions) break;
+            if (LinksOn(line) is not { } mentions) break;
             linked.InsertRange(0, mentions);
             cut = starts[k];
         }
@@ -178,13 +208,17 @@ public static partial class PromptPaths
     /// <summary>The prompt with every "@C:\…" mention of a Windows drive path passed through <paramref name="map"/> — for
     /// Claude Code inside WSL, which reaches C:\ as /mnt/c. The prompt kept in the chat keeps the Windows paths.</summary>
     public static string MapMentions(string text, Func<string, string> map) =>
-        DriveMention().Replace(text, m =>
+        DriveImageLine().Replace(DriveMention().Replace(text, m =>
         {
             var quoted = m.Groups["q"].Success;
             var path = quoted ? m.Groups["q"].Value : m.Groups["p"].Value;
             var mapped = map(path);
             return m.Groups["lead"].Value + "@" + (quoted || mapped.Any(char.IsWhiteSpace) ? $"\"{mapped}\"" : mapped);
-        });
+        }), m => m.Groups["lead"].Value + ImagePrefix + map(m.Groups["p"].Value) + m.Groups["tail"].Value);
+
+    /// <summary>An "Attached image: C:\…" line (a picture named by its path).</summary>
+    [GeneratedRegex(@"^(?<lead>[ \t]*)Attached image: (?<p>[A-Za-z]:[\\/][^\r\n]*?)(?<tail>[ \t]*\r?)$", RegexOptions.Multiline)]
+    private static partial Regex DriveImageLine();
 
     [GeneratedRegex(@"(?<lead>^|\s)@(?:""(?<q>[A-Za-z]:[\\/][^""]*)""|(?<p>[A-Za-z]:[\\/]\S*))", RegexOptions.Multiline)]
     private static partial Regex DriveMention();

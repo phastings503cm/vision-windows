@@ -275,6 +275,8 @@ public sealed class MessageBody : ContentControl
             toggle.Click += (_, _) => Toggle();
             menu.Items.Add(toggle);
         }
+        // A finished reply: Read Aloud (Stop Reading while it is being read).
+        ReadAloudMenu.AddTo(menu, DataContext);
         return menu;
     }
 

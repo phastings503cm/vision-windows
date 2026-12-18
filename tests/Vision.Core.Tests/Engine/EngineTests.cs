@@ -260,7 +260,7 @@ public sealed class EngineExecutionTests : IDisposable
         var result = await MakeEngine(client, new ToolRegistry([tool]), toolTimeout: TimeSpan.FromSeconds(1))
             .RunAsync([], "go");
 
-        Assert.Equal("Error: tool timed out after 1s.", result.Messages[2].Content);
+        Assert.StartsWith("Error: tool timed out after 1s.", result.Messages[2].Content);
         Assert.Equal("moved on", result.FinalText);
         // The watchdog cancels the abandoned tool rather than leaving it running.
         await tool.Cancelled.WaitAsync(TimeSpan.FromSeconds(10));
@@ -394,16 +394,19 @@ public sealed class EngineExecutionTests : IDisposable
         Assert.Equal(["plan", "build"], pushed.Select(t => t.Content));
     }
 
+    /// <summary>The start and the end, with the gap said — never the end alone, which dropped the top of a file or the first
+    /// search hits without saying so.</summary>
     [Fact]
-    public async Task HugeToolResultsAreTruncatedToTheirTail()
+    public async Task HugeToolResultsKeepTheirStartAndEnd()
     {
         var huge = new string('a', 30_000) + new string('z', 20_000);
         var client = new ScriptedClient(Turn.Calling(new ToolCall("c1", "huge", "{}")), new Turn("ok"));
         var result = await MakeEngine(client, new ToolRegistry([new StubTool("huge", huge)])).RunAsync([], "go");
 
         var content = result.Messages[2].Content!;
-        Assert.EndsWith(new string('z', 20_000) + "\n[result truncated]", content);
-        Assert.Equal(40_000 + "\n[result truncated]".Length, content.Length);
+        Assert.StartsWith(new string('a', 26_000) + "\n…", content);
+        Assert.EndsWith("…\n" + new string('z', 14_000), content);
+        Assert.Contains("[10000 characters omitted here — ask for a narrower range to see it]", content);
     }
 
     [Fact]

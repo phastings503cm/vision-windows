@@ -129,4 +129,35 @@ public sealed class GuardianEtaTests
         Assert.Null(GuardianEndpoint.FromRoute(route, ""));
         Assert.Null(GuardianEndpoint.FromRoute(new ProviderProfile(ProviderKind.OpenAICompat, "Spark", "http://192.168.1.9:8000/v1", "qwen"), "k"));
     }
+
+    [Fact]
+    public async Task ABlendNeverWritesOverATurnRecordedMeanwhile()
+    {
+        // Guardian's summary arrives on a pool thread while the chats' turns finish on theirs: each kind is compared and merged
+        // in one step, so a finished turn counted in between is never lost (Vision for macOS runs the merge on the main actor).
+        var runner = new TurnPhaseRunner();
+        var start = DateTimeOffset.Now;
+        var kind = runner.Begin("Fix the parser bug in tokenizer.cs", start).TaskKind!.Value;
+        var shared = new Dictionary<TaskKind, DurationSample> { [kind] = new DurationSample(1_000, 60, 1) };
+        const int threads = 8, perThread = 50;
+        using var go = new ManualResetEventSlim();
+        var blending = Task.Run(() =>
+        {
+            go.Wait();
+            for (var i = 0; i < 200; i++) runner.BlendShared(shared);
+        });
+        var finishing = Enumerable.Range(0, threads).Select(_ => Task.Run(() =>
+        {
+            go.Wait();
+            for (var i = 0; i < perThread; i++)
+            {
+                var state = runner.Begin("Fix the parser bug in tokenizer.cs", start);
+                runner.RecordCompletion(state, start.AddSeconds(90));
+            }
+        })).ToArray();
+        go.Set();
+        await Task.WhenAll([blending, .. finishing]);
+        // Adopted once (whenever it came) plus every turn: nothing written over.
+        Assert.Equal(1_000 + threads * perThread, runner.Sample(kind).Count);
+    }
 }

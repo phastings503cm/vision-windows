@@ -236,6 +236,7 @@ public sealed class AttachmentPrepTests : IDisposable
         log.Upsert("c1", null, "Chat", null);
         log.RecordItem("c1", "user", "see attached", attachments: [new AttachmentBadge("report.pdf", "PDF · 2 pages", stored: "report.pdf")]);
         log.SetAttachments("c1", [new AttachmentBadge("report.pdf", "PDF · 2 pages · sent as text", stored: "report.pdf"), new AttachmentBadge("a.png", "Image · sent as image", image: true)]);
+        log.Flush(wait: true);
         var json = File.ReadAllText(Path.Combine(dir, "c1.json"));
         Assert.Contains("\"attachments\":[{\"name\":\"report.pdf\",\"label\":\"PDF · 2 pages · sent as text\",\"image\":false,\"stored\":\"report.pdf\"},{\"name\":\"a.png\",\"label\":\"Image · sent as image\",\"image\":true}]",
             json.Replace("\\u00B7", "·"));
@@ -347,6 +348,7 @@ public sealed class AttachmentPrepTests : IDisposable
         var log = new ConversationLog(dir);
         log.Upsert("c1", null, "Chat", null);
         log.RecordItem("c1", "user", "look", attachments: [new AttachmentBadge("a.png", "Image · sent as image", image: true) { Preview = "images/0123456789abcdef/a.png" }]);
+        log.Flush(wait: true);
         Assert.Contains("\"image\":true,\"preview\":\"images/0123456789abcdef/a.png\"}", File.ReadAllText(Path.Combine(dir, "c1.json")));
         var badge = new ConversationLog(dir).LoadItems("c1").Single().Attachments!.Single();
         Assert.Equal("images/0123456789abcdef/a.png", badge.Preview);

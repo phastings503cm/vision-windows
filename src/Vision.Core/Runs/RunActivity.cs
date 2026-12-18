@@ -181,6 +181,9 @@ public sealed record ActivityItem(string Id, ActivityKind Kind, string? ChatId, 
     public int? Steps { get; init; }
     public string? AgentRunId { get; init; }
     public string? BackgroundJobId { get; init; }
+    /// <summary>A main agent whose turn has shown no sign of life for a while: when the last one came (see
+    /// <see cref="RunActivity.Inactivity"/>).</summary>
+    public DateTimeOffset? QuietSince { get; init; }
 
     public bool CanStop => Kind != ActivityKind.ChatTasks || Running;
 }
@@ -211,6 +214,8 @@ public sealed record ChatActivity(string ChatId, string Title)
     public int QueuedTasks { get; init; }
     public string? NextTaskTitle { get; init; }
     public string? PausedReason { get; init; }
+    /// <summary>When the running turn last showed a sign of life, set only once it has been quiet long enough to mention.</summary>
+    public DateTimeOffset? QuietSince { get; init; }
 }
 
 public static class RunActivity
@@ -236,6 +241,7 @@ public static class RunActivity
                     StartedAt = chat.WorkStartedAt,
                     Tokens = chat.Tokens,
                     Steps = chat.Phase?.Steps.Count,
+                    QuietSince = chat.QuietSince,
                 });
             }
             foreach (var run in chat.Agents.Where(a => a.IsRunning))
@@ -288,6 +294,15 @@ public static class RunActivity
             }
         }
         return items;
+    }
+
+    /// <summary>"no activity for 3 min", once a turn has been quiet since <paramref name="quietSince"/> for at least a minute at
+    /// <paramref name="now"/>; null otherwise.</summary>
+    public static string? Inactivity(DateTimeOffset? quietSince, DateTimeOffset now)
+    {
+        if (quietSince is not { } since) return null;
+        var minutes = (long)Math.Floor((now - since).TotalMinutes);
+        return minutes >= 1 ? $"no activity for {minutes} min" : null;
     }
 
     /// <summary>How many things are working now (the toolbar's count): main agents, subagents and task lists being worked.</summary>

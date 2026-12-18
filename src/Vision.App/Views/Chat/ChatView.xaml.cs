@@ -29,17 +29,13 @@ public partial class ChatView : UserControl
     private readonly AppModel _model;
     private SessionVM? _session;
     private ScrollViewer? _scroller;
-    /// <summary>Follow new output until the user scrolls up to read something.</summary>
-    private bool _pinned = true;
     private readonly ObservableCollection<ComposerChip> _attachments = [];
     /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
     private readonly ObservableCollection<LinkedPath> _links = [];
     private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
-    private readonly FilesFooter _files = new();
-    private IReadOnlyList<Skill> _slashSkills = [];
-    private int _slashSkillsRevision = -1;
+    private readonly TurnFooter _files = new();
     private readonly DispatcherTimer _gaugeTimer;
     /// <summary>The walk through the prompts sent before (Ctrl+Up / Ctrl+Down), while it is on.</summary>
     private PromptRecall? _recall;
@@ -55,17 +51,15 @@ public partial class ChatView : UserControl
         _model = model;
         InitializeComponent();
         InitPaging();
-        AttachmentList.ItemsSource = _attachments;
         _attachments.CollectionChanged += (_, _) =>
         {
-            AttachmentList.Visibility = _attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            OnTrayChanged();
             UpdateSendState();
             RefreshChipDeliveries();
         };
-        LinkList.ItemsSource = _links;
         _links.CollectionChanged += (_, _) =>
         {
-            LinkList.Visibility = _links.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            OnTrayChanged();
             UpdateSendState();
             _gaugeTimer.Stop();
             _gaugeTimer.Start();
@@ -110,16 +104,16 @@ public partial class ChatView : UserControl
         {
             if (e.PropertyName is nameof(SparkController.ProgressLine) or nameof(SparkController.Revision)) UpdateSpark();
         };
-        // While the plan panel shows the plan, the transcript's plan card is a single line.
-        _model.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(AppModel.PlanPanelVisible)) UpdateTodoCards();
-        };
         _model.Code.MentionRequested += MentionInChat;
         _thinking.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) ScrollIfPinned();
         };
+        InitRunControl();
+        InitWorktreeBar();
+        InitVoice();
+        InitComposer();
+        InitConversationLook();
     }
 
     // MARK: - Session
@@ -130,6 +124,7 @@ public partial class ChatView : UserControl
         set
         {
             if (ReferenceEquals(value, _session)) return;
+            SwitchVoice(value);
             Detach();
             _session = value;
             Attach();
@@ -140,6 +135,7 @@ public partial class ChatView : UserControl
     {
         if (_session is not { } old) return;
         _drafts[old.Id] = (Composer.Text, _attachments.ToList(), _links.ToList());
+        DetachComposer(old);
         old.PropertyChanged -= OnSessionChanged;
         old.Entries.CollectionChanged -= OnEntriesChanged;
         old.PendingGates.CollectionChanged -= OnGatesChanged;
@@ -150,6 +146,9 @@ public partial class ChatView : UserControl
 
     private void Attach()
     {
+        AttachWorktreeBar(_session);
+        // The other chat may be in another project, with other skills (ChatView.SkillLists.cs).
+        ForgetSlashSkills();
         _thinking.Session = _session;
         _phase.Session = _session;
         _files.Session = _session;
@@ -177,38 +176,37 @@ public partial class ChatView : UserControl
         }
         else
         {
-            Composer.Text = "";
+            RestoreDraft(session);
         }
         Composer.CaretIndex = Composer.Text.Length;
+        // What went back to the box while it was closed (not read by a stopped turn, or kept across a quit).
+        PickUpReturnedDraft(session);
+        AttachComposer(session);
 
         UpdateStarter();
-        UpdateTodoCards();
         UpdateGate();
         UpdateComposerState();
         UpdateMeta();
         UpdateSkillsButton();
         UpdateSpark();
         UpdateGoal();
+        UpdateGoalResume();
         UpdateBackgroundBar();
-        UpdateRunningTool();
         UpdateGauge();
         UpdateSensitiveStrip();
-        _pinned = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            _scroller?.ScrollToEnd();
-            // Virtualized rows measure as they appear; a second pass lands on the true bottom.
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () => _scroller?.ScrollToEnd());
-        });
+        // Its newest page, followed at its end (ChatView.Follow.cs).
+        ChatShown();
     }
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
+        OnGoalResumeChanged(e.PropertyName);
         switch (e.PropertyName)
         {
             case nameof(SessionVM.Running):
             case nameof(SessionVM.Stopping):
                 UpdateComposerState();
+                UpdateJumpPill();
                 break;
             case nameof(SessionVM.Preset):
             case nameof(SessionVM.Thinking):
@@ -217,6 +215,9 @@ public partial class ChatView : UserControl
                 break;
             case nameof(SessionVM.Sensitive):
                 UpdateSensitiveStrip();
+                break;
+            case nameof(SessionVM.Loaded):
+                UpdateStarter();
                 break;
             case nameof(SessionVM.RouteId):
                 UpdateSensitiveStrip();
@@ -237,7 +238,9 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.RunningTool):
             // "Waiting for the mouse…" (see SessionVM.ShowMachineWait) rides on the activity line.
             case nameof(SessionVM.Activity):
-                UpdateRunningTool();
+                // A compaction takes no messages: the box says so.
+                UpdateComposerPlaceholder();
+                UpdateJumpPill();
                 break;
         }
     }
@@ -245,26 +248,10 @@ public partial class ChatView : UserControl
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UpdateStarter();
-        if (e.NewItems is { } added && added.OfType<TodosEntryVM>().Any()) UpdateTodoCards();
+        if (e.Action == NotifyCollectionChangedAction.Reset) RowsReplaced();
         PageOnEntriesChanged();
         ScrollIfPinned();
-    }
-
-    /// <summary>The plan card in the transcript shrinks to "Plan updated — 3 of 7 done · Show" while the plan panel is open,
-    /// so the plan isn't shown twice.</summary>
-    private void UpdateTodoCards()
-    {
-        if (_session is null) return;
-        foreach (var card in _session.Entries.OfType<TodosEntryVM>()) card.Compact = _model.PlanPanelVisible;
-    }
-
-    private void ShowTodoCard_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.DataContext is TodosEntryVM card)
-        {
-            _pinned = false;
-            card.Expanded = true;
-        }
+        UpdateJumpPill();
     }
 
     private void OnGatesChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateGate();
@@ -307,15 +294,11 @@ public partial class ChatView : UserControl
     public void RelayoutTranscript()
     {
         if (Transcript.ItemsSource is not { } source) return;
-        var pinned = _pinned;
+        var pinned = _follow.Following;
         var offset = _scroller?.VerticalOffset ?? 0;
         Transcript.ItemsSource = null;
         Transcript.ItemsSource = source;
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            if (pinned) _scroller?.ScrollToEnd();
-            else _scroller?.ScrollToVerticalOffset(offset);
-        });
+        PinWhileSettling(pinned ? null : () => _scroller?.ScrollToVerticalOffset(offset));
     }
 
     // MARK: - Self-test hooks
@@ -373,39 +356,23 @@ public partial class ChatView : UserControl
         if (_scroller is not null) return;
         _scroller = Transcript.Template.FindName("Scroller", Transcript) as ScrollViewer;
         if (_scroller is null) return;
-        _scroller.ScrollChanged += (_, e) =>
-        {
-            // ScrollChanged bubbles: every text box and document inside a row raises its own as it is laid out (its extent
-            // and viewport grow), and taken for the transcript's, each one snapped a pinned transcript back to its end — the
-            // wheel couldn't move a long chat up. Only the transcript's own scroll viewer counts.
-            if (!ReferenceEquals(e.OriginalSource, _scroller)) return;
-            // The user scrolled (the wheel, the scrollbar, a key — even when rows laid out on the way changed the extent in the
-            // same pass, which used to snap a pinned transcript straight back to its end), or only the offset changed: stay put
-            // unless they came back to the bottom (of the newest page).
-            if ((e.VerticalChange != 0 && (ReaderScrolling || MovedAwayFromEnd(e))) || (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0))
-            {
-                _pinned = _scroller.VerticalOffset >= _scroller.ScrollableHeight - 32 && _window is not { IsLive: false };
-                PageOnScroll();
-            }
-            else if (_pinned)
-            {
-                _scroller.ScrollToEnd();
-            }
-        };
-        WatchReaderScrolling(_scroller);
+        // The reader's scrolling told apart from the content growing, and the end pinned while following (TranscriptScrollDriver).
+        _follow.Attach(_scroller);
     }
 
     private bool _scrollQueued;
 
     private void ScrollIfPinned()
     {
-        // A streamed reply changes the transcript many times a second: one scroll per frame is enough.
-        if (!_pinned || _scroller is null || _scrollQueued) return;
+        // A streamed reply changes the transcript many times a second: one look per dispatcher turn is enough.
+        if (!_follow.Following || _scroller is null || _scrollQueued) return;
         _scrollQueued = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _scrollQueued = false;
-            if (_pinned) _scroller?.ScrollToEnd();
+            // Back down at the end while a long reply streams: pages read earlier go now, not when the next row comes.
+            TrimWhileFollowing();
+            _follow.ContentChanged();
         });
     }
 
@@ -413,7 +380,9 @@ public partial class ChatView : UserControl
 
     private void UpdateStarter()
     {
-        var empty = _session is { Entries.Count: 0 };
+        // The starter is for a chat with nothing in it, not one whose timeline is still being read (ChatView.ChatLog.cs).
+        UpdateLoading();
+        var empty = _session is { Entries.Count: 0, Loaded: true };
         Starter.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         Transcript.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         if (!empty || _session is not { } session) return;
@@ -440,18 +409,13 @@ public partial class ChatView : UserControl
             new(Icons.Globe, "Summarise a web page"),
             new(Icons.CheckList, "Plan something with me"),
         };
-        try
-        {
-            var disabled = _model.Config.DisabledSkills;
-            foreach (var skill in _model.Host.Skills(session)
-                         .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
-                         .Take(2))
-                openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // No skills to offer; the general openers stand.
-        }
+        // The skills come from the host's skill lists, read off the UI thread (ChatView.SkillLists.cs): the general openers show at
+        // once, and the skills join them when the list is in (a folder that can't be read offers none).
+        var disabled = _model.Config.DisabledSkills;
+        foreach (var skill in StarterSkills(session)
+                     .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
+                     .Take(2))
+            openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
         return openers;
     }
 
@@ -476,6 +440,8 @@ public partial class ChatView : UserControl
         StopButton.IsEnabled = _session?.Stopping != true;
         StopGlyph.Text = _session?.Stopping == true ? Icons.Stopwatch : Icons.Stop;
         StopButton.ToolTip = _session?.Stopping == true ? "Stopping…" : "Stop the agent (Ctrl+.)";
+        UpdateForceStop();
+        UpdateComposerPlaceholder();
         AttachButton.IsEnabled = !running;
         ModelMenuButton.IsEnabled = !running;
         ThinkingButton.IsEnabled = !running;
@@ -484,19 +450,15 @@ public partial class ChatView : UserControl
 
     private void UpdateSendState()
     {
-        SendButton.IsEnabled = Composer.Text.Trim().Length > 0 || _attachments.Count > 0 || _links.Count > 0;
+        SendButton.IsEnabled = (Composer.Text.Trim().Length > 0 || _attachments.Count > 0 || _links.Count > 0) && !_sendingPictures;
         AddTaskButton.IsEnabled = Composer.Text.Trim().Length > 0 || _links.Count > 0;
     }
 
     private void UpdateMeta()
     {
         if (_session is not { } session) return;
-        PresetGlyph.Text = Icons.ForPreset(session.Preset);
-        PresetText.Text = session.Preset.Label();
-        var fullAccess = session.Preset == PermissionPreset.FullAccess;
-        PresetGlyph.SetResourceReference(TextBlock.ForegroundProperty, fullAccess ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        PresetText.SetResourceReference(TextBlock.ForegroundProperty, fullAccess ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        PresetInfo.ToolTip = session.Preset.Detail();
+        // The preset as an icon (ChatView.ConversationLook.cs): its name and what it means are on hover.
+        UpdatePresetIcon(session.Preset);
 
         // This chat's own model: another chat (another project) may be on another one at the same time.
         var route = _model.Host.ChatRoute(session);
@@ -527,9 +489,6 @@ public partial class ChatView : UserControl
         ProjectInfo.Visibility = session.ProjectName is null ? Visibility.Collapsed : Visibility.Visible;
         ProjectText.Text = session.ProjectName ?? "";
         ProjectInfo.ToolTip = session.WorkspacePath;
-
-        UsageText.Text = session.LastUsage is { } usage ? $"{usage.PromptTokens:N0} in · {usage.CompletionTokens:N0} out" : "";
-        UsageText.Visibility = session.LastUsage is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateGauge()
@@ -550,7 +509,8 @@ public partial class ChatView : UserControl
         var free = Math.Max(0, limit - used);
         Gauge.ToolTip = GaugeText.ToolTip =
             $"{model}: {used:N0} of {limit:N0} tokens used — {free:N0} left. The window comes from {_model.Host.ContextSource(session)}.\n" +
-            $"Auto-compaction starts near {(int)(Vision.Core.Compaction.TriggerFraction * 100)}%; /compact compacts now.";
+            $"Auto-compaction starts near {(int)(Vision.Core.Compaction.TriggerFraction * 100)}%; /compact compacts now." +
+            LastTurnLine(session.LastUsage);
     }
 
     private void UpdateSkillsButton()
@@ -586,17 +546,6 @@ public partial class ChatView : UserControl
         GoalBanner.ToolTip = goal.Text;
     }
 
-    private void UpdateRunningTool()
-    {
-        var tool = _session?.RunningTool;
-        RunningToolLine.Visibility = tool is null ? Visibility.Collapsed : Visibility.Visible;
-        if (tool is null) return;
-        RunningToolText.Text = $"{tool.Label.ToLowerInvariant()} {tool.Preview.Replace('\n', ' ')}";
-        // A click or keystroke waiting its turn at the real mouse says so here, where it can be read in full.
-        if (_session?.Activity is { } activity && activity.StartsWith("Waiting for", StringComparison.Ordinal))
-            RunningToolText.Text += " — " + activity;
-    }
-
     // MARK: - Composer
 
     public void FocusComposer()
@@ -619,6 +568,8 @@ public partial class ChatView : UserControl
         if (!_recalling && _recall is not null) EndRecall();
         UpdateSendState();
         UpdateSlashHints();
+        // The draft on disk, and the cards for the pictures and files the text names by lines (ChatView.Composer.cs).
+        OnComposerTextChangedForComposer();
         // Fix spelling and grammar in what was typed, once the user pauses (never mid-word, never while undoing).
         ScheduleAutoCorrect();
         _gaugeTimer.Stop();
@@ -649,6 +600,8 @@ public partial class ChatView : UserControl
         // Any edit the user makes ends the offer to undo the last correction.
         HideCorrectionNotice();
         if (!_model.Config.AutoCorrectPrompts) return;
+        // Not under words the recognizer is still revising (the send corrects them on the way out).
+        if (DictatingHere) return;
         _autoCorrectTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
         _autoCorrectTimer.Interval = AutoCorrectPause;
         _autoCorrectTimer.Stop();
@@ -808,7 +761,7 @@ public partial class ChatView : UserControl
                 // and folders come back as their full paths, so not while chips wait: they would go twice.
                 if (_session?.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m.IsUser) is { } last && !PastedText.IsLarge(last.Text))
                 {
-                    Composer.Text = last.Text;
+                    Composer.Text = RecallTextOf(last);
                     Composer.CaretIndex = Composer.Text.Length;
                     e.Handled = true;
                 }
@@ -821,21 +774,27 @@ public partial class ChatView : UserControl
     private void Send()
     {
         if (_session is not { } session) return;
+        // Its first message still waits on its worktree (being made, or failed): what was typed stays in the box, and the chat says why.
+        if (session.WorktreeSetup is not null && _model.Host.RefuseWhileWorktreeSetup(session))
+        {
+            ScrollIfPinned();
+            return;
+        }
         // A last correction on the way out, so a prompt typed fast enough to beat the pause is still corrected.
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
+        // Pictures the prompt names by "Attached image:" lines are read first, and Send comes back here (ChatView.Composer.cs).
+        if (WaitsForReferencedPictures(session)) return;
         var text = ComposedText();
+        // A reply being read aloud goes quiet once there is something to send.
+        if (text.Length > 0 || _attachments.Count > 0) StopReading();
         // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
         // 0.21). One that lands after the run ended goes as the next prompt.
         if (session.Running && (text.Length > 0 || _attachments.Count > 0))
         {
-            if (!_model.Host.AcceptsSteering(session.Id))
-            {
-                session.Note("The agent is working on a task from its list, which doesn't take messages — press Ctrl+Enter to queue this after it.");
-                AddToTasks();
-                return;
-            }
-            var steering = _attachments.Select(c => c.Attachment).ToList();
+            // Stopping, a command, or a run that takes no messages (ChatView.StatusReplies.cs).
+            if (SendWhileWorking(session, text)) return;
+            var steering = OutgoingAttachments();
             if (_model.Host.Steer(session.Id, text, steering) is null)
             {
                 session.Note("The agent is still working; what you typed stays in the box.");
@@ -845,8 +804,9 @@ public partial class ChatView : UserControl
             _links.Clear();
             Composer.Clear();
             SlashPopup.IsOpen = false;
-            _pinned = true;
-            ScrollIfPinned();
+            AfterComposerSent(session, text, steering);
+            // Your own message: the newest page, its end in view, following again.
+            JumpToLatest(sent: true);
             return;
         }
         if (text.Length == 0 && _attachments.Count == 0) return;
@@ -858,15 +818,15 @@ public partial class ChatView : UserControl
             ScrollIfPinned();
             return;
         }
-        var payload = _attachments.Select(c => c.Attachment).ToList();
+        var payload = OutgoingAttachments();
         Composer.Clear();
         _attachments.Clear();
         _links.Clear();
         SlashPopup.IsOpen = false;
         EndRecall();
-        _pinned = true;
         _model.Send(text, session, payload);
-        ScrollIfPinned();
+        AfterComposerSent(session, text, payload);
+        JumpToLatest(sent: true);
     }
 
     /// <summary>Whether what was typed goes to the chat's model: a message, or a command that sends the conversation.</summary>
@@ -879,7 +839,9 @@ public partial class ChatView : UserControl
 
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
-        if (_session is { } session) _model.Host.StopSession(session.Id);
+        if (_session is { } session) StopOrForceStop(session);
+        // The reply being read goes quiet, and the one the stop cuts short isn't read when the turn ends.
+        if (_session is { } stopped) StopReading(stopped.Id);
     }
 
     private void AddTask_Click(object sender, RoutedEventArgs e) => AddToTasks();
@@ -899,9 +861,9 @@ public partial class ChatView : UserControl
         _attachments.Clear();
         _links.Clear();
         Composer.Clear();
+        ClearDraftAfterSend(session);
         SlashPopup.IsOpen = false;
-        _pinned = true;
-        ScrollIfPinned();
+        JumpToLatest(sent: true);
     }
 
     /// <summary>
@@ -959,6 +921,7 @@ public partial class ChatView : UserControl
             return;
         }
         _model.Send(suggestion.Text, session);
+        JumpToLatest(sent: true);
     }
 
     // MARK: - Linked files and folders (issue #3)
@@ -996,20 +959,6 @@ public partial class ChatView : UserControl
         PromptPaths.AddLink(_links, full, Directory.Exists);
     }
 
-    private void RemoveLink_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.DataContext is LinkedPath link) _links.Remove(link);
-    }
-
-    private static LinkedPath? LinkOf(object sender) => (sender as FrameworkElement)?.DataContext as LinkedPath;
-
-    private void RevealLinkedPath_Click(object sender, RoutedEventArgs e)
-    {
-        if (LinkOf(sender) is { } link) ShellIntegration.RevealInExplorer(link.Bare);
-    }
-
-    private void CopyLinkedPath_Click(object sender, RoutedEventArgs e) => Copy(LinkOf(sender)?.Path);
-
     // MARK: - Slash hints
 
     /// <summary>Commands and skills matching what's typed, while the draft is a bare "/word".</summary>
@@ -1021,14 +970,11 @@ public partial class ChatView : UserControl
             SlashPopup.IsOpen = false;
             return;
         }
-        if (_slashSkillsRevision != _model.Host.SkillsRevision || _slashSkills.Count == 0)
-        {
-            _slashSkillsRevision = _model.Host.SkillsRevision;
-            _slashSkills = _model.Host.Skills(_session);
-        }
+        // Read off the UI thread, fresh after 30 s and on a bare "/"; these hints show again when it lands (ChatView.SkillLists.cs).
+        var slashSkills = SlashSkills(_session, text);
         var disabled = _model.Config.DisabledSkills;
         var matches = SlashCommand.Catalog.Where(c => c.Usage.StartsWith(text, StringComparison.Ordinal)).ToList();
-        matches.AddRange(_slashSkills
+        matches.AddRange(slashSkills
             .Where(s => s.UserInvocable && !s.Shadowed && !disabled.Contains(s.Id) && ("/" + s.Slug).StartsWith(text, StringComparison.Ordinal))
             .Take(8)
             .Select(s => new SlashCommand.Info("/" + s.Slug + (s.ArgumentHint is { } hint ? " " + hint : ""),
@@ -1110,11 +1056,6 @@ public partial class ChatView : UserControl
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         foreach (var path in dialog.FileNames) Stage(path);
         FocusComposer();
-    }
-
-    private void RemoveAttachment_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.DataContext is ComposerChip chip) _attachments.Remove(chip);
     }
 
     /// <summary>Read a file and queue it; images are re-encoded to PNG so any vision model can read them. A folder — or any
@@ -1229,18 +1170,16 @@ public partial class ChatView : UserControl
     }
 
     /// <summary>
-    /// Attach a picture or files from a paste's data object. Only when there is no plain text to paste instead: copying
-    /// text often also offers a rendered bitmap (rich-text editors do), and pasting prose must never turn into an
-    /// attachment. Ctrl+V with a picture keeps its own path, which prefers the picture over the text.
+    /// Attach a picture or files from a paste's data object, by the same rule as Ctrl+V (ComposerPaste): files win, and a
+    /// picture only when the text beside it is empty or one address — copying text often also offers a rendered bitmap
+    /// (rich-text editors and spreadsheets do), and pasting prose must never turn into an attachment.
     /// </summary>
     private bool AttachFromDataObject(IDataObject? data)
     {
         if (data is null) return false;
         try
         {
-            if (data.GetDataPresent(DataFormats.UnicodeText, autoConvert: true)
-                && data.GetData(DataFormats.UnicodeText, autoConvert: true) is string text && text.Length > 0)
-                return false;
+            if (DataObjectPasteIsText(data)) return false;
 
             if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths)
             {
@@ -1292,20 +1231,6 @@ public partial class ChatView : UserControl
     private IEnumerable<string> SentNames() =>
         _session?.Entries.OfType<MessageEntryVM>().SelectMany(m => m.Attachments).Select(a => a.Name) ?? [];
 
-    private void EditPasted_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.DataContext is not ComposerChip { IsPasted: true } chip) return;
-        var current = chip.Attachment.Digest?.Text ?? TextUtil.Utf8NoBom.GetString(chip.Attachment.Data);
-        if (TextViewerWindow.Edit(Window.GetWindow(this), "Pasted text", current) is not { } edited || edited == current) return;
-        if (edited.Trim().Length == 0)
-        {
-            _attachments.Remove(chip);
-            return;
-        }
-        chip.Attachment = AttachmentReader.Pasted(edited, chip.Name);
-        RefreshChipDeliveries();
-    }
-
     private void ShowAllText_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is MessageEntryVM message)
@@ -1350,6 +1275,8 @@ public partial class ChatView : UserControl
     private bool PasteAttachments()
     {
         if (!_model.Config.PasteAttachmentsEnabled) return false;
+        // A picture wins over the clipboard's text only when the text is empty or one address (ComposerPaste).
+        if (ClipboardPasteIsText()) return false;
 
         // Several items at once: a copy from File Explorer, and some apps, put files on the drop list.
         try
@@ -1469,19 +1396,13 @@ public partial class ChatView : UserControl
     private void ToolHeader_Click(object sender, MouseButtonEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is ToolEntryVM { HasOutput: true, IsFinished: true } tool)
-        {
-            _pinned = false;
             tool.IsExpanded = !tool.IsExpanded;
-        }
     }
 
     private void Compaction_Click(object sender, MouseButtonEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is CompactionEntryVM note)
-        {
-            _pinned = false;
             note.IsExpanded = !note.IsExpanded;
-        }
     }
 
     private void ToolImage_Click(object sender, MouseButtonEventArgs e) => OpenToolImage_Click(sender, e);
@@ -1506,52 +1427,7 @@ public partial class ChatView : UserControl
     }
 
     // MARK: - Pictures in messages and chips
-
-    /// <summary>Where a sent picture is kept with the open chat; null when it is gone.</summary>
-    private string? BadgePicturePath(object sender) =>
-        (sender as FrameworkElement)?.DataContext is AttachmentBadge { HasPreview: true } badge && _session is { } session
-            ? _model.Host.AttachmentStoreFor(session.Id).ImagePath(badge.Preview!)
-            : null;
-
-    /// <summary>A sent picture's thumbnail, decoded off the UI thread; none (just its badge) when the file is gone.</summary>
-    private async void BadgePicture_Loaded(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Border { Child: Image picture } border || border.DataContext is not AttachmentBadge { HasPreview: true } badge) return;
-        if (picture.Source is not null) return;
-        var image = BadgePicturePath(sender) is { } path ? await ImageThumbnails.LoadAsync(path, ImageThumbnails.MessageEdge) : null;
-        // Its row may have been reused for another message meanwhile.
-        if (!ReferenceEquals(border.DataContext, badge)) return;
-        if (image is null) border.Visibility = Visibility.Collapsed;
-        else picture.Source = image;
-    }
-
-    private void BadgePicture_Click(object sender, MouseButtonEventArgs e) => OpenBadgePicture_Click(sender, e);
-
-    private void OpenBadgePicture_Click(object sender, RoutedEventArgs e)
-    {
-        if (BadgePicturePath(sender) is { } path) ImageViewerWindow.Show(Window.GetWindow(this), path);
-    }
-
-    private void CopyBadgePicture_Click(object sender, RoutedEventArgs e)
-    {
-        if (BadgePicturePath(sender) is { } path) ImageClipboard.CopyFile(path);
-    }
-
-    private static ComposerChip? PictureChipOf(object sender) =>
-        (sender as FrameworkElement)?.DataContext is ComposerChip { IsImage: true } chip ? chip : null;
-
-    private void ChipPicture_Click(object sender, MouseButtonEventArgs e) => OpenChipPicture_Click(sender, e);
-
-    private void OpenChipPicture_Click(object sender, RoutedEventArgs e)
-    {
-        if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image)
-            ImageViewerWindow.Show(Window.GetWindow(this), image, chip.Name);
-    }
-
-    private void CopyChipPicture_Click(object sender, RoutedEventArgs e)
-    {
-        if (PictureChipOf(sender) is { } chip && ImageTools.Load(chip.Attachment.Data) is { } image) ImageClipboard.Copy(image);
-    }
+    // (The cards in the composer and under sent messages, with their Enlarge, Copy Image and Save Image…: ChatView.Composer.cs.)
 
     private static ToolEntryVM? ToolOf(object sender) => (sender as FrameworkElement)?.DataContext as ToolEntryVM;
 
@@ -1667,7 +1543,7 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(SessionVM.Running) or nameof(SessionVM.Stopping) or nameof(SessionVM.Activity)
-            or nameof(SessionVM.Reasoning) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Retry))
+            or nameof(SessionVM.Reasoning) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Retry) or nameof(SessionVM.StreamingId))
             Refresh();
     }
 
@@ -1676,8 +1552,8 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void Refresh()
     {
         var session = _session;
-        // A running tool card already shows its own spinner.
-        IsVisible = session is { Running: true } && session.RunningTool is null;
+        // One steady row while no reply streams: it names the call running (whose card isn't drawn) instead of coming and going.
+        IsVisible = session is { Running: true, StreamingId: null };
         if (IsVisible) _timer.Start(); else _timer.Stop();
         UpdateText();
     }
@@ -1692,6 +1568,8 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void UpdateText()
     {
         if (_session is not { } session) return;
+        // A retry's line wraps (cut short it lost the countdown and the attempt); every other headline is one line.
+        Wraps = session.Retry is not null && !session.Stopping;
         if (session.Stopping) Headline = "Stopping…";
         else if (session.Retry is { } retry)
         {
@@ -1700,55 +1578,11 @@ public sealed partial class ThinkingFooter : ObservableObject
             Headline = $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
         }
         else if (session.Activity is { } activity) Headline = activity;
+        else if (session.RunningTool is { } tool) Headline = ToolLine(tool, DateTimeOffset.Now);
         else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
-            Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s";
-        else Headline = "Working…";
+            Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s" + session.QuietSuffix(DateTimeOffset.Now);
+        else Headline = "Working…" + session.QuietSuffix(DateTimeOffset.Now);
         var reasoning = session.Reasoning;
         Tail = reasoning.Length == 0 ? null : TextUtil.Suffix(reasoning, 400).Replace('\n', ' ').Trim();
-    }
-}
-
-/// <summary>The "Files changed" chips at the end of the transcript.</summary>
-public sealed partial class FilesFooter : ObservableObject
-{
-    private SessionVM? _session;
-
-    public ObservableCollection<ChangedFileChip> Files { get; } = [];
-    [ObservableProperty] private bool _isVisible;
-
-    public SessionVM? Session
-    {
-        get => _session;
-        set
-        {
-            if (_session is not null) _session.ChangedFiles.CollectionChanged -= OnChanged;
-            _session = value;
-            if (_session is not null) _session.ChangedFiles.CollectionChanged += OnChanged;
-            Rebuild();
-        }
-    }
-
-    private void OnChanged(object? sender, NotifyCollectionChangedEventArgs e) => Rebuild();
-
-    private void Rebuild()
-    {
-        Files.Clear();
-        if (_session is { } session)
-        {
-            foreach (var change in session.ChangedFiles)
-            {
-                var name = session.WorkspacePath is { } root && change.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
-                    ? Path.GetRelativePath(root, change.Path)
-                    : Path.GetFileName(change.Path);
-                var (key, fallback, label) = change.Kind switch
-                {
-                    FileChangeKind.Created => ("SystemFillColorSuccessBrush", Colors.SeaGreen, "created"),
-                    FileChangeKind.Deleted => ("SystemFillColorCriticalBrush", Colors.IndianRed, "deleted"),
-                    _ => ("SystemFillColorCautionBrush", Colors.DarkOrange, "modified"),
-                };
-                Files.Add(new ChangedFileChip(change.Path, name, ThemeService.Brush(key, fallback), $"{change.Path} — {label}"));
-            }
-        }
-        IsVisible = Files.Count > 0;
     }
 }

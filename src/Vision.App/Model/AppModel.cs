@@ -12,7 +12,7 @@ namespace Vision.App.Model;
 public enum WorkspaceMode { Chat, Code, Agent, Automations }
 
 /// <summary>Settings pages. (<see cref="Spark"/> is the "Model servers" page: the Spark Swapper boxes.)</summary>
-public enum SettingsTab { General, Models, Spark, Skills, Plugins, Editor, Guardian, ImportExport, ClaudeCode, Mcp }
+public enum SettingsTab { General, Themes, Models, Spark, Skills, Plugins, Editor, Guardian, ImportExport, ClaudeCode, Mcp, Integrations }
 
 public enum SkillsAction { Generate, Import, NewManual }
 
@@ -96,6 +96,10 @@ public sealed partial class AppModel : ObservableObject
         // The agent's file writes drive the editor's live reload.
         Host.OnFilesChanged = changes => Code.ApplyExternalChanges(changes);
         Code.ImageRequested += path => ImageRequested?.Invoke(path);
+        // The open project follows a chat into its first message's worktree; an archived chat's place goes to the next one.
+        InitWorktrees();
+        // Deleting the chat on screen opens the next one the way a click does (AppModel.Responsiveness.cs).
+        InitResponsiveness();
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
@@ -104,6 +108,8 @@ public sealed partial class AppModel : ObservableObject
         Host.StartAutomations(tick: Vision.App.SelfTest.Current is null);
         // The local API server (Settings › General), when it is switched on: the primary model on loopback.
         Host.StartApiServer();
+        // Voice input and reading aloud (Settings › General › Voice).
+        InitVoice(dispatcher);
     }
 
     public bool IsChatMode => Mode == WorkspaceMode.Chat;
@@ -114,16 +120,22 @@ public sealed partial class AppModel : ObservableObject
     public SessionVM? SelectedSession => Host.Selected;
     public bool NeedsSetup => !Config.WizardCompleted || !Config.IsConfigured;
 
-    partial void OnModeChanged(WorkspaceMode value) => Config.LastMode = value switch
+    partial void OnModeChanged(WorkspaceMode value)
     {
-        WorkspaceMode.Code => "code",
-        WorkspaceMode.Agent => "agent",
-        WorkspaceMode.Automations => "automations",
-        _ => "chat",
-    };
+        Config.LastMode = value switch
+        {
+            WorkspaceMode.Code => "code",
+            WorkspaceMode.Agent => "agent",
+            WorkspaceMode.Automations => "automations",
+            _ => "chat",
+        };
+        // Code mode comes on screen at the open project (AppModel.Responsiveness.cs).
+        FollowProjectIntoCodeMode(value);
+    }
 
     public void Start()
     {
+        StartRunControl();
         StartGuardian();
         // The MCP servers that are on connect now, so their tools are there for the first turn.
         Host.StartMcp();
@@ -133,6 +145,8 @@ public sealed partial class AppModel : ObservableObject
         // on purpose does not.
         Host.ResumeQueueIfNeeded();
         StartDispatchWatch();
+        // After a long sleep, streams that were open are cut and retried at once.
+        StartHealth();
     }
 
     // MARK: - Projects
@@ -152,7 +166,8 @@ public sealed partial class AppModel : ObservableObject
 
     /// <summary>Adopt a folder as the project: it becomes the agent's working directory, the
     /// permission boundary, and the root of the file tree.</summary>
-    public void OpenProject(string path, bool activateSession = true)
+    /// <param name="remember">Put it in Open Recent (not a chat's worktree folder, which the project only follows).</param>
+    public void OpenProject(string path, bool activateSession = true, bool remember = true)
     {
         path = Path.GetFullPath(path);
         if (!Directory.Exists(path))
@@ -162,9 +177,11 @@ public sealed partial class AppModel : ObservableObject
             return;
         }
         Project = path;
-        Config.TouchProject(path);
+        if (remember) Config.TouchProject(path);
         Host.AdoptProject(path);
-        Code.Open(path);
+        // Re-rooted only while code mode is showing: a sidebar click in another mode keeps its terminals and editors
+        // (AppModel.Responsiveness.cs).
+        if (Mode == WorkspaceMode.Code) Code.Open(path);
 
         if (!activateSession) return;
         // Return to this project's most recent chat rather than piling up empty ones.
@@ -194,14 +211,22 @@ public sealed partial class AppModel : ObservableObject
 
     public void Select(string? id)
     {
+        // The chat being left has its last changes written now, not after the delay.
+        if (Host.SelectedId is { } previous && previous != id) Host.Log.Flush(previous);
         Host.SelectedId = id;
         if (Host.Selected is not { } session) return;
-        Host.Hydrate(session);
+        // A long chat is read off the UI thread and lands in one change; a short one is there at once.
+        Host.HydrateAsync(session);
+        // Opened: an error it ended in has been seen.
+        Host.NoteOpened(session);
+        // The chats opened longest ago let their timelines go (the most recent few keep theirs).
+        Host.RememberOpened(session);
         // Make sure the context gauge has a number before the user asks.
         Host.EnsureContextProbe();
         // Following a chat into its project keeps both modes in step. (A chat without a project has none to follow; its
         // scratch folder is not a project.)
-        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd)) OpenProject(cwd, activateSession: false);
+        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd))
+            OpenProject(cwd, activateSession: false, remember: Host.WorktreeFor(session.Id) is null);
     }
 
     public SessionVM NewChat()
@@ -209,8 +234,10 @@ public sealed partial class AppModel : ObservableObject
         // A chat started in Code mode is a Code chat, so it takes that section's preset (which follows the default
         // unless Code mode has been given one of its own).
         var session = Mode == WorkspaceMode.Code
-            ? Host.NewSession(Project, Config.PresetFor(PresetSection.Code))
+            ? Host.NewSession(NewCodeChatFolder(), Config.PresetFor(PresetSection.Code))
             : Host.NewSession(Project);
+        // Only a Code mode chat is a code chat (one that Use worktree gives a worktree of its own).
+        Host.SetBucket(session, Mode == WorkspaceMode.Code && session.WorkspacePath is not null);
         Host.EnsureContextProbe();
         return session;
     }
@@ -238,7 +265,11 @@ public sealed partial class AppModel : ObservableObject
 
     public void StopSelected()
     {
-        if (SelectedSession is { Running: true } session) Host.StopSession(session.Id);
+        var hushing = SelectedSession is { Running: true } running ? running.Id : null;
+        // A first message waiting on git for its worktree stops too (it comes back to the box once git is done).
+        if (SelectedSession is { } session && (session.Running || session.WorktreeSetup is WorktreeSetup.Creating)) Host.StopSession(session.Id);
+        // Ctrl+. also silences a reply being read, even with nothing running; the reply a stopped turn cuts short isn't read.
+        Voice.SpeechReader.Shared.Stop(hushing);
     }
 
     public void StopAll() => Host.StopAll();
@@ -247,18 +278,16 @@ public sealed partial class AppModel : ObservableObject
     public void Shutdown()
     {
         _dispatchTimer?.Stop();
+        StopHealth();
+        ShutdownVoice();
         Host.Shutdown();
     }
 
     /// <summary>Anything working — a turn, a queue task, or a background agent.</summary>
     public bool AnythingRunning => Host.AnythingRunning;
 
-    /// <summary>Jump to a chat by id (the queue's "Open chat").</summary>
-    public void OpenSession(string id)
-    {
-        Mode = WorkspaceMode.Chat;
-        Select(id);
-    }
+    /// <summary>Jump to a chat by id (the queue's "Open chat"), in the mode that lists it.</summary>
+    public void OpenSession(string id) => Reveal(id);
 
     // MARK: - Windows
 
@@ -268,7 +297,7 @@ public sealed partial class AppModel : ObservableObject
         BedrockGuideRequested?.Invoke(page, route);
     /// <summary>"Connect my Spark Swapper": paste a connection code (or sign in with an address and login).</summary>
     public void ShowSwapperGuide(bool login = false) => SwapperGuideRequested?.Invoke(login);
-    /// <summary>"Connect a subscription plan": GLM, Kimi, Qwen or OpenAI.</summary>
+    /// <summary>"Connect a subscription plan": GLM, Kimi, Qwen, DeepSeek, OpenAI, Anthropic, Fireworks AI or DigitalOcean.</summary>
     public void ShowPlanGuide(string? plan = null) => PlanGuideRequested?.Invoke(plan);
     public void ShowMemory() => MemoryRequested?.Invoke();
     /// <summary>Open the Rewind window for <paramref name="session"/> (at a turn and file, or its newest).</summary>

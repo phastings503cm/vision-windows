@@ -429,6 +429,132 @@ public sealed class KeeperImportTests : IDisposable
         foreach (var secret in Secrets) Assert.DoesNotContain(secret, text);
     }
 
+    // MARK: - Typed records (Keeper's "fields" / "custom" arrays)
+
+    /// <summary>The Mac's "Typed record" (KeeperImportTests.swift): login, password, URL and code in "fields", a labelled field
+    /// in "custom", and a file reference that is left out.</summary>
+    private const string TypedExport = """
+        {
+          "records": [
+            {
+              "title": "Typed record",
+              "$type": "login",
+              "fields": [
+                {"type": "login", "value": ["typed-user"]},
+                {"type": "password", "value": ["fake-pass-3"]},
+                {"type": "url", "value": ["https://typed.example.com"]},
+                {"type": "oneTimeCode", "value": ["otpauth://totp/Typed:typed-user?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA512&period=60"]},
+                {"type": "fileRef", "value": ["ignored-uid"]}
+              ],
+              "custom": [{"type": "text", "label": "Account number", "value": ["42"]}]
+            }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void ReadsATypedRecord()
+    {
+        var export = KeeperReader.Parse(TypedExport);
+        Assert.Empty(export.Problems);
+        var typed = Assert.Single(export.Records);
+        Assert.Equal(("Typed record", "login", "typed-user", "https://typed.example.com"), (typed.Title, typed.Type, typed.Login, typed.Url));
+        Assert.Equal(CredentialVault.Fingerprint("fake-pass-3"), typed.Password!.Fingerprint);
+        Assert.True(TotpSecret.TryParse(Assert.Single(typed.OneTimeCodes).Reveal(), out var code, out _));
+        Assert.Equal((TotpAlgorithm.Sha512, 60), (code!.Algorithm, code.Period));
+        var field = Assert.Single(typed.Fields); // the file reference is not a field
+        Assert.Equal(("Account number", "42"), (field.Label, field.Value.Reveal()));
+    }
+
+    [Fact]
+    public void ATypedRecordComesInAsPasswordCodeAndNotes()
+    {
+        var vault = Vault();
+        var plan = KeeperImportPlan.Build(KeeperReader.Parse(TypedExport), vault);
+        Assert.Equal([("TYPED_RECORD", VaultKind.Password), ("TYPED_RECORD_TOTP", VaultKind.OneTimeCode), ("TYPED_RECORD_NOTES", VaultKind.Other)],
+            plan.Items.Select(i => (i.Name, i.Kind)));
+        Assert.Equal("Account number: 42", plan.Items[2].Value.Reveal());
+        Assert.Equal("6 digits every 60 s · Typed", plan.Items[1].Detail);
+        var result = KeeperImporter.Import(plan, plan.Items.Select(i => i.Id), vault);
+        Assert.Equal(["TYPED_RECORD", "TYPED_RECORD_TOTP", "TYPED_RECORD_NOTES"], result.Added);
+        Assert.Equal(("typed-user", "https://typed.example.com"), (vault.Entry("TYPED_RECORD")!.Username, vault.Entry("TYPED_RECORD")!.Url));
+        Assert.Equal("fake-pass-3", vault.Value(vault.Entry("TYPED_RECORD")!.Id));
+
+        var words = string.Join("\n", plan.Items.Select(i => i.ToString() + i.Detail + i.Description)) + result.Summary + File.ReadAllText(vault.MetadataPath);
+        Assert.DoesNotContain("fake-pass-3", words);
+        Assert.DoesNotContain("GEZDGNBVGY3TQOJQ", words);
+    }
+
+    // MARK: - The same credential under another name
+
+    [Fact]
+    public void AReusedPasswordOnAnotherSiteIsNotADuplicate()
+    {
+        // KeeperImportTests.testAReusedPasswordOnAnotherSiteIsNotADuplicate
+        var vault = Vault();
+        vault.Add("NETFLIX", "reused-pass", VaultKind.Password, username: "me@example.com");
+        var export = KeeperReader.Parse("""
+            [
+              {"title":"Hulu","login":"me@example.com","password":"reused-pass"},
+              {"title":"Netflix","login":"me@example.com","password":"reused-pass"}
+            ]
+            """);
+        var plan = KeeperImportPlan.Build(export, vault);
+        Assert.Equal([("HULU", KeeperItemStatus.New), ("NETFLIX", KeeperItemStatus.AlreadyInVault)], plan.Items.Select(i => (i.Name, i.Status)));
+        Assert.Equal("Already in the vault", KeeperImportPlan.Outcome(plan.Items[1], OpenClawConflict.KeepBoth));
+    }
+
+    [Fact]
+    public void TheSameLoginForTheSameSiteUnderAnotherNameIsAlreadyThere()
+    {
+        var vault = Vault();
+        vault.Add("MAIL", "fake-mail-pass", VaultKind.Password, username: "Pat@Example.com", url: "https://mail.example.com");
+        var export = KeeperReader.Parse("""
+            [
+              {"title":"Webmail","login":"pat@example.com","password":"fake-mail-pass","login_url":"https://mail.example.com",
+               "custom_fields":{"$oneTimeCode":"otpauth://totp/Mail:pat?secret=JBSWY3DPEHPK3PXP"}},
+              {"title":"Other webmail","login":"someone-else@example.com","password":"fake-mail-pass","login_url":"https://mail.example.com"}
+            ]
+            """);
+        var plan = KeeperImportPlan.Build(export, vault);
+        Assert.Equal(
+            [("MAIL", KeeperItemStatus.AlreadyInVault), ("MAIL_TOTP", KeeperItemStatus.New), ("OTHER_WEBMAIL", KeeperItemStatus.New)],
+            plan.Items.Select(i => (i.Name, i.Status)));
+        Assert.Equal("Already in the vault as MAIL", KeeperImportPlan.Outcome(plan.Items[0], OpenClawConflict.KeepBoth));
+        Assert.False(KeeperImportPlan.WouldImport(plan.Items[0], OpenClawConflict.Replace));
+
+        // The code comes in beside the password it belongs to; the password isn't stored twice.
+        var result = KeeperImporter.Import(plan, plan.Items.Select(i => i.Id), vault);
+        Assert.Equal(["MAIL_TOTP", "OTHER_WEBMAIL"], result.Added);
+        Assert.Equal(["MAIL"], result.AlreadyThere);
+        Assert.Null(vault.Entry("WEBMAIL"));
+        // Planned again, everything is where it was put.
+        Assert.All(KeeperImportPlan.Build(export, vault).Items, i => Assert.Equal(KeeperItemStatus.AlreadyInVault, i.Status));
+
+        // A name with a number counts as the same site too ("Gmail" → GMAIL_2).
+        vault.Add("GMAIL_2", "fake-gmail", VaultKind.Password);
+        var gmail = KeeperImportPlan.Build(KeeperReader.Parse("""[{"title":"Gmail","password":"fake-gmail"}]"""), vault);
+        Assert.Equal(("GMAIL_2", KeeperItemStatus.AlreadyInVault), (gmail.Items[0].Name, gmail.Items[0].Status));
+    }
+
+    // MARK: - Agent access
+
+    [Fact]
+    public void NotesAreKeptFromTheAgent()
+    {
+        var vault = Vault();
+        var plan = KeeperImportPlan.Build(KeeperReader.ReadFile(Fixture("keeper-export.json")), vault);
+        KeeperImporter.Import(plan, plan.Items.Select(i => i.Id), vault, VaultAccess.Allowed);
+
+        var notes = vault.All.Where(e => e.Name.EndsWith("_NOTES", StringComparison.Ordinal)).ToList();
+        Assert.Equal(4, notes.Count);
+        Assert.All(notes, e => Assert.Equal(VaultAccess.Never, e.Access));
+        Assert.All(notes, e => Assert.EndsWith("— kept from the agent", e.Description));
+        Assert.All(vault.All.Except(notes), e => Assert.Equal(VaultAccess.Allowed, e.Access));
+        // They are not offered to the model at all.
+        Assert.DoesNotContain("_NOTES", VaultPrompt.Section(vault.All));
+    }
+
     private sealed class CountingStore : ISecretBlobStore
     {
         private byte[]? _data;

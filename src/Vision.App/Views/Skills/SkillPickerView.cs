@@ -9,7 +9,7 @@ namespace Vision.App.Views.Skills;
 
 /// <summary>The composer's Skills popup: pick, by hand, the skills this chat uses (their
 /// instructions go into the prompt), and choose whether the model may also pick skills itself.</summary>
-public sealed class SkillPickerView : UserControl
+public sealed partial class SkillPickerView : UserControl
 {
     private readonly AppModel _model;
     private readonly SessionVM _session;
@@ -85,8 +85,8 @@ public sealed class SkillPickerView : UserControl
 
         Loaded += (_, _) =>
         {
-            _skills = _model.Host.Skills(_session);
-            Rebuild();
+            // Read off the UI thread, once per open; a spinner shows until it lands (SkillPickerView.Loading.cs).
+            _ = LoadAsync();
             _search.Focus();
         };
         PreviewKeyDown += (_, e) =>
@@ -144,6 +144,7 @@ public sealed class SkillPickerView : UserControl
             || s.Description.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
 
         _list.Children.Clear();
+        if (ShowReading()) return;
         if (visible.Count == 0)
         {
             var empty = new StackPanel { Margin = new Thickness(24), HorizontalAlignment = HorizontalAlignment.Center };

@@ -139,6 +139,9 @@ public static class GuardianProxyRefusals
         // The Mac's one line: "Guardian spend limit reached. <Guardian's sentence> Spend today: $5.01 of $5.00 — resets …".
         var message = GuardianRefusalText.For(error).OneLine();
         var retryable = error.Status == 429 && error.Code is null or "rate_limited";
+        // A slow-down that says for how long: waited out that long (and by every chat on the route, see OpenAiClient).
+        if (retryable && error.RetryAfter is { } wait)
+            return LlmException.Throttled(error.Status, wait > RequestRetry.LongestHint ? RequestRetry.LongestHint : wait, body, message);
         return LlmException.Rejected(error.Status, message, body, permanent: !retryable);
     }
 }

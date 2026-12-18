@@ -100,6 +100,10 @@ public sealed partial class OpenAiClient : IProviderClient
         {
             try
             {
+                // A server that runs only a few requests at once: wait for a slot here, where Stop ends the wait and no
+                // network timer is counting it. Then, if another chat on this route was just told to slow down, wait with it.
+                using var slot = await ModelRequestGate.Shared.AcquireAsync(Profile, request.OnSlotWait, cts.Token).ConfigureAwait(false);
+                if (WhileCoolingDown(Profile) is { } cooling) throw cooling;
                 var result = await RunTurnAsync(request,
                     delta => channel.Writer.TryWrite(new LlmStreamEvent.Text(delta)),
                     delta => channel.Writer.TryWrite(new LlmStreamEvent.Reasoning(delta)),
@@ -208,28 +212,6 @@ public sealed partial class OpenAiClient : IProviderClient
         return new ModelInfo(resolved, limit, maxOut, served);
     }
 
-    /// <summary>SGLang-specific metadata routes. They live at the server root, but the base URL
-    /// usually ends in /v1 (and behind a proxy the root may belong to something else entirely,
-    /// which answers HTML — ignored), so try both.</summary>
-    private async Task<int?> SglangContextLengthAsync(CancellationToken cancellationToken)
-    {
-        var root = StrippingV1(Profile.BaseUrl);
-        string[] candidates =
-        [
-            Profile.Endpoint("get_model_info"), root + "/get_model_info",
-            Profile.Endpoint("get_server_info"), root + "/get_server_info",
-        ];
-        foreach (var candidate in candidates)
-        {
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var url)) continue;
-            var obj = await GetJsonAsync(url, TimeSpan.FromSeconds(6), cancellationToken).ConfigureAwait(false);
-            if (obj is null) continue;
-            if (JsonNumbers.Positive(obj, "context_len") is { } a) return a;
-            if (JsonNumbers.Positive(obj, "context_length") is { } b) return b;
-        }
-        return null;
-    }
-
     private async Task<JsonObject?> GetJsonAsync(Uri url, TimeSpan timeout, CancellationToken cancellationToken)
     {
         try
@@ -334,10 +316,12 @@ public sealed partial class OpenAiClient : IProviderClient
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         ApplyHeaders(req);
 
+        // On the network from here: cut with every other request after a long sleep (ModelRequests.CancelAllInFlight).
+        using var inflight = ModelRequests.Track(cancellationToken);
         HttpResponseMessage response;
         try
         {
-            response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, inflight.Token)
                 .ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
@@ -346,9 +330,9 @@ public sealed partial class OpenAiClient : IProviderClient
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
-            // Not our Stop: the connect timed out or the system dropped the request — worth a retry,
-            // not a reason to halt a queue.
-            throw LlmException.Connection("the request timed out", ex);
+            // Not our Stop: the connect timed out or the system dropped the request (or the PC woke from a long
+            // sleep) — worth a retry, not a reason to halt a queue.
+            throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
         }
 
         using (response)
@@ -359,7 +343,12 @@ public sealed partial class OpenAiClient : IProviderClient
                 var code = (int)response.StatusCode;
                 // Guardian's proxy says no in its own words (401 sign-in, 402 budget, 403 role, 429 slow down).
                 if (GuardianProxyRefusals.From(Profile, code, body, response.Headers) is { } refusal)
-                    throw GuardianProxyRefusals.ToLlmException(refusal, body);
+                {
+                    var refused = GuardianProxyRefusals.ToLlmException(refusal, body);
+                    // Guardian asked for a pause: every chat on this route waits with this one.
+                    if (refused.RetryAfter is { } pause) RouteCooldown.Shared.HoldFor(RouteCooldown.Key(Profile), pause, code, body);
+                    throw refused;
+                }
                 // DeepSeek (thinking, with tools) wants every earlier turn's reasoning back. When a turn's stand-in isn't taken,
                 // this one turn goes without thinking — where nothing has to come back — rather than failing the chat.
                 if (!isRetry && code == 400 && KnownProviders.Of(Profile) == KnownProvider.DeepSeek && DeepSeekErrors.WantsReasoningBack(body)
@@ -412,8 +401,11 @@ public sealed partial class OpenAiClient : IProviderClient
                     throw LlmException.Overflow(0, "Z.ai: prompt too long (1261)");
                 if (code == 400 && TotalSizeCap().IsMatch(body)) throw LlmException.Overflow(0, TextUtil.Prefix(ParameterRejection.Text(body), 160));
                 // A provider error that means something specific (Z.ai's "no balance" 429 is not a rate limit).
-                if (ProviderExplanation(code, body, RequestModel(request)) is { } explained)
-                    throw LlmException.Rejected(code, explained.Message, body, explained.Permanent);
+                var explained = ProviderExplanation(code, body, RequestModel(request));
+                if (explained is { Permanent: true }) throw LlmException.Rejected(code, explained.Message, body, permanent: true);
+                // "Slow down" (with how long, or a used-up quota): every chat on this route and key waits too.
+                if (ThrottleAndHold(Profile, code, HeaderMap(response), body, explained?.Message) is { } throttled) throw throttled;
+                if (explained is not null) throw LlmException.Rejected(code, explained.Message, body, explained.Permanent);
                 throw LlmException.Http(code, body);
             }
 
@@ -422,39 +414,70 @@ public sealed partial class OpenAiClient : IProviderClient
             Stream stream;
             try
             {
-                stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                stream = await response.Content.ReadAsStreamAsync(inflight.Token).ConfigureAwait(false);
             }
             catch (HttpRequestException ex)
             {
                 throw LlmException.Connection(ex.Message, ex);
             }
-
-            // StreamReader assembles whole lines from raw bytes, so UTF-8 sequences split across
-            // network chunks never break.
-            using var reader = new StreamReader(stream, TextUtil.Utf8NoBom, detectEncodingFromByteOrderMarks: false);
-            using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            while (true)
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
-                idle.CancelAfter(IdleTimeout);
-                string? line;
-                try
+                throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
+            }
+
+            // Once the reply has started, a stream that goes quiet for StreamIdleLimit (longer on a server that needed it)
+            // is cut here and retried, on the wall clock. Before the first output the long per-line timer alone applies:
+            // that silence is the prefill.
+            var idleKey = IdleKey(Profile);
+            var quietLimit = IdleLimits.Limit(idleKey, StreamIdleLimit);
+            if (quietLimit > IdleTimeout) quietLimit = IdleTimeout;
+            var quiet = new StreamIdleWatch(quietLimit);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(inflight.Token);
+            using var stopWatching = new CancellationTokenSource();
+            _ = quiet.WatchAsync(() => CancelQuietly(idle), stopWatching.Token);
+            try
+            {
+                // StreamReader assembles whole lines from raw bytes, so UTF-8 sequences split across
+                // network chunks never break.
+                using var reader = new StreamReader(new TouchingStream(stream, quiet.Touch), TextUtil.Utf8NoBom, detectEncodingFromByteOrderMarks: false);
+                while (true)
                 {
-                    line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(IdleTimeout);
+                    string? line;
+                    try
+                    {
+                        line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                                               && (ex is OperationCanceledException || ex is IOException or HttpRequestException && idle.IsCancellationRequested))
+                    {
+                        // Not our Stop: cut after a long sleep, by the mid-reply watchdog, or by the prefill timer.
+                        if (inflight.CutForWake) throw LlmException.Connection(ModelRequests.WakeReason, ex);
+                        if (quiet.DidFire)
+                        {
+                            // The retry gets longer: this server may be one that holds a long tool call back until it's whole.
+                            IdleLimits.Lengthen(idleKey, quietLimit);
+                            throw LlmException.Sse($"{SilentStreamPrefix} {(long)Math.Round(quietLimit.TotalSeconds, MidpointRounding.AwayFromZero)} s after the reply started");
+                        }
+                        throw LlmException.Sse($"no data from the server for {(int)IdleTimeout.TotalSeconds} s");
+                    }
+                    catch (IOException ex)
+                    {
+                        throw LlmException.Sse(ex.Message);
+                    }
+                    catch (HttpRequestException ex)
+                    {
+                        throw LlmException.Sse(ex.Message);
+                    }
+                    if (line is null) break;
+                    ParseLine(line, state, onText, onReasoning);
+                    // Output has started (not just a role header or a keep-alive): from now on, silence counts.
+                    if (state.Text.Length > 0 || state.Reasoning.Length > 0 || state.Pending.Count > 0) quiet.Arm();
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw LlmException.Sse($"no data from the server for {(int)IdleTimeout.TotalSeconds} s");
-                }
-                catch (IOException ex)
-                {
-                    throw LlmException.Sse(ex.Message);
-                }
-                catch (HttpRequestException ex)
-                {
-                    throw LlmException.Sse(ex.Message);
-                }
-                if (line is null) break;
-                ParseLine(line, state, onText, onReasoning);
+            }
+            finally
+            {
+                stopWatching.Cancel();
             }
 
             var status = (int)response.StatusCode;
@@ -462,7 +485,7 @@ public sealed partial class OpenAiClient : IProviderClient
             // (or a JSON error).
             if (!state.SawData && state.OtherBody.Length > 0)
             {
-                ParsePlainBody(state.OtherBody.ToString(), state, status, onText);
+                ParsePlainBody(state.OtherBody.ToString(), state, status, onText, onReasoning);
                 if (state.Finish is null)
                 {
                     // Something answered, but not a model (a proxy's HTML page, a wrong base URL):
@@ -659,8 +682,9 @@ public sealed partial class OpenAiClient : IProviderClient
         if (JsonArgs.String(first, "finish_reason") is { } fr) state.Finish = fr;
     }
 
-    /// <summary>A plain (non-streamed) JSON reply: a completion, or an error.</summary>
-    internal static void ParsePlainBody(string body, StreamState state, int status, Action<string> onText)
+    /// <summary>A plain (non-streamed) JSON reply: a completion, or an error. Its reasoning is kept like a stream's (it goes
+    /// back to the services that want it, and shows under Thinking…).</summary>
+    internal static void ParsePlainBody(string body, StreamState state, int status, Action<string> onText, Action<string> onReasoning)
     {
         JsonObject? obj;
         try
@@ -679,6 +703,11 @@ public sealed partial class OpenAiClient : IProviderClient
         }
         if (obj["choices"] is not JsonArray { Count: > 0 } choices || choices[0] is not JsonObject first
             || first["message"] is not JsonObject msg) return;
+        if ((JsonArgs.String(msg, "reasoning_content") ?? JsonArgs.String(msg, "reasoning")) is { Length: > 0 } reasoning)
+        {
+            if (state.Reasoning.Length < 400_000) state.Reasoning.Append(reasoning);
+            onReasoning(reasoning);
+        }
         if (JsonArgs.String(msg, "content") is { Length: > 0 } content)
         {
             state.Text.Append(content);
@@ -801,11 +830,13 @@ public sealed partial class OpenAiClient : IProviderClient
                     }
                     // Kimi (thinking): an assistant message that called tools must carry its reasoning; DeepSeek wants every
                     // assistant message's. One rebuilt from text (a relaunch, compaction, another model's turn) no longer has
-                    // it: a short stand-in keeps the request valid (DeepSeek refuses an empty one).
+                    // it: a short stand-in keeps the request valid (DeepSeek refuses an empty one). Z.ai and Fireworks get back
+                    // only what was kept (a stand-in only once their own refusal taught it).
                     if (echo)
                     {
                         if (ReasoningEcho.Reasoning(m.ProviderState) is { } reasoning) msg["reasoning_content"] = reasoning;
-                        else if ((m.ToolCalls is { Count: > 0 } || everyTurn) && !thinkingOff) msg["reasoning_content"] = ReasoningEcho.Placeholder;
+                        else if ((rules.EchoStandIn || learned?.EchoReasoning == true) && (m.ToolCalls is { Count: > 0 } || everyTurn) && !thinkingOff)
+                            msg["reasoning_content"] = ReasoningEcho.Placeholder;
                     }
                     messages.Add(msg);
                     break;
@@ -959,12 +990,21 @@ public sealed partial class OpenAiClient : IProviderClient
                     body["reasoning_effort"] = effort;
                     if (rules.Thinking.InTemplate) body["chat_template_kwargs"] = new JsonObject { ["reasoning_effort"] = effort };
                 }
+                // Z.ai's own API: thinking on, and the earlier reasoning (sent back with each turn) kept — for a GLM that
+                // always thinks, and for GLM-5.2 at any level but Off.
+                if (rules.KeepsThinking && (rules.AlwaysThinks || rules.NearestLevel(level) is { } nearest && nearest != ThinkingLevel.Off))
+                    body["thinking"] = KeptThinking();
                 break;
             case ThinkingControlKind.Toggle:
-                body["thinking"] = new JsonObject { ["type"] = level == ThinkingLevel.Off ? "disabled" : "enabled" };
+                body["thinking"] = level != ThinkingLevel.Off && rules.KeepsThinking
+                    ? KeptThinking()
+                    : new JsonObject { ["type"] = level == ThinkingLevel.Off ? "disabled" : "enabled" };
                 break;
         }
     }
+
+    /// <summary>Z.ai's thinking on, keeping the earlier reasoning in play.</summary>
+    private static JsonObject KeptThinking() => new() { ["type"] = "enabled", ["clear_thinking"] = false };
 
     /// <summary>Effort vocabulary, weakest → strongest, for picking the nearest word a template accepts.</summary>
     public static readonly IReadOnlyDictionary<string, int> EffortRank = new Dictionary<string, int>
@@ -1100,11 +1140,18 @@ public static class FallbackContextWindow
         ["llama3.3-70b-instruct"] = 131_072, ["llama3.1-8b-instruct"] = 131_072,
         ["glm-4.5"] = 131_072, ["glm-4.5-air"] = 131_072, ["glm-4.6"] = 131_072,
         // The subscription plans' models (see SubscriptionPlans).
-        ["glm-5.3"] = 1_000_000, ["kimi-for-coding"] = 1_000_000, ["k3-256k"] = 262_144, ["k3"] = 1_000_000,
-        // Moonshot's platform (platform.kimi.ai/docs/models, 2026-10-18).
-        ["kimi-k3"] = 1_000_000, ["kimi-k2.7-code"] = 262_144, ["kimi-k2.7-code-highspeed"] = 262_144, ["kimi-k2.6"] = 262_144,
+        ["glm-5.4"] = 1_000_000, ["glm-5.3"] = 1_000_000, ["glm-5.3-flash"] = 1_000_000, ["glm-5"] = 202_752,
+        ["kimi-for-coding"] = 1_000_000, ["k3-256k"] = 262_144, ["k3"] = 1_000_000, ["k3.1-pro"] = 1_048_576, ["k3.1-pro-highspeed"] = 1_048_576,
+        ["kimi-k3.1-pro"] = 1_048_576, ["kimi-k3.1-pro-highspeed"] = 1_048_576, ["kimi-k2.5"] = 262_144,
+        ["qwen3.7-plus"] = 1_000_000, ["qwen3.6-plus"] = 1_000_000, ["qwen3.5-plus"] = 1_000_000, ["minimax-m2.5"] = 196_608,
+        // Moonshot's platform (platform.kimi.ai/docs/models, 2026-10-18; K3 is 1M as Moonshot and Fireworks serve it).
+        ["kimi-k3"] = 1_048_576, ["kimi-k2.7-code"] = 262_144, ["kimi-k2.7-code-highspeed"] = 262_144, ["kimi-k2.6"] = 262_144,
         // DeepSeek's API (api-docs.deepseek.com, 2026-10-19): both 1M.
         ["deepseek-v4-pro"] = 1_048_576, ["deepseek-flash"] = 1_048_576, ["deepseek-v4-flash"] = 1_048_576,
+        // Fireworks AI (accounts/fireworks/models/<name>) and DigitalOcean serverless inference.
+        ["glm-5p3"] = 1_048_576, ["glm-5p3-flash"] = 1_048_576, ["kimi-k3p1-pro"] = 1_048_576,
+        ["minimax-m3"] = 512_000, ["minimax-m3p1-flash"] = 1_048_576, ["gpt-oss-120b"] = 131_072,
+        ["openai-gpt-oss-120b"] = 128_000, ["qwen3.8-max"] = 1_000_000,
     };
 
     /// <summary>Prefix rules on the base name, checked after the exact table.</summary>
@@ -1116,6 +1163,8 @@ public static class FallbackContextWindow
         // figure (e.g. 1M under YaRN).
         ("qwen3.5", 262_144), ("qwen3.6", 262_144), ("qwen3.7", 262_144), ("qwen3.8", 262_144),
         ("qwen3.9", 262_144), ("qwen3-next", 262_144), ("qwen3-coder", 262_144),
+        // Qwen4 (qwen4-max, qwen4-35b-a3b and its family): 256K native; the probe reports a YaRN-stretched window.
+        ("qwen4", 262_144), ("qwen-4", 262_144),
         ("qwen3", 32_768), ("qwen2.5", 32_768), ("qwen2-72b", 131_072),
         ("deepseek-r1", 65_536), ("deepseek-v3", 131_072), ("deepseek-v4", 1_048_576), ("deepseek-flash", 1_048_576), ("deepseek", 65_536),
         ("gpt-4o", 128_000), ("gpt-4.1", 1_048_576), ("gpt-4", 128_000),
@@ -1123,7 +1172,7 @@ public static class FallbackContextWindow
         ("mistral-large", 131_072), ("mistral-small", 131_072),
         ("mixtral", 32_768), ("llama", 131_072), ("smollm", 131_072),
         ("glm-4.5", 131_072), ("glm-4.6", 131_072), ("glm-4", 131_072),
-        ("kimi-k3", 1_000_000), ("kimi-k2.", 262_144),
+        ("kimi-k3", 1_048_576), ("kimi-k2.", 262_144),
     ];
 
     /// <summary>A context window for a model name, or null if unknown.</summary>

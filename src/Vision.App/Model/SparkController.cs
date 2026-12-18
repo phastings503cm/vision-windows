@@ -145,19 +145,35 @@ public sealed partial class SparkController : ObservableObject, IDisposable
     /// <summary>The first switching box's progress, for the banner over the composer.</summary>
     public string? ProgressLine => Boxes.Select(b => b.ProgressLine).FirstOrDefault(l => l is not null);
 
+    /// <summary>Each box's switching, as last told: the controller says IsSwitching changed only when a box's really flipped.</summary>
+    private readonly Dictionary<string, bool> _switching = new(StringComparer.Ordinal);
+
     private void Attach(SwapperBox box)
     {
         box.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(SwapperBox.IsSwitching) or nameof(SwapperBox.ProgressLine))
+            switch (e.PropertyName)
             {
-                OnPropertyChanged(nameof(IsSwitching));
-                OnPropertyChanged(nameof(ProgressLine));
+                case nameof(SwapperBox.IsSwitching):
+                    if (_switching.GetValueOrDefault(box.Id) == box.IsSwitching) return;
+                    _switching[box.Id] = box.IsSwitching;
+                    OnPropertyChanged(nameof(IsSwitching));
+                    return;
+                case nameof(SwapperBox.ProgressLine):
+                    // The elapsed time ticking: the banner's line, not a change to the box.
+                    OnPropertyChanged(nameof(ProgressLine));
+                    return;
+                default:
+                    Revision++;
+                    return;
             }
-            Revision++;
         };
+        _switching[box.Id] = box.IsSwitching;
         Boxes.Add(box);
     }
+
+    /// <summary>Watch a box made by a test (one that is never asked anything).</summary>
+    internal void AttachForTesting(SwapperBox box) => Attach(box);
 
     /// <summary>Follow the settings' list: new boxes appear, removed ones go, edited ones are updated.</summary>
     private void Sync()
@@ -166,6 +182,7 @@ public sealed partial class SparkController : ObservableObject, IDisposable
         {
             gone.Dispose();
             Boxes.Remove(gone);
+            _switching.Remove(gone.Id);
         }
         foreach (var connection in _config.SwapperConnections)
         {
@@ -198,32 +215,26 @@ public sealed partial class SparkController : ObservableObject, IDisposable
 
     // MARK: - Status
 
-    public async Task RefreshAsync()
+    public async Task RefreshAsync() => await RefreshAsync(quiet: false);
+
+    /// <param name="quiet">The background poll: a box that answered before shows no "connecting…" while it is asked again.</param>
+    public async Task RefreshAsync(bool quiet)
     {
-        foreach (var box in Boxes.ToList()) await RefreshAsync(box);
+        foreach (var box in Boxes.ToList()) await RefreshAsync(box, quiet);
     }
 
-    public async Task RefreshAsync(SwapperBox box)
+    public Task RefreshAsync(SwapperBox box) => RefreshAsync(box, quiet: false);
+
+    /// <summary>Ask a box what it serves. Every assignment only when the value changed, so a poll that brings the same answer
+    /// redraws nothing (the model menus, the swap banner, Settings › Model servers).</summary>
+    public async Task RefreshAsync(SwapperBox box, bool quiet)
     {
         if (box.Demo) return;
-        box.Refreshing = true;
+        var spinner = !quiet || box.Status is null;
+        if (spinner) box.Refreshing = true;
         try
         {
-            var status = await box.Client().StatusAsync();
-            var wasRunning = box.Status?.Job?.IsRunning ?? false;
-            box.Status = status;
-            box.LastError = null;
-            box.UntrustedFingerprint = null;
-            if (status.Job is { IsRunning: false } job && (wasRunning || box.WatchedJob == job.Id)) Finished(box, job, status);
-            // An install started elsewhere (the Swapper's page) shows here too.
-            if (status.InstallJob is { } install && (box.InstallJob is null || box.InstallJob.Id == install.Id || install.IsRunning))
-            {
-                if (box.InstallJob is { IsRunning: true } && !install.IsRunning && install.IsDone) box.JustInstalled = SwapperJob.ModelOf(install.Target);
-                box.InstallJob = install;
-            }
-            // What the box calls itself may have changed (a Swapper update, a new host name).
-            if (status.Platform is { } platform && box.Connection.Platform != platform)
-                _config.SaveSwapper(box.Connection with { Platform = platform, Hostname = status.Hostname ?? box.Connection.Hostname }, null);
+            Apply(box, await box.Client().StatusAsync());
         }
         catch (SwapperException error)
         {
@@ -236,8 +247,27 @@ public sealed partial class SparkController : ObservableObject, IDisposable
         }
         finally
         {
-            box.Refreshing = false;
+            if (spinner) box.Refreshing = false;
         }
+    }
+
+    /// <summary>What a box answered, on it — only what changed.</summary>
+    internal void Apply(SwapperBox box, SwapperStatus status)
+    {
+        var wasRunning = box.Status?.Job?.IsRunning ?? false;
+        if (!status.SameAs(box.Status)) box.Status = status;
+        box.LastError = null;
+        box.UntrustedFingerprint = null;
+        if (status.Job is { IsRunning: false } job && (wasRunning || box.WatchedJob == job.Id)) Finished(box, job, status);
+        // An install started elsewhere (the Swapper's page) shows here too.
+        if (status.InstallJob is { } install && (box.InstallJob is null || box.InstallJob.Id == install.Id || install.IsRunning))
+        {
+            if (box.InstallJob is { IsRunning: true } && !install.IsRunning && install.IsDone) box.JustInstalled = SwapperJob.ModelOf(install.Target);
+            if (!install.SameAs(box.InstallJob)) box.InstallJob = install;
+        }
+        // What the box calls itself may have changed (a Swapper update, a new host name).
+        if (status.Platform is { } platform && box.Connection.Platform != platform)
+            _config.SaveSwapper(box.Connection with { Platform = platform, Hostname = status.Hostname ?? box.Connection.Hostname }, null);
     }
 
     /// <summary>Poll quickly while a swap or an install runs, slowly otherwise.</summary>
@@ -253,7 +283,8 @@ public sealed partial class SparkController : ObservableObject, IDisposable
         {
             while (!token.IsCancellationRequested)
             {
-                if (IsConfigured) await RefreshAsync();
+                // Quiet: a box that answered before isn't shown as connecting twice a minute.
+                if (IsConfigured) await RefreshAsync(quiet: true);
                 var busy = IsSwitching || Boxes.Any(b => b.InstallJob is { IsRunning: true });
                 try { await Task.Delay(TimeSpan.FromSeconds(busy ? 2 : 30), token); }
                 catch (OperationCanceledException) { return; }

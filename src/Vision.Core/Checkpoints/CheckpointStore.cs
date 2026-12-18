@@ -14,7 +14,7 @@ namespace Vision.Core;
 // Contents written in the last hour are never removed: they may belong to a turn whose record isn't saved yet.
 
 /// <summary>Where checkpoints live, and the pruning of them. Thread-safe.</summary>
-public sealed class CheckpointStore
+public sealed partial class CheckpointStore
 {
     public const string FolderName = "checkpoints";
     /// <summary>A file larger than this isn't kept: a turn that changes it can't rewind it.</summary>

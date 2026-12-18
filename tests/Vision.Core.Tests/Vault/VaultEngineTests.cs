@@ -139,4 +139,24 @@ public sealed class VaultEngineTests : IDisposable
         Assert.Equal(["use {{vault:API_KEY}}"], seen);
         Assert.Equal(0, vault.Entry("API_KEY")?.UseCount);
     }
+
+    [Fact]
+    public async Task AVaultValueIsNeverTypedIntoAWebPage()
+    {
+        // The browser tools keep the placeholder too, and refuse it: the browser never sees the secret, and the vault
+        // records no use.
+        var vault = Vault();
+        vault.Add("GITHUB_TOKEN", "ghp-live-123456");
+        var browser = new FakeBrowser();
+        var client = new ScriptedClient(
+            Turn.Calling(new ToolCall("1", BrowserCatalog.Type, """{"ref":"e2","text":"{{vault:GITHUB_TOKEN}}"}""")),
+            new Turn("done"));
+        var engine = new Engine(client, new ToolRegistry(BrowserTool.All(browser, new BrowserChat("chat-1"))), "s", new EngineConfig("m"),
+            _root.Path, new PermissionPolicy(PermissionPreset.FullAccess, _root.Path), Gates.Allow) { Vault = vault };
+        var result = await engine.RunAsync([], "sign in");
+        Assert.Contains(result.Messages, m => m.Role == MessageRole.Tool && m.Content == BrowserTool.VaultRefusal);
+        Assert.Empty(browser.Calls);
+        Assert.Equal(0, vault.Entry("GITHUB_TOKEN")?.UseCount);
+        Assert.Null(vault.Entry("GITHUB_TOKEN")?.LastUsedAt);
+    }
 }

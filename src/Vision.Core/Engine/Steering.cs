@@ -23,7 +23,7 @@ public sealed record SteerMessage(string Id, string Text, IReadOnlyList<MessageA
 /// is still waiting when a run ends (it arrived after the last check) is the caller's to send as the next turn —
 /// <see cref="TakeRemaining"/>.
 /// </summary>
-public sealed class SteeringInbox
+public sealed partial class SteeringInbox
 {
     private readonly Lock _lock = new();
     private readonly List<SteerMessage> _waiting = [];
@@ -46,11 +46,22 @@ public sealed class SteeringInbox
         get { lock (_lock) return _waiting.Count; }
     }
 
+    /// <summary>What is waiting, oldest first, left in place: the app keeps a copy on disk until the model reads it.</summary>
+    public IReadOnlyList<SteerMessage> WaitingMessages
+    {
+        get { lock (_lock) return [.. _waiting]; }
+    }
+
+    /// <summary>Raised (outside the lock, on whichever thread changed it) whenever what is waiting changes: a post, a delivery to
+    /// the model, what was left taken, or a clear.</summary>
+    public event Action? Changed;
+
     /// <summary>Queue a message for the run's next step; its id lets the UI match the delivery to its bubble.</summary>
     public SteerMessage Post(string text, IReadOnlyList<MessageAttachment>? attachments = null)
     {
         var message = SteerMessage.Post(text, attachments);
         lock (_lock) _waiting.Add(message);
+        Changed?.Invoke();
         return message;
     }
 
@@ -66,24 +77,33 @@ public sealed class SteeringInbox
             handler = _delivered;
         }
         if (handler is not null) foreach (var message in taken) handler(message);
+        if (taken.Count > 0) Changed?.Invoke();
         return taken;
     }
 
     /// <summary>What never reached the model (the run ended first): the caller sends it as the next turn.</summary>
     public IReadOnlyList<SteerMessage> TakeRemaining()
     {
+        List<SteerMessage> taken;
         lock (_lock)
         {
-            var taken = _waiting.ToList();
+            taken = _waiting.ToList();
             _waiting.Clear();
-            return taken;
         }
+        if (taken.Count > 0) Changed?.Invoke();
+        return taken;
     }
 
     /// <summary>Drop what is waiting without sending it (the run was stopped).</summary>
     public void Clear()
     {
-        lock (_lock) _waiting.Clear();
+        bool had;
+        lock (_lock)
+        {
+            had = _waiting.Count > 0;
+            _waiting.Clear();
+        }
+        if (had) Changed?.Invoke();
     }
 
     // MARK: How it reads to the model

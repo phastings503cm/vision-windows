@@ -36,6 +36,8 @@ public sealed partial class AgentHost
         {
             vault = [];
         }
+        // The integrations' API keys too (ElevenLabs, Meshy), should one ever turn up in a chat.
+        vault = [.. vault, .. Config.IntegrationSecrets];
         // The vault's secrets are masked even with the switch off (as in Vision for macOS); with it off and an empty
         // vault there is nothing to do.
         if (!privacy.Mask && vault.Count == 0) return null;
@@ -62,7 +64,9 @@ public sealed partial class AgentHost
         if (Session(sessionId) is { Sensitive: true }) backups = SensitivityPolicy.AdmittedBackups(backups, ShieldOn).ToList();
         if (backups.Count == 0) return primary;
         return new FailoverClient(primary, backups.Select(b => MakeClient(b, sessionId)).ToList(),
-            notice => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnFailover(sessionId, notice)));
+            notice => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => OnFailover(sessionId, notice)),
+            // What one chat learns about a primary that stopped answering, every chat on it shares.
+            shareKey: FailoverClient.ShareKey(profile));
     }
 
     /// <summary>The enabled backups for a chat on <paramref name="routeId"/> (that route itself left out), in list order, with

@@ -87,7 +87,7 @@ public sealed class KeeperImportWindow : Window
         _conflict.ToolTip = "When the vault already has a credential of that name with a different value. The same value is never stored twice.";
         _conflict.SelectionChanged += (_, _) => RefreshOutcomes();
         _notes = Ui.Check("Notes and custom fields", true, _ => Replan());
-        _notes.ToolTip = "Each record's notes and extra fields (security questions, PINs, recovery codes) as one encrypted NAME_NOTES credential.";
+        _notes.ToolTip = "Each record's notes and extra fields (security questions, PINs, recovery codes) as one encrypted NAME_NOTES credential, kept from the agent.";
         _notes.VerticalAlignment = VerticalAlignment.Center;
 
         var options = new WrapPanel { Margin = new Thickness(24, 4, 24, 6) };
@@ -112,7 +112,11 @@ public sealed class KeeperImportWindow : Window
         var bottom = Ui.Stack(_problemsToggle, _problems);
         bottom.Margin = new Thickness(24, 4, 24, 4);
 
-        var heading = Ui.Stack(top, options);
+        // Notes are for the user's eyes (KeeperImporter.IsNotes): whatever access is chosen, the agent never gets them.
+        var notesHint = Ui.Text("Notes and custom fields are kept from the agent (Never); change one in the vault if a task needs it.", 11,
+            brushKey: "TextFillColorTertiaryBrush");
+        notesHint.Margin = new Thickness(24, 0, 24, 6);
+        var heading = Ui.Stack(top, options, notesHint);
         DockPanel.SetDock(heading, Dock.Top);
         _preview.Children.Add(heading);
         DockPanel.SetDock(bottom, Dock.Bottom);

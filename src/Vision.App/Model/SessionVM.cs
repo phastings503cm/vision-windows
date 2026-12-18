@@ -180,14 +180,10 @@ public sealed partial class TodosEntryVM(IReadOnlyList<TodoItem> items) : ChatEn
 {
     public IReadOnlyList<TodoItem> Items { get; } = items;
     public string Progress => $"{Items.Count(i => i.Status == TodoStatus.Completed)}/{Items.Count}";
-    /// <summary>"Plan updated — 3 of 7 done": the one line the card shrinks to while the plan panel shows the plan.</summary>
-    public string Summary => $"Plan updated — {Items.Count(i => i.Status == TodoStatus.Completed)} of {Items.Count} done";
-    /// <summary>The plan panel is open, so the card is a single line (unless the user asked to see it here).</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowCompact))] private bool _compact;
-    /// <summary>The user pressed "Show" on the single line.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowCompact))] private bool _expanded;
-
-    public bool ShowCompact => Compact && !Expanded;
+    /// <summary>"To-do list · 3 of 7 done": the list is one quiet line in the transcript (the plan panel has it in full).</summary>
+    public string Summary => $"To-do list · {Items.Count(i => i.Status == TodoStatus.Completed)} of {Items.Count} done";
+    /// <summary>The line opened to the items.</summary>
+    [ObservableProperty] private bool _isExpanded;
 }
 
 /// <summary>A record that the older part of a conversation was summarized to fit the context
@@ -272,7 +268,7 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Pinned when the session is created, like the preset a chat runs under.</summary>
     [ObservableProperty] private PermissionPreset _preset;
 
-    public ObservableCollection<ChatEntryVM> Entries { get; } = [];
+    public ObservableCollection<ChatEntryVM> Entries { get; } = new ChatEntryList();
     public ObservableCollection<GateVM> PendingGates { get; } = [];
     /// <summary>Files this session's tools touched, newest first — shown as chips.</summary>
     public ObservableCollection<FileChange> ChangedFiles { get; } = [];
@@ -366,7 +362,7 @@ public sealed partial class SessionVM : ObservableObject
     public HashSet<string> TurnFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Id of the assistant entry currently receiving streamed deltas.</summary>
-    public string? StreamingId { get; private set; }
+    public string? StreamingId { get => _streamingId; private set => SetStreaming(value); }
 
     /// <summary>Raised whenever the transcript grows or the streaming message changes, so the view
     /// can keep the bottom in sight.</summary>
@@ -390,7 +386,8 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Where the agent works — in this chat's turns and its task list alike: the project folder, or (a regular chat)
     /// the chat's own scratch folder (legacy: one recorded under the data folder of DSH, the app's former name, is where it lives now).</summary>
     public string WorkingFolder => WorkspacePath ?? (PlainChat.IsScratch(Cwd) ? PlainChat.InCurrentRoot(Cwd!) : PlainChat.Folder(Id));
-    public string? ProjectName => WorkspacePath is { } p ? System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) : null;
+    /// <summary>The project's folder name — a worktree chat's is its repository's (it still files under the repository).</summary>
+    public string? ProjectName => (Worktree?.RepoPath ?? WorkspacePath) is { } p ? System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) : null;
     public string UpdatedLabel => Formatting.Relative(UpdatedAt);
 
     partial void OnUpdatedAtChanged(DateTimeOffset value) => OnPropertyChanged(nameof(UpdatedLabel));
@@ -468,7 +465,8 @@ public sealed partial class SessionVM : ObservableObject
         {
             StreamingId = AppendMessage(MessageRole.Assistant, chunk);
         }
-        UpdatedAt = DateTimeOffset.Now;
+        // A few times a minute, not per chunk (SessionVM.Responsiveness.cs): a new bubble was stamped by AppendMessage.
+        TouchWhileStreaming();
     }
 
     /// <summary>Drop the live bubble: a failed attempt's partial reply is void, the retry streams the
@@ -495,6 +493,8 @@ public sealed partial class SessionVM : ObservableObject
         }
         if (index >= 0) BackgroundJobs[index] = job;
         else BackgroundJobs.Add(job);
+        // Bounded like the pool: the oldest finished rows go (SessionVM.Health.cs).
+        if (job.Status != BackgroundAgentStatus.Running) TrimBackgroundJobs();
         OnPropertyChanged(nameof(RunningBackgroundJobs));
     }
 
@@ -539,7 +539,7 @@ public sealed partial class SessionVM : ObservableObject
         var entry = new ToolEntryVM(name, preview, id, at);
         Entries.Add(entry);
         RunningTool = entry;
-        UpdatedAt = DateTimeOffset.Now;
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 
@@ -569,7 +569,7 @@ public sealed partial class SessionVM : ObservableObject
         tool.Output = output;
         tool.IsOk = ok;
         if (ReferenceEquals(RunningTool, tool)) RunningTool = null;
-        UpdatedAt = DateTimeOffset.Now;
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 
@@ -598,6 +598,7 @@ public sealed partial class SessionVM : ObservableObject
             if (++kept > CardsWithOriginals) card.DropOriginals();
             if (kept > 30) card.Images.Clear();
         }
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 
@@ -612,12 +613,17 @@ public sealed partial class SessionVM : ObservableObject
         Todos = items;
         // A live todo list supersedes a plan read out of a message.
         if (items.Count > 0 && Outline.Count > 0) Outline = [];
-        // Keep one todo card, at the point the list last changed.
-        foreach (var old in Entries.OfType<TodosEntryVM>().ToList()) Entries.Remove(old);
+        // Keep one todo card, at the point the list last changed (still open if the reader opened it).
+        var open = false;
+        foreach (var old in Entries.OfType<TodosEntryVM>().ToList())
+        {
+            open |= old.IsExpanded;
+            Entries.Remove(old);
+        }
         if (items.Count == 0) return;
         EndStreaming();
-        Entries.Add(new TodosEntryVM(items));
-        UpdatedAt = DateTimeOffset.Now;
+        Entries.Add(new TodosEntryVM(items) { IsExpanded = open });
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 

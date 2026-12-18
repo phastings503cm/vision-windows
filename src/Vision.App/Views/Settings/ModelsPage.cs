@@ -33,7 +33,7 @@ public static class ProviderKinds
 /// <summary>Settings › AI Models: every configured model and its role — the primary that answers you, subagent
 /// servers, backups — whether it is on and whether it is private, plus testing, editing and adding models; and the
 /// sensitive-data shield that masks what goes to models that aren't private.</summary>
-public sealed class ModelsPage : UserControl
+public sealed partial class ModelsPage : UserControl
 {
     private readonly AppModel _model;
     private readonly StackPanel _list = new();
@@ -56,7 +56,7 @@ public sealed class ModelsPage : UserControl
         _model = model;
         var page = new StackPanel { MaxWidth = 820 };
         page.Children.Add(Ui.Title("AI Models"));
-        var intro = Ui.Secondary("Any OpenAI-compatible server works: a Spark Swapper box, a local Ollama or LM Studio, vLLM or SGLang on your LAN, a subscription or API plan (GLM, Kimi, Qwen, OpenAI, DeepSeek), Anthropic's API with a key, or Amazon Bedrock with your AWS sign-in. Signed in to Guardian, your account's models are in every chat's model menu too. API keys are kept in Windows Credential Manager, never in the settings file.");
+        var intro = Ui.Secondary("Any OpenAI-compatible server works: a Spark Swapper box, a local Ollama or LM Studio, vLLM or SGLang on your LAN, a subscription or API plan (GLM, Kimi, Qwen, OpenAI, DeepSeek, Fireworks AI, DigitalOcean), Anthropic's API with a key, or Amazon Bedrock with your AWS sign-in. Signed in to Guardian, your account's models are in every chat's model menu too. API keys are kept in Windows Credential Manager, never in the settings file.");
         intro.Margin = new Thickness(0, 6, 0, 8);
         page.Children.Add(intro);
         var add = Ui.Button("Add ▾", () => { }, accent: true);
@@ -66,18 +66,18 @@ public sealed class ModelsPage : UserControl
             menu.Items.Add(Menus.Item("Spark Swapper (connection code)…", () => model.ShowSwapperGuide(), Icons.Connect));
             menu.Items.Add(Menus.Item("Subscription plan…", () => model.ShowPlanGuide(), Icons.Key));
             menu.Items.Add(Menus.Item("Z.ai (GLM)…", () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, ZaiEndpoint.Coding.RouteName(),
-                ZaiEndpoint.Coding.BaseUrl(), "glm-5.3") { ContextWindow = 1_000_000 }), Icons.Key));
+                ZaiEndpoint.Coding.BaseUrl(), "glm-5.4") { ContextWindow = 1_000_000 }), Icons.Key));
             menu.Items.Add(Menus.Item("DeepSeek…", () => model.ShowPlanGuide(SubscriptionPlans.DeepSeek), Icons.Key));
             menu.Items.Add(Menus.Item("Anthropic API (key)…", () => model.ShowPlanGuide(SubscriptionPlans.Anthropic), Icons.Key));
             menu.Items.Add(Menus.Item("Amazon Bedrock…", () => model.ShowBedrockGuide(), Icons.Cloud));
             menu.Items.Add(Menus.Item("Other OpenAI-compatible server…",
                 () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, "New server", "http://127.0.0.1:8000/v1", "")), Icons.Add));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Menus.Item("Setup Wizard…", model.ShowWizard, Icons.Play));
             Menus.Open(menu, add);
         };
-        page.Children.Add(Ui.Buttons(
-            add,
-            Ui.Button("Test All", () => _ = TestAllAsync(), tooltip: "Check every model that's on answers, and show the result as a dot on each"),
-            Ui.Button("Setup Wizard…", model.ShowWizard)));
+        // Test All, with Test Primary Only beside it (ModelsPage.Responsiveness.cs).
+        page.Children.Add(Ui.Buttons(add, TestAllSplitButton()));
         _status.Margin = new Thickness(0, 8, 0, 4);
         page.Children.Add(_status);
         page.Children.Add(Ui.Section("Your models"));
@@ -89,8 +89,8 @@ public sealed class ModelsPage : UserControl
         roles.Margin = new Thickness(2, 6, 0, 10);
         page.Children.Add(roles);
         page.Children.Add(_fleet);
-        page.Children.Add(Ui.Section("Sensitive data"));
-        page.Children.Add(_privacy);
+        // Folded away under the roster until wanted, its heading saying whether masking is on.
+        page.Children.Add(SensitiveDataExpander());
         Content = Ui.Scroll(page);
         Rebuild();
         BuildPrivacy();
@@ -257,7 +257,8 @@ public sealed class ModelsPage : UserControl
             _model.Host.ResetRouteCache();
             if (config.ActiveRoute is null) _model.ShowWizard();
         };
-        actions.Children.Add(remove);
+        // Duplicate and Remove… sit in a "⋯" menu beside Edit… (ModelsPage.Responsiveness.cs).
+        actions.Children.Add(MoreActionsButton(provider, remove));
 
         // The switches, on a line of their own under the name.
         var controls = new WrapPanel();
@@ -391,6 +392,7 @@ public sealed class ModelsPage : UserControl
         {
             if (e.ClickCount == 2) Edit(provider);
         };
+        row.ContextMenu = RouteMenu(provider, remove);
         if (primary) row.SetResourceReference(Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
         if (!enabled) row.Opacity = 0.55;
         return row;
@@ -421,7 +423,8 @@ public sealed class ModelsPage : UserControl
         else
         {
             text.Children.Add(Ui.Text("Each chat's own model leads · subagents can run on:", 13, FontWeights.SemiBold));
-            var chips = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            // "name ×N", scrolling sideways rather than wrapping or cutting when there are many; the full words are the tooltip.
+            var chips = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var route in enlisted)
             {
                 var facts = SubagentRouteFacts.From(route, enlisted: true);
@@ -429,16 +432,22 @@ public sealed class ModelsPage : UserControl
                 var words = $"{AgentHost.RouteLabel(route)} · {entry.Parallel} at a time · {(entry.IsPrivate ? "private" : "not private")} · {entry.Tier.Word()}";
                 var chip = new Border
                 {
-                    Child = Ui.Text(words, 12, wrap: false),
+                    Child = Ui.Text(FleetChipText(AgentHost.RouteLabel(route), entry.Parallel), 12, wrap: false),
                     Padding = new Thickness(8, 3, 8, 3),
                     Margin = new Thickness(0, 0, 6, 6),
                     CornerRadius = new CornerRadius(10),
-                    ToolTip = SubagentHelpFor(route),
+                    ToolTip = words + "\n" + SubagentHelpFor(route),
                 };
                 chip.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
                 chips.Children.Add(chip);
             }
-            text.Children.Add(chips);
+            text.Children.Add(new ScrollViewer
+            {
+                Content = chips,
+                Margin = new Thickness(0, 6, 0, 0),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            });
             var also = Ui.Check("When those are all busy, let subagents use the chat's own model too", config.SubagentsUsePrimary, on =>
             {
                 config.SubagentsUsePrimary = on;
@@ -492,12 +501,9 @@ public sealed class ModelsPage : UserControl
         terms.Height = 96;
         terms.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         terms.VerticalContentAlignment = VerticalAlignment.Top;
-        terms.TextChanged += (_, _) =>
-        {
-            config.Privacy = config.Privacy with { CustomTerms = terms.Text };
-            UpdateTermProblems();
-            UpdateTry();
-        };
+        // Committed 500 ms after typing stops, on leaving the box and when the page goes — not per keystroke
+        // (ModelsPage.Responsiveness.cs).
+        WatchTerms(terms);
         var termsHint = Ui.Secondary("One per line — client names, patient names, project code names. Matched without regard to case, as whole words. A line starting with re: is a regular expression.", 11.5);
         termsHint.Margin = new Thickness(0, 4, 0, 0);
         _termProblems.Margin = new Thickness(0, 4, 0, 0);
@@ -561,6 +567,7 @@ public sealed class ModelsPage : UserControl
         IReadOnlyList<string> vault;
         try { vault = _model.Host.Vault.ValuesForRedaction().Select(v => v.Value).ToList(); }
         catch (Exception) { vault = []; }
+        vault = [.. vault, .. _model.Config.IntegrationSecrets]; // the ElevenLabs and Meshy keys, as the shield masks them
         // With the switch off, the Credentials Vault's values are still masked; nothing else is.
         _tryLabel.Text = privacy.Mask
             ? "What a model that isn't private would get:"
@@ -601,6 +608,32 @@ public sealed class ModelsPage : UserControl
         if (editor.ShowDialog() == true) Rebuild();
     }
 
+    /// <summary>What Duplicate does (the copy button's tooltip).</summary>
+    public const string DuplicateHelp = "Duplicate — a copy of this model's setup, key included, to change the model or anything else";
+
+    /// <summary>A route row's right-click menu: Edit…, Duplicate, and Remove… (which asks, as the button does).</summary>
+    private ContextMenu RouteMenu(ProviderProfile provider, Button remove)
+    {
+        var menu = new ContextMenu();
+        menu.Items.Add(Menus.Item("Edit…", () => Edit(provider)));
+        if (!ClaudeCodeRoutes.IsClaudeCode(provider)) menu.Items.Add(Menus.Item("Duplicate", () => Duplicate(provider), Icons.Copy));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Menus.Item("Remove…", () => remove.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)), Icons.Delete));
+        return menu;
+    }
+
+    /// <summary>Copy a route under a new name (its key too), right below it, and open the copy in the editor to change its
+    /// model or anything else. Cancelling the editor keeps the copy as it is; Remove takes it away again.</summary>
+    private void Duplicate(ProviderProfile provider)
+    {
+        if (_model.Config.DuplicateRoute(provider) is not { } copy) return;
+        _model.Host.ResetRouteCache();
+        _status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        _status.Text = $"Duplicated {provider.Name} as {copy.Name}.";
+        // After the list has shown the copy (the click that asked for it has finished).
+        Dispatcher.BeginInvoke(() => Edit(copy));
+    }
+
     /// <summary>The route's AWS sign-in ran out: sign the same profile in again (the browser opens).</summary>
     private async Task SignInAgainAsync(ProviderProfile provider)
     {
@@ -622,13 +655,15 @@ public sealed class ModelsPage : UserControl
     }
 
     /// <summary>Ask every model that is on whether it answers; each row shows how it did.</summary>
-    private async Task TestAllAsync()
+    private async Task TestAllAsync(bool primaryOnly = false)
     {
         if (_testing) return;
         _testing = true;
         _status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         _status.Text = "Testing…";
-        var routes = _model.Config.Providers.Where(p => p.IsEnabled || p.RouteId == _model.Config.ActiveRoute).ToList();
+        var routes = _model.Config.Providers.Where(p => primaryOnly
+            ? p.RouteId == _model.Config.ActiveRoute
+            : p.IsEnabled || p.RouteId == _model.Config.ActiveRoute).ToList();
         var results = await Task.WhenAll(routes.Select(async route =>
         {
             var profile = route.DeepCopy();
@@ -661,7 +696,9 @@ public sealed class ModelsPage : UserControl
         }));
         foreach (var (route, check) in results) _model.RouteChecks[route.RouteId] = check;
         var failed = results.Count(r => !r.Item2.Ok);
-        _status.Text = failed == 0 ? $"✔ All {results.Length} answered." : $"{failed} of {results.Length} didn't answer — hover a red dot for why.";
+        _status.Text = primaryOnly && results.Length == 1
+            ? failed == 0 ? $"✔ {results[0].route.Name} answered." : $"{results[0].route.Name} didn't answer — hover its red dot for why."
+            : failed == 0 ? $"✔ All {results.Length} answered." : $"{failed} of {results.Length} didn't answer — hover a red dot for why.";
         _status.SetResourceReference(TextBlock.ForegroundProperty, failed == 0 ? "SystemFillColorSuccessBrush" : "SystemFillColorCriticalBrush");
         _testing = false;
         Rebuild();
@@ -681,6 +718,7 @@ public sealed class ProviderEditorWindow : Window
     private readonly TextBox _temperature = Ui.Field(placeholder: "default", width: 100);
     private readonly TextBox _maxTokens = Ui.Field(placeholder: "default", width: 120);
     private readonly TextBox _context = Ui.Field(placeholder: "auto", width: 120);
+    private readonly TextBox _maxParallel = Ui.Field(placeholder: "no limit", width: 120);
     private readonly ComboBox _thinking = new() { MinWidth = 260 };
     private readonly CheckBox _vision = new() { Content = "The model can read images" };
     private readonly CheckBox _interactiveOnly = new() { Content = "Interactive use only (plan terms)" };
@@ -750,7 +788,7 @@ public sealed class ProviderEditorWindow : Window
             {
                 _url.Text = ZaiEndpoint.Coding.BaseUrl();
                 if (_name.Text.Trim().Length == 0 || _name.Text.Trim() == "New server") _name.Text = ZaiEndpoint.Coding.RouteName();
-                if (_modelName.Text.Trim().Length == 0) _modelName.Text = "glm-5.3";
+                if (_modelName.Text.Trim().Length == 0) _modelName.Text = "glm-5.4";
             }
             UpdateKeyVisibility();
             UpdateZai();
@@ -769,6 +807,7 @@ public sealed class ProviderEditorWindow : Window
         _temperature.Text = profile.Temperature?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
         _maxTokens.Text = profile.MaxOutputTokens?.ToString() ?? "";
         _context.Text = profile.ContextWindow?.ToString() ?? "";
+        _maxParallel.Text = profile.MaxParallelRequests?.ToString() ?? "";
         _chosenEffort = profile.ReasoningEffort;
         _thinking.SelectionChanged += (_, _) =>
         {
@@ -782,7 +821,7 @@ public sealed class ProviderEditorWindow : Window
         _modelName.SelectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateThinkingChoices);
         _vision.IsChecked = profile.Vision ?? ModelRequestRules.For(profile).AcceptsImages ?? true;
         _interactiveOnly.IsChecked = profile.IsInteractiveOnly;
-        _interactiveOnly.ToolTip = "The plan's terms allow only interactive use (the Qwen Coding Plan): task lists and other unattended work won't run on it as the primary.";
+        _interactiveOnly.ToolTip = "The plan's terms allow only interactive use (the Qwen Coding Plan and Token Plan): task lists and other unattended work won't run on it as the primary.";
         _pin = profile.PinnedCertificate;
         _headers.AcceptsReturn = true;
         _headers.Height = 70;
@@ -834,6 +873,8 @@ public sealed class ProviderEditorWindow : Window
             WithHint(Labeled("Default thinking", _thinking, "Only the levels this model takes are offered. Each chat can override it (/think)."), _thinkingHint),
             WithHint(Labeled("Temperature", _temperature), _temperatureHint),
             Labeled("Max output tokens", _maxTokens),
+            Labeled("Requests at a time", _maxParallel,
+                "For a server that runs only a few requests at once (Ollama's OLLAMA_NUM_PARALLEL, llama.cpp --parallel): the rest wait their turn in Vision, where Stop works. Leave blank for hosted services and vLLM or SGLang."),
             _vision)));
         form.Children.Add(Ui.Section("Use"));
         var use = Ui.Stack(_interactiveOnly);
@@ -976,7 +1017,14 @@ public sealed class ProviderEditorWindow : Window
             }
             async Task Ping(ProviderProfile route, CancellationToken ct)
             {
-                var request = new LlmRequest("", [LlmMessage.User("Reply with OK.")], [], route.Model, MaxTokens: 1);
+                var request = new LlmRequest("", [LlmMessage.User("Reply with OK.")], [], route.Model, MaxTokens: 1)
+                {
+                    // A busy server with Requests at a time set: the test waits its turn like a chat, and says so.
+                    OnSlotWait = ahead => Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_testing) _testResult.Text = ahead is not { } n ? "Testing…" : n == 0 ? "Waiting for a free model slot (next in line)…" : $"Waiting for a free model slot ({n} ahead)…";
+                    }),
+                };
                 await foreach (var _ in ProviderClients.Create(route).StreamAsync(request, ct)) { }
             }
             bool ok;
@@ -995,7 +1043,8 @@ public sealed class ProviderEditorWindow : Window
                 }
                 catch (LlmException error) when (error.Kind == LlmErrorKind.Http
                                                  && SubscriptionPlans.ForBaseUrl(probe.BaseUrl) is { } found
-                                                 && error.Message == LlmException.Http(error.StatusCode, error.Body).Message)
+                                                 && (error.Message == LlmException.Http(error.StatusCode, error.Body).Message
+                                                     || error.Message == LlmException.Throttled(error.StatusCode, error.RetryAfter, error.Body).Message))
                 {
                     var (plan, region) = found;
                     (ok, message) = (false, SubscriptionPlans.ExplainError(plan, region, error.StatusCode, error.Body, model));
@@ -1079,6 +1128,7 @@ public sealed class ProviderEditorWindow : Window
             ApiKey = null,
             Temperature = double.TryParse(_temperature.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : null,
             MaxOutputTokens = int.TryParse(_maxTokens.Text, out var m) && m > 0 ? m : null,
+            MaxParallelRequests = int.TryParse(_maxParallel.Text.Trim(), out var parallel) && parallel > 0 ? parallel : null,
             ContextWindow = int.TryParse(_context.Text.Replace(",", "").Replace("_", ""), out var c) && c > 0 ? c : null,
             ReasoningEffort = _thinking.SelectedItem is ComboBoxItem { Tag: string raw } && raw.Length > 0 ? raw : null,
             // Unticked: no images. Ticked: the default — unless the model is known not to read them (Z.ai's text models), when
@@ -1152,20 +1202,22 @@ public sealed class ProviderEditorWindow : Window
             return;
         }
         var config = _model.Config;
-        // (Asked before a renamed route is removed below.) A new route becomes the main model; editing an existing one leaves
+        // (Asked before a renamed route is replaced below.) A new route becomes the main model; editing an existing one leaves
         // it the main model, a spare or a subagent server, as it was.
         var existed = config.Providers.Any(p => p.RouteId == _original.RouteId);
         var wasActive = _original.RouteId == config.ActiveRoute;
         if (_original.RouteId != profile.RouteId && existed)
         {
-            config.RemoveProvider(_original);
-            try { SecretStore.Delete(SecretStore.ProviderTarget(_original.RouteId)); } catch (Exception) { }
+            // Renamed, or another model: it stays where it was in the list (a duplicated route right below its original), the
+            // primary if it was, with its key under its new identity (the old entry removed) — and the chats on it follow it.
+            config.ReplaceProvider(_original.RouteId, profile, _key.Password);
         }
-        if (!existed || wasActive) config.Activate(profile);
-        else config.Store(profile);
-        config.SetApiKey(_key.Password, profile);
-        // The chats on this route follow it to its new name.
-        if (existed && _original.RouteId != profile.RouteId) config.NoteRouteRenamed(_original.RouteId, profile.RouteId);
+        else
+        {
+            if (!existed || wasActive) config.Activate(profile);
+            else config.Store(profile);
+            config.SetApiKey(_key.Password, profile);
+        }
         _model.Host.ResetRouteCache();
         DialogResult = true;
     }

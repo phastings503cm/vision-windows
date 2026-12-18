@@ -236,7 +236,7 @@ public partial class CodeModeView : UserControl
     {
         if (e.PropertyName is nameof(SessionVM.Running) or nameof(SessionVM.Stopping) or nameof(SessionVM.RunningTool)
             or nameof(SessionVM.Activity) or nameof(SessionVM.Retry) or nameof(SessionVM.Goal) or nameof(SessionVM.BlockedGoal)
-            or nameof(SessionVM.Todos))
+            or nameof(SessionVM.Todos) or nameof(SessionVM.Worktree))
             UpdateProjectStatus();
     }
 
@@ -264,6 +264,14 @@ public partial class CodeModeView : UserControl
         StatusChanges.Visibility = changes.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         // Auto-merge only means something where there is git to merge with. A switch that is on stays in sight even when
         // no branch can be read (a detached HEAD, say), since its chats are still told to merge and it must be turnable off.
+        // A worktree chat has a switch of its own (the app merges its branch after each finished turn): one switch per chat.
+        if (_statusSession is { } chat && _model.Host.WorktreeFor(chat.Id) is { } worktree)
+        {
+            AutoMergeBox.Visibility = Visibility.Visible;
+            AutoMergeBox.IsChecked = worktree.AutoMerge == true;
+            AutoMergeBox.ToolTip = WorktreeAutoMerge.HelpFor(worktree);
+            return;
+        }
         var autoMerge = _model.Config.AutoMerges(root);
         AutoMergeBox.Visibility = branch is null && !autoMerge ? Visibility.Collapsed : Visibility.Visible;
         AutoMergeBox.IsChecked = autoMerge;
@@ -273,6 +281,12 @@ public partial class CodeModeView : UserControl
     /// <summary>Turn Auto-merge on or off for the open project; its chats pick it up from their next message.</summary>
     private void AutoMerge_Click(object sender, RoutedEventArgs e)
     {
+        if (_statusSession is { } chat && _model.Host.WorktreeFor(chat.Id) is not null)
+        {
+            _model.Host.SetWorktreeAutoMerge(chat, AutoMergeBox.IsChecked == true);
+            UpdateProjectStatus();
+            return;
+        }
         if (_model.Project is not { } root) return;
         _model.Config.SetAutoMerge(root, AutoMergeBox.IsChecked == true);
         AutoMergeBox.IsChecked = _model.Config.AutoMerges(root);
@@ -322,6 +336,9 @@ public partial class CodeModeView : UserControl
         FilterBox.SelectAll();
     }
 
+    /// <summary>How long the Go to file box waits after a keystroke before walking the project.</summary>
+    private static readonly TimeSpan FilterDelay = TimeSpan.FromMilliseconds(150);
+
     private async void Filter_Changed(object sender, TextChangedEventArgs e)
     {
         var query = FilterBox.Text.Trim();
@@ -333,14 +350,23 @@ public partial class CodeModeView : UserControl
             return;
         }
         Tree.Visibility = Visibility.Collapsed;
+        // "Searching…" while the walk runs, rather than a "No matches" that flashes before the results.
+        if (FilterResults.Visibility != Visibility.Visible)
+        {
+            NoMatches.Text = "Searching…";
+            NoMatches.Visibility = Visibility.Visible;
+        }
         var cts = _filterSearch = new CancellationTokenSource();
         try
         {
+            // A pause in the typing first: a newer query cancels this one before it walks anything.
+            await Task.Delay(FilterDelay, cts.Token);
             var paths = await _code.SearchFilesAsync(query, cts.Token);
             if (cts.IsCancellationRequested) return;
             var hits = paths.Select(p => new FileHit(p, Path.GetFileName(p), Path.GetDirectoryName(_code.RelativePath(p)) ?? "")).ToList();
             FilterResults.ItemsSource = hits;
             FilterResults.Visibility = hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            NoMatches.Text = "No matches";
             NoMatches.Visibility = hits.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
             if (hits.Count > 0) FilterResults.SelectedIndex = 0;
         }
@@ -585,11 +611,12 @@ public partial class CodeModeView : UserControl
         if (TabOf(sender) is { } buffer) ShellIntegration.RevealInExplorer(buffer.Path);
     }
 
-    private void RevealTabInTree_Click(object sender, RoutedEventArgs e)
+    private async void RevealTabInTree_Click(object sender, RoutedEventArgs e)
     {
         if (TabOf(sender) is not { } buffer) return;
         _code.ShowTree = true;
-        if (_code.Tree?.ExpandToward(buffer.Path) is { } node) node.IsSelected = true;
+        // Each folder on the way is read off the UI thread.
+        if (_code.Tree is { } tree && await tree.ExpandTowardAsync(buffer.Path) is { } node) node.IsSelected = true;
     }
 
     private void MentionTab_Click(object sender, RoutedEventArgs e)

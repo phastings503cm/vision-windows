@@ -30,6 +30,8 @@ public sealed class DispatchHostTests : IDisposable
 
     public void Dispose()
     {
+        // Chats share what they learn about a primary that stopped answering; a test's must not carry into the next.
+        FailoverClient.ForgetShared();
         try
         {
             Directory.Delete(_dir, recursive: true);
@@ -49,6 +51,7 @@ public sealed class DispatchHostTests : IDisposable
         config.Activate(Main);
         config.Preset = PermissionPreset.WorkspaceWrite.RawValue();
         config.ComputerToolsEnabled = false;
+        config.BrowserToolsEnabled = false;
         return config;
     }
 

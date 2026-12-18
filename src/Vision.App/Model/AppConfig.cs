@@ -46,8 +46,11 @@ public sealed record PrivacySettings
         | (Ids ? SensitiveCategories.Ids : 0) | (Ips ? SensitiveCategories.Ips : 0) | (Terms ? SensitiveCategories.CustomTerms : 0);
 
     [JsonIgnore]
-    public IReadOnlyList<string> TermLines =>
-        CustomTerms.Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+    public IReadOnlyList<string> TermLines => LinesOf(CustomTerms);
+
+    /// <summary>The terms in <paramref name="text"/>: its lines, trimmed, without the empty ones.</summary>
+    public static IReadOnlyList<string> LinesOf(string text) =>
+        text.Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
 }
 
 /// <summary>Persisted app configuration: providers, active model, permission preset, recent
@@ -327,7 +330,11 @@ public sealed partial class AppConfig : ObservableObject
         if (key is not null) SetApiKey(key, copy);
         if (old is not null && old.RouteId != copy.RouteId)
         {
-            lock (_keyLock) _keyCache.Remove(old.RouteId);
+            lock (_keyLock)
+            {
+                _keyCache.Remove(old.RouteId);
+                ForgetSecretFailureLocked(SecretStore.ProviderTarget(old.RouteId));
+            }
             try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
         }
         if (wasPrimary) ActiveRoute = copy.RouteId;
@@ -352,6 +359,12 @@ public sealed partial class AppConfig : ObservableObject
     {
         var existing = Providers.FirstOrDefault(p => p.RouteId == provider.RouteId);
         if (existing is not null) Providers.Remove(existing);
+        // Its key goes with it (Settings › Models deletes the saved one), and so does a read of it that failed.
+        lock (_keyLock)
+        {
+            _keyCache.Remove(provider.RouteId);
+            ForgetSecretFailureLocked(SecretStore.ProviderTarget(provider.RouteId));
+        }
         if (ActiveRoute == provider.RouteId) ActiveRoute = Providers.FirstOrDefault(p => p.IsEnabled)?.RouteId;
         OnPropertyChanged(nameof(ActiveProvider));
     }
@@ -446,7 +459,11 @@ public sealed partial class AppConfig : ObservableObject
 
     public void SetApiKey(string key, ProviderProfile provider)
     {
-        lock (_keyLock) _keyCache[provider.RouteId] = key;
+        lock (_keyLock)
+        {
+            _keyCache[provider.RouteId] = key;
+            ForgetSecretFailureLocked(SecretStore.ProviderTarget(provider.RouteId));
+        }
         try
         {
             SecretStore.Write(SecretStore.ProviderTarget(provider.RouteId), key);
@@ -464,14 +481,10 @@ public sealed partial class AppConfig : ObservableObject
         {
             if (_keyCache.TryGetValue(provider.RouteId, out var cached)) return cached;
         }
-        string key;
-        try
+        // A read that failed is never kept for the session: it is remembered briefly, then asked again (AppConfig.Health.cs).
+        if (ReadSecretRemembered(SecretStore.ProviderTarget(provider.RouteId)) is not { } key)
         {
-            key = SecretStore.Read(SecretStore.ProviderTarget(provider.RouteId)) ?? "";
-        }
-        catch (Exception)
-        {
-            key = "";
+            lock (_keyLock) return _keyCache.GetValueOrDefault(provider.RouteId, "");
         }
         lock (_keyLock) return _keyCache.TryAdd(provider.RouteId, key) ? key : _keyCache[provider.RouteId];
     }
@@ -489,7 +502,11 @@ public sealed partial class AppConfig : ObservableObject
         if (index >= 0) SwapperConnections[index] = copy; else SwapperConnections.Add(copy);
         if (secret is not null)
         {
-            lock (_keyLock) _swapperSecrets[copy.Id] = secret;
+            lock (_keyLock)
+            {
+                _swapperSecrets[copy.Id] = secret;
+                ForgetSecretFailureLocked(copy.SecretTarget);
+            }
             try
             {
                 SecretStore.Write(copy.SecretTarget, secret, copy.Username);
@@ -506,7 +523,11 @@ public sealed partial class AppConfig : ObservableObject
     {
         if (SwapperConnections.FirstOrDefault(c => c.Id == id) is not { } existing) return;
         SwapperConnections.Remove(existing);
-        lock (_keyLock) _swapperSecrets.Remove(id);
+        lock (_keyLock)
+        {
+            _swapperSecrets.Remove(id);
+            ForgetSecretFailureLocked(existing.SecretTarget);
+        }
         try { SecretStore.Delete(existing.SecretTarget); } catch (Exception) { }
     }
 
@@ -517,14 +538,10 @@ public sealed partial class AppConfig : ObservableObject
         {
             if (_swapperSecrets.TryGetValue(connection.Id, out var cached)) return cached;
         }
-        string secret;
-        try
+        // A read that failed is never kept for the session (AppConfig.Health.cs).
+        if (ReadSecretRemembered(connection.SecretTarget) is not { } secret)
         {
-            secret = SecretStore.Read(connection.SecretTarget) ?? "";
-        }
-        catch (Exception)
-        {
-            secret = "";
+            lock (_keyLock) return _swapperSecrets.GetValueOrDefault(connection.Id, "");
         }
         lock (_keyLock) return _swapperSecrets.TryAdd(connection.Id, secret) ? secret : _swapperSecrets[connection.Id];
     }
@@ -646,10 +663,21 @@ public sealed partial class AppConfig : ObservableObject
         public string? AgentShell { get; set; }
         public string? LastMode { get; set; }
         public string? Theme { get; set; }
+        public string? ColorTheme { get; set; }
         public bool? CheckForUpdates { get; set; }
+        public bool? LauncherHotkey { get; set; }
+        /// <summary>Settings › General › Windows › Keep running in the notification area (AppConfig.Tray.cs); only a "yes" is written.</summary>
+        public bool? KeepRunningInTray { get; set; }
+        public bool? TrayNoticeShown { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
+        /// <summary>Settings › General › Your browser; only a "no" is written (older builds ignore it).</summary>
+        public bool? BrowserToolsEnabled { get; set; }
         /// <summary>Fix spelling and grammar in the composer as the user types.</summary>
         public bool? AutoCorrectPrompts { get; set; }
+        /// <summary>Settings › General › Chats › Name chats ("off", "firstReply"; absent = "keepUp", the default).</summary>
+        public string? ChatNaming { get; set; }
+        /// <summary>Settings › General › Planning ("alwaysPlan", "conversational"; absent = "automatic", the default).</summary>
+        public string? TurnStyle { get; set; }
         /// <summary>Ctrl+V with a picture or files on the clipboard attaches them to the prompt.</summary>
         public bool? PasteAttachmentsEnabled { get; set; }
         public bool? MachineOwnAppsOnly { get; set; }
@@ -661,16 +689,23 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, SessionSkillSelection>? SessionSkills { get; set; }
         public Dictionary<string, CodeState>? CodeStates { get; set; }
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
+        public Dictionary<string, string>? MovedRoutes { get; set; }
         public List<string>? AutoMergeProjects { get; set; }
+        /// <summary>Main checkouts whose new code chats each get a worktree (Use worktree); absent while none is on.</summary>
+        public List<string>? WorktreeProjects { get; set; }
+        /// <summary>Settings › General › Git › Clean up a worktree when its chat is archived; only a "no" is written.</summary>
+        public bool? CleanUpWorktreeWhenArchived { get; set; }
         public Dictionary<string, int>? GuardianSubagents { get; set; }
         public string? SparkUrl { get; set; }
         public string? SparkUser { get; set; }
         public string? SparkPin { get; set; }
         public double? SidebarWidth { get; set; }
+        public bool? SidebarActiveAgentsCollapsed { get; set; }
         public WindowPlacement? Window { get; set; }
         public List<string>? QueueResumeChats { get; set; }
         public bool? QueuePanelOpen { get; set; }
         public double? QueuePanelWidth { get; set; }
+        public string? ChangedFilesScope { get; set; }
         public bool? PlanPanelOpen { get; set; }
         public double? PlanPanelWidth { get; set; }
         public bool? PlanPanelAutoOpen { get; set; }
@@ -678,6 +713,8 @@ public sealed partial class AppConfig : ObservableObject
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
         public int? PicturesPerRequest { get; set; }
+        /// <summary>Settings › General › Voice (AppConfig.Voice.cs); absent while every voice setting is at its default.</summary>
+        public StoredVoice? Voice { get; set; }
         public bool? GitSyncEnabled { get; set; }
         public bool? ApiServerEnabled { get; set; }
         public bool? AgentSavesSkills { get; set; }
@@ -709,6 +746,7 @@ public sealed partial class AppConfig : ObservableObject
                 try { File.Copy(_path, _path + ".damaged", overwrite: true); } catch (Exception) { }
             }
             foreach (var p in stored?.Providers is { Count: > 0 } list ? list : ProviderProfile.Presets.ToList()) Providers.Add(p);
+            MoveOffRetiredModels(); // a route on a model its service retired moves to the replacement (AppConfig.RetiredModels.cs)
             ActiveRoute = stored?.ActiveRoute;
             Preset = stored?.Preset ?? PermissionPreset.WorkspaceWrite.RawValue();
             CodePreset = StoredPreset(stored?.CodePreset);
@@ -724,9 +762,16 @@ public sealed partial class AppConfig : ObservableObject
             AgentShell = stored?.AgentShell ?? Vision.Core.AgentShell.Auto;
             LastMode = stored?.LastMode ?? "chat";
             Theme = stored?.Theme ?? "system";
+            ColorTheme = ThemeCatalog.Theme(stored?.ColorTheme).Id;
             CheckForUpdates = stored?.CheckForUpdates ?? true;
+            LauncherHotkey = stored?.LauncherHotkey ?? false;
+            KeepRunningInTray = stored?.KeepRunningInTray ?? false;
+            TrayNoticeShown = stored?.TrayNoticeShown ?? false;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
+            BrowserToolsEnabled = stored?.BrowserToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
+            ChatNaming = StoredChatNaming(stored?.ChatNaming);
+            TurnStyle = StoredTurnStyle(stored?.TurnStyle);
             PasteAttachmentsEnabled = stored?.PasteAttachmentsEnabled ?? true;
             MachineOwnAppsOnly = stored?.MachineOwnAppsOnly ?? false;
             GuardianPromptSync = stored?.GuardianPromptSync ?? true;
@@ -737,16 +782,21 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.SessionSkills ?? []) SessionSkills[k] = v;
             foreach (var (k, v) in stored?.CodeStates ?? []) CodeStates[k] = v;
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
+            foreach (var (k, v) in stored?.MovedRoutes ?? []) if (!string.IsNullOrEmpty(v)) MovedRoutes[k] = v;
             foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
+            LoadWorktreeProjects(stored?.WorktreeProjects);
+            CleanUpWorktreeWhenArchived = stored?.CleanUpWorktreeWhenArchived ?? true;
             foreach (var (k, v) in stored?.GuardianSubagents ?? []) GuardianSubagents[k] = Math.Clamp(v, 0, 16);
             SparkUrl = stored?.SparkUrl ?? "";
             SparkUser = stored?.SparkUser ?? "";
             SparkPin = stored?.SparkPin;
             SidebarWidth = stored?.SidebarWidth ?? 260;
+            SidebarActiveAgentsCollapsed = stored?.SidebarActiveAgentsCollapsed ?? true;
             Window = stored?.Window;
             foreach (var id in stored?.QueueResumeChats ?? []) QueueResumeChats.Add(id);
             QueuePanelOpen = stored?.QueuePanelOpen ?? false;
             QueuePanelWidth = stored?.QueuePanelWidth ?? 360;
+            ChangedFilesScope = stored?.ChangedFilesScope is "whole" ? "whole" : "latest";
             PlanPanelOpen = stored?.PlanPanelOpen ?? false;
             PlanPanelWidth = stored?.PlanPanelWidth ?? 340;
             PlanPanelAutoOpen = stored?.PlanPanelAutoOpen ?? true;
@@ -754,6 +804,7 @@ public sealed partial class AppConfig : ObservableObject
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
+            ReadVoice(stored?.Voice);
             GitSyncEnabled = stored?.GitSyncEnabled ?? true;
             ApiServerEnabled = stored?.ApiServerEnabled ?? false;
             ApiServerPort = Math.Clamp(stored?.ApiServerPort ?? 8337, 1, 65535);
@@ -771,6 +822,7 @@ public sealed partial class AppConfig : ObservableObject
         {
             _loading = false;
         }
+        FollowRetiredModelMoves();
         if (migrateSwapper)
         {
             MigrateLegacySwapper();
@@ -845,13 +897,19 @@ public sealed partial class AppConfig : ObservableObject
         if (privacy.CustomTerms.Length > 0)
         {
             _unreadableTerms = null; // new terms replace ones this account couldn't read
-            try
+            // Sealed once per change of the terms, not on every save (AppConfig.Writes.cs).
+            if (SealedAlready(privacy.CustomTerms) is { } kept) sealedTerms = kept;
+            else
             {
-                sealedTerms = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(privacy.CustomTerms), TermsEntropy, DataProtectionScope.CurrentUser));
-            }
-            catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
-            {
-                // Never in plain text: without encryption the terms last this session only.
+                try
+                {
+                    sealedTerms = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(privacy.CustomTerms), TermsEntropy, DataProtectionScope.CurrentUser));
+                    Sealed(privacy.CustomTerms, sealedTerms);
+                }
+                catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
+                {
+                    // Never in plain text: without encryption the terms last this session only.
+                }
             }
         }
         return new StoredPrivacy
@@ -876,11 +934,13 @@ public sealed partial class AppConfig : ObservableObject
         dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _saveScheduled = false;
-            SaveNow();
+            SaveInBackground(); // copied here, written off the UI thread (AppConfig.Writes.cs)
         });
     }
 
-    public void SaveNow()
+    /// <summary>Everything settings.json holds, copied as it is now: cheap, on the thread that changed it. Written by
+    /// <see cref="SaveNow"/> or, from the UI thread, in the background (AppConfig.Writes.cs).</summary>
+    private Stored Snapshot()
     {
         var stored = new Stored
         {
@@ -900,10 +960,18 @@ public sealed partial class AppConfig : ObservableObject
             AgentShell = AgentShell,
             LastMode = LastMode,
             Theme = Theme,
+            ColorTheme = ColorTheme,
             CheckForUpdates = CheckForUpdates,
+            // Off is the default: only an explicit "yes" is written.
+            LauncherHotkey = LauncherHotkey ? true : null,
+            KeepRunningInTray = KeepRunningInTray ? true : null,
+            TrayNoticeShown = TrayNoticeShown ? true : null,
             ComputerToolsEnabled = ComputerToolsEnabled,
+            BrowserToolsEnabled = BrowserToolsEnabled ? null : false,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
             AutoCorrectPrompts = AutoCorrectPrompts ? null : false,
+            ChatNaming = ChatNamingToStore,
+            TurnStyle = TurnStyleToStore,
             PasteAttachmentsEnabled = PasteAttachmentsEnabled ? null : false,
             MachineOwnAppsOnly = MachineOwnAppsOnly ? true : null,
             GuardianPromptSync = GuardianPromptSync ? null : false,
@@ -914,22 +982,28 @@ public sealed partial class AppConfig : ObservableObject
             SessionSkills = new Dictionary<string, SessionSkillSelection>(SessionSkills),
             CodeStates = new Dictionary<string, CodeState>(CodeStates),
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
+            MovedRoutes = MovedRoutes.Count == 0 ? null : new Dictionary<string, string>(MovedRoutes),
             AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            WorktreeProjects = WorktreeProjectsToStore,
+            CleanUpWorktreeWhenArchived = CleanUpWorktreeWhenArchived ? null : false,
             GuardianSubagents = GuardianSubagents.Count == 0 ? null : new Dictionary<string, int>(GuardianSubagents),
             SparkUrl = SparkUrl,
             SparkUser = SparkUser,
             SparkPin = SparkPin,
             SidebarWidth = SidebarWidth,
+            SidebarActiveAgentsCollapsed = SidebarActiveAgentsCollapsed,
             Window = Window,
             QueueResumeChats = QueueResumeChats.Count == 0 ? null : QueueResumeChats.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             QueuePanelOpen = QueuePanelOpen,
             QueuePanelWidth = QueuePanelWidth,
+            ChangedFilesScope = ChangedFilesScope,
             PlanPanelOpen = PlanPanelOpen,
             PlanPanelWidth = PlanPanelWidth,
             PlanPanelAutoOpen = PlanPanelAutoOpen,
             ValidationRetryCap = ValidationRetryCap,
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
+            Voice = WriteVoice(),
             GitSyncEnabled = GitSyncEnabled,
             ApiServerEnabled = ApiServerEnabled,
             ApiServerPort = ApiServerPort,
@@ -940,16 +1014,6 @@ public sealed partial class AppConfig : ObservableObject
             SensitiveProjects = SensitiveProjects.Count == 0 ? null : SensitiveProjects.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             LegacyAwsProfilePinned = true,
         };
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var temp = _path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(stored, Json), TextUtil.Utf8NoBom);
-            File.Move(temp, _path, overwrite: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Settings are best effort; the app keeps running with what it has in memory.
-        }
+        return stored;
     }
 }

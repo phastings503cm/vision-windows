@@ -38,6 +38,11 @@ public sealed class RoutePrivacyTests
     [InlineData("https://api.z.ai/api/coding/paas/v4")]
     [InlineData("https://api.kimi.ai/coding/v1")]
     [InlineData("https://coding-intl.dashscope.aliyuncs.com/v1")]
+    [InlineData("https://api.fireworks.ai/inference/v1")]
+    [InlineData("https://inference.do-ai.run/v1")]
+    [InlineData("https://api.deepseek.com")]
+    [InlineData("https://api.kimi.com/coding/v1")]
+    [InlineData("https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1")]
     [InlineData("https://my-gpu-box.example.com/v1")]       // an unknown name is someone else's machine
     [InlineData("http://8.8.8.8/v1")]
     [InlineData("http://172.32.0.1/v1")]                    // just outside RFC 1918

@@ -44,6 +44,9 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         foreach (var model in ClaudeCodeRoutes.Models) config.Store(ClaudeCodeRoutes.Route(model.Alias));
         config.Preset = preset.RawValue();
         config.ComputerToolsEnabled = false;
+        // A naming request would go to the real claude CLI (a one-off ClaudeCodeClient starts); these tests script only turns.
+        config.ChatNamingMode = ChatNamingMode.Off;
+        config.BrowserToolsEnabled = false;
         return new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,
             queueFile: Path.Combine(_dir, "task-queue.json"),
             skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),

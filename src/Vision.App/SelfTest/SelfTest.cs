@@ -18,7 +18,7 @@ using MessageRole = Vision.App.Model.MessageRole;
 
 namespace Vision.App;
 
-/// <summary><c>Vision.exe --self-test &lt;folder&gt; [--theme light|dark]</c>: start against a throwaway
+/// <summary><c>Vision.exe --self-test &lt;folder&gt; [--theme light|dark] [--color-theme &lt;id&gt;]</c>: start against a throwaway
 /// data folder and a demo project, fill a chat with every kind of transcript row, and render the main
 /// views and windows to PNGs. CI runs it on Windows as a smoke test of the whole UI (any exception
 /// fails the run); it also produces the screenshots for reviewing a change.</summary>
@@ -45,7 +45,7 @@ public sealed partial class SelfTest
             : Path.Combine(Path.GetTempPath(), "vision-self-test");
         var themeIndex = Array.FindIndex(args, a => a.Equals("--theme", StringComparison.OrdinalIgnoreCase));
         var theme = themeIndex >= 0 && themeIndex + 1 < args.Length ? args[themeIndex + 1] : null;
-        Current = new SelfTest { Output = Path.GetFullPath(output), Theme = theme };
+        Current = new SelfTest { Output = Path.GetFullPath(output), Theme = theme, ColorTheme = ColorThemeArgument(args) };
         return Current;
     }
 
@@ -66,6 +66,7 @@ public sealed partial class SelfTest
             wizardCompleted = true,
             checkForUpdates = false,
             theme = Theme ?? "light",
+            colorTheme = ColorTheme ?? ThemeCatalog.DefaultId,
             recentProjects = Array.Empty<string>(),
         };
         File.WriteAllText(Path.Combine(Home, "settings.json"), JsonSerializer.Serialize(settings));
@@ -134,6 +135,9 @@ public sealed partial class SelfTest
                 var settings = new SettingsWindow(model, tab, null) { Owner = window, Width = 1000, Height = 720 };
                 await ShowAndCapture(settings, $"settings-{tab.ToString().ToLowerInvariant()}");
             }
+
+            // The Color Theme picker previewing a theme on the chat behind it, and the chat in two loud themes.
+            await CaptureThemes(window, model, chat);
 
             // Settings › General scrolled to Computer use: the switches for the agent's mouse and keyboard.
             var general = new SettingsWindow(model, SettingsTab.General, null) { Owner = window, Width = 1000, Height = 720 };
@@ -204,6 +208,10 @@ public sealed partial class SelfTest
             window.ShowPlanPanel(false);
             chat.Running = false;
 
+            // A goal Stop left unfinished: the Resume Goal bar and the plan panel's "Not finished" card.
+            await CaptureGoalResume(window, model);
+            model.Select(chat.Id);
+
             // The turn's phases, the task list's "Now" card, the Prompts timeline and the background-activity menu.
             await CaptureRuns(window, model);
 
@@ -249,11 +257,20 @@ public sealed partial class SelfTest
             // A turn's checkpoint and its rewind, the Rewind window, the MCP import and a Sensitive chat (10-19 #20).
             await CapturePower(window, model);
 
+            // A worktree chat's bar, "Creating worktree…", a worktree that couldn't be made, and the Chat Archive.
+            await CaptureWorktrees(window, model);
+
             // What the composer says it will send for a PDF, a Markdown file, a Word file, a scan and a large paste.
             await CaptureAttachments(window, model);
 
             // The prompt box: auto-correct as you type (code untouched, Undo), and a pasted picture.
             await CapturePromptBox(window, model);
+
+            // Voice input into the prompt, with a scripted recognizer: the listening bar, words revised in place, and its error.
+            await CaptureVoice(window, model);
+
+            // The notification-area icon (or none, on a runner without one), its launcher, and vision://agents.
+            await CaptureTray(window, model);
 
             // Near the end, since it leaves a chat holding 10,000 lines: a very large paste, measured.
             await ProbeLargePaste(window, model);
@@ -669,6 +686,8 @@ public sealed partial class SelfTest
             phase.AddStep("Agent Write tests for the report", start.AddSeconds(70));
             phase.AddStep("Run dotnet test", start.AddMinutes(2));
             chat.TurnPhase = phase;
+            // A /goal is planned work: its turn shows the phase card (Settings › General › Planning).
+            chat.TurnPlanned = true;
             chat.TurnModel = "qwen3-coder-30b-a3b";
             chat.TurnRoute = "DGX Spark / vLLM";
             chat.TurnPromptTokens = 24_310;
@@ -790,6 +809,8 @@ public sealed partial class SelfTest
             host.Content = null;
             frame.Child = null;
             window.RestoreActivityMenu(menu);
+            // The same work in the sidebar's Active Agents list.
+            await CaptureActiveAgents(window, model, chat);
             chat.Running = false;
             chat.Goal = null;
             chat.ClearFinishedAgents();
@@ -1124,7 +1145,7 @@ public sealed partial class SelfTest
             bitmap.Render(window);
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            var path = Path.Combine(Output, $"{name}-{Theme ?? "light"}.png");
+            var path = Path.Combine(Output, $"{name}-{RunName}.png");
             using (var stream = File.Create(path)) encoder.Save(stream);
             Note($"captured {Path.GetFileName(path)} ({width}x{height})");
         }
@@ -1147,8 +1168,8 @@ public sealed partial class SelfTest
         var application = Application.Current;
         foreach (var session in App.Model.Host.Sessions) session.Running = false;
         foreach (var terminal in App.Model.Code.Terminals.ToList()) terminal.Dispose();
-        _report.Insert(0, $"Vision {AppInfo.Version} self-test, theme {Theme ?? "light"}: {(_failures == 0 ? "OK" : $"{_failures} failure(s)")}");
-        File.WriteAllText(Path.Combine(Output, $"report-{Theme ?? "light"}.txt"), string.Join(Environment.NewLine, _report), Encoding.UTF8);
+        _report.Insert(0, $"Vision {AppInfo.Version} self-test, theme {Theme ?? "light"}{(ColorTheme is null ? "" : $", colour theme {ColorTheme}")}: {(_failures == 0 ? "OK" : $"{_failures} failure(s)")}");
+        File.WriteAllText(Path.Combine(Output, $"report-{RunName}.txt"), string.Join(Environment.NewLine, _report), Encoding.UTF8);
         Console.WriteLine(string.Join(Environment.NewLine, _report));
         application.Shutdown(_failures == 0 ? 0 : 1);
     }

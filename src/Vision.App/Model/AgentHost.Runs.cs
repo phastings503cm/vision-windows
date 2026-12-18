@@ -56,6 +56,8 @@ public sealed partial class AgentHost
         var state = PhaseRunner.Begin(prompt, DateTimeOffset.Now, ProjectFiles(vm.WorkspacePath));
         state.LoopbackCap = ValidationRetryCap;
         vm.TurnFiles.Clear();
+        // The card shows from the start only under Always plan; otherwise once the work turns out to be planned (MarkPlanned).
+        vm.TurnPlanned = Config.TurnStyle.PlannedFromTheStart();
         vm.TurnPhase = state;
         vm.NotifyPhaseChanged();
     }
@@ -409,6 +411,7 @@ public sealed partial class AgentHost
                 case MessageEntryVM m:
                     yield return new PromptTimeline.Row(m.Role switch
                     {
+                        MessageRole.User when m.Steering is not null => "steered", // sent into a running turn: part of it, not a prompt
                         MessageRole.User => "user",
                         MessageRole.Assistant => "assistant",
                         MessageRole.Notice => "notice",
@@ -584,7 +587,7 @@ public sealed partial class AgentHost
                 output.AddRange(stored);
                 continue;
             }
-            var rows = Log.LoadItems(vm.Id).Select(r => new PromptTimeline.Row(r.Kind, r.Text ?? "", r.At));
+            var rows = (Log.ReadRows(vm.Id) ?? []).Select(r => new PromptTimeline.Row(r.Steered ? "steered" : r.Kind, r.Text ?? "", r.At));
             var records = PromptTimeline.Backfill(vm.Id, rows);
             if (records.Count > 0) PromptStore.Save(vm.Id, records);
             output.AddRange(records);
@@ -781,8 +784,9 @@ public sealed partial class AgentHost
         {
             (title, kind) = (vm.Activity ?? "Working…", "Working");
         }
-        return new CurrentWork(title, kind, record?.At ?? vm.Goal?.Started ?? vm.TurnPhase?.StartedAt ?? DateTimeOffset.Now,
-            vm.Goal?.Round, vm.TurnPhase, vm.Todos, taskId);
+        // (A phase card left by an earlier turn doesn't set this run's clock: see CurrentPhaseStart.)
+        return new CurrentWork(title, kind, record?.At ?? vm.Goal?.Started ?? CurrentPhaseStart(vm) ?? RunningSince(vm.Id, vm.Running) ?? DateTimeOffset.Now,
+            vm.Goal?.Round, vm.TurnPlanned ? vm.TurnPhase : null, vm.Todos, taskId);
     }
 
     // MARK: - Background activity
@@ -805,12 +809,13 @@ public sealed partial class AgentHost
             {
                 Running = vm.Running,
                 Stopping = vm.Stopping,
-                Phase = vm.TurnPhase,
+                // (A turn that just talks shows no phases: Settings › General › Planning.)
+                Phase = vm.TurnPlanned ? vm.TurnPhase : null,
                 GoalRound = vm.Goal?.Round,
                 WorkKind = work?.Kind,
                 WorkTitle = work is null ? null : TextUtil.Prefix(work.Title.Split('\n')[0], 120),
                 WorkStartedAt = work?.StartedAt,
-                Model = vm.TurnModel ?? (ChatRoute(vm) is { } p ? Effective(p).Model : null),
+                Model = ModelInUse(vm),
                 Route = vm.TurnRoute ?? (ChatRoute(vm) is { } r ? RouteLabel(r) : null),
                 RunningTool = vm.RunningTool is { } tool ? $"{tool.Label.ToLowerInvariant()} {TextUtil.Prefix(tool.Preview.Replace('\n', ' '), 80)}" : null,
                 ActivityLine = vm.Retry is { } retry ? $"waiting for the model ({retry.Reason})" : vm.Activity,
@@ -823,6 +828,8 @@ public sealed partial class AgentHost
                 QueuedTasks = waiting,
                 NextTaskTitle = Queue.NextTaskFor(vm.Id)?.Title,
                 PausedReason = ChatTasksPaused(vm.Id),
+                // Only once the quiet is long enough to mention ("no activity for N min").
+                QuietSince = vm.QuietFor(DateTimeOffset.Now, SessionVM.InactiveAfter) is not null ? vm.LastProgressAt : null,
             });
         }
         return RunActivity.Build(chats);

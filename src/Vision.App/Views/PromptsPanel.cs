@@ -10,13 +10,14 @@ using Vision.Core;
 
 namespace Vision.App.Views;
 
-// MARK: - The right column's two tabs: Tasks and Prompts
+// MARK: - The right column's tabs: Tasks, Prompts and Files
 //
-// The task list panel and the Prompts panel share the right-hand column, one at a time, switched by the tabs at its top
-// (Ctrl+Shift+Q shows Tasks, Ctrl+Shift+H shows Prompts). Tasks: what the chat is doing now — the running prompt's or
-// /goal's plan first — and what is queued after it. Prompts: every prompt the chat has sent, with how it ended.
+// The task list panel, the Prompts panel and the Changed Files panel share the right-hand column, one at a time, switched by
+// the tabs at its top (Ctrl+Shift+Q shows Tasks, Ctrl+Shift+H shows Prompts, Ctrl+Shift+G shows Files). Tasks: what the chat
+// is doing now — the running prompt's or /goal's plan first — and what is queued after it. Prompts: every prompt the chat has
+// sent, with how it ended. Files: every file the chat's agent created, edited or deleted.
 
-public enum RunTab { Tasks, Prompts }
+public enum RunTab { Tasks, Prompts, Files }
 
 /// <summary>The column's frame: the Tasks | Prompts tabs and the close button, over whichever panel is showing.</summary>
 public sealed class RunPanelHost : UserControl
@@ -26,6 +27,8 @@ public sealed class RunPanelHost : UserControl
     private readonly ToggleButton2 _prompts;
     private readonly UIElement _tasksPanel;
     private readonly UIElement _promptsPanel;
+    private readonly ToggleButton2? _files;
+    private readonly UIElement? _filesPanel;
 
     public RunTab Tab { get; private set; } = RunTab.Tasks;
 
@@ -34,10 +37,13 @@ public sealed class RunPanelHost : UserControl
     /// <summary>Raised when the tab changes (the window keeps the shortcut's toggle right).</summary>
     public event Action? TabChanged;
 
-    public RunPanelHost(UIElement tasks, UIElement prompts)
+    public RunPanelHost(UIElement tasks, UIElement prompts, UIElement? files = null)
     {
         _tasksPanel = tasks;
         _promptsPanel = prompts;
+        _filesPanel = files;
+        if (files is not null)
+            _files = new ToggleButton2("Files", Icons.Document, "Files (Ctrl+Shift+G) — every file this chat's agent created, edited or deleted", () => Show(RunTab.Files));
         SetResourceReference(BackgroundProperty, "LayerFillColorDefaultBrush");
         _tasks = new ToggleButton2("Tasks", Icons.Queue, "Tasks (Ctrl+Shift+Q) — what this chat is doing now and what is queued after it", () => Show(RunTab.Tasks));
         _prompts = new ToggleButton2("Prompts", Icons.History, "Prompts (Ctrl+Shift+H) — every prompt this chat has sent, and how it ended", () => Show(RunTab.Prompts));
@@ -50,7 +56,7 @@ public sealed class RunPanelHost : UserControl
         strip.Children.Add(close);
         var tabs = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left };
         tabs.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-        tabs.Child = Ui.Stack(Orientation.Horizontal, _tasks, _prompts);
+        tabs.Child = Ui.Stack(Orientation.Horizontal, _tasks, _prompts, _files);
         strip.Children.Add(tabs);
 
         var grid = new Grid();
@@ -72,10 +78,12 @@ public sealed class RunPanelHost : UserControl
 
     public void Show(RunTab tab)
     {
+        if (tab == RunTab.Files && _filesPanel is null) tab = RunTab.Tasks;
         Tab = tab;
-        _content.Content = tab == RunTab.Tasks ? _tasksPanel : _promptsPanel;
+        _content.Content = tab switch { RunTab.Tasks => _tasksPanel, RunTab.Files => _filesPanel, _ => _promptsPanel };
         _tasks.IsOn = tab == RunTab.Tasks;
         _prompts.IsOn = tab == RunTab.Prompts;
+        if (_files is not null) _files.IsOn = tab == RunTab.Files;
         TabChanged?.Invoke();
     }
 
@@ -494,7 +502,17 @@ public sealed class AllPromptsWindow : Window
         titles.Children.Add(_count);
         header.Children.Add(titles);
         _search.Margin = new Thickness(16, 0, 16, 8);
-        _search.TextChanged += (_, _) => Draw();
+        // A pause in the typing first: each search looks through every prompt on this PC.
+        _searchPause.Tick += (_, _) =>
+        {
+            _searchPause.Stop();
+            Draw();
+        };
+        _search.TextChanged += (_, _) =>
+        {
+            _searchPause.Stop();
+            _searchPause.Start();
+        };
 
         var listScroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var detailHost = new Border { Child = new ScrollViewer { Content = _detail, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Padding = new Thickness(14), BorderThickness = new Thickness(1, 0, 0, 0) };
@@ -533,16 +551,41 @@ public sealed class AllPromptsWindow : Window
         {
             _model.Host.RunsChanged -= Soon;
             _later.Stop();
+            _searchPause.Stop();
         };
         Reload();
     }
 
     private readonly DispatcherTimer _later = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
+    /// <summary>How long the search waits after a keystroke.</summary>
+    private readonly DispatcherTimer _searchPause = new() { Interval = TimeSpan.FromMilliseconds(200) };
+
+    /// <summary>The most prompts the list shows; a search stops there (as on the Mac).</summary>
+    public const int MaxShown = 2_000;
+
+    /// <summary>Each prompt's search text, lowercased once (and again only when the prompt or its chat's title changed).</summary>
+    private readonly Dictionary<string, (PromptRecord Record, string? Title, string Text)> _searchText = new(StringComparer.Ordinal);
+
     public void Reload()
     {
-        _records = _model.Host.AllPromptRecords();
+        // Newest first, so a search that stops at the limit keeps the newest.
+        _records = _model.Host.AllPromptRecords().OrderByDescending(r => r.At).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
         Draw();
+    }
+
+    /// <summary>Search text for new and changed prompts; prompts that went are forgotten.</summary>
+    private void KeepSearchText(Dictionary<string, string> titles)
+    {
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var record in _records)
+        {
+            live.Add(record.Id);
+            var title = titles.GetValueOrDefault(record.ChatId);
+            if (_searchText.TryGetValue(record.Id, out var kept) && ReferenceEquals(kept.Record, record) && kept.Title == title) continue;
+            _searchText[record.Id] = (record, title, PromptTimeline.SearchText(record, title));
+        }
+        foreach (var gone in _searchText.Keys.Where(id => !live.Contains(id)).ToList()) _searchText.Remove(gone);
     }
 
     /// <summary>Select one (the self-test).</summary>
@@ -557,7 +600,10 @@ public sealed class AllPromptsWindow : Window
     private void Draw()
     {
         var titles = Titles();
-        var shown = PromptTimeline.Filter(_records, _search.Text, titles);
+        KeepSearchText(titles);
+        var shown = PromptTimeline.Search(_records, _search.Text,
+            record => _searchText.TryGetValue(record.Id, out var kept) ? kept.Text : PromptTimeline.SearchText(record, titles.GetValueOrDefault(record.ChatId)),
+            MaxShown);
         var chats = _records.Select(r => r.ChatId).Distinct().Count();
         _count.Text = $"{_records.Count} prompt{(_records.Count == 1 ? "" : "s")} across {chats} chat{(chats == 1 ? "" : "s")} on this PC"
                       + (shown.Count != _records.Count ? $" · {shown.Count} shown" : "");

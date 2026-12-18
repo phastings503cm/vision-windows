@@ -4,10 +4,23 @@ namespace Vision.Core.Tests;
 public sealed class ConversationLogTests : IDisposable
 {
     private readonly TempDirectory _dir = new("vision-log");
+    private readonly List<ConversationLog> _logs = [];
 
-    public void Dispose() => _dir.Dispose();
+    public void Dispose()
+    {
+        // What a log is still gathering is written before the folder goes (a write after it would fail, not leak).
+        foreach (var log in _logs) log.Flush(wait: true);
+        _dir.Dispose();
+    }
 
-    private ConversationLog NewLog() => new(_dir.Path);
+    /// <summary>A log over the scratch folder. (Opening one writes what the others are still gathering, so a reopened log reads
+    /// what the first one has.)</summary>
+    private ConversationLog NewLog()
+    {
+        var log = new ConversationLog(_dir.Path);
+        _logs.Add(log);
+        return log;
+    }
 
     [Fact]
     public void ThePinnedRouteSurvivesAReloadAndClears()
@@ -20,6 +33,30 @@ public sealed class ConversationLogTests : IDisposable
         log.SetPinnedRoute("s1", null);
         Assert.Null(NewLog().List().Single().PinnedRoute);
         Assert.Equal("Spark|m", NewLog().List().Single().Route);
+    }
+
+    [Fact]
+    public void TurnStartedAtRoundTripsAndOldFilesReadNull()
+    {
+        var log = NewLog();
+        log.Upsert("s1", null, "Working", "workspaceWrite");
+        Assert.Null(NewLog().Session("s1")!.TurnStartedAt);
+        Assert.DoesNotContain("turnStartedAt", File.ReadAllText(Path.Combine(_dir.Path, "s1.json")));
+
+        var started = new DateTimeOffset(2026, 12, 17, 9, 30, 0, TimeSpan.FromHours(-6));
+        log.SetTurnStarted("s1", started);
+        Assert.Equal(started, NewLog().Session("s1")!.TurnStartedAt);
+        Assert.Contains("turnStartedAt", File.ReadAllText(Path.Combine(_dir.Path, "s1.json")));
+
+        log.SetTurnStarted("s1", null);
+        Assert.Null(NewLog().Session("s1")!.TurnStartedAt);
+        // A file written before the field existed reads as no turn working.
+        File.WriteAllText(Path.Combine(_dir.Path, "old.json"),
+            """{"session":{"id":"old","title":"Older","updatedAt":"2026-01-02T03:04:05+00:00"},"items":[]}""");
+        Assert.Null(NewLog().Session("old")!.TurnStartedAt);
+        // A chat that isn't there is left alone.
+        log.SetTurnStarted("missing", started);
+        Assert.Null(NewLog().Session("missing"));
     }
 
     [Fact]
@@ -121,11 +158,14 @@ public sealed class ConversationLogTests : IDisposable
         log.Upsert("keep", null, "k", null);
         log.Upsert("drop", null, "d", null);
         log.RecordItem("drop", "user", "x");
+        log.Flush(wait: true);
         Assert.True(File.Exists(Path.Combine(_dir.Path, "drop.json")));
 
         log.Delete("drop");
+        log.WaitForQueuedWrites();
 
         Assert.False(File.Exists(Path.Combine(_dir.Path, "drop.json")));
+        Assert.False(File.Exists(Path.Combine(_dir.Path, "drop.meta")));
         Assert.Empty(log.LoadItems("drop"));
         var reloaded = NewLog();
         Assert.Equal(["keep"], reloaded.List().Select(s => s.Id));
@@ -145,15 +185,24 @@ public sealed class ConversationLogTests : IDisposable
         var reloaded = NewLog();
         Assert.Equal("good", Assert.Single(reloaded.List()).Id);
         Assert.Equal("hello", Assert.Single(reloaded.LoadItems("good")).Text);
+        // Reported, and left exactly as they were: nothing here writes over a chat it never loaded.
+        Assert.Equal(["bad.json", "empty.json"], reloaded.UnreadableFiles.Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
+        reloaded.Flush(wait: true);
+        Assert.Equal("{ this is not json", File.ReadAllText(Path.Combine(_dir.Path, "bad.json")));
     }
 
+    /// <summary>A chat that isn't there (deleted while its turn wound down) keeps nothing: a timeline held for it would never be
+    /// written, or freed (the same as Vision for macOS).</summary>
     [Fact]
     public void ItemsForAnUnknownSessionAreEmptyAndNotPersistedWithoutASession()
     {
         var log = NewLog();
         Assert.Empty(log.LoadItems("nobody"));
         log.RecordItem("orphan", "user", "no session row yet");
-        Assert.Single(log.LoadItems("orphan"));
+        log.UpdateLast("orphan", "user", r => r with { Text = "x" });
+        Assert.Empty(log.LoadItems("orphan"));
+        Assert.Null(log.ItemsInMemory("orphan"));
+        log.Flush(wait: true);
         Assert.Empty(Directory.EnumerateFiles(_dir.Path, "*.json"));
     }
 
@@ -163,8 +212,10 @@ public sealed class ConversationLogTests : IDisposable
         var log = NewLog();
         log.Upsert("s", null, "Ünïcødé ✓", null);
         log.RecordItem("s", "user", "naïve 😀");
+        log.Flush(wait: true);
 
-        Assert.Equal(["s.json"], Directory.EnumerateFiles(_dir.Path).Select(f => Path.GetFileName(f)));
+        // The chat file and its sidecar (what launch lists the chat from), no temporary files.
+        Assert.Equal(["s.json", "s.meta"], Directory.EnumerateFiles(_dir.Path).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
         var bytes = File.ReadAllBytes(Path.Combine(_dir.Path, "s.json"));
         Assert.NotEqual(0xEF, bytes[0]); // no BOM
         var reloaded = NewLog();

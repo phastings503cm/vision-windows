@@ -89,6 +89,21 @@ public sealed partial class SelfTest
             }
             Capture(window, "attachments-composer");
 
+            // The tray (Vision for macOS 0.22): one row of cards that keeps its height however many wait, and a picture the
+            // text names by an "Attached image:" line shows as a dashed card with its thumbnail.
+            for (var i = 0; i < 10; i++) view.SelfTestStage(Write(folder, $"picture {i + 1}.png", RenderPng($"P{i + 1}", 320, 200)));
+            await Settle(1200);
+            Note($"tray: {view.SelfTestTrayCards} cards, {view.SelfTestTrayHeight:0} px tall");
+            if (Math.Abs(view.SelfTestTrayHeight - ComposerTray.RowHeight) > 0.5)
+                throw new InvalidOperationException($"The tray is {view.SelfTestTrayHeight} px tall with ten pictures, not {ComposerTray.RowHeight}");
+            Capture(window, "attachments-tray");
+            var named = Write(folder, "named shot.png", RenderPng("NAMED", 400, 240));
+            view.SelfTestComposer.Text = "Look at this\n\n" + PromptPaths.ImagePrefix + named;
+            await Settle(700);
+            Note($"named by a line: {view.SelfTestReferencedCards} dashed card(s), {view.SelfTestReferencedThumbnails} with a thumbnail");
+            if (view.SelfTestReferencedCards != 1 || view.SelfTestReferencedThumbnails != 1)
+                throw new InvalidOperationException("The picture the prompt names by a line shows no dashed card with its thumbnail");
+
             await ShowAndCapture(TextViewerWindow.ForSelfTest("Pasted text", ProbeText(400), editable: true), "pasted-text-viewer");
 
             // As sent: the files prepared for the route (read, split, saved with the chat), and the badges under the message.

@@ -19,12 +19,11 @@ public sealed partial class AgentHost
     {
         try
         {
-            var folder = PromptStore.Folder;
-            if (!Directory.Exists(folder)) return 0;
+            // Every timeline file, and the timelines still waiting to be written (a new chat's first prompt, a moment ago).
             var total = 0;
-            foreach (var file in Directory.GetFiles(folder, "*.json"))
+            foreach (var id in PromptStore.ChatIds())
             {
-                var records = PromptStore.Load(Path.GetFileNameWithoutExtension(file));
+                var records = PromptStore.Load(id);
                 total += records?.Count ?? 0;
             }
             return total;
@@ -43,31 +42,31 @@ public sealed partial class AgentHost
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var output = new List<string>();
+        var open = Session(sessionId);
         void Take(IEnumerable<PromptRecord> records)
         {
             foreach (var record in records)
             {
-                var text = record.Text.Trim();
+                if (record.Text.Trim().Length == 0) continue;
+                // With the pictures and files it carried, as lines with their kept paths (AgentHost.Composer.cs).
+                var text = RecallTextOf(record, record.ChatId == sessionId || record.ChatId.Length == 0 ? open : null).Trim();
                 if (text.Length > 0 && seen.Add(text)) output.Add(text);
             }
         }
-        if (Session(sessionId) is { } vm)
+        if (open is { } vm)
         {
             if (!vm.PromptHistoryLoaded) LoadPromptHistory(vm);
             Take(vm.PromptHistory.AsEnumerable().Reverse());
         }
         try
         {
-            var folder = PromptStore.Folder;
-            if (Directory.Exists(folder))
+            // Newest written first; a timeline still waiting to be written has no file yet and is the newest of all.
+            DateTime Written(string id) => File.Exists(PromptStore.FilePath(id)) ? File.GetLastWriteTimeUtc(PromptStore.FilePath(id)) : DateTime.MaxValue;
+            foreach (var id in PromptStore.ChatIds().OrderByDescending(Written))
             {
-                foreach (var file in Directory.GetFiles(folder, "*.json").OrderByDescending(f => File.GetLastWriteTimeUtc(f)))
-                {
-                    var id = Path.GetFileNameWithoutExtension(file);
-                    if (id == PromptTimelineStore.SafeName(sessionId)) continue;
-                    if (PromptStore.Load(id) is not { } records) continue;
-                    Take(records.AsEnumerable().Reverse());
-                }
+                if (id == PromptTimelineStore.SafeName(sessionId)) continue;
+                if (PromptStore.Load(id) is not { } records) continue;
+                Take(records.AsEnumerable().Reverse());
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

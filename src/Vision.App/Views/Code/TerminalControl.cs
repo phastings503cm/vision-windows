@@ -203,11 +203,12 @@ public sealed class TerminalControl : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         var dark = ThemeService.Instance.IsDark;
-        var background = ThemeColor("SolidBackgroundFillColorBaseBrush", dark ? Color.FromRgb(0x20, 0x20, 0x20) : Colors.White);
+        var background = ThemeColor("EditorBackgroundBrush", dark ? Color.FromRgb(0x20, 0x20, 0x20) : Colors.White);
         var foreground = ThemeColor("TextFillColorPrimaryBrush", dark ? Colors.White : Color.FromRgb(0x1A, 0x1A, 0x1A));
         foreground.A = 255;
         var selectionBack = ThemeColor("AccentFillColorSelectedTextBackgroundBrush", Color.FromRgb(0x00, 0x78, 0xD4));
-        var selectionFore = Colors.White;
+        var selectionFore = ThemeColor("TextOnAccentFillColorPrimaryBrush", Colors.White);
+        selectionFore.A = 255;
         dc.DrawRectangle(Brush(background), null, new Rect(RenderSize));
         if (_session is not { } session) return;
 
@@ -517,6 +518,9 @@ public sealed class TerminalControl : FrameworkElement
             e.Handled = true;
             return;
         }
+        // Ctrl+Shift+Space is voice input wherever the keyboard is: the window's shortcut, not ^@ for the shell (Ctrl+Space still
+        // sends that).
+        if (ctrl && shift && !alt && key == Key.Space) return;
         if (shift && !ctrl && key is Key.PageUp or Key.PageDown)
         {
             ScrollBy(key == Key.PageUp ? -VisibleRows + 1 : VisibleRows - 1);

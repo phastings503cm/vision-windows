@@ -50,6 +50,8 @@ public static class Icons
     public const string Robot = "\uE99A";
     public const string Library = "\uE8F1";
     public const string Lightbulb = "\uEA80";
+    /// <summary>A painter's palette: Settings › Themes and the Color Theme picker.</summary>
+    public const string Palette = "\uE790";
     public const string Cut = "\uE8C6";
     public const string Flag = "\uE7C1";
     public const string Recent = "\uE823";
@@ -61,6 +63,11 @@ public static class Icons
     public const string Export = "\uEDE1";
     public const string Puzzle = "\uEA86";
     public const string Keyboard = "\uE765";
+    /// <summary>Voice input (the microphone beside the prompt, the listening bar), and a microphone that can't be used.</summary>
+    public const string Microphone = "\uE720";
+    public const string MicrophoneOff = "\uEC54";
+    /// <summary>A speaker: read a reply aloud.</summary>
+    public const string Volume = "\uE767";
     public const string Mouse = "\uE962";
     public const string Camera = "\uE722";
     public const string OpenInWindow = "\uE8A7";
@@ -87,6 +94,10 @@ public static class Icons
     public const string Next = "\uE893";
     public const string Undo = "\uE7A7";
     public const string Tray = "\uE7B8";
+    /// <summary>Segoe "Audio": speech made with ElevenLabs.</summary>
+    public const string Audio = "\uE8D6";
+    /// <summary>Segoe "Package", a box: a 3D model made with Meshy (Vision for macOS draws a cube).</summary>
+    public const string Model3D = "\uE7B8";
 
     /// <summary>Glyph for a tool call, so a transcript is scannable at a glance.</summary>
     public static string ForTool(string name) => name switch
@@ -99,6 +110,7 @@ public static class Icons
         "grep" => Search,
         "run_shell_command" => Terminal,
         "web_fetch" => Globe,
+        _ when name.StartsWith("browser_", StringComparison.Ordinal) => Globe,
         "todo_write" => CheckList,
         "agent" => People,
         "exit_plan_mode" => CheckList,
@@ -111,6 +123,8 @@ public static class Icons
         "agent_status" or "agent_stop" => People,
         "queue_task" => Queue,
         "process_start" or "process_read" or "process_write" or "process_stop" or "process_list" => Terminal,
+        "elevenlabs_speech" => Audio,
+        "meshy_generate_3d" => Model3D,
         _ => Wrench,
     };
 
@@ -126,6 +140,7 @@ public static class Icons
         "grep" => "Search",
         "run_shell_command" => "Run",
         "web_fetch" => "Fetch",
+        _ when BrowserToolLabels.For(name) is { } browser => browser,
         "todo_write" => "Plan",
         "agent" => "Subagent",
         "exit_plan_mode" => "Present plan",
@@ -149,6 +164,8 @@ public static class Icons
         "agent_status" => "Agent status",
         "agent_stop" => "Stop agent",
         "queue_task" => "Add to task list",
+        "elevenlabs_speech" => "Speech",
+        "meshy_generate_3d" => "3D model",
         _ => name,
     };
 

@@ -44,7 +44,7 @@ public sealed record SeenRequest(IReadOnlyList<(string Role, string? Content)> M
 
 /// <summary>An OpenAI-compatible model server in memory: /models answers with one model,
 /// /chat/completions asks <see cref="Script"/> what to do.</summary>
-public sealed class FakeModelServer : HttpMessageHandler
+public sealed partial class FakeModelServer : HttpMessageHandler
 {
     private readonly Lock _lock = new();
     private readonly List<SeenRequest> _seen = [];
@@ -95,6 +95,8 @@ public sealed class FakeModelServer : HttpMessageHandler
             }
         }
         var seen = new SeenRequest(messages, request.RequestUri?.Host ?? "", tools);
+        if (IsNaming(seen)) return await AnswerNamingAsync(seen, cancellationToken);
+        if (IsStatusReply(seen)) return await AnswerStatusAsync(seen, cancellationToken);
         int index;
         Func<SeenRequest, int, FakeReply> script;
         lock (_lock)

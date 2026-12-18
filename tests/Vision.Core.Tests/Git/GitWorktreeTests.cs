@@ -16,7 +16,7 @@ public sealed class GitWorktreeTests : IDisposable
         public required Func<string, (int Code, string Output)> Answer { get; init; }
         public List<string> Calls { get; } = [];
 
-        public GitWorktrees Make() => new(async (cwd, args, timeout) =>
+        public GitWorktrees Make() => new(async (cwd, args, timeout, cancellationToken) =>
         {
             var joined = string.Join(" ", args);
             lock (Calls) Calls.Add(joined);
@@ -84,14 +84,117 @@ public sealed class GitWorktreeTests : IDisposable
         var fake = new Fake
         {
             Answer = args => args.Contains("--git-common-dir") ? (0, Path.Combine(repo, ".git"))
-                : args.Contains("--verify") && !args.Contains("refs/heads") ? (0, "abc123")
-                : args.Contains("--verify") && args.Contains("refs/heads/dsh/fix-2") ? (1, "")
-                : args.Contains("--verify") && args.Contains("refs/heads/dsh/fix") ? (0, "exists")
+                : args.Contains("--verify") ? (0, "abc123")
+                : args.StartsWith("for-each-ref") ? (0, "refs/heads/dsh/fix\n")
                 : args.Contains("symbolic-ref") ? (0, "main")
                 : (0, ""),
         };
         var reference = await fake.Make().Create(repo, "Fix");
         Assert.Equal("dsh/fix-2", reference.Branch);
+        // Every branch under the prefix is listed once, rather than one git call per candidate.
+        Assert.Single(fake.Calls, c => c.StartsWith("for-each-ref"));
+        Assert.Contains("for-each-ref --format=%(refname) refs/heads/dsh/", fake.Calls);
+    }
+
+    // MARK: A first message's worktree (Use worktree)
+
+    /// <summary>A repository at <c>app</c> on <c>main</c> with one commit, whose git answers <paramref name="add"/> for each
+    /// <c>worktree add</c> (by attempt) and lists <paramref name="branches"/> under the prefix.</summary>
+    private (string Repo, Fake Fake) Repository(Func<int, (int, string)>? add = null, string branches = "", string head = "main")
+    {
+        var repo = Path.Combine(_root.Path, "app");
+        Directory.CreateDirectory(repo);
+        var adds = 0;
+        var fake = new Fake
+        {
+            Answer = args => args.Contains("--git-common-dir") ? (0, Path.Combine(repo, ".git") + "\n")
+                : args.Contains("--verify") ? (0, "abc123\n")
+                : args.StartsWith("symbolic-ref") ? head.Length == 0 ? (1, "") : (0, head + "\n")
+                : args.StartsWith("for-each-ref") ? (0, branches)
+                : args.StartsWith("worktree add") ? (add ?? (_ => (0, "")))(Interlocked.Increment(ref adds))
+                : (0, ""),
+        };
+        return (repo, fake);
+    }
+
+    [Fact]
+    public async Task ThePromptNamesTheBranch()
+    {
+        var (repo, fake) = Repository();
+        var reference = await fake.Make().CreateForPrompt(repo, "Fix the login bug");
+        Assert.Equal("vision/fix-login-bug", reference.Branch);
+        Assert.Equal(Path.Combine(_root.Path, "app-worktrees", "fix-login-bug"), reference.WorktreePath);
+        Assert.Equal("main", reference.BaseBranch);
+        Assert.Equal(repo, reference.RepoPath);
+        Assert.Contains($"worktree add -b vision/fix-login-bug {reference.WorktreePath} main", fake.Calls);
+        Assert.Contains("for-each-ref --format=%(refname) refs/heads/vision/", fake.Calls);
+        Assert.Null(reference.AutoMerge); // off until the chat turns it on
+    }
+
+    [Fact]
+    public async Task ANameTakenByABranchOrAFolderIsSkipped()
+    {
+        var (repo, fake) = Repository(branches: "refs/heads/vision/add-search\r\n");
+        Directory.CreateDirectory(Path.Combine(_root.Path, "app-worktrees", "add-search-2"));
+        var reference = await fake.Make().CreateForPrompt(repo, "add search");
+        Assert.Equal("vision/add-search-3", reference.Branch);
+    }
+
+    [Fact]
+    public async Task ALostRaceTriesTheNextName()
+    {
+        var (repo, fake) = Repository(add: attempt => attempt == 1
+            ? (128, "fatal: a branch named 'vision/fix-login-bug' already exists")
+            : (0, ""));
+        var reference = await fake.Make().CreateForPrompt(repo, "Fix the login bug");
+        Assert.Equal("vision/fix-login-bug-2", reference.Branch);
+        Assert.Equal(2, fake.Calls.Count(c => c.StartsWith("worktree add")));
+        Assert.Equal(2, fake.Calls.Count(c => c.StartsWith("for-each-ref"))); // one listing per attempt
+    }
+
+    [Fact]
+    public async Task ALockedRefIsRetried()
+    {
+        var (repo, fake) = Repository(add: attempt => attempt == 1
+            ? (128, "fatal: cannot lock ref 'refs/heads/vision/fix': Unable to create '.git/refs/heads/vision/fix.lock': File exists.")
+            : (0, ""));
+        var reference = await fake.Make().CreateForPrompt(repo, "fix");
+        Assert.Equal("vision/fix-2", reference.Branch);
+    }
+
+    [Fact]
+    public async Task GivesUpAfterFiveAttempts()
+    {
+        var (repo, fake) = Repository(add: _ => (128, "fatal: a branch named 'x' already exists"));
+        var error = await Assert.ThrowsAsync<WorktreeException>(() => fake.Make().CreateForPrompt(repo, "fix"));
+        Assert.StartsWith("Couldn't create the worktree:", error.Message);
+        Assert.Equal(GitWorktrees.MaxCreateAttempts, fake.Calls.Count(c => c.StartsWith("worktree add")));
+    }
+
+    [Fact]
+    public async Task AnotherFailureIsNotRetried()
+    {
+        var (repo, fake) = Repository(add: _ => (128, "fatal: invalid reference: main"));
+        var error = await Assert.ThrowsAsync<WorktreeException>(() => fake.Make().CreateForPrompt(repo, "fix"));
+        Assert.Equal("Couldn't create the worktree: fatal: invalid reference: main", error.Message);
+        Assert.Single(fake.Calls, c => c.StartsWith("worktree add"));
+    }
+
+    [Fact]
+    public async Task TheManualFlowKeepsItsOwnPrefix()
+    {
+        var (repo, fake) = Repository();
+        var reference = await fake.Make().Create(repo, "Fix the login bug");
+        Assert.Equal("dsh/fix-the-login-bug", reference.Branch);
+    }
+
+    [Fact]
+    public async Task ADetachedHeadIsReportedForAPromptToo()
+    {
+        var (repo, fake) = Repository(head: "");
+        var error = await Assert.ThrowsAsync<WorktreeException>(() => fake.Make().CreateForPrompt(repo, "anything"));
+        Assert.Contains("detached HEAD", error.Message);
+        Assert.DoesNotContain(fake.Calls, c => c.StartsWith("worktree add"));
     }
 
     [Fact]
@@ -180,7 +283,7 @@ public sealed class GitWorktreeTests : IDisposable
             Answer = args => args.StartsWith("rev-list") ? (0, "0\t2\n")
                 : args.StartsWith("status") ? (0, "")
                 : args.StartsWith("symbolic-ref") ? (0, "main\n")
-                : args.StartsWith("merge --no-ff") ? (0, "")
+                : args.StartsWith("merge -q --no-ff") ? (0, "")
                 : (0, ""),
         };
         var outcome = await fake.Make().Merge(reference, "Fix it");
@@ -197,7 +300,7 @@ public sealed class GitWorktreeTests : IDisposable
                 : args.StartsWith("status --porcelain --untracked-files") ? (0, "")
                 : args.StartsWith("status") ? (0, "")
                 : args.StartsWith("symbolic-ref") ? (0, "main\n")
-                : args.StartsWith("merge --no-ff") ? (1, "CONFLICT\n")
+                : args.StartsWith("merge -q --no-ff") ? (1, "CONFLICT\n")
                 : args.StartsWith("diff --name-only") || args.StartsWith("diff --name-only") ? (0, "src/App.cs\n")
                 : args.StartsWith("rev-parse --verify --quiet MERGE_HEAD") ? (0, "abc")
                 : (0, ""),
@@ -270,6 +373,86 @@ public sealed class GitWorktreeTests : IDisposable
         Assert.IsType<WorktreeMergeOutcome.NothingToMerge>(await fake.Make().Merge(reference, "x"));
     }
 
+    [Fact]
+    public async Task OnlyAnAutoMergeFastForwards()
+    {
+        var reference = Ready();
+        var fake = new Fake
+        {
+            Answer = args => args.StartsWith("rev-list") ? (0, "0\t1\n")
+                : args.StartsWith("status") ? (0, "")
+                : args.StartsWith("symbolic-ref") ? (0, "main\n")
+                : args.StartsWith("rev-parse main") || args.StartsWith("rev-parse dsh/fix") ? (0, "abc\n")
+                : (0, ""),
+        };
+        Assert.IsType<WorktreeMergeOutcome.Merged>(await fake.Make().Merge(reference, "x"));
+        Assert.Contains(fake.Calls, c => c.StartsWith("merge -q --no-ff"));
+        Assert.DoesNotContain(fake.Calls, c => c.StartsWith("merge -q --ff "));
+
+        var auto = new Fake { Answer = fake.Answer };
+        Assert.Equal(new WorktreeAutoMergeResult.FastForwarded(1), await auto.Make().AutoMerge(reference, "x"));
+        Assert.Contains(auto.Calls, c => c.StartsWith("merge -q --ff --no-edit"));
+        Assert.DoesNotContain(auto.Calls, c => c.Contains("--no-ff"));
+    }
+
+    [Fact]
+    public async Task AnAutoMergeWaitsForTrackedEditsButNotUntrackedFiles()
+    {
+        var reference = Ready();
+        var status = " M a.cs\n?? build.log\n";
+        var fake = new Fake
+        {
+            Answer = args => args.StartsWith("rev-list") ? (0, "0\t1\n")
+                : args.StartsWith("status --porcelain --untracked-files") ? (0, "")
+                : args.StartsWith("status") ? (0, status)
+                : args.StartsWith("symbolic-ref") ? (0, "main\n")
+                : args.StartsWith("rev-parse main") ? (0, "one\n")
+                : args.StartsWith("rev-parse dsh/fix") ? (0, "two\n")
+                : (0, ""),
+        };
+        var git = fake.Make();
+        Assert.Equal(new WorktreeAutoMergeResult.SkippedUncommitted(1), await git.AutoMerge(reference, "x"));
+        status = "?? build.log\n";
+        Assert.Equal(new WorktreeAutoMergeResult.MergeCommit(1), await git.AutoMerge(reference, "x")); // the base had moved on
+    }
+
+    // MARK: Ignored files worth keeping
+
+    [Fact]
+    public void BuildOutputIsNotWorthKeeping()
+    {
+        Assert.Equal(["fixtures/", "with space.txt"],
+            GitWorktrees.IgnoredWorthKeeping("!! .build/\n!! fixtures/\n?? new.txt\n!! a/.DS_Store\n!! \"with space.txt\"\n"));
+        Assert.Equal([".env.local"], GitWorktrees.IgnoredWorthKeeping("!! bin/\r\n!! obj/\r\n!! .env.local\r\n"));
+        Assert.Equal(["notes/todo.md"],
+            GitWorktrees.IgnoredWorthKeeping("!! src/App/bin/Debug/app.dll\n!! .vs/\n!! Thumbs.db\n!! x/desktop.ini\n!! node_modules/\n!! a.pyc\n!! notes/todo.md\n"));
+    }
+
+    [Fact]
+    public async Task AGoneWorktreeHasNoIgnoredFiles()
+    {
+        var reference = new WorktreeRef(_root.Path, Path.Combine(_root.Path, "missing"), "dsh/x", "main");
+        var fake = new Fake { Answer = _ => (0, "!! .env.local\n") };
+        Assert.Empty(await fake.Make().IgnoredFiles(reference));
+        Assert.Empty(fake.Calls);
+    }
+
+    [Fact]
+    public async Task StatusCanCallAWorktreeCleanThatHoldsIgnoredFiles()
+    {
+        var reference = Ready();
+        var fake = new Fake
+        {
+            Answer = args => args.StartsWith("rev-list") ? (0, "0\t0\n")
+                : args == "status --porcelain --ignored" ? (0, "!! .env.local\n!! node_modules/\n")
+                : args.StartsWith("status") ? (0, "")
+                : (0, ""),
+        };
+        var git = fake.Make();
+        Assert.False((await git.Status(reference)).HasWork);
+        Assert.Equal([".env.local"], await git.IgnoredFiles(reference));
+    }
+
     // MARK: Clean up
 
     [Fact]
@@ -312,6 +495,6 @@ public sealed class GitWorktreeTests : IDisposable
         var fake = new Fake { Answer = _ => (0, "") };
         await fake.Make().CommitAll(reference, "Work in progress");
         Assert.Contains("add -A", fake.Calls);
-        Assert.Contains(fake.Calls, c => c.StartsWith("commit -m"));
+        Assert.Contains(fake.Calls, c => c.StartsWith("commit -q -m"));
     }
 }

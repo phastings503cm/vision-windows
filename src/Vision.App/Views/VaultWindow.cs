@@ -28,6 +28,13 @@ public sealed class VaultWindow : Window
 
     private string? _selectedId;
     private bool _adding;
+    /// <summary>The vault's entries sorted once per change of the vault (<see cref="_sortedRevision"/>), with each one's search
+    /// text, so typing in the search box only filters.</summary>
+    private IReadOnlyList<VaultEntry> _sorted = [];
+    private IReadOnlyList<string> _haystacks = [];
+    private int _sortedRevision = -1;
+    /// <summary>The list filters 120 ms after typing pauses, not on every keystroke.</summary>
+    private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     /// <summary>Values may be shown for as long as this window stays open, once the owner checked in.</summary>
     private bool _unlocked;
 
@@ -65,7 +72,18 @@ public sealed class VaultWindow : Window
         DockPanel.SetDock(_lock, Dock.Right);
         header.Children.Add(_lock);
         _search.Margin = new Thickness(0, 0, 8, 0);
-        _search.TextChanged += (_, _) => RefreshList();
+        _searchTimer.Tick += (_, _) =>
+        {
+            _searchTimer.Stop();
+            RefreshList();
+        };
+        _search.TextChanged += (_, _) =>
+        {
+            _searchTimer.Stop();
+            // Clearing the box shows everything at once; a word being typed waits for the pause.
+            if (_search.Text.Trim().Length == 0) RefreshList();
+            else _searchTimer.Start();
+        };
         DockPanel.SetDock(_search, Dock.Right);
         header.Children.Add(_search);
         var key = Ui.Glyph(Icons.Key, 18, "AccentTextFillColorPrimaryBrush");
@@ -132,7 +150,11 @@ public sealed class VaultWindow : Window
 
         InputBindings.Add(new KeyBinding(new CommunityToolkit.Mvvm.Input.RelayCommand(() => _search.Focus()), Key.F, ModifierKeys.Control));
         _host.PropertyChanged += OnHostChanged;
-        Closed += (_, _) => _host.PropertyChanged -= OnHostChanged;
+        Closed += (_, _) =>
+        {
+            _host.PropertyChanged -= OnHostChanged;
+            _searchTimer.Stop();
+        };
         Refresh();
     }
 
@@ -158,12 +180,23 @@ public sealed class VaultWindow : Window
         _detail.Content = DetailView();
     }
 
+    /// <summary>Sort the vault's entries and build their search text again — only when the vault changed since the last time.</summary>
+    private void LoadEntries()
+    {
+        var revision = Vault.Revision;
+        if (revision == _sortedRevision) return;
+        _sorted = Vault.All;
+        _haystacks = _sorted.Select(e => e.Haystack).ToList();
+        _sortedRevision = revision;
+    }
+
     private void RefreshList()
     {
-        var all = Vault.All;
+        LoadEntries();
+        var all = _sorted;
         _count.Text = $"{all.Count} credential{(all.Count == 1 ? "" : "s")}";
         var query = _search.Text.Trim();
-        var entries = Vault.Search(query);
+        var entries = CredentialVault.Filter(_sorted, _haystacks, query);
         _list.Children.Clear();
         if (entries.Count == 0)
         {
@@ -241,13 +274,14 @@ public sealed class VaultWindow : Window
     private UIElement DetailView()
     {
         if (_adding) return new VaultEditor(this, null);
-        if (_selectedId is not null && Vault.All.FirstOrDefault(e => e.Id == _selectedId) is { } entry) return new VaultEditor(this, entry);
+        LoadEntries();
+        if (_selectedId is not null && _sorted.FirstOrDefault(e => e.Id == _selectedId) is { } entry) return new VaultEditor(this, entry);
         return EmptyDetail();
     }
 
     private UIElement EmptyDetail()
     {
-        var empty = Vault.All.Count == 0;
+        var empty = Vault.IsEmpty;
         var panel = new StackPanel { Margin = new Thickness(30, 60, 30, 20), HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 440 };
         var glyph = Ui.Glyph(Icons.Key, 32, "TextFillColorTertiaryBrush");
         glyph.HorizontalAlignment = HorizontalAlignment.Center;
@@ -326,8 +360,12 @@ public sealed class VaultWindow : Window
 
     private void Delete(VaultEntry entry)
     {
-        if (!Dialog.Confirm($"Delete {entry.Name}?",
-                $"The value is removed from the vault. Anything that writes {entry.Placeholder} will stop working.", "Delete", destructive: true))
+        // A one-time code's setup key is usually nowhere else: deleting it can lock the account's two-factor sign-in.
+        var (title, message) = entry.Kind == VaultKind.OneTimeCode
+            ? ($"Delete the one-time code {entry.Name}?",
+               "The setup key is deleted from the vault. Unless another authenticator has it, you won't be able to make codes for this account any more.")
+            : ($"Delete {entry.Name}?", $"The value is removed from the vault. Anything that writes {entry.Placeholder} will stop working.");
+        if (!Dialog.Confirm(title, message, "Delete", destructive: true))
             return;
         try
         {
@@ -484,7 +522,21 @@ public sealed class VaultWindow : Window
                 return;
             }
             if (!await _window.UnlockAsync()) return;
-            _codeTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Normal, (_, _) => ShowCode(), Dispatcher);
+            // The owner check finished after this editor was replaced (another credential picked, the vault changed): its code
+            // isn't shown, and no timer is left ticking for a view that is gone.
+            if (!IsLoaded) return;
+            if (_codeTimer is null)
+            {
+                var timer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
+                timer.Tick += (_, _) =>
+                {
+                    // Each tick lands just after a whole second, so the code changes the moment its period ends.
+                    timer.Interval = CodeTicks.UntilNextSecond(DateTimeOffset.UtcNow);
+                    ShowCode();
+                };
+                _codeTimer = timer;
+            }
+            _codeTimer.Interval = CodeTicks.UntilNextSecond(DateTimeOffset.UtcNow);
             _codeTimer.Start();
             ShowCode();
         }

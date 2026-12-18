@@ -18,8 +18,10 @@ public abstract record EngineEvent
     /// denied, refused or closed unrun never gets one.</summary>
     public sealed record ToolRunning(string Id, string Name) : EngineEvent;
     /// <summary>A tool call finished. Summary is a one-line headline; Output is the full (already
-    /// length-capped) result the UI reveals on demand.</summary>
-    public sealed record ToolFinished(string Id, string Name, bool Ok, string Summary, string Output) : EngineEvent;
+    /// length-capped) result the UI reveals on demand. Edits: the files it created, changed or deleted (see
+    /// <see cref="FileEdits"/>), worked out here so the line diff never runs on the UI thread.</summary>
+    public sealed record ToolFinished(string Id, string Name, bool Ok, string Summary, string Output,
+                                      IReadOnlyList<FileEdit>? Edits = null) : EngineEvent;
     /// <summary>Images a tool produced; the UI shows them on the tool card.</summary>
     public sealed record ToolImages(string Id, IReadOnlyList<MessageAttachment> Images) : EngineEvent;
     /// <summary>Files a tool created, modified, or deleted — the editor reloads on these.</summary>
@@ -40,6 +42,10 @@ public abstract record EngineEvent
     public sealed record Retrying(int Attempt, TimeSpan Delay, string Reason) : EngineEvent;
     /// <summary>A model call succeeded after <paramref name="Attempts"/> failed tries.</summary>
     public sealed record Recovered(int Attempts) : EngineEvent;
+    /// <summary>The route's server runs only a few requests at a time and all are busy: the model call waits its turn in the
+    /// app (see <see cref="ModelRequestGate"/>). <paramref name="Ahead"/> is how many requests are in line before it (0 =
+    /// next); null once it has its slot and the request goes out.</summary>
+    public sealed record WaitingForModelSlot(int? Ahead) : EngineEvent;
 }
 
 /// <summary>Everything a run returns to its caller.</summary>
@@ -63,7 +69,9 @@ public sealed record RunResult(
     GoalStatus? Goal = null,
     /// <summary>True when the run ended because the model made the same call with the same result over
     /// and over (see <see cref="StallTracker"/>) — the harness stops rather than spin.</summary>
-    bool Stalled = false)
+    bool Stalled = false,
+    /// <summary>The turn's tokens, speed and timing (its footer); null when no model call finished.</summary>
+    GenerationStats? Generation = null)
 {
     public string LastReplyText => LastReply ?? FinalText;
 }
@@ -141,8 +149,10 @@ public sealed record EngineConfig(string Model)
     /// <summary>The model's context window in tokens. When set, the run auto-compacts the transcript as
     /// it approaches the limit. Null disables in-run compaction.</summary>
     public int? ContextWindow { get; init; }
-    /// <summary>How many times one run may compact, as a runaway guard (0 = never).</summary>
-    public int MaxCompactions { get; init; } = 4;
+    /// <summary>The most times one run may compact (per segment, see <see cref="ContinueAfterLimit"/>), as a runaway guard
+    /// (0 = never). Null = automatic: a run keeps compacting for as long as compacting makes room (see
+    /// <see cref="CompactionBudget"/>), up to a fifth of its step budget.</summary>
+    public int? MaxCompactions { get; init; }
     /// <summary>Thinking level sent with every model call; null = the provider default.</summary>
     public ThinkingLevel? Thinking { get; init; }
     /// <summary>How many tool-image messages stay in the request; older ones are replaced by a note.</summary>
@@ -182,6 +192,9 @@ public sealed record EngineConfig(string Model)
     public int MaxPictures { get; init; } = 8;
     /// <summary>The workspace is the app's own scratch area, not a project the user opened.</summary>
     public bool WorkspaceIsScratch { get; init; }
+    /// <summary>The chat the background processes this run starts belong to (handed to its tools as
+    /// <see cref="ToolContext.ProcessOwner"/>; a subagent keeps its parent's). Null = none.</summary>
+    public string? ProcessOwner { get; init; }
 }
 
 /// <summary>Called before each retry of a failed model call: the host re-resolves the route (the
@@ -340,11 +353,14 @@ public sealed class Engine
         progress?.NoteReports(reports);
         progress?.Update(messages, progressed: false);
         LlmUsage? usage = null;
+        var meter = new GenerationMeter(DateTimeOffset.UtcNow); // the turn's footer: tokens, speed, first token, duration
         var denied = 0;
         var finalText = "";
         var lastReplyText = "";
         int? lastPromptTokens = null;
-        var compacted = 0;
+        // How many more times this run (segment) may compact.
+        var compactionCeiling = Config.MaxCompactions ?? CompactionBudget.CeilingFor(Config.MaxIterations);
+        var compactions = new CompactionBudget(compactionCeiling);
         // The route can change under a long run: a retry after the Spark swapped models continues on
         // whatever it serves now.
         var client = Client;
@@ -410,6 +426,7 @@ public sealed class Engine
             Checkpoint = Checkpoints?.Current,
             Sensitive = Sensitive,
             PrivateSubagentsOnly = PrivateSubagentsOnly,
+            ProcessOwner = Config.ProcessOwner,
         };
 
         // Run one call's executor (after permission and vault checks) with the timeout that fits it.
@@ -422,6 +439,13 @@ public sealed class Engine
             if (Cache?.TryGet(call.Name, call.Arguments, Workspace, ResolvePath, messages.Count) is { } cached) return cached;
             // A (foreground) subagent is a whole task, not a quick tool call.
             var timeout = call.Name is AgentTool.ToolName or DelegateTool.ToolName && Config.ToolTimeout < SubagentTimeout ? SubagentTimeout : Config.ToolTimeout;
+            // A shell command has a time limit of its own, which the model may set as high as 600 s: the watchdog waits a
+            // little longer, so the command's own answer (what it printed, which limit ran out) comes back, not a bare "timed out".
+            if (call.Name == RunShellCommandTool.ToolName && RunShellCommandTool.WatchdogLimit(arguments) is var shell && shell > timeout) timeout = shell;
+            // A Meshy model waits as long as the call asked (up to 25 minutes) and then downloads: the model paid for isn't dropped.
+            timeout = MeshyGenerate3DTool.Watchdog(call.Name, arguments, timeout);
+            // A browser call may wait for the browser to start, or for the user to let Vision in: it gets its own, longer limit.
+            timeout = BrowserTool.TimeoutFor(executor, timeout);
             var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;
@@ -490,13 +514,14 @@ public sealed class Engine
                 else goal = verdict;
             }
             resultOutput = Observe(call, resultOutput, result.Files.Count > 0 || MayChangeThings(call));
-            var truncated = resultOutput.Length > 40_000
-                ? TextUtil.Suffix(resultOutput, 40_000) + "\n[result truncated]"
-                : resultOutput;
+            // The start and the end, with the gap marked; on a small window, only the result's share of it.
+            var (head, tail) = ToolResultBudget.For(Config.ContextWindow);
+            var truncated = TextUtil.MiddleOut(resultOutput, head, tail);
             messages.Add(LlmMessage.ToolOutput(call.Id, call.Name, truncated));
             progress?.Update(messages);
-            sink(new EngineEvent.ToolFinished(call.Id, call.Name,
-                !resultOutput.StartsWith("Error:", StringComparison.Ordinal), Summary(resultOutput), truncated));
+            var ok = !resultOutput.StartsWith("Error:", StringComparison.Ordinal);
+            sink(new EngineEvent.ToolFinished(call.Id, call.Name, ok, Summary(resultOutput), truncated,
+                FileEdits.OfFinishedCall(call.Name, call.Arguments, resultOutput, ok, result.Files, Workspace, Config.Shell.Kind)));
         }
 
         while (true)
@@ -507,7 +532,7 @@ public sealed class Engine
                 if (Config.MaxCheckpoints > 0 && ++checkpoints >= Config.MaxCheckpoints) break;
                 // A checkpoint, not a stop: keep working with a fresh step and compaction allowance.
                 segmentSteps = 0;
-                compacted = 0;
+                compactions = new CompactionBudget(compactionCeiling);
                 compactFailures = 0;
             }
             segmentSteps++;
@@ -532,7 +557,7 @@ public sealed class Engine
                 // Auto-compaction: keep the request inside the context window. Re-checked on every
                 // attempt — a retry after an outage may still need it, and a failed summarizer gets
                 // another chance.
-                if (Config.ContextWindow is > 0 and var window && Compactor is not null && compacted < Config.MaxCompactions && compactFailures < 2)
+                if (Config.ContextWindow is > 0 and var window && Compactor is not null && compactions.Allowed && compactFailures < 2)
                 {
                     var used = TokenEstimate.Request(SystemPrompt, messages);
                     if (used >= (int)(window * Compaction.TriggerFraction))
@@ -540,7 +565,7 @@ public sealed class Engine
                         if (await TryCompactAsync(messages, used, cancellationToken).ConfigureAwait(false) is { } shrunk)
                         {
                             messages = shrunk;
-                            compacted++;
+                            compactions.Record(CompactionBudget.MadeRoom(window, used, TokenEstimate.Request(SystemPrompt, messages)));
                             Cache?.NoteCompaction();
                             progress?.Update(messages);
                         }
@@ -556,7 +581,11 @@ public sealed class Engine
                 PruneToolImages(messages, Config.MaxToolImageMessages);
                 if (Config.MaxPictures > 0) PrunePictures(messages, Config.MaxPictures);
                 var request = new LlmRequest(SystemPrompt, messages.ToList(), Registry.Specs, model,
-                    Config.Temperature, Config.MaxOutputTokens, Config.Thinking);
+                    Config.Temperature, Config.MaxOutputTokens, Config.Thinking)
+                {
+                    // A server that is out of request slots makes the call wait in the app; the chat hears where it stands.
+                    OnSlotWait = ahead => sink(new EngineEvent.WaitingForModelSlot(ahead)),
+                };
 
                 text.Clear();
                 calls = [];
@@ -565,16 +594,19 @@ public sealed class Engine
                 finish = null;
                 try
                 {
+                    meter.CallStarted(DateTimeOffset.UtcNow);
                     await foreach (var ev in client.StreamAsync(request, cancellationToken).ConfigureAwait(false))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         switch (ev)
                         {
                             case LlmStreamEvent.Text t:
+                                meter.Streamed(t.Delta, DateTimeOffset.UtcNow);
                                 text.Append(t.Delta);
                                 sink(new EngineEvent.TextDelta(t.Delta));
                                 break;
                             case LlmStreamEvent.Reasoning r:
+                                meter.Streamed(r.Delta, DateTimeOffset.UtcNow);
                                 sink(new EngineEvent.ReasoningDelta(r.Delta));
                                 break;
                             case LlmStreamEvent.Done d:
@@ -586,26 +618,33 @@ public sealed class Engine
                         }
                     }
                     cancellationToken.ThrowIfCancellationRequested();
+                    meter.CallFinished(turnUsage, calls.Sum(c => c.Name.Length + c.Arguments.Length), DateTimeOffset.UtcNow);
                     // Only a reply that arrived whole counts as recovery — a stream that starts and is
                     // cut off again is another failure.
                     if (failures > 0) sink(new EngineEvent.Recovered(failures));
+                    compactions.Answered();
                     break;
                 }
                 catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
+                    meter.CallFailed();
                     if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
                     // The server said the request overflowed its real window. If we can still compact,
                     // do it and retry this call. The server's word beats our estimate (which undercounts
                     // code and JSON): report at least a full window so the hook compacts even when the
                     // estimate looks fine.
                     if (error is LlmException { Kind: LlmErrorKind.Overflow } && Compactor is not null
-                        && compacted < Config.MaxCompactions)
+                        && compactions.Allowed)
                     {
-                        var used = Math.Max(TokenEstimate.Request(SystemPrompt, messages), Config.ContextWindow ?? 0);
+                        var before = TokenEstimate.Request(SystemPrompt, messages);
+                        var used = Math.Max(before, Config.ContextWindow ?? 0);
                         if (await TryCompactAsync(messages, used, cancellationToken).ConfigureAwait(false) is { } shrunk)
                         {
                             messages = shrunk;
-                            compacted++;
+                            // An overflow straight after a compaction means that compaction didn't make room, whatever the
+                            // estimate says.
+                            compactions.Record(!compactions.Unanswered
+                                               && CompactionBudget.MadeRoom(Config.ContextWindow, before, TokenEstimate.Request(SystemPrompt, messages)));
                             Cache?.NoteCompaction();
                             progress?.Update(messages);
                             continue;
@@ -617,7 +656,9 @@ public sealed class Engine
                     if (RequestRetry.Disposition(error) is RetryDisposition.Limited) limitedFailures++;
                     if (Config.Retry.MaxFailures is { } cap && failures > cap) throw;
                     if (!Config.Retry.ShouldRetry(error, Math.Max(1, limitedFailures))) throw;
-                    var delay = Config.Retry.Delay(failures);
+                    // The backoff, or what the server (or another chat on the route) asked for if longer, spread so chats that
+                    // failed together don't retry together.
+                    var delay = RequestRetry.Wait(Config.Retry.Delay(failures), error);
                     if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
                     sink(new EngineEvent.Retrying(failures, delay, RequestRetry.Reason(error)));
                     if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
@@ -675,7 +716,8 @@ public sealed class Engine
                     continue;
                 }
                 sink(new EngineEvent.Finished(usage));
-                return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText);
+                return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
+                                     Generation: meter.Stats(DateTimeOffset.UtcNow));
             }
             // The reply ran into the output-token limit in the middle of a tool call: its arguments are cut off. Running
             // it would act on half a file, and sending broken JSON back would poison every later request, so each
@@ -696,7 +738,8 @@ public sealed class Engine
                     lastReplyText = $"Stopped: the model's reply was cut off by its output-token limit {truncations} times in a row while it was writing a tool call. " +
                                     "Raise the output limit for this model in Settings, or ask for a smaller change.";
                     sink(new EngineEvent.Finished(usage));
-                    return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText, Stalled: true);
+                    return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText, Stalled: true,
+                                         Generation: meter.Stats(DateTimeOffset.UtcNow));
                 }
                 continue;
             }
@@ -795,7 +838,7 @@ public sealed class Engine
             {
                 sink(new EngineEvent.Finished(usage));
                 return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
-                                     Goal: goal, Stalled: stalled);
+                                     Goal: goal, Stalled: stalled, Generation: meter.Stats(DateTimeOffset.UtcNow));
             }
             if (AppendBackgroundResults(messages, BackgroundAgents))
             {
@@ -812,9 +855,10 @@ public sealed class Engine
             finalText = report;
             lastReplyText = report;
         }
+        var generation = meter.Stats(DateTimeOffset.UtcNow); // (the wrap-up report above is outside the meter, as on the Mac)
         sink(new EngineEvent.Finished(usage));
         return new RunResult(messages, usage, denied, finalText, lastPromptTokens, HitIterationLimit: true,
-                             LastReply: lastReplyText);
+                             LastReply: lastReplyText, Generation: generation);
     }
 
     /// <summary>Whether a reply that announced a next step actually hands the turn back to the person ("… let me know
@@ -870,7 +914,10 @@ public sealed class Engine
         }
         messages.Add(new LlmMessage(MessageRole.User, WrapUpNotice) { ImageSource = "step limit" });
         var request = new LlmRequest(SystemPrompt, messages.ToList(), Registry.Specs, model,
-            Config.Temperature, Config.MaxOutputTokens, Config.Thinking);
+            Config.Temperature, Config.MaxOutputTokens, Config.Thinking)
+        {
+            OnSlotWait = ahead => sink(new EngineEvent.WaitingForModelSlot(ahead)),
+        };
         var text = new StringBuilder();
         try
         {
@@ -1106,34 +1153,11 @@ public sealed class Engine
         }
     }
 
-    private static async Task<ToolResult> ExecuteWithTimeoutAsync(IToolExecutor executor, string arguments, ToolContext context,
-                                                                  TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        // Run on the pool so a tool doing synchronous work never blocks the loop's timer.
-        var work = Task.Run(() => executor.ExecuteAsync(arguments, context, cts.Token), CancellationToken.None);
-        var watchdog = Task.Delay(timeout, cts.Token);
-        var first = await Task.WhenAny(work, watchdog).ConfigureAwait(false);
-        if (first != work)
-        {
-            cts.Cancel();
-            return cancellationToken.IsCancellationRequested
-                ? new ToolResult("Error: cancelled by user.")
-                : new ToolResult($"Error: tool timed out after {(int)timeout.TotalSeconds}s.");
-        }
-        try
-        {
-            return await work.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return new ToolResult("Error: cancelled by user.");
-        }
-        catch (Exception ex)
-        {
-            return new ToolResult($"Error: tool failed: {ex.Message}");
-        }
-    }
+    /// <summary>Runs one call against its time limit and the run's cancellation (see <see cref="ToolWatchdog"/>): one stuck
+    /// tool, even one that ignores cancellation, must not wedge the chat.</summary>
+    private static Task<ToolResult> ExecuteWithTimeoutAsync(IToolExecutor executor, string arguments, ToolContext context,
+                                                            TimeSpan timeout, CancellationToken cancellationToken) =>
+        ToolWatchdog.RunAsync(token => executor.ExecuteAsync(arguments, context, token), timeout, cancellationToken);
 
     /// <summary>The interesting argument of a call — a path, a command, a pattern.</summary>
     public static string Preview(ToolCall call)
@@ -1162,6 +1186,8 @@ public sealed class Engine
             case "glob": return S("pattern") ?? call.Name;
             case "grep": return S("pattern") ?? call.Name;
             case "read_many_files": return S("paths") ?? call.Name;
+            case ElevenLabsSpeechTool.ToolName:
+            case MeshyGenerate3DTool.ToolName: return IntegrationRules.Preview(call.Name, args) ?? call.Name;
             default:
                 // Plugin tools: the first string argument is nearly always the interesting one.
                 foreach (var (_, node) in args.OrderBy(kv => kv.Key, StringComparer.Ordinal))

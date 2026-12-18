@@ -192,8 +192,9 @@ public sealed class ChatSearchTool(ConversationLog? log = null, int limit = 12, 
         foreach (var (id, title, updated) in chats.OrderByDescending(c => c.UpdatedAt))
         {
             searched++;
+            // Read without keeping: searching every chat doesn't load every timeline (long output and older rows included).
             var rows = log is not null
-                ? log.LoadItems(id).Select(r => (r.Kind, r.Text, r.Output)).ToList()
+                ? (log.ReadRows(id) ?? []).Select(r => (r.Kind, r.Text, r.Output)).ToList()
                 : ReadItemsFromDisk(id);
             foreach (var row in rows)
             {
@@ -262,22 +263,10 @@ public sealed class ChatSearchTool(ConversationLog? log = null, int limit = 12, 
 
     private List<(string Kind, string? Text, string? Output)> ReadItemsFromDisk(string id)
     {
-        var rows = new List<(string, string?, string?)>();
         var file = Path.Combine(Directory, id + ".json");
-        if (!File.Exists(file)) return rows;
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
-            if (!doc.RootElement.TryGetProperty("items", out var items)) return rows;
-            foreach (var item in items.EnumerateArray())
-            {
-                rows.Add((item.TryGetProperty("kind", out var k) ? k.GetString() ?? "text" : "text",
-                          item.TryGetProperty("text", out var t) ? t.GetString() : null,
-                          item.TryGetProperty("output", out var o) ? o.GetString() : null));
-            }
-        }
-        catch (Exception error) when (error is System.Text.Json.JsonException or IOException) { }
-        return rows;
+        if (!File.Exists(file)) return [];
+        // Through the log's own reader: output kept in blobs and rows sealed in runs beside the file are read back too.
+        return (ConversationLog.ReadRows(file, id) ?? []).Select(r => (r.Kind, r.Text, r.Output)).ToList();
     }
 }
 

@@ -101,11 +101,13 @@ public sealed class PositiveToVisibilityConverter : IValueConverter
 }
 
 /// <summary>Formats a timestamp as a message's date and time on this PC's clock ("Fri, Oct 2, 2026 · 11:42:05 AM");
-/// with the parameter "full", the long form with the UTC offset (for tooltips).</summary>
+/// with the parameter "full", the long form with the UTC offset (for tooltips). A row stored without a time shows none:
+/// empty text, and no tooltip at all.</summary>
 public sealed class StampConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
     {
+        DateTimeOffset date when Vision.Core.TranscriptStamp.Known(date) is null => targetType == typeof(string) ? "" : null,
         DateTimeOffset date when parameter is "full" => Formatting.FullStamp(date),
         DateTimeOffset date => Formatting.Stamp(date),
         _ => "",

@@ -21,6 +21,9 @@ public partial class SidebarView : UserControl
     private bool _syncingSelection;
     private readonly DispatcherTimer _clock;
 
+    /// <summary>Everything working right now, at the top of the sidebar (made once the model is attached).</summary>
+    public ActiveAgentsPanel? ActiveAgents { get; private set; }
+
     public SidebarView()
     {
         InitializeComponent();
@@ -35,14 +38,17 @@ public partial class SidebarView : UserControl
     {
         _model = model;
         DataContext = model;
+        ActiveAgentsHost.Content = ActiveAgents = new ActiveAgentsPanel(model);
         _chats = new ListCollectionView(model.Host.Sessions);
         _chats.IsLiveFiltering = true;
         _chats.LiveFilteringProperties.Add(nameof(SessionVM.IsAgent));
+        // Working chats first, each part in the host's own newest-first order (re-sorted when a turn ends): a tool call or a
+        // token in a background chat no longer re-sorts the list, and running rows don't trade places under the pointer.
         _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.Running), ListSortDirection.Descending));
-        _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.UpdatedAt), ListSortDirection.Descending));
+        _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.ListOrder), ListSortDirection.Ascending));
         _chats.IsLiveSorting = true;
         _chats.LiveSortingProperties.Add(nameof(SessionVM.Running));
-        _chats.LiveSortingProperties.Add(nameof(SessionVM.UpdatedAt));
+        _chats.LiveSortingProperties.Add(nameof(SessionVM.ListOrder));
         _chats.IsLiveFiltering = true;
         _chats.LiveFilteringProperties.Add(nameof(SessionVM.Title));
         ChatList.ItemsSource = _chats;
@@ -54,13 +60,11 @@ public partial class SidebarView : UserControl
         model.Host.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(AgentHost.SelectedId)) SyncSelection();
-            if (e.PropertyName is nameof(AgentHost.AnyRunning) or nameof(AgentHost.RunningCount)) UpdateRunning();
         };
         model.Host.Sessions.CollectionChanged += OnSessionsChanged;
         model.Config.RecentProjects.CollectionChanged += (_, _) => UpdateProject();
 
         UpdateProject();
-        UpdateRunning();
         OnSessionsChanged(null, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         SyncSelection();
         _clock.Start();
@@ -85,13 +89,6 @@ public partial class SidebarView : UserControl
             .Where(p => !string.Equals(p, project, StringComparison.OrdinalIgnoreCase)).ToList();
         RecentList.ItemsSource = recents;
         RecentExpander.Visibility = recents.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void UpdateRunning()
-    {
-        var count = _model.Host.RunningCount;
-        RunningBar.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        RunningText.Text = count == 1 ? "1 agent running" : $"{count} agents running";
     }
 
     private void SyncSelection()
@@ -153,8 +150,8 @@ public partial class SidebarView : UserControl
         if (session.IsPlain && PlainChat.FileCount(session.Id) is var files and > 0)
             message += $" The {(files == 1 ? "file" : $"{(files >= 1000 ? "1,000+" : files.ToString(System.Globalization.CultureInfo.CurrentCulture))} files")} it made in its scratch folder " +
                        $"({PlainChat.Folder(session.Id)}) {(files == 1 ? "goes" : "go")} to the Recycle Bin.";
-        if (Dialog.Confirm($"Delete “{session.Title}”?", message, "Delete", destructive: true))
-            _model.Host.DeleteSession(session.Id);
+        // Archive keeps it out of the sidebar and lets it come back (SidebarView.Archive.cs).
+        ConfirmDelete(session, message);
     }
 
     private void Rename_Click(object sender, RoutedEventArgs e)
@@ -208,17 +205,6 @@ public partial class SidebarView : UserControl
     private void SendToGuardian_Click(object sender, RoutedEventArgs e)
     {
         if (SessionOf(sender) is { } session) _ = _model.SendChatToGuardianAsync(session.Id);
-    }
-
-    private void RunningBar_Click(object sender, MouseButtonEventArgs e)
-    {
-        if (_model.Host.RunningSessions.FirstOrDefault() is { } first) _model.Select(first.Id);
-    }
-
-    private void StopAll_Click(object sender, RoutedEventArgs e)
-    {
-        _model.StopAll();
-        e.Handled = true;
     }
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e) => _model.ChooseProject();

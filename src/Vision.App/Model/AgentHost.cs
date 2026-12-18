@@ -73,7 +73,8 @@ public sealed partial class AgentHost : ObservableObject
 
     private sealed record EngineKey(string Profile, int Window, ThinkingLevel? Thinking, PermissionPreset Preset,
                                     int Skills, bool ComputerTools, bool Vision, string Shell, long Vault,
-                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge);
+                                    bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge,
+                                    string Integrations);
 
     /// <summary>Everything about skills one turn needs: what exists, what's on, and the prompt text.</summary>
     private sealed record SkillState(IReadOnlyList<Skill> All, IReadOnlyList<Skill> Active, SkillPromptResult Result, int Signature);
@@ -104,6 +105,8 @@ public sealed partial class AgentHost : ObservableObject
             OnPropertyChanged(nameof(AnyRunning));
             OnPropertyChanged(nameof(RunningCount));
         };
+        // The sidebar's steady order follows the list's own (AgentHost.Responsiveness.cs).
+        InitResponsiveness();
         InitChatRoutes();
         // Claude Code chats run the claude program Settings › Claude Code names (or the one found on PATH).
         ClaudeCodeClient.ConfiguredPath = config.ClaudeCodePath;
@@ -119,6 +122,12 @@ public sealed partial class AgentHost : ObservableObject
         }
         RefreshDrafts();
         InitQueue();
+        // Saves that don't land are said in the banner, and chats that couldn't be read are named (AgentHost.SaveFailures.cs).
+        WatchSaves();
+        // Run control: follow every chat's runs, and settle what the last launch left (AgentHost.RunControl.cs).
+        InitRunControl();
+        // Use worktree's waiting first messages, the chat archive, and worktree chats' status (AgentHost.AutoWorktree.cs).
+        InitWorktrees();
         InitAgents(memory);
         HarnessMemory = new HarnessMemory(DataFolder);
         Vault.Changed += (_, _) => _dispatcher.BeginInvoke(() => VaultRevision = Vault.Revision);
@@ -144,9 +153,19 @@ public sealed partial class AgentHost : ObservableObject
     public const string DefaultSystemPrompt =
         "You are a capable coding agent running inside a native Windows app, working in the user's project folder.\n\n" +
         "Use the tools to read, write, and search files and to run shell commands. Prefer small, verifiable steps:\n" +
-        "read before you edit, and check your work after you change something. When a task needs more than a\n" +
-        "couple of steps, first lay the plan out with `todo_write` (short, imperative steps), mark the step you are\n" +
-        "on in_progress and each one completed the moment it is done — the user follows that list in the plan panel.\n\n" +
+        "read before you edit, and check your work after you change something.\n\n" +
+        // Vision for macOS 0.23: the chat reads like a conversation; a plan (and the plan card) is for planned work.
+        "Work like a colleague in a chat, not a project manager. Most messages — a question, an opinion, a fix, a\n" +
+        "small or medium change — get no plan at all: say in a sentence what you're about to do, do it with the\n" +
+        "tools, and reply in plain prose. Don't open with a plan, a step list or headings, and don't call\n" +
+        "`todo_write` for them. Use `todo_write` only when the user asks for a plan, or the work is a long job of\n" +
+        "many distinct steps that will take a while (a feature across many files, a migration, a long\n" +
+        "investigation), and then keep it short. When you do keep one, mark the step you are on in_progress and\n" +
+        "each one completed the moment it is done.\n\n" +
+        "Keep the user posted between tool calls with a short line of plain text now and then (\"Found it — the\n" +
+        "cache key ignores the locale. Fixing that now.\"), not a report. Batch the calls you can: read the files\n" +
+        "you need together instead of one at a time. Keep the final reply short: what changed, what you checked,\n" +
+        "what's left.\n\n" +
         "Keep going until the job is done. Don't stop to ask whether you should continue, or for permission to take\n" +
         "the obvious next step. Stop only when the work is finished, when you need something only the user can give,\n" +
         "or when a decision is genuinely theirs.\n\n" +
@@ -179,30 +198,15 @@ public sealed partial class AgentHost : ObservableObject
 
     // MARK: - Project
 
-    /// <summary>Adopt a project folder: reload its plugins, instructions, and skills.</summary>
-    public void AdoptProject(string? path)
-    {
-        if (path is null)
-        {
-            ProjectContext = null;
-            Plugins = [];
-            PluginErrors = [];
-            return;
-        }
-        ProjectContext = Vision.Core.ProjectContext.Load(path, SkillLocations, Config.SkillSources);
-        var loaded = PluginLoader.Load(path);
-        Plugins = loaded.Plugins;
-        PluginErrors = loaded.Errors;
-        // Sessions pick the new context up on their next turn.
-        _engines.Clear();
-        _systemPrompts.Clear();
-    }
+    /// <summary>Adopt a project folder: its plugins, instructions, and skills. One seen before comes back at once and is read
+    /// again in the background (AgentHost.Responsiveness.cs).</summary>
+    public void AdoptProject(string? path) => AdoptProject(path, fresh: false);
 
     /// <summary>Re-read instructions, skills, and plugins from disk.</summary>
     public void RefreshProjectContext()
     {
         _userPlugins = null;
-        if (ProjectContext?.Root is { } root) AdoptProject(root);
+        if (ProjectContext?.Root is { } root) AdoptProject(root, fresh: true);
         else
         {
             var loaded = PluginLoader.Load(null);
@@ -221,8 +225,10 @@ public sealed partial class AgentHost : ObservableObject
         var vm = new SessionVM(id, "New chat", cwd, resolved);
         Sessions.Insert(0, vm);
         Log.Upsert(id, cwd, "New chat", resolved.RawValue());
+        NoteNewChatTitle(vm);
         AssignInitialChoice(vm);
         AssignInitialSensitivity(vm);
+        AssignInitialBucket(vm);
         if (select) SelectedId = id;
         return vm;
     }
@@ -245,15 +251,21 @@ public sealed partial class AgentHost : ObservableObject
 
     public void DeleteSession(string id)
     {
+        var wasAgent = Session(id)?.IsAgent ?? false;
         ResolveAllGates(id, false);
         if (_runs.Remove(id, out var cts)) cts.Cancel();
+        LetGoOfDeletedChat(id);
         _engines.Remove(id);
         _engineKeys.Remove(id);
         _transcripts.Remove(id);
+        ForgetNaming(id);
         _systemPrompts.Remove(id);
         _grants.Remove(id);
         _machineChats.Remove(id);
+        _browserChats.Remove(id);
         ChatProcesses.Forget(id);
+        // The servers and watchers it started go with it.
+        var stoppedProcesses = StopChatProcesses(id);
         _vaultGrants.Remove(id);
         _autoContinuations.Remove(id);
         _agentQueuedCount.Remove(id);
@@ -271,15 +283,21 @@ public sealed partial class AgentHost : ObservableObject
         _chatTasksPaused.Remove(id);
         _pendingPromptSource.Remove(id);
         AttachmentStoreFor(id).RemoveAll();
+        ForgetComposerDraft(id);
         _pendingShield.Remove(id);
+        ForgetOpened(id);
         ForgetPowerState(id);
+        // The rest of what the host keeps per chat (AgentHost.ForgetChat.cs).
+        ForgetLeftoverChatState(id);
+        LogChatDeleted(id, stoppedProcesses);
         if (Session(id) is { } vm) Sessions.Remove(vm);
         // A chat without a project takes its scratch folder with it, to the Recycle Bin: its task list, which worked in the
         // chat (and so in that folder), has just gone too.
         ForgetScratch(id);
         // A worktree chat's record goes with it; its folder stays, so nothing in it is lost.
         ForgetWorktree(id);
-        if (SelectedId == id) SelectedId = Sessions.FirstOrDefault()?.Id;
+        // The next chat of the same kind opens the way a click opens it (AgentHost.Responsiveness.cs).
+        if (SelectedId == id) OpenNextAfterDeleting(id, wasAgent);
     }
 
     /// <summary>Move chat <paramref name="chatId"/>'s scratch folder to the Recycle Bin — never while another chat still works in
@@ -291,17 +309,14 @@ public sealed partial class AgentHost : ObservableObject
         PlainChat.Delete(chatId);
     }
 
-    public void RenameSession(string id, string title)
-    {
-        if (Session(id) is not { } vm) return;
-        vm.Title = title;
-        Log.Touch(id, title);
-    }
+    /// <summary>The user renamed a chat (Rename…): the title is theirs, and the harness never changes it again.</summary>
+    public void RenameSession(string id, string title) => RenameSession(id, title, TitleSource.User);
 
     /// <summary>Re-read everything a restore changed (chats, skills, memory, automations) without a restart.</summary>
     public void ReloadAfterRestore()
     {
         Reload();
+        ForgetLoadedProjects(); // the projects read so far are read again (AgentHost.Responsiveness.cs)
         RefreshProjectContext();
         Memory.Reload();
         _automations = Vision.Core.AutomationFile.Load(AutomationPath) ?? new AutomationStore();
@@ -318,6 +333,8 @@ public sealed partial class AgentHost : ObservableObject
             var vm = new SessionVM(row.Id, row.Title, cwd, PermissionPresets.FromRaw(row.Preset) ?? PermissionPreset.WorkspaceWrite)
             {
                 UpdatedAt = row.UpdatedAt,
+                TitleSource = TitleSources.FromRaw(row.TitleSource),
+                TitleCheckedAt = row.TitleCheckedAt,
                 // The chat's own model and thinking level (null in a chat from before they were stored).
                 RouteId = row.Route,
                 Thinking = ThinkingLevels.FromRaw(row.Thinking),
@@ -325,16 +342,22 @@ public sealed partial class AgentHost : ObservableObject
                 ExtraFolders = row.ExtraFolders is { Count: > 0 } extra ? extra.ToList() : [],
                 IsAgent = string.Equals(row.Kind, "agent", StringComparison.OrdinalIgnoreCase),
                 PinnedRoute = row.PinnedRoute,
+                StartedAt = TranscriptStamp.Known(row.StartedAt),
+                // Its timeline is read when it is opened (AgentHost.ChatLog.cs).
+                Loaded = false,
             };
+            FollowMovedRoute(vm); // its route moved off a retired model (AgentHost.RetiredModels.cs)
+            RestoreWorktreeState(vm, row); // a code chat or not, and the worktree it works in (AgentHost.AutoWorktree.cs)
             Sessions.Add(vm);
         }
         SortSessions();
         SelectedId ??= Sessions.FirstOrDefault()?.Id;
-        if (Selected is { } selected) Hydrate(selected);
+        // A long chat is read off the UI thread, so launch (often a relaunch after a crash) doesn't wait on it.
+        if (Selected is { } selected) HydrateAsync(selected);
     }
 
     /// <summary>Newest first (the sidebar additionally floats running chats to the top).</summary>
-    private void SortSessions()
+    internal void SortSessions()
     {
         var ordered = Sessions.OrderByDescending(s => s.UpdatedAt).ToList();
         for (var i = 0; i < ordered.Count; i++)
@@ -348,16 +371,32 @@ public sealed partial class AgentHost : ObservableObject
     /// session list stays cheap to open.</summary>
     public void Hydrate(SessionVM vm)
     {
-        if (vm.Entries.Count > 0) return;
-        // Replaying history isn't activity: an old (or imported) chat keeps its place in the list when it is opened.
-        var updated = vm.UpdatedAt;
-        foreach (var row in Log.LoadItems(vm.Id))
+        // Loaded already (a new chat, or opened before): only a missing model transcript is rebuilt (AgentHost.ChatLog.cs).
+        if (vm.Loaded)
+        {
+            KeepTranscript(vm);
+            return;
+        }
+        FinishLoading(vm, ReplayEntries(Log.LoadItems(vm.Id), vm.Id));
+    }
+
+    /// <summary>A stored timeline's rows as transcript entries. They are built on a scratch chat, so this may run off the UI
+    /// thread (a long chat is read and replayed in the background): nothing on screen is touched.</summary>
+    internal List<ChatEntryVM> ReplayEntries(IReadOnlyList<LogItemRow> rows, string chatId)
+    {
+        var vm = new SessionVM(chatId, "", null);
+        foreach (var row in rows)
         {
             switch (row.Kind)
             {
+                // A question a status reply answered is part of the turn it was asked in, with no label.
+                case "user" when row.Steered && row.ArgSummary == StatusQuestionMark: vm.AppendAnsweredSteering(row.Text ?? "", row.At); break;
+                // A message sent into a running turn stays part of that turn, and says the agent read it.
+                case "user" when row.Steered: vm.AppendReadSteering(row.Text ?? "", row.At, row.Attachments); break;
                 case "user": vm.AppendMessage(MessageRole.User, row.Text ?? "", row.At, row.Attachments); break;
                 case "assistant":
                     vm.AppendMessage(MessageRole.Assistant, row.Text ?? "", row.At);
+                    if (row.Stats is { } stats && vm.Entries[^1] is MessageEntryVM answer) answer.Stats = stats;
                     // The shield's line rides in ArgSummary (an assistant row has no arguments).
                     if (row.ArgSummary is { Length: > 0 } shield && vm.Entries[^1] is MessageEntryVM reply)
                     {
@@ -369,6 +408,7 @@ public sealed partial class AgentHost : ObservableObject
                 case "error": vm.AppendMessage(MessageRole.Error, row.Text ?? "", row.At); break;
                 case "tool":
                     vm.AddFinishedTool($"log-{row.Seq}", row.ToolName ?? "tool", row.ArgSummary ?? "", row.Text, row.Output, !row.IsError, row.At);
+                    if (row.Edits is { Count: > 0 } edits && vm.Entries[^1] is ToolEntryVM card) card.Edits = edits;
                     break;
                 case "compaction":
                     vm.Entries.Add(new CompactionEntryVM(int.TryParse(row.ArgSummary, out var removed) ? removed : 0, row.Text ?? "", row.At));
@@ -379,14 +419,7 @@ public sealed partial class AgentHost : ObservableObject
                     break;
             }
         }
-        vm.UpdatedAt = updated;
-        // A goal that paused for an answer before the app closed is still waiting for it.
-        if (vm.BlockedGoal is null && PausedGoalIn(vm.Entries) is { } paused) vm.BlockedGoal = paused;
-        // The Prompts timeline: read from its file, or backfilled from what was just replayed.
-        LoadPromptHistory(vm);
-        // A hydrated session has no live engine; rebuild the model transcript so a follow-up turn
-        // keeps the conversation rather than starting over.
-        if (!_transcripts.ContainsKey(vm.Id)) _transcripts[vm.Id] = ReplayMessages(vm.Entries);
+        return [.. vm.Entries];
     }
 
     /// <summary>Reconstruct a model-facing transcript from a rendered one. Tool calls are folded into
@@ -463,6 +496,8 @@ public sealed partial class AgentHost : ObservableObject
         // computer tools are on.
         var prompt = basePrompt + "\n\n" + (context?.PromptSupplement(environment, includeSkills: false, includeWorkingRules: true) ?? environment);
         if (Config.ComputerToolsEnabled) prompt += "\n\n" + WorkingRules.Screen;
+        // The user's own browser, when its tools are on: how to drive it (AgentHost.Browser.cs).
+        prompt += BrowserPromptSection();
         // Skills: always-on rules, the ones the user selected for this chat, and a catalog the
         // model can load from with use_skill.
         if (skillState.Result.Text.Length > 0) prompt += "\n\n" + skillState.Result.Text;
@@ -472,12 +507,15 @@ public sealed partial class AgentHost : ObservableObject
         // The credentials the agent may use, by name — never a value.
         if (VaultPrompt.Section(Vault.All, shell.Kind) is { Length: > 0 } vaultSection) prompt += "\n\n" + vaultSection;
         // Auto-merge (the project's switch in code mode): only while it is on does the agent hear about merging.
-        prompt = AutoMerge.AddTo(prompt, AutoMergeOn(vm), vm.Preset);
+        prompt = WithAutoMerge(prompt, vm);
         if (vm.Preset == PermissionPreset.Plan)
             prompt += "\n\n--- Plan mode ---\nDo not modify anything. Research and produce a plan, then call `exit_plan_mode` with it and stop.";
         // The chat's subagent servers are listed once, in the agent tool's description (cached with the tools), not here.
         // The person's MCP servers that apply here, by name (their own instructions are data, not passed on).
         if (Mcp.PromptSection(vm.WorkspacePath) is { } mcpSection) prompt += "\n\n" + mcpSection;
+        // ElevenLabs and Meshy while their keys are saved: when to use them (the keys themselves never enter the prompt).
+        var integrations = Config.ConfiguredIntegrations;
+        if (IntegrationRules.Block(integrations) is { } integrationsSection) prompt += "\n\n" + integrationsSection;
         var sensitive = IsSensitive(vm);
         if (sensitive) prompt += "\n\n" + SensitivePrompt;
         // Agent mode: the habits that make this a personal agent rather than a one-off session.
@@ -492,6 +530,7 @@ public sealed partial class AgentHost : ObservableObject
         var agents = CatalogFor(vm);
         var builtins = ToolRegistry.Standard(0, shell, agents, pool).Adding(ExtraTools.Processes());
         if (Config.ComputerToolsEnabled) builtins = builtins.Adding(ExtraTools.Machine(MachineChatFor(vm)));
+        builtins = builtins.Adding(BrowserToolsFor(vm));
         // A regular chat has no project, so no project plugins: only the user's own.
         var extra = new List<IToolExecutor>(PluginLoader.Tools(plain ? UserPlugins() : Plugins, builtins.Names));
         if (skillState.Active.Count > 0) extra.Add(new UseSkillTool(skillState.Active));
@@ -542,6 +581,8 @@ public sealed partial class AgentHost : ObservableObject
             extra.Add(new VaultDeleteTool(Vault, () => VaultRevision = Vault.Revision));
             extra.Add(new ImportMemoryTool(HarnessMemory));
         }
+        // The user's own ElevenLabs and Meshy accounts: a tool each while its key is saved.
+        extra.AddRange(IntegrationToolsFor(integrations));
         // The person's MCP servers' tools (built-ins and the tools above keep their names).
         extra.AddRange(Mcp.ToolsFor(vm.WorkspacePath, builtins.Names.Concat(extra.Select(t => t.Name)).ToList()));
         var registry = builtins.Adding(extra);
@@ -566,12 +607,14 @@ public sealed partial class AgentHost : ObservableObject
                 MaxPictures = Config.PicturesPerRequest,
                 // The folder is the app's own scratch area (a chat without a project, or Agent mode's folder), not a project.
                 WorkspaceIsScratch = scratch,
+                // The background processes it starts belong to this chat: its tools see only those.
+                ProcessOwner = sessionId,
             },
             workspace, policy,
             (id, name, detail) => _dispatcher.InvokeAsync(() => AskGateAsync(sessionId, id, name, detail)).Task.Unwrap())
         {
             Steering = SteeringFor(sessionId),
-            OnTodos = todos => _dispatcher.BeginInvoke(() => Session(sessionId)?.SetTodos(todos)),
+            OnTodos = todos => ApplyTodosIfCurrent(sessionId, todos),
             Compactor = (used, messages, ct) =>
                 _dispatcher.InvokeAsync(() => CompactTranscriptAsync(sessionId, used, messages, ct)).Task.Unwrap(),
             ComputerGrants = grants,
@@ -597,8 +640,9 @@ public sealed partial class AgentHost : ObservableObject
         return engine;
     }
 
-    /// <summary>The chat's project has Auto-merge on (a chat without a project never does).</summary>
-    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && Config.AutoMerges(project);
+    /// <summary>The chat's project has Auto-merge on (a chat without a project never does). A worktree chat has a switch of its
+    /// own instead, and the app merges for it (AgentHost.AutoMerge.cs).</summary>
+    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && WorktreeFor(vm.Id) is null && Config.AutoMerges(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -646,6 +690,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return false;
         if (cancel.IsCancellationRequested) return false;
+        // What the run streamed before it asked shows before the question does.
+        DeliverRunEvents(sessionId);
         // Tool-call ids repeat ("call-0" every turn, in every chat): key the question by a token of its
         // own, so two chats can't overwrite each other's answer and an old timer can't answer a newer
         // question.
@@ -654,7 +700,9 @@ public sealed partial class AgentHost : ObservableObject
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _gates[gateId] = (tcs, sessionId);
         vm.NotifyContentChanged();
-        if (_queueSessions.ContainsKey(sessionId)) _ = AutoDenyAsync();
+        // An automation runs unattended too (an interactive /goal doesn't: the user started it and may well come back to answer).
+        var automation = IsAutomationChat(sessionId);
+        if (_queueSessions.ContainsKey(sessionId) || automation) _ = AutoDenyAsync();
         // The asker can't use the answer any more (a Claude Code turn whose process ended): no, and the card comes down.
         using var withdrawn = cancel.Register(() => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
         {
@@ -670,8 +718,11 @@ public sealed partial class AgentHost : ObservableObject
             await Task.Delay(QueueGateTimeout);
             if (!_gates.Remove(gateId, out var entry)) return; // answered or cancelled
             foreach (var stale in vm.PendingGates.Where(g => g.Id == gateId).ToList()) vm.PendingGates.Remove(stale);
-            var text = $"Permission for {Icons.ToolLabel(name)} auto-denied after {(int)QueueGateTimeout.TotalMinutes} minutes — queue tasks run unattended. " +
-                       "To allow it, change the permission preset in Settings, then Resume the task.";
+            var text = automation
+                ? $"Permission for {Icons.ToolLabel(name)} auto-denied after {(int)QueueGateTimeout.TotalMinutes} minutes — automations run unattended. " +
+                  "To allow it, change the Automations permission preset in Settings, then run the automation again."
+                : $"Permission for {Icons.ToolLabel(name)} auto-denied after {(int)QueueGateTimeout.TotalMinutes} minutes — queue tasks run unattended. " +
+                  "To allow it, change the permission preset in Settings, then Resume the task.";
             vm.Note(text, MessageRole.Error);
             Log.RecordItem(sessionId, "error", text, isError: true);
             entry.Tcs.TrySetResult(false);
@@ -705,6 +756,10 @@ public sealed partial class AgentHost : ObservableObject
     {
         attachments ??= [];
         if (Session(sessionId) is not { } vm) return;
+        // Sent to: its error has been seen.
+        NoteOpened(vm);
+        // Its first message still waits on its worktree (being made, or failed): this one stays in the box.
+        if (RefuseWhileWorktreeSetup(vm)) return;
         if (vm.Running || _runs.ContainsKey(sessionId))
         {
             // /goal-resume while a /goal still runs: nothing to bring back. (A queue task's rounds set vm.Goal too, but it is not a goal.)
@@ -725,6 +780,8 @@ public sealed partial class AgentHost : ObservableObject
         var sessionId = vm.Id;
         if (attachments.Count == 0 && SlashCommand.Parse(text) is { } command)
         {
+            // A command may read the chat's timeline (/goal-resume, a bare /goal): one that was let go comes back first.
+            Hydrate(vm);
             return RunCommand(command, vm);
         }
         // "/deploy staging": a skill or command invoked by name.
@@ -737,6 +794,8 @@ public sealed partial class AgentHost : ObservableObject
             }
             var display = "/" + skill.Slug + (args.Length == 0 ? "" : " " + args);
             UserSpoke(sessionId);
+            // A code chat's first message, with Use worktree on: its worktree first (AgentHost.AutoWorktree.cs).
+            if (NeedsNewWorktree(vm)) return SendInNewWorktree(vm, new PendingWorktreeSend(display, expanded, [], text, null));
             return StartRun(vm, ct => RunTurnAsync(vm, display, [], goal: null, modelText: expanded, ct));
         }
         if (ChatServerSwitching(vm))
@@ -749,6 +808,7 @@ public sealed partial class AgentHost : ObservableObject
         UserSpoke(sessionId);
         if (vm.BlockedGoal is { } blocked)
             return StartRun(vm, ct => RunTurnAsync(vm, text, attachments, goal: blocked, modelText: null, ct, resumingGoal: true, reply: text));
+        if (NeedsNewWorktree(vm)) return SendInNewWorktree(vm, new PendingWorktreeSend(text, null, attachments, text, null));
         return StartRun(vm, ct => RunTurnAsync(vm, text, attachments, goal: null, modelText: null, ct));
     }
 
@@ -786,7 +846,9 @@ public sealed partial class AgentHost : ObservableObject
         if (_runs.Remove(vm.Id, out var previous)) previous.Cancel();
         var cts = new CancellationTokenSource();
         _runs[vm.Id] = cts;
-        return RunGuardedAsync(vm.Id, cts, work);
+        // Whoever waits on it (a prompt task) moves on when it ends — or when Force Stop lets it go.
+        var end = BeginRunEnd(vm.Id);
+        return UntilRunEndsAsync(vm.Id, RunGuardedAsync(vm.Id, cts, work), end);
     }
 
     private async Task RunGuardedAsync(string sessionId, CancellationTokenSource cts, Func<CancellationToken, Task> work)
@@ -802,8 +864,8 @@ public sealed partial class AgentHost : ObservableObject
             stopped = cts.IsCancellationRequested;
             if (_runs.TryGetValue(sessionId, out var current) && ReferenceEquals(current, cts)) _runs.Remove(sessionId);
             cts.Dispose();
-            // The run is over, so is its use of the machine (the glow lingers a moment).
-            Vision.Windows.MachineControl.Activity.EndRun(sessionId);
+            // The run is over, so is its use of the machine (the glow lingers a moment) — unless the chat has a newer run by now.
+            if (!_runs.ContainsKey(sessionId)) Vision.Windows.MachineControl.Activity.EndRun(sessionId);
         }
         // A background agent that finished while this run was still going had nobody to report to (its event was ignored
         // because the chat was busy): now that the chat is idle, hand it over. Not after a Stop (which never wakes the chat
@@ -944,6 +1006,7 @@ public sealed partial class AgentHost : ObservableObject
                           "(`/goal-resume` brings the goal back).";
                     vm.Note(text);
                     if (dropped is not null) Log.RecordItem(vm.Id, "notice", text);
+                    RefreshResumableGoal(vm);
                     UserSpoke(vm.Id);
                     return;
                 }
@@ -962,12 +1025,23 @@ public sealed partial class AgentHost : ObservableObject
                                 "declares the goal complete (or needs you). Stop it any time with Ctrl+.");
                         return;
                     }
+                    // With the progress the timeline still has for it, the same as /goal-resume.
+                    if (ProgressToResume(vm, previous) is { } saved)
+                    {
+                        work = ResumeGoal(vm, saved);
+                        return;
+                    }
                     UserSpoke(vm.Id);
                     work = StartRun(vm, ct => RunTurnAsync(vm, previous, [], goal: previous, modelText: null, ct, resumingGoal: true));
                     return;
                 }
                 vm.BlockedGoal = null;
                 UserSpoke(vm.Id);
+                if (NeedsNewWorktree(vm))
+                {
+                    work = SendInNewWorktree(vm, new PendingWorktreeSend(goal.Text, null, [], goal.Text, goal.Text));
+                    break;
+                }
                 work = StartRun(vm, ct => RunTurnAsync(vm, goal.Text, [], goal: goal.Text, modelText: null, ct));
                 break;
 
@@ -984,15 +1058,7 @@ public sealed partial class AgentHost : ObservableObject
                     RefuseWhileSwitching(vm, "The Spark is switching models right now — send again once it says it's ready.");
                     return;
                 }
-                // The plan panel shows the goal's own steps again straight away (after a restart, or over a later chat's list).
-                if (progress.Steps.Count > 0) vm.SetTodos(progress.Steps);
-                vm.BlockedGoal = null;
-                var resumed = GoalRecall.Notice(progress);
-                vm.Note(resumed);
-                Log.RecordItem(vm.Id, "notice", resumed);
-                UserSpoke(vm.Id);
-                work = StartRun(vm, ct => RunTurnAsync(vm, progress.Goal, [], goal: progress.Goal, modelText: null, ct, resumingGoal: true,
-                    progress: progress));
+                work = ResumeGoal(vm, progress);
                 break;
             }
 
@@ -1016,20 +1082,22 @@ public sealed partial class AgentHost : ObservableObject
     /// <summary>/compact: fold the conversation into a summary now, whatever its size.</summary>
     private async Task CompactNowAsync(SessionVM vm, string? focus, CancellationToken ct)
     {
-        vm.Running = true;
+        var generation = BeginRun(vm, turn: false);
         try
         {
             await CompactSessionAsync(vm, focus, ct);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (IsCurrentRun(vm, generation))
         {
             vm.Note("Stopped.");
         }
+        catch (OperationCanceledException)
+        {
+            // Let go of by Force Stop: the chat has moved on.
+        }
         finally
         {
-            vm.Running = false;
-            vm.Stopping = false;
-            vm.Activity = null;
+            if (IsCurrentRun(vm, generation)) EndRun(vm);
         }
     }
 
@@ -1038,10 +1106,13 @@ public sealed partial class AgentHost : ObservableObject
     private async Task CompactSessionAsync(SessionVM vm, string? focus, CancellationToken ct)
     {
         var sessionId = vm.Id;
+        // A compaction Force Stop let go of doesn't wipe the label of whatever the chat does next.
+        var generation = vm.RunGeneration;
         vm.Activity = "Compacting conversation…";
         try
         {
-            if (!_transcripts.ContainsKey(sessionId)) Hydrate(vm);
+            // Compaction rewrites the log from the timeline: it must be the whole timeline (a chat let go of comes back first).
+            if (!vm.Loaded || !_transcripts.ContainsKey(sessionId)) await HydrateAwaitedAsync(vm);
             var messages = _transcripts.GetValueOrDefault(sessionId) ?? [];
             if (!messages.Any(m => m.Role == Vision.Core.MessageRole.User))
             {
@@ -1091,7 +1162,7 @@ public sealed partial class AgentHost : ObservableObject
         }
         finally
         {
-            vm.Activity = null;
+            if (IsCurrentRun(vm, generation)) vm.Activity = null;
         }
     }
 
@@ -1104,11 +1175,13 @@ public sealed partial class AgentHost : ObservableObject
                                     string? reply = null, bool recall = true, bool automatic = false, GoalProgress? progress = null)
     {
         var sessionId = vm.Id;
-        vm.Running = true;
-        vm.Stopping = false;
+        // The run's token: whatever ends it checks this first (Force Stop may have let it go by then).
+        var generation = BeginRun(vm);
         // A new prompt begins a new turn: fresh phases. A resumed goal continues the same turn when it is still on screen.
         // Either way the prompt gets its row in the Prompts timeline.
         if (!automatic && (!resumingGoal || vm.TurnPhase is not { IsOver: false })) PhasesBegin(vm, modelText ?? goal ?? text);
+        // A goal is planned work from its first round: it gets the plan card (Settings › General › Planning).
+        if (!automatic && goal is not null) MarkPlanned(vm, longRunning: true);
         var source = goal is not null ? PromptSource.Goal : modelText is not null && text.StartsWith('/') ? PromptSource.Skill : PromptSource.Typed;
         if (!automatic) BeginPrompt(vm, text, source);
         // What the turn's tools change is recorded, so the turn can be rewound.
@@ -1116,17 +1189,22 @@ public sealed partial class AgentHost : ObservableObject
         // How it ended, for its timeline row and the chat's task list.
         var outcome = PromptOutcome.Completed;
         string? reason = null;
+        var naming = NamingTurnStarted(vm);
+        // A goal that completed, or a turn that ended by itself (not at the step limit, not stalled): Auto-merge may merge it.
+        var finished = false;
         try
         {
             if (goal is not null)
             {
-                if (await RunGoalAsync(vm, goal, resumingGoal, ct, reply, attachments, progress) is GoalOutcome.Blocked blocked)
+                var goalOutcome = await RunGoalAsync(vm, generation, goal, resumingGoal, ct, reply, attachments, progress);
+                finished = goalOutcome is GoalOutcome.Complete;
+                if (goalOutcome is GoalOutcome.Blocked blocked)
                 {
                     outcome = PromptOutcome.NeedsYou;
                     reason = blocked.Reason;
                 }
             }
-            else await TurnAsync(vm, modelText ?? text, text, attachments, ct, recall ? text : null);
+            else finished = await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null) is { HitIterationLimit: false, Stalled: false };
             // The engine run ended: validate what happened (a goal validated itself before it was accepted).
             if (!automatic)
             {
@@ -1138,6 +1216,15 @@ public sealed partial class AgentHost : ObservableObject
                     reason = failure;
                 }
             }
+            // The chat's name may want to follow what the turn did (AgentHost.ChatNaming.cs).
+            ChatTurnFinished(vm, naming, goal, goalCompleted: goal is not null && outcome != PromptOutcome.NeedsYou);
+            // A worktree chat with Auto-merge on merges what the turn committed (AgentHost.AutoMerge.cs).
+            if (FinishedForAutoMerge(finished, goal, outcome)) AutoMergeAfterTurn(vm);
+        }
+        catch (Exception) when (!IsCurrentRun(vm, generation))
+        {
+            // Let go of (Force Stop, the chat deleted): whatever this run hit, the chat has moved on and hears nothing of it.
+            outcome = PromptOutcome.Stopped;
         }
         catch (OperationCanceledException)
         {
@@ -1147,7 +1234,7 @@ public sealed partial class AgentHost : ObservableObject
             vm.EndStreaming();
             // A deliberate Stop is not a pause for an answer.
             vm.BlockedGoal = null;
-            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal-resume` to carry on from where it stopped." : "Stopped.";
+            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal-resume` (or press Resume Goal) to carry on from where it stopped." : "Stopped.";
             vm.Note(note);
             Log.RecordItem(sessionId, "notice", note);
         }
@@ -1173,42 +1260,55 @@ public sealed partial class AgentHost : ObservableObject
         }
         finally
         {
-            vm.Running = false;
-            vm.Stopping = false;
-            vm.Goal = null;
-            vm.Activity = null;
-            vm.Retry = null;
-            vm.RunningTool = null;
-            vm.ClearReasoning();
-            vm.EndStreaming();
-            Log.Touch(sessionId);
-            vm.UpdatedAt = DateTimeOffset.Now;
-            SortSessions();
-            FinishCheckpoint(vm);
-            if (!automatic) FinishPrompt(vm, outcome, reason);
-            AfterWork(vm, outcome);
+            // A run Force Stop (or deleting the chat) let go of leaves the chat alone: it was reset then, and may be working again.
+            if (IsCurrentRun(vm, generation))
+            {
+                EndRun(vm);
+                Log.Touch(sessionId);
+                vm.UpdatedAt = DateTimeOffset.Now;
+                SortSessions();
+                FinishCheckpoint(vm);
+                if (!automatic) FinishPrompt(vm, outcome, reason);
+                AfterAutomationTurn(vm, outcome, reason);
+                AfterWork(vm, outcome);
+                // What was sent into the turn and never read: sent next after a turn that ended by itself, else back in the box.
+                SettleLeftoverSteering(vm, outcome);
+            }
         }
     }
 
     private void ReportFailure(SessionVM vm, string message)
     {
+        DiagnosticLog.Error(DiagnosticCategory.Session, $"chat {vm.Id}: turn failed: {message}");
         _failedRuns.Add(vm.Id);
         vm.EndStreaming();
         vm.Note(message, MessageRole.Error);
         Log.RecordItem(vm.Id, "error", message, isError: true);
         Banner = message;
+        // Counted until the chat is opened, unless the user is looking at it.
+        NoteUnseenError(vm);
     }
 
     /// <summary>One user message → one engine run (which may take many tool steps).</summary>
     /// <param name="recallQuery">What to look up in long-term memory for this turn (the user's message, or a
     /// goal); null for automatic messages, which never trigger a lookup.</param>
-    private async Task<RunResult> TurnAsync(SessionVM vm, string modelText, string displayText,
+    /// <param name="generation">The token of the run this turn belongs to (<see cref="BeginRun"/>), handed down rather than read here:
+    /// once Force Stop has let that run go, what the turn brings back (its engine, its transcript, its events) is dropped.</param>
+    private async Task<RunResult> TurnAsync(SessionVM vm, int generation, string modelText, string displayText,
                                             IReadOnlyList<MessageAttachment> attachments, CancellationToken ct,
                                             string? recallQuery = null)
     {
         var sessionId = vm.Id;
-        // A chat whose timeline was never loaded (opened after a relaunch): bring it back first, so the
-        // model keeps its history.
+        // Let go of before it got here: its prompt doesn't go in the chat at all. (Everything from the run's start to the user's
+        // row below happens at once, so Force Stop can't come in between: a prompt is never lost on the way in.)
+        if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
+        // A chat whose timeline was never loaded (opened after a relaunch), or was let go: bring it back first, so the
+        // model keeps its history. A long one is read off the UI thread; a run let go of meanwhile doesn't go on.
+        if (!vm.Loaded)
+        {
+            await HydrateAwaitedAsync(vm);
+            if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
+        }
         Hydrate(vm);
         // Prime the model transcript from the timeline when it's missing (a chat from an earlier launch),
         // before this turn's entry is added so its text isn't sent twice.
@@ -1225,11 +1325,11 @@ public sealed partial class AgentHost : ObservableObject
         if (recallQuery is not null && RecallBlockFor(vm, recallQuery) is { } recalled) modelText = recalled + "\n\n" + modelText;
         // The person rewound a turn since the last one: the model reads those files again instead of trusting its memory.
         if (TakeModelNotes(sessionId) is { } notes) modelText = notes + "\n\n" + modelText;
-        if (vm.Title == "New chat")
+        if (vm.Title == "New chat" && TitleSourceOf(vm) == TitleSource.Auto)
         {
             var first = displayText.Split('\n').FirstOrDefault() ?? displayText;
             var title = TextUtil.Prefix(first.Trim(), 48);
-            if (title.Length > 0) RenameSession(sessionId, title);
+            if (title.Length > 0) RenameSession(sessionId, title, TitleSource.Auto);
         }
 
         // The chat's own model (an older chat that never chose takes the primary now, and keeps it). Re-read what the server
@@ -1239,6 +1339,7 @@ public sealed partial class AgentHost : ObservableObject
         RequirePinnedRoute(vm);
         var profile = await ResolveRouteAsync(vm) ?? throw LlmException.NoModel();
         ct.ThrowIfCancellationRequested();
+        if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         // A Sensitive chat never sends to a model it may not use (Claude Code reads files itself; an online model with the
         // shield off would see everything): the message stays in the chat, marked as not delivered.
         if (SensitivityRefusal(vm, profile) is { } refusal)
@@ -1248,13 +1349,14 @@ public sealed partial class AgentHost : ObservableObject
         }
         // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
         // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
-        await GitSyncBeforeTurnAsync(vm, displayText, ct).ConfigureAwait(false);
+        await GitSyncBeforeTurnAsync(vm, displayText, ct);
         ct.ThrowIfCancellationRequested();
+        if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         // What this turn runs on, for its timeline row and the activity menu.
         vm.TurnModel = profile.Model;
         vm.TurnRoute = RouteLabel(profile);
         // Claude Code runs the turn itself, with its own agent loop and tools (AgentHost.ClaudeCode.cs).
-        if (ClaudeCodeRoutes.IsClaudeCode(profile)) return await ClaudeCodeTurnAsync(vm, modelText, attachments, profile, userEntryId, ct);
+        if (ClaudeCodeRoutes.IsClaudeCode(profile)) return await ClaudeCodeTurnAsync(vm, modelText, attachments, profile, userEntryId, ct, generation);
         if (_claudeChats.Remove(sessionId) && !_engineKeys.ContainsKey(sessionId))
         {
             var moved = $"This chat now uses {RouteLabel(profile)} — `{profile.Model}`.";
@@ -1270,7 +1372,7 @@ public sealed partial class AgentHost : ObservableObject
         var key = new EngineKey(ProfileKey(profile), window, thinking, vm.Preset, skillState.Signature,
                                 Config.ComputerToolsEnabled, VisionOn(profile) && !WithholdsPictures(vm, profile), shell.Executable, Vault.Revision,
                                 vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool, vm.PinnedRoute is not null, vm), IsUnattended(sessionId),
-                                AutoMergeOn(vm));
+                                AutoMergeOn(vm), IntegrationsStamp());
         if (_engineKeys.TryGetValue(sessionId, out var previous))
         {
             // The chat was moved to another model (its model menu): say which one answers from here on.
@@ -1279,6 +1381,7 @@ public sealed partial class AgentHost : ObservableObject
             else if (!string.Equals(ModelOf(previous.Profile), profile.Model, StringComparison.Ordinal))
                 vm.Note($"The server is now serving `{profile.Model}` (was `{ModelOf(previous.Profile)}`) — switched to it, {Fmt.N(window)}-token window.");
         }
+        LookForBrowser();
         if (!_engines.TryGetValue(sessionId, out var engine) || _engineKeys.GetValueOrDefault(sessionId) != key)
         {
             engine = BuildEngine(vm, MakeChatClient(profile, sessionId), window, thinking, skillState, subagentPool);
@@ -1294,8 +1397,9 @@ public sealed partial class AgentHost : ObservableObject
         if (attachments.Count > 0) attachments = await PrepareAttachmentsAsync(attachments, vm, userEntryId, profile, window);
 
         // Engine events arrive on a pool thread; hop to the UI thread so the timeline is only ever
-        // mutated from one place.
-        void Sink(EngineEvent evt) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Apply(evt, sessionId));
+        // mutated from one place. They go through one ordered buffer that batches the streamed chunks (about 30
+        // deliveries a second, not one per token — AgentHost.Streaming.cs).
+        var (sink, deliverEvents) = RunEventSink(sessionId, generation);
         var progress = new RunProgress();
         RunResult result;
         try
@@ -1304,11 +1408,21 @@ public sealed partial class AgentHost : ObservableObject
             {
                 // Everything this run starts (shell commands, processes, subagents) belongs to this chat.
                 ChatProcesses.Current = sessionId;
-                return engine.RunAsync(input, modelText, attachments, Sink, ct, progress);
+                // And what the engine reports on its own thread is known to come from this run.
+                FlowRunToken.Value = generation;
+                return engine.RunAsync(input, modelText, attachments, sink, ct, progress);
             }, CancellationToken.None);
+        }
+        catch (Exception) when (!IsCurrentRun(vm, generation))
+        {
+            // Let go of meanwhile: the chat's transcript is rebuilt from what it shows, not from this run.
+            EndRunEvents(sessionId, deliverEvents);
+            throw new OperationCanceledException();
         }
         catch (Exception)
         {
+            // What the run streamed before it failed is on screen before the failure is.
+            EndRunEvents(sessionId, deliverEvents);
             // Keep what the run already did — tool calls that ran and their results — so the model's
             // memory matches the files on disk and the timeline, instead of rolling back to before
             // the run.
@@ -1322,9 +1436,14 @@ public sealed partial class AgentHost : ObservableObject
             vm.Retry = null;
             throw;
         }
+        // What the run said last is on screen before the turn is wrapped up.
+        EndRunEvents(sessionId, deliverEvents);
+        // Let go of while it ran (Force Stop): its engine and transcript don't go back into the chat.
+        if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         vm.Retry = null;
         _transcripts[sessionId] = result.Messages.ToList();
         vm.LastUsage = result.Usage;
+        ApplyGenerationStats(vm, sessionId, result);
         if (result.Usage is { } used)
         {
             vm.TurnPromptTokens += used.PromptTokens;
@@ -1394,6 +1513,7 @@ public sealed partial class AgentHost : ObservableObject
             (badge, delivery) => badge with { Label = badge.Label + " · " + delivery.Label() }).ToList();
         vm.SetAttachments(entryId, badges);
         Log.SetAttachments(vm.Id, badges);
+        KeepPromptAttachments(vm, badges);
         return prepared.Attachments;
     }
 
@@ -1424,7 +1544,8 @@ public sealed partial class AgentHost : ObservableObject
     private static string ProfileKey(ProviderProfile p) =>
         string.Join("|", p.Kind, p.Name, p.BaseUrl, p.Model, p.Temperature, p.MaxOutputTokens, p.ContextWindow,
             p.ReasoningEffort, p.Vision, p.ApiKey?.GetHashCode(),
-            p.CustomHeaders is null ? "" : string.Join(",", p.CustomHeaders.OrderBy(h => h.Key).Select(h => $"{h.Key}={h.Value}")));
+            p.CustomHeaders is null ? "" : string.Join(",", p.CustomHeaders.OrderBy(h => h.Key).Select(h => $"{h.Key}={h.Value}")),
+            p.MaxParallelRequests);
 
     private static string ModelOf(string profileKey) => profileKey.Split('|') is { Length: > 3 } parts ? parts[3] : "";
 
@@ -1434,6 +1555,8 @@ public sealed partial class AgentHost : ObservableObject
     private void Apply(EngineEvent evt, string sessionId)
     {
         if (Session(sessionId) is not { } vm) return;
+        // Every event is a sign of life: the working row's "model quiet for…" counts from the last one (SessionVM.Health.cs).
+        vm.NoteProgress();
         switch (evt)
         {
             case EngineEvent.TextDelta d:
@@ -1456,6 +1579,8 @@ public sealed partial class AgentHost : ObservableObject
                 vm.DropStreaming();
                 vm.ClearReasoning();
                 vm.Retry = new RetryState(retrying.Attempt, retrying.Reason, DateTimeOffset.Now + retrying.Delay);
+                DiagnosticLog.Notice(DiagnosticCategory.Network,
+                    $"chat {sessionId}: model call retrying (attempt {retrying.Attempt}, in {(long)Math.Ceiling(retrying.Delay.TotalSeconds)}s): {retrying.Reason}");
                 if (retrying.Attempt == 1)
                 {
                     var text = $"⚠️ The model didn't answer ({retrying.Reason}). Retrying automatically until it's available — press Stop to give up.";
@@ -1476,6 +1601,10 @@ public sealed partial class AgentHost : ObservableObject
                 if (_queueSessions.TryGetValue(sessionId, out var taskId)) Queue.Note(taskId, text);
                 break;
             }
+
+            case EngineEvent.WaitingForModelSlot slotWait:
+                ShowSlotWait(vm, slotWait.Ahead);
+                break;
 
             case EngineEvent.AssistantMessage m:
             {
@@ -1504,6 +1633,7 @@ public sealed partial class AgentHost : ObservableObject
                     if (steps.Count >= PlanExtractor.MinSteps && (vm.Todos.Count == 0 || vm.Todos.All(t => t.Status == TodoStatus.Completed)))
                     {
                         vm.Outline = steps;
+                        MarkPlanned(vm);
                         AutoOpenPlan(vm);
                     }
                 }
@@ -1517,16 +1647,22 @@ public sealed partial class AgentHost : ObservableObject
 
             case EngineEvent.ToolFinished f:
                 vm.FinishTool(f.Id, f.Ok, f.Summary, f.Output);
+                ApplyToolEdits(vm, f);
                 if (f.Name == "propose_skill" && f.Ok && f.Output.Contains("Saved draft", StringComparison.Ordinal))
                 {
                     RefreshDrafts();
                     vm.Note("📝 The agent drafted a skill. It is not active until you approve it — open **Skills** under the composer (or Settings › Skills) to review it.");
                 }
                 var preview = vm.Entries.LastOrDefault(e => e.Id == f.Id) is ToolEntryVM card ? card.Preview : null;
-                Log.RecordItem(sessionId, "tool", f.Summary, f.Name, preview, f.Output, !f.Ok);
+                Log.RecordItem(sessionId, "tool", f.Summary, f.Name, preview, f.Output, !f.Ok, edits: f.Edits);
                 // A tool call is a step of the turn — and means the plan is settled (the model has moved to work).
                 PhasesStep(vm, $"{Icons.ToolLabel(f.Name)} {TextUtil.Prefix((preview ?? f.Summary).Replace('\n', ' '), 120)}" + (f.Ok ? "" : " — failed"));
                 PhasesPlanSettled(vm);
+                break;
+
+            case ToolThumbnails thumbnails:
+                // Decoded off the UI thread on their way here (AgentHost.ToolThumbnails.cs).
+                vm.AttachImages(thumbnails.Id, thumbnails.Images);
                 break;
 
             case EngineEvent.ToolImages images:
@@ -1555,13 +1691,14 @@ public sealed partial class AgentHost : ObservableObject
 
             case EngineEvent.Todos todos:
                 vm.SetTodos(todos.Items);
-                AutoOpenPlan(vm);
+                TodosArrived(vm, todos.Items);
                 // The todo list is the plan: it settles (or refines) the estimate.
                 PhasesTodos(vm);
                 break;
 
             case EngineEvent.PlanProposed proposed:
                 vm.ProposedPlan = proposed.Text;
+                MarkPlanned(vm);
                 AutoOpenPlan(vm);
                 break;
 
@@ -1585,8 +1722,13 @@ public sealed partial class AgentHost : ObservableObject
     /// <summary>Reload the approval queue (and tell open views to reload).</summary>
     public void RefreshDrafts()
     {
-        PendingDrafts.Clear();
-        foreach (var draft in SkillDrafts.List(SkillLocations)) PendingDrafts.Add(draft);
+        // Replaced only when the queue changed, so the views listing it don't rebuild for nothing (AgentHost.SkillLists.cs).
+        var drafts = SkillDrafts.List(SkillLocations);
+        if (!SameDrafts(PendingDrafts, drafts))
+        {
+            PendingDrafts.Clear();
+            foreach (var draft in drafts) PendingDrafts.Add(draft);
+        }
         SkillsRevision++;
     }
 
@@ -1749,12 +1891,13 @@ public sealed partial class AgentHost : ObservableObject
     /// <summary>/skill new …: write a skill from this chat and queue it for approval.</summary>
     private async Task GenerateSkillFromChatAsync(SessionVM vm, string goal, CancellationToken ct)
     {
-        vm.Running = true;
+        var generation = BeginRun(vm, turn: false);
         vm.Activity = "Writing a skill…";
+        var failed = false;
         try
         {
             var generated = await GenerateSkillAsync(goal, vm, ct: ct);
-            if (ct.IsCancellationRequested) return;
+            if (ct.IsCancellationRequested || !IsCurrentRun(vm, generation)) return;
             var scope = vm.WorkspacePath is not null ? SkillScope.Project : SkillScope.User;
             var draft = SkillDrafts.Create(generated.Text, scope: scope, projectRoot: vm.WorkspacePath, source: "chat",
                 locations: SkillLocations);
@@ -1763,23 +1906,32 @@ public sealed partial class AgentHost : ObservableObject
             vm.Note($"📝 Drafted skill **{draft.Name}** — {draft.Description}\nIt is not active yet: open **Skills** under the composer to review, edit and approve it."
                     + (warn.Count == 0 ? "" : "\nNotes: " + string.Join(" ", warn)));
         }
+        catch (Exception) when (!IsCurrentRun(vm, generation))
+        {
+            // Let go of by Force Stop: the chat has moved on.
+        }
         catch (OperationCanceledException)
         {
             vm.Note("Stopped.");
         }
         catch (SensitivityRefusalException refused)
         {
+            failed = true;
             vm.Note(refused.Message, MessageRole.Error);
         }
         catch (Exception error)
         {
+            failed = true;
             vm.Note($"Couldn't write the skill: {Describe(error)}", MessageRole.Error);
         }
         finally
         {
-            vm.Running = false;
-            vm.Stopping = false;
-            vm.Activity = null;
+            if (IsCurrentRun(vm, generation))
+            {
+                EndRun(vm);
+                // Sent while it wrote: nothing read it, so it goes next (or back in the box after a Stop or an error).
+                SettleLeftoverSteering(vm, sendNow: !ct.IsCancellationRequested && !failed);
+            }
         }
     }
 
@@ -1792,7 +1944,12 @@ public sealed partial class AgentHost : ObservableObject
         if (pauseTasks && Queue.Tasks.Any(t => t.SessionId == id && t.AsPrompt && t.Status == QueueTaskStatus.Queued))
             _chatTasksPaused.TryAdd(id, ChatTaskRules.PauseReason(PromptOutcome.Stopped));
         _stoppedChats.Add(id);
-        if (Session(id) is { } vm && vm.Running) vm.Stopping = true;
+        if (Session(id) is { } vm && vm.Running)
+        {
+            // When Stop was first pressed: Force Stop is offered a while after (AgentHost.RunControl.cs).
+            if (!vm.Stopping) vm.StopRequestedAt = DateTimeOffset.Now;
+            vm.Stopping = true;
+        }
         ResolveAllGates(id, false);
         if (_runs.TryGetValue(id, out var cts)) cts.Cancel();
         // Stop in a chat stops what it launched in the background too.
@@ -1801,8 +1958,11 @@ public sealed partial class AgentHost : ObservableObject
 
     public void StopAll()
     {
+        CancelAllNaming();
         StopAllQueues();
         foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
+        // Stop all means everything, so unlike one chat's Stop it ends the servers the chats started too.
+        foreach (var vm in Sessions.ToList()) StopChatProcesses(vm.Id);
     }
 
     /// <summary>The app is closing: cancel every run and background agent, but keep each running task
@@ -1810,10 +1970,20 @@ public sealed partial class AgentHost : ObservableObject
     public void Shutdown()
     {
         _shuttingDown = true;
+        // The composer's draft goes to the writer before it is drained (WaitForSteerWrites).
+        ShuttingDown?.Invoke();
+        CancelAllNaming();
         foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
         // Claude Code turns run in their own process: interrupted, a moment to end, then killed — none outlives Vision.
         ClaudeCodeRunner.StopAll();
         StopMcp();
+        // The PC may sleep again, and what waits in a turn reaches the disk before the app goes.
+        StopWatchingKeepAwake();
+        WaitForSteerWrites();
+        // Every chat's last changes reach the disk before the app goes (they are otherwise gathered for a moment first).
+        Log.Flush(wait: true);
+        // The task list's and the Prompts timelines' last changes, gathered for a moment, reach the disk before the app goes.
+        FlushGatheredWrites();
     }
 
     private bool _shuttingDown;
@@ -1926,6 +2096,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return;
         _transcripts[sessionId] = newMessages;
+        // What the summary lists as key facts is kept in memory, attributed to this chat (AgentHost.CompactionMemory.cs).
+        RememberKeyFacts(vm, summary);
         // What was recalled may have been summarised away: it may be recalled again. So may what was read ("that text
         // is still above" must not be said of text that is now only in the summary).
         if (_recalls.TryGetValue(sessionId, out var recalled)) recalled.Reset();
@@ -1953,8 +2125,8 @@ public sealed partial class AgentHost : ObservableObject
         // Earlier messages stay visible above the divider (replay starts from the divider, so they
         // are not sent to the model again). A cut inside one long turn goes at the end.
         vm.Entries.Insert(cut ?? vm.Entries.Count, new CompactionEntryVM(plan.ToSummarize.Count, summary));
-        // Re-sync the persisted log so a restart reloads the compacted conversation.
-        Log.Resync(sessionId, LogRows(vm.Entries, sessionId));
+        // Re-sync the persisted log so a restart reloads the compacted conversation. (Only a loaded timeline may replace it.)
+        if (vm.Loaded) Log.Resync(sessionId, LogRows(vm.Entries, sessionId));
         vm.NotifyContentChanged();
     }
 
@@ -1966,6 +2138,9 @@ public sealed partial class AgentHost : ObservableObject
         var seq = 0;
         foreach (var entry in entries)
         {
+            // A message sent into a running turn reaches the timeline on disk when the agent reads it (one still waiting, or
+            // handed back to the composer, never did).
+            if (entry is MessageEntryVM { Steering: "sent" or "returned" }) continue;
             var row = entry switch
             {
                 MessageEntryVM m => new LogItemRow(sessionId, seq, m.Role switch
@@ -1974,11 +2149,16 @@ public sealed partial class AgentHost : ObservableObject
                     MessageRole.Assistant => "assistant",
                     MessageRole.Notice => "notice",
                     _ => "error",
-                }, m.Text, null, m.Role == MessageRole.Assistant ? m.Shield : null, null, m.Role == MessageRole.Error, entry.At)
+                }, m.Text, null, m.Role == MessageRole.Assistant ? m.Shield : m.Steering == "answered" ? StatusQuestionMark : null, null, m.Role == MessageRole.Error, entry.At)
                 {
                     Attachments = m.Attachments.Count > 0 ? m.Attachments : null,
+                    Stats = m.Role == MessageRole.Assistant ? m.Stats : null,
+                    Steered = m.Role == MessageRole.User && m.Steering is "read" or "answered",
                 },
-                ToolEntryVM t => new LogItemRow(sessionId, seq, "tool", t.Summary, t.Name, t.Preview, t.Output, t.IsOk == false, entry.At),
+                ToolEntryVM t => new LogItemRow(sessionId, seq, "tool", t.Summary, t.Name, t.Preview, t.Output, t.IsOk == false, entry.At)
+                {
+                    Edits = t.Edits.Count > 0 ? t.Edits : null,
+                },
                 // The removed count rides in ArgSummary so a reloaded divider still says how much
                 // was folded away.
                 CompactionEntryVM c => new LogItemRow(sessionId, seq, "compaction", c.Summary, "compaction", c.Removed.ToString(), null, false, entry.At),

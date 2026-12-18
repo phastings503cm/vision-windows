@@ -10,9 +10,10 @@ namespace Vision.App;
 
 // MARK: - The mixing bowl's models
 //
-// DeepSeek and Anthropic (API key) in the plan guide, the wizard's cards for them, and Guardian's models in a chat's model
-// menu: signed in (a "Guardian" section, nothing to add first) and signed out (the chat on a Guardian model says "Sign in to
-// Guardian to use this model"). Sample state only: nothing is contacted, and the Guardian sign-in is the demo one.
+// DeepSeek, Anthropic (API key), Fireworks AI, DigitalOcean and the Qwen plans in the plan guide, the wizard's cards for them,
+// and Guardian's models in a chat's model menu: signed in (a "Guardian" section, nothing to add first) and signed out (the
+// chat on a Guardian model says "Sign in to Guardian to use this model"). Sample state only: nothing is contacted, and the
+// Guardian sign-in is the demo one.
 
 public sealed partial class SelfTest
 {
@@ -35,6 +36,15 @@ public sealed partial class SelfTest
                 (SubscriptionPlans.Anthropic, PlanPage.Paste, "sk-ant-oat01-0123456789abcdef", null, "subscription-anthropic-paste-subscription"),
                 (SubscriptionPlans.Anthropic, PlanPage.Model, "sk-ant-api03-0123456789abcdef",
                     ["claude-fable-5-1", "claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-5-5", "claude-sonnet-5-5"], "subscription-anthropic-model"),
+                // Fireworks lists embedding, speech and image models too: the guide offers what chats, its own models first.
+                (SubscriptionPlans.Fireworks, PlanPage.Key, "", null, "subscription-fireworks-key"),
+                (SubscriptionPlans.Fireworks, PlanPage.Paste, "fpk_0123456789abcdef", null, "subscription-fireworks-paste-fire-pass"),
+                (SubscriptionPlans.Fireworks, PlanPage.Model, "fw_0123456789abcdef",
+                    ["accounts/fireworks/models/llama-v3p1-8b-instruct", "accounts/fireworks/models/nomic-embed-text-v1.5", "accounts/fireworks/models/kimi-k3",
+                     "accounts/fireworks/models/flux-1-dev-fp8", "accounts/fireworks/models/glm-5p3", "accounts/fireworks/models/whisper-v3"], "subscription-fireworks-model"),
+                (SubscriptionPlans.DigitalOcean, PlanPage.Key, "", null, "subscription-digitalocean-key"),
+                (SubscriptionPlans.QwenToken, PlanPage.Key, "", null, "subscription-qwen-token-key"),
+                (SubscriptionPlans.QwenCoding, PlanPage.Key, "", null, "subscription-qwen-coding-key"),
             };
             foreach (var (plan, page, key, listed, name) in shots)
             {
@@ -45,7 +55,7 @@ public sealed partial class SelfTest
         }
         catch (Exception error)
         {
-            Fail("deepseek/anthropic guide", error);
+            Fail("plan guide", error);
         }
         finally
         {

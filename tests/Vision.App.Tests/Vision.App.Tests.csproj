@@ -35,6 +35,8 @@
     <!-- Claude Code chats replay the real CLI's captures through the same scripted process the core tests use. -->
     <None Include="..\Vision.Core.Tests\Fixtures\ClaudeCode\**" LinkBase="Fixtures\ClaudeCode" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\Vision.Core.Tests\TestSupport\ScriptedClaudeProcess.cs" Link="TestSupport\ScriptedClaudeProcess.cs" />
+    <!-- The soak (Soak/SoakTests.cs) shares its model server, probes and report with the core tests, which check them on every run. -->
+    <Compile Include="..\Vision.Core.Tests\Soak\Support\**\*.cs" LinkBase="Soak\Shared" />
   </ItemGroup>
 
 </Project>

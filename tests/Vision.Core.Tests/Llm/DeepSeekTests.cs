@@ -146,7 +146,9 @@ public sealed class DeepSeekTests
         async Task<LlmException> Fail(HttpStatusCode status, string body) => await Assert.ThrowsAsync<LlmException>(async () =>
         {
             var handler = new FakeHttpHandler(_ => FakeHttpHandler.Json(body, status));
-            await foreach (var _ in new OpenAiClient(Route(), handler, new RequestAdaptationStore()).StreamAsync(new LlmRequest("", [LlmMessage.User("hi")], [], "deepseek-v4-pro"))) { }
+            // A key of its own: a 429 pauses every chat on its key for a moment (RouteCooldown).
+            await foreach (var _ in new OpenAiClient(Route() with { ApiKey = $"sk-{Guid.NewGuid():N}" }, handler, new RequestAdaptationStore())
+                               .StreamAsync(new LlmRequest("", [LlmMessage.User("hi")], [], "deepseek-v4-pro"))) { }
         });
 
         var key = await Fail(HttpStatusCode.Unauthorized, Unauthorized);

@@ -18,6 +18,8 @@ public enum GoalEnd
     Dropped,
     /// <summary>The agent paused to ask the person something.</summary>
     Paused,
+    /// <summary>It gave up after too many errors in a row (see <see cref="GoalProtocol.MaxConsecutiveErrors"/>).</summary>
+    Failed,
 }
 
 /// <summary>What an unfinished goal had got done, read back from its chat.</summary>
@@ -26,7 +28,8 @@ public enum GoalEnd
 /// <param name="Steps">The task list it last wrote with todo_write; empty when it wrote none.</param>
 /// <param name="LastReply">The end of the agent's last reply while it worked, if any.</param>
 /// <param name="End">How it stopped.</param>
-public sealed record GoalProgress(string Goal, int Rounds, IReadOnlyList<TodoItem> Steps, string? LastReply, GoalEnd End)
+/// <param name="Reason">Why, when that is known: the agent's question for a pause, the error a failure ended on.</param>
+public sealed record GoalProgress(string Goal, int Rounds, IReadOnlyList<TodoItem> Steps, string? LastReply, GoalEnd End, string? Reason = null)
 {
     public int StepsDone => Steps.Count(s => s.Status == TodoStatus.Completed);
 }
@@ -41,16 +44,24 @@ public static class GoalRecall
     public const string DroppedPrefix = "Dropped the goal";
     public const string PausedPrefix = "⏸ Goal paused";
     public const string StoppedPrefix = "Stopped.";
+    /// <summary>Force Stop's notice: a stop like any other for the goal it cut off.</summary>
+    public const string ForceStoppedPrefix = "Force-stopped.";
+    /// <summary>The notice the Resume Goal bar's ✕ leaves ("Goal forgotten: …"): like a completion, nothing before it is resumable.</summary>
+    public const string ForgottenPrefix = "Goal forgotten";
+    /// <summary>What comes before the agent's question in a paused goal's notice.</summary>
+    private const string NeedsYouMarker = "the agent needs you: ";
+    /// <summary>How much of the error a failed goal ended on goes back to the model.</summary>
+    public const int ReasonChars = 300;
 
     /// <summary>How a prompt the model never received reads in the transcript (the app turns its user row into this notice).
     /// A goal stopped before its first reply leaves its kickoff like that, and it is still the goal's start.</summary>
     public const string UndeliveredPrefix = "Not delivered to the model: ";
 
     /// <summary>How much of the agent's last reply goes back to it on resume.</summary>
-    public const int LastReplyChars = 800;
+    public const int LastReplyChars = 1200;
 
     public const string NothingToResume =
-        "There is no stopped goal to resume in this chat. Start one with `/goal <what you want done>`.";
+        "There's no unfinished goal in this chat to resume. Start one with `/goal <what you want done>`.";
 
     public static string AlreadyRunning(string goal) =>
         $"The goal “{TextUtil.Prefix(goal, 80)}” is already running — there is nothing to resume.";
@@ -81,7 +92,7 @@ public static class GoalRecall
         string? goal = null;
         for (var i = rows.Count - 1; i >= 0; i--)
         {
-            if (IsNotice(rows[i]) && Starts(rows[i], CompletePrefix)) return null;
+            if (IsNotice(rows[i]) && Ends(rows[i])) return null;
             if (rows[i].Kind == "user" && KickoffGoal(rows[i].Text ?? "") is { } found)
             {
                 (last, goal) = (i, found);
@@ -97,7 +108,7 @@ public static class GoalRecall
             var earlier = -1;
             for (var k = start - 1; k >= 0; k--)
             {
-                if (IsNotice(rows[k]) && Starts(rows[k], CompletePrefix)) break;
+                if (IsNotice(rows[k]) && Ends(rows[k])) break;
                 if (rows[k].Kind != "user" || KickoffGoal(rows[k].Text ?? "") is not { } other) continue;
                 if (other == goal) earlier = k;
                 break;
@@ -113,21 +124,28 @@ public static class GoalRecall
         IReadOnlyList<TodoItem> steps = [];
         string? lastReply = null;
         var end = GoalEnd.Interrupted;
+        string? reason = null;
         var inRun = false;
         var closed = false; // an ordinary message came after the last run: later notices are not about the goal
         for (var i = start; i < rows.Count; i++)
         {
             var row = rows[i];
             var text = row.Text ?? "";
+            // A tool the run called after an error: the run went on, so that error did not end it.
+            if (end == GoalEnd.Failed && inRun && row.Kind == "tool") (end, reason) = (GoalEnd.Interrupted, null);
             switch (row.Kind)
             {
+                // A message the agent read mid-run, or a "how's it going?" question answered while it worked, belongs to
+                // that run: it neither starts a round nor ends the run.
+                case "user" when row.Steered:
+                    break;
                 case "user" when KickoffGoal(text) == goal:
                 case "user" when !closed && (text.StartsWith("↻ round ", StringComparison.Ordinal)
                                              || text.StartsWith("↻ validation", StringComparison.Ordinal)):
                 // The answer to a pause carries the goal on: it is a round of its own.
                 case "user" when !inRun && !closed && end == GoalEnd.Paused:
                     rounds++;
-                    (inRun, closed, end) = (true, false, GoalEnd.Interrupted);
+                    (inRun, closed, end, reason) = (true, false, GoalEnd.Interrupted, null);
                     break;
                 case "user":
                     inRun = false;
@@ -135,13 +153,22 @@ public static class GoalRecall
                     break;
                 case "notice" or "error" when !closed:
                     var ending = Starts(row, DroppedPrefix) ? GoalEnd.Dropped
-                        : Starts(row, StoppedPrefix) ? GoalEnd.Stopped
+                        : Starts(row, StoppedPrefix) || Starts(row, ForceStoppedPrefix) ? GoalEnd.Stopped
                         : Starts(row, PausedPrefix) ? GoalEnd.Paused
                         : (GoalEnd?)null;
                     if (ending is { } how)
                     {
                         end = how;
+                        reason = how == GoalEnd.Paused ? PauseReason(text) : null;
                         inRun = false;
+                    }
+                    // An error the run ended on (the last of too many in a row). A round that failed and was retried says
+                    // "Round N failed", and the next round starts a run of its own.
+                    else if (row.Kind == "error" && inRun && !text.StartsWith("Round ", StringComparison.Ordinal)
+                             && !text.StartsWith("⚠️ Validation failed", StringComparison.Ordinal) && text.Trim().Length > 0)
+                    {
+                        end = GoalEnd.Failed;
+                        reason = TextUtil.Prefix(text.Trim(), ReasonChars);
                     }
                     break;
                 case "tool" when inRun && row.ToolName == TodoWriteTool.ToolName && ParseTaskList(row.Output) is { } list:
@@ -149,12 +176,44 @@ public static class GoalRecall
                     break;
                 case "assistant" when inRun && GoalProtocol.StripThinking(text).Trim() is { Length: > 0 } reply:
                     lastReply = reply;
+                    // The run went on after an error: that error did not end it.
+                    if (end == GoalEnd.Failed) (end, reason) = (GoalEnd.Interrupted, null);
                     break;
             }
         }
 
         return new GoalProgress(goal, Math.Max(rounds, 1), steps,
-            lastReply is null ? null : TextUtil.Suffix(lastReply, LastReplyChars), end);
+            lastReply is null ? null : TextUtil.Suffix(lastReply, LastReplyChars), end, reason);
+    }
+
+    /// <summary>The agent's question in a paused goal's notice ("⏸ Goal paused — the agent needs you: which region?\nReply here…"),
+    /// or what made the goal pause when it was not a question.</summary>
+    private static string? PauseReason(string notice)
+    {
+        var at = notice.IndexOf(NeedsYouMarker, StringComparison.Ordinal);
+        if (at < 0)
+            return notice.Contains("going in circles", StringComparison.Ordinal) ? "the agent was going in circles" : null;
+        var why = notice[(at + NeedsYouMarker.Length)..];
+        // The notice's own last line says what to do next; it is not part of the question.
+        var hint = why.LastIndexOf("\nReply", StringComparison.Ordinal);
+        if (hint >= 0) why = why[..hint];
+        why = why.Trim();
+        return why.Length == 0 ? null : why;
+    }
+
+    /// <summary>One line for the Resume Goal bar and the plan panel: "Stopped after 4 rounds · 3 of 5 steps done".</summary>
+    public static string ProgressLine(GoalProgress progress)
+    {
+        var how = progress.End switch
+        {
+            GoalEnd.Stopped => "Stopped",
+            GoalEnd.Dropped => "Dropped",
+            GoalEnd.Paused => "Paused",
+            GoalEnd.Failed => "Failed",
+            _ => "Interrupted",
+        };
+        var line = $"{how} after {progress.Rounds} round{(progress.Rounds == 1 ? "" : "s")}";
+        return progress.Steps.Count > 0 ? line + $" · {progress.StepsDone} of {progress.Steps.Count} steps done" : line;
     }
 
     /// <summary>The task list a todo_write result reports ("Task list updated:\n✓ …\n◐ …\n☐ …"); empty for "Task list
@@ -191,8 +250,8 @@ public static class GoalRecall
     {
         var lines = new List<string>
         {
-            $"[Resuming] The user brought this goal back with /goal-resume after it {EndWord(progress.End)}. You worked on it for " +
-            $"{progress.Rounds} round{(progress.Rounds == 1 ? "" : "s")} earlier in this conversation.",
+            $"[Resuming] The user brought this goal back with /goal-resume after it {EndWord(progress.End)}{ReasonText(progress)} " +
+            $"You worked on it for {progress.Rounds} round{(progress.Rounds == 1 ? "" : "s")} earlier in this conversation.",
         };
         if (progress.Steps.Count > 0)
         {
@@ -226,10 +285,22 @@ public static class GoalRecall
         GoalEnd.Stopped => "was stopped",
         GoalEnd.Dropped => "was dropped",
         GoalEnd.Paused => "paused",
+        GoalEnd.Failed => "failed on an error",
         _ => "was interrupted",
     };
 
+    /// <summary>": why." after the end word, for a pause or a failure whose reason is known; otherwise ".".</summary>
+    private static string ReasonText(GoalProgress progress)
+    {
+        if (progress.End is not (GoalEnd.Paused or GoalEnd.Failed) || progress.Reason is not { Length: > 0 } why) return ".";
+        why = why.ReplaceLineEndings(" ").Trim();
+        return ": " + why + (why.EndsWith('.') || why.EndsWith('?') || why.EndsWith('!') ? "" : ".");
+    }
+
     private static bool IsNotice(LogItemRow row) => row.Kind is "notice" or "error";
+
+    /// <summary>A notice after which nothing earlier is resumable: the goal completed, or the person forgot it.</summary>
+    private static bool Ends(LogItemRow row) => Starts(row, CompletePrefix) || Starts(row, ForgottenPrefix);
 
     private static bool Starts(LogItemRow row, string prefix) => (row.Text ?? "").StartsWith(prefix, StringComparison.Ordinal);
 }

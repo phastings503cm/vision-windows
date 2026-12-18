@@ -43,6 +43,19 @@ public static class TurnPhases
     };
 
     public static IReadOnlyList<TurnPhase> All { get; } = [TurnPhase.Planning, TurnPhase.Execution, TurnPhase.Validation, TurnPhase.Results];
+
+    /// <summary>Whether <paramref name="phase"/> is behind a turn now in <paramref name="current"/>: every phase is once results are
+    /// in, otherwise the ones before the current one (validation sending the work back to execution makes validation not done
+    /// again).</summary>
+    public static bool IsDone(TurnPhase phase, TurnPhase current) =>
+        current == TurnPhase.Results || All.IndexOf(phase) < All.IndexOf(current);
+
+    private static int IndexOf(this IReadOnlyList<TurnPhase> phases, TurnPhase phase)
+    {
+        for (var i = 0; i < phases.Count; i++)
+            if (phases[i] == phase) return i;
+        return -1;
+    }
 }
 
 /// <summary>What the ask is <i>like</i> — the axis an ETA is learned along. Stored (eta-cache.json, Guardian's /harness/eta)
@@ -425,6 +438,39 @@ public sealed class TurnPhaseRunner
     {
         lock (_lock) _samples[kind] = sample;
         Save();
+    }
+
+    /// <summary>Blend Guardian's shared durations in, each kind compared and merged in one step under the lock, so a turn that
+    /// finishes meanwhile (<see cref="RecordCompletion"/>) is never written over by a merge computed from the sample before it.
+    /// A kind this PC hasn't learned is adopted whole; one Guardian has more evidence for merges, weighted by count. Saved once.
+    /// The kinds that changed.</summary>
+    public IReadOnlyList<TaskKind> BlendShared(IReadOnlyDictionary<TaskKind, DurationSample> shared)
+    {
+        var changed = new List<TaskKind>();
+        lock (_lock)
+        {
+            foreach (var (kind, entry) in shared)
+            {
+                if (entry.Count <= 0) continue;
+                var local = _samples.GetValueOrDefault(kind) ?? new DurationSample();
+                if (local.Count == 0)
+                {
+                    _samples[kind] = entry;
+                    changed.Add(kind);
+                }
+                else if (entry.Count > local.Count)
+                {
+                    var total = (double)(local.Count + entry.Count);
+                    _samples[kind] = new DurationSample(
+                        Math.Max(local.Count, 1) + entry.Count,
+                        (local.MeanSeconds * local.Count + entry.MeanSeconds * entry.Count) / total,
+                        (local.MeanScope * local.Count + entry.MeanScope * entry.Count) / total);
+                    changed.Add(kind);
+                }
+            }
+        }
+        if (changed.Count > 0) Save();
+        return changed;
     }
 
     /// <summary>A new turn: classify, scope, and open planning.</summary>

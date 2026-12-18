@@ -11,7 +11,7 @@ namespace Vision.App.Views.Skills;
 
 /// <summary>Settings › Skills: every skill Vision can see (its own and those read from Claude Code,
 /// Cursor and Agent Skills), drafts waiting for approval, and the ways to add more.</summary>
-public sealed class SkillsManagerPage : UserControl
+public sealed partial class SkillsManagerPage : UserControl
 {
     private enum Filter { All, On, Off, Pending }
 
@@ -75,11 +75,8 @@ public sealed class SkillsManagerPage : UserControl
             box.ToolTip = $"Read {label} skills, commands and rules from where that tool keeps them.";
             footer.Children.Add(box);
         }
-        footer.Children.Add(Ui.LinkButton("Reload", () =>
-        {
-            model.Host.RefreshDrafts();
-            Reload();
-        }));
+        // Read once: the drafts' refresh moves the skills revision, which reloads the page (and reads the disk again).
+        footer.Children.Add(Ui.LinkButton("Reload", model.Host.RefreshDrafts));
         footer.Children.Add(Ui.LinkButton("Bring in from Claude Code & Cursor…", ImportExternal));
         foreach (FrameworkElement child in footer.Children) child.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -146,11 +143,8 @@ public sealed class SkillsManagerPage : UserControl
         }
     }
 
-    private void Reload()
-    {
-        _skills = _model.Host.Skills(_model.SelectedSession);
-        Rebuild();
-    }
+    /// <summary>Read the catalog off the UI thread (a spinner until the first read lands), then show it (SkillsManagerPage.Loading.cs).</summary>
+    private void Reload() => _ = ReloadAsync();
 
     private void Rebuild()
     {
@@ -183,6 +177,8 @@ public sealed class SkillsManagerPage : UserControl
             query.Length == 0 || name.Contains(query, StringComparison.OrdinalIgnoreCase) || description.Contains(query, StringComparison.OrdinalIgnoreCase);
 
         _list.Children.Clear();
+        // Still reading the catalog for the first time: a spinner, not "No skills yet".
+        if (ShowReading()) return;
         var visibleDrafts = drafts.Where(d => Matches(d.Name, d.Description)).ToList();
         if (_skills.Count == 0 && drafts.Count == 0)
         {

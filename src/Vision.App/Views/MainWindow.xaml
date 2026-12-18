@@ -25,6 +25,9 @@
                                   ToolTip="A fresh persistent thread in the agent's own folder" />
                         <MenuItem Header="New Chat in a _Worktree…" Click="NewWorktreeChat_Click"
                                   ToolTip="An isolated copy of the repository on its own branch, cut from the one the project is on; merge it back when the work is done" />
+                        <MenuItem x:Name="UseWorktreesItem" Header="_Use Worktrees for New Code Chats" IsCheckable="True" Click="UseWorktrees_Click"
+                                  Visibility="Collapsed"
+                                  ToolTip="Each new code chat in this repository gets its own worktree and branch, named after its first message (vision/…). Remembered for this repository." />
                         <MenuItem Header="_Open Folder…" InputGestureText="Ctrl+O" Click="OpenFolder_Click" />
                         <MenuItem x:Name="RecentMenu" Header="Open _Recent" SubmenuOpened="RecentMenu_Opened">
                             <MenuItem Header="(none)" IsEnabled="False" />
@@ -50,6 +53,9 @@
                         <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="Exit_Click" />
                     </MenuItem>
                     <MenuItem Header="_View">
+                        <MenuItem Header="Co_lor Theme…" InputGestureText="Ctrl+Alt+T" Click="ColorTheme_Click"
+                                  ToolTip="Type to filter; Up and Down preview each theme on the window; Enter keeps it, Esc goes back" />
+                        <Separator />
                         <MenuItem Header="_Chat" InputGestureText="Ctrl+1" Click="ChatMode_Click" />
                         <MenuItem Header="C_ode" InputGestureText="Ctrl+2" Click="CodeMode_Click" />
                         <MenuItem Header="A_gent" InputGestureText="Ctrl+3" Click="AgentMode_Click" />
@@ -63,6 +69,7 @@
                         <MenuItem Header="Toggle C_hat Panel" InputGestureText="Ctrl+Shift+C" Click="ToggleChatPanel_Click" />
                         <MenuItem Header="Toggle _Plan Panel" InputGestureText="Ctrl+Shift+P" Click="TogglePlan_Click" />
                         <MenuItem Header="P_rompts (this chat's)" InputGestureText="Ctrl+Shift+H" Click="TogglePrompts_Click" />
+                        <MenuItem Header="Changed Fi_les (this chat's)" InputGestureText="Ctrl+Shift+G" Click="ToggleChangedFiles_Click" />
                         <MenuItem Header="Background _Activity" InputGestureText="Ctrl+Shift+A" Click="Activity_Click" />
                         <Separator />
                         <MenuItem Header="Go to _File…" InputGestureText="Ctrl+P" Click="GoToFile_Click" />
@@ -71,6 +78,10 @@
                     <MenuItem Header="_Session">
                         <MenuItem Header="_Stop Turn" InputGestureText="Ctrl+." Click="Stop_Click" />
                         <MenuItem Header="Stop _All Agents" InputGestureText="Ctrl+Shift+." Click="StopAll_Click" />
+                        <Separator />
+                        <MenuItem x:Name="VoiceMenuItem" Header="Start V_oice Input" InputGestureText="Ctrl+Shift+Space" Click="Voice_Click"
+                                  ToolTip="Types what you say into the focused text box, or the prompt; again or Esc stops" />
+                        <MenuItem x:Name="StopSpeakingMenuItem" Header="Stop Sp_eaking" Click="StopSpeaking_Click" />
                         <Separator />
                         <MenuItem Header="Task _List" InputGestureText="Ctrl+Shift+Q" Click="ToggleQueue_Click" />
                         <MenuItem Header="Task _Log…" Click="QueueLog_Click" />
@@ -82,6 +93,8 @@
                                   ToolTip="Its AGENTS.md and skills load too, and writes inside it count as writes inside the project" />
                         <MenuItem Header="Merge This Chat's _Worktree…" Click="MergeWorktree_Click" />
                         <MenuItem Header="Discard This Chat's Work_tree…" Click="DiscardWorktree_Click" />
+                        <MenuItem Header="Chat Arc_hive…" Click="ChatArchive_Click"
+                                  ToolTip="Chats you archived: search them, read them, restore one to the sidebar" />
                         <Separator />
                         <MenuItem Header="_Memory &amp; Skills…" InputGestureText="Ctrl+Shift+M" Click="Memory_Click" />
                         <MenuItem Header="Remembered _Notes…" Click="Memories_Click" />
@@ -169,14 +182,6 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="StopButton" Margin="6,0,0,0" Padding="10,4" Click="Stop_Click" Visibility="Collapsed"
-                            ToolTip="Stop the agent (Ctrl+.)">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Stop}" Margin="0,0,6,0"
-                                       Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
-                            <TextBlock x:Name="StopLabel" Text="Stop" />
-                        </StackPanel>
-                    </Button>
                     <!-- Everything working right now, with the model each runs on: a live count. -->
                     <Button x:Name="ActivityButton" Style="{StaticResource IconButton}" Margin="4,0,0,0"
                             ToolTip="Background activity (Ctrl+Shift+A) — what is working right now, on which model, assigned to what"
@@ -195,6 +200,9 @@
                     <Button x:Name="PromptsButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.History}" Margin="2,0,0,0"
                             ToolTip="Prompts (Ctrl+Shift+H) — every prompt this chat has sent, and how it ended"
                             AutomationProperties.Name="Prompts" Click="TogglePrompts_Click" />
+                    <Button x:Name="ChangedFilesButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Document}" Margin="2,0,0,0"
+                            ToolTip="Changed files (Ctrl+Shift+G) — every file the agent created, edited or deleted in this chat"
+                            AutomationProperties.Name="Changed files" Click="ToggleChangedFiles_Click" />
                     <Button x:Name="PlanButton" Style="{StaticResource IconButton}" Margin="4,0,0,0"
                             ToolTip="Plan (Ctrl+Shift+P) — what the agent is working through"
                             AutomationProperties.Name="Plan" Click="TogglePlan_Click">
@@ -205,9 +213,6 @@
                                        Visibility="Collapsed" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="VaultButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Key}" Margin="2,0,0,0"
-                            ToolTip="Credentials vault (Ctrl+Shift+K) — API keys and passwords the agent can use without seeing them"
-                            AutomationProperties.Name="Credentials vault" Click="Vault_Click" />
                     <Button x:Name="QueueButton" Style="{StaticResource IconButton}" Margin="2,0,0,0"
                             ToolTip="Task list (Ctrl+Shift+Q) — line up tasks for this chat and let it work them unattended"
                             AutomationProperties.Name="Task list" Click="ToggleQueue_Click">
@@ -217,6 +222,10 @@
                                      Fill="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
                         </Grid>
                     </Button>
+                    <!-- The credentials vault and the other windows: one menu (MainWindow.ToolbarTidy.cs). -->
+                    <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.More}" Margin="2,0,0,0"
+                            ToolTip="More — the credentials vault, every prompt, the chat archive" AutomationProperties.Name="More"
+                            Click="More_Click" />
                     <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Settings}" Margin="2,0,0,0"
                             ToolTip="Settings (Ctrl+,)" AutomationProperties.Name="Settings" Click="Settings_Click" />
                 </StackPanel>

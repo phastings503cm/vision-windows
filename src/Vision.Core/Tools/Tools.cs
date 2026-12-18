@@ -73,6 +73,9 @@ public sealed record ToolContext
     /// <summary>A Sensitive chat with the shield off: every subagent task it starts counts as sensitive (it runs only on a
     /// private server).</summary>
     public bool PrivateSubagentsOnly { get; init; }
+    /// <summary>The chat whose background processes these tools may see and start (its subagents share it). Another
+    /// chat's processes read as unknown. Null = the chat of the run's async flow (<see cref="ChatProcesses.Current"/>).</summary>
+    public string? ProcessOwner { get; init; }
 }
 
 public enum FileChangeKind { Created, Modified, Deleted }
@@ -146,6 +149,14 @@ public sealed class ToolRegistry
     /// <summary>Tools for background subagents (the agent tool starts them with run_in_background).
     /// Added by the app next to a <see cref="Core.BackgroundAgents"/> pool.</summary>
     public static IReadOnlyList<IToolExecutor> BackgroundAgentTools() => [new AgentStatusTool(), new AgentStopTool()];
+
+    /// <summary>The tools for the integrations whose key is saved (none without keys): elevenlabs_speech, meshy_generate_3d.</summary>
+    public static IReadOnlyList<IToolExecutor> IntegrationTools(IntegrationKeys keys, Func<SpeechDefaults>? speechDefaults = null,
+                                                                IReadOnlySet<Integration>? only = null) =>
+        IntegrationRules.Tools(keys, speechDefaults, only);
+
+    /// <summary>The browser_* tools for one chat, sent to <paramref name="backend"/> (see <see cref="BrowserTool"/>).</summary>
+    public static IReadOnlyList<IToolExecutor> BrowserTools(IBrowserBackend backend, BrowserChat chat) => BrowserTool.All(backend, chat);
 
     /// <summary>The built-in tool set. The agent tool is only offered at the top level: subagents
     /// don't spawn subagents (keeps the permission surface and cost predictable). <paramref name="pool"/>

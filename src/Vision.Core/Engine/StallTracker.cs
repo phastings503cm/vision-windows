@@ -230,6 +230,7 @@ public sealed partial class StallTracker
         || (tool == "run_shell_command"
             && (output.StartsWith("Command exited with code ", StringComparison.Ordinal)
                 || output.StartsWith("Command timed out", StringComparison.Ordinal)
+                || output.StartsWith("Stopped — ", StringComparison.Ordinal)
                 || output.StartsWith("Stopped after ", StringComparison.Ordinal)))
         || (tool == AgentTool.ToolName && IsSubagentFailure(output));
 

@@ -85,6 +85,30 @@ public sealed class PromptTimelineTests
         Assert.Empty(PromptTimeline.Filter([a, b], "parser docs", titles));
     }
 
+    /// <summary>All Prompts searches with each prompt's text lowercased once, and stops at its limit (Vision for macOS's
+    /// PromptHistoryStore.search, testThePromptLedgerCountsChangesAndKeepsSearchCurrent).</summary>
+    [Fact]
+    public void SearchWithKeptTextStopsAtTheLimit()
+    {
+        var records = Enumerable.Range(0, 10).Select(i => Record($"Zebra crash {i}", Now.AddMinutes(-i))).ToList();
+        records.Add(Record("Rename things", Now.AddHours(-1)));
+        var asked = 0;
+        string Text(PromptRecord record)
+        {
+            asked++;
+            return PromptTimeline.SearchText(record, "Login bug");
+        }
+
+        var found = PromptTimeline.Search(records, "ZEBRA", Text, limit: 3);
+        Assert.Equal(["Zebra crash 0", "Zebra crash 1", "Zebra crash 2"], found.Select(r => r.Text));
+        Assert.Equal(3, asked); // stopped at the limit instead of looking through everything
+
+        Assert.Equal(11, PromptTimeline.Search(records, "  ", Text, limit: 100).Count);
+        Assert.Equal(10, PromptTimeline.Search(records, "login zebra", Text, limit: 100).Count); // the chat's title and the text together
+        Assert.Empty(PromptTimeline.Search(records, "payments", Text, limit: 100));
+        Assert.Equal("fix the parser", PromptTimeline.SearchText(Record("Fix the PARSER", Now), null).Split('\n')[0]);
+    }
+
     // MARK: The quote
 
     [Fact]
@@ -193,6 +217,28 @@ public sealed class PromptTimelineTests
     // MARK: The file
 
     [Fact]
+    public void SettleUnfinishedStopsOnlyOlderRunningRecords()
+    {
+        using var dir = new TempDirectory("vision-prompts");
+        var store = new PromptTimelineStore(dir["prompt-timeline"]);
+        var launch = Now;
+        store.Save("chat-1", [Record("old", launch.AddSeconds(-60), PromptOutcome.Running), Record("done", launch.AddSeconds(-30), seconds: 10)]);
+        var other = Record("new", launch.AddSeconds(5), PromptOutcome.Running);
+        other.ChatId = "chat-2";
+        store.Save("chat-2", [other]);
+
+        Assert.Equal(1, store.SettleUnfinished(launch));
+        var first = store.Load("chat-1")!;
+        Assert.Equal(PromptOutcome.Stopped, first.Single(r => r.Text == "old").Outcome);
+        Assert.Equal(PromptTimelineStore.QuitBeforeFinishing, first.Single(r => r.Text == "old").Reason);
+        Assert.Equal(PromptOutcome.Completed, first.Single(r => r.Text == "done").Outcome);
+        Assert.Equal(PromptOutcome.Running, store.Load("chat-2")!.Single().Outcome);
+        Assert.Equal(0, store.SettleUnfinished(launch));
+        // No folder yet: nothing to settle.
+        Assert.Equal(0, new PromptTimelineStore(dir["none"]).SettleUnfinished(launch));
+    }
+
+    [Fact]
     public void TheFileIsTheMacsShapeAndReadsBack()
     {
         using var dir = new TempDirectory("vision-prompts");
@@ -206,6 +252,7 @@ public sealed class PromptTimelineTests
         record.Rounds = 2;
         record.Evidence.Add(new Evidence(EvidenceKind.RunOutput, "14 tests pass", "dotnet test", Now.AddSeconds(80)) { Id = "ev-1" });
         store.Save("chat/1", [record]);
+        store.Flush("chat/1");   // writes are gathered for a moment; Flush writes at once
 
         var path = store.FilePath("chat/1");
         Assert.EndsWith("chat_1.json", path);

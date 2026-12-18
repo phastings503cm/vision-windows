@@ -23,6 +23,7 @@ public sealed class SettingsWindow : Window
     private static readonly NavItem[] Items =
     [
         new(SettingsTab.General, "General", Icons.Settings),
+        new(SettingsTab.Themes, "Themes", Icons.Palette),
         new(SettingsTab.Models, "AI Models", Icons.Robot),
         new(SettingsTab.Spark, "Model servers", Icons.Bolt),
         new(SettingsTab.Guardian, "Guardian", Icons.Shield),
@@ -31,6 +32,7 @@ public sealed class SettingsWindow : Window
         new(SettingsTab.ImportExport, "Import & Export", Icons.Import),
         new(SettingsTab.Plugins, "Plugins", Icons.Puzzle),
         new(SettingsTab.Mcp, "MCP Servers", Icons.Connect),
+        new(SettingsTab.Integrations, "Integrations", Icons.Key),
         new(SettingsTab.Editor, "Editor & Terminal", Icons.Code),
     ];
 
@@ -105,10 +107,12 @@ public sealed class SettingsWindow : Window
             SettingsTab.Skills => new SkillsManagerPage(_model, TakeAction()),
             SettingsTab.Plugins => new PluginsPage(_model),
             SettingsTab.Mcp => new McpServersPage(_model),
+            SettingsTab.Integrations => new IntegrationsPage(_model),
             SettingsTab.Editor => new EditorPage(_model),
             SettingsTab.Guardian => new GuardianPage(_model),
             SettingsTab.ClaudeCode => new ClaudeCodePage(_model),
             SettingsTab.ImportExport => new ImportExportPage(_model),
+            SettingsTab.Themes => new ThemesPage(_model),
             _ => new GeneralPage(_model),
         };
     }

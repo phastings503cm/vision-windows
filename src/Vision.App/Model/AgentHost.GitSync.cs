@@ -67,6 +67,8 @@ public sealed partial class AgentHost
     /// </summary>
     public async Task GitSyncBeforeTurnAsync(SessionVM vm, string prompt, CancellationToken cancellationToken)
     {
+        // A worktree's branch stays local until the chat is done with it: syncing would publish it to origin on the first turn.
+        if (WorktreeFor(vm.Id) is not null) return;
         if (!Config.GitSyncEnabled) return;
         if (GitSyncOffFor(vm.Id)) return;
         if (GitSync.PromptDeclinesSync(prompt)) return;
@@ -82,9 +84,12 @@ public sealed partial class AgentHost
             _gitSyncRunning.Add(key);
             _gitSyncAt[key] = DateTimeOffset.Now;
         }
+        // "Syncing with origin…" while the turn waits on git, so a slow fetch doesn't look stuck (AgentHost.GitSyncStatus.cs).
+        ShowSyncing(vm.Id);
         try
         {
-            var report = await _git.CheckAsync(workspace).ConfigureAwait(false);
+            // Stop ends the sync at once (and never part-way through a rebase or merge); a stopped sync says nothing.
+            var report = await (GitCheckForTesting ?? _git.CheckAsync)(workspace, cancellationToken).ConfigureAwait(false);
             // Nothing to say for the ordinary cases (not a repo, no remote, up to date).
             if (report.Notice is not { Length: > 0 } notice) return;
             cancellationToken.ThrowIfCancellationRequested();
@@ -112,6 +117,7 @@ public sealed partial class AgentHost
         finally
         {
             lock (_gitSyncAt) _gitSyncRunning.Remove(key);
+            ClearSyncing(vm.Id);
         }
     }
 }

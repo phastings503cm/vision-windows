@@ -26,6 +26,14 @@ public sealed class AnthropicClient : IProviderClient
     /// silent minute means the connection is gone even while Claude thinks with its text hidden.</summary>
     public static TimeSpan IdleTimeout { get; set; } = TimeSpan.FromSeconds(600);
 
+    /// <summary>Once the reply has started (the first text, thinking or tool input arrived), how long it may go without a byte
+    /// (pings count) before it is given up on and retried. A test hook as much as a setting.</summary>
+    public static TimeSpan StreamingIdleTimeout { get; set; } = TimeSpan.FromSeconds(150);
+
+    /// <summary>The mid-reply limit per model: <see cref="StreamingIdleTimeout"/>, doubled for a model whose reply had to be cut.
+    /// Never above <see cref="IdleTimeout"/> (clamped at use).</summary>
+    internal static readonly StreamIdleLimits IdleLimits = new(TimeSpan.MaxValue);
+
     // No automatic decompression: a compressed event stream would be buffered until the compressor flushes, stalling output.
     private static readonly SocketsHttpHandler SharedHandler = new()
     {
@@ -59,45 +67,87 @@ public sealed class AnthropicClient : IProviderClient
     {
         var model = AnthropicMessages.ModelId(request, Profile);
         if (string.IsNullOrWhiteSpace(model)) throw LlmException.NoModel();
-        var response = await OpenStreamAsync(request, model, cancellationToken).ConfigureAwait(false);
+        // A route with a request limit waits for a slot first, in the app; then, if another chat on this key was just told to
+        // slow down, it waits with it instead of sending one more request into the limit.
+        using var slot = await ModelRequestGate.Shared.AcquireAsync(Profile, request.OnSlotWait, cancellationToken).ConfigureAwait(false);
+        if (OpenAiClient.WhileCoolingDown(Profile) is { } cooling) throw cooling;
+        // On the network from here: cut with every other request after a long sleep (ModelRequests.CancelAllInFlight).
+        using var inflight = ModelRequests.Track(cancellationToken);
+        HttpResponseMessage response;
+        try
+        {
+            response = await OpenStreamAsync(request, model, inflight.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
+        }
         using (response)
         {
             Stream stream;
             try
             {
-                stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                stream = await response.Content.ReadAsStreamAsync(inflight.Token).ConfigureAwait(false);
             }
             catch (HttpRequestException ex)
             {
                 throw LlmException.Connection(ex.Message, ex);
             }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw LlmException.Connection(inflight.CutForWake ? ModelRequests.WakeReason : "the request timed out", ex);
+            }
             var reply = new AnthropicReply();
             var sawEvent = false;
             var other = new StringBuilder();
-            // StreamReader assembles whole lines from raw bytes, so UTF-8 sequences split across network chunks never break.
-            using var reader = new StreamReader(stream, TextUtil.Utf8NoBom, detectEncodingFromByteOrderMarks: false);
-            using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            while (true)
+            // A silence is allowed IdleTimeout before the reply starts, then the shorter mid-reply limit — on the wall clock,
+            // which keeps counting while the PC sleeps. Pings are bytes, so a reply Claude is still thinking over stays alive.
+            var idleKey = ModelRequestGate.Key(Profile) + "|" + model;
+            var streamingLimit = IdleLimits.Limit(idleKey, StreamingIdleTimeout);
+            if (streamingLimit > IdleTimeout) streamingLimit = IdleTimeout;
+            var clock = new IdleClock(IdleTimeout, streamingLimit / 4);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(inflight.Token);
+            using var stopWatching = new CancellationTokenSource();
+            _ = clock.WatchAsync(() => OpenAiClient.CancelQuietly(idle), stopWatching.Token);
+            try
             {
-                idle.CancelAfter(IdleTimeout);
-                string? line;
-                try
+                // StreamReader assembles whole lines from raw bytes, so UTF-8 sequences split across network chunks never break.
+                using var reader = new StreamReader(new TouchingStream(stream, clock.Touch), TextUtil.Utf8NoBom, detectEncodingFromByteOrderMarks: false);
+                while (true)
                 {
-                    line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false);
+                    string? line;
+                    try
+                    {
+                        line = await reader.ReadLineAsync(idle.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested
+                                               && (ex is OperationCanceledException || ex is IOException or HttpRequestException && idle.IsCancellationRequested))
+                    {
+                        if (inflight.CutForWake) throw LlmException.Connection(ModelRequests.WakeReason, ex);
+                        var (limit, replying) = clock.Fired ?? (IdleTimeout, false);
+                        // Cut mid-reply: the next try on this model may go quiet for longer.
+                        if (replying) IdleLimits.Lengthen(idleKey, limit);
+                        throw LlmException.Sse($"no data from Anthropic for {(int)limit.TotalSeconds} s");
+                    }
+                    catch (Exception ex) when (ex is IOException or HttpRequestException)
+                    {
+                        throw LlmException.Sse(ex.Message);
+                    }
+                    if (line is null) break;
+                    if (line.StartsWith("data:", StringComparison.Ordinal)) sawEvent = true;
+                    else if (!line.StartsWith("event:", StringComparison.Ordinal) && !line.StartsWith(':') && line.Length > 0 && other.Length < 4000)
+                        other.Append(line);
+                    if (reply.Handle(line) is { } delta)
+                    {
+                        // The reply has started: from now on a long silence means a dead stream.
+                        clock.Started(streamingLimit);
+                        yield return delta;
+                    }
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    throw LlmException.Sse($"no data from Anthropic for {(int)IdleTimeout.TotalSeconds} s");
-                }
-                catch (Exception ex) when (ex is IOException or HttpRequestException)
-                {
-                    throw LlmException.Sse(ex.Message);
-                }
-                if (line is null) break;
-                if (line.StartsWith("data:", StringComparison.Ordinal)) sawEvent = true;
-                else if (!line.StartsWith("event:", StringComparison.Ordinal) && !line.StartsWith(':') && line.Length > 0 && other.Length < 4000)
-                    other.Append(line);
-                if (reply.Handle(line) is { } delta) yield return delta;
+            }
+            finally
+            {
+                stopWatching.Cancel();
             }
             if (!sawEvent && other.Length > 0)
             {
@@ -195,7 +245,14 @@ public sealed class AnthropicClient : IProviderClient
         using (response)
         {
             var text = await OpenAiClient.ReadErrorBodyAsync(response, cancellationToken).ConfigureAwait(false);
-            throw Error((int)response.StatusCode, text, model);
+            var status = (int)response.StatusCode;
+            var error = Error(status, text, model);
+            // A turn told to slow down (Anthropic sends retry-after with its 429s): every chat on this key waits too. A probe's
+            // refusal holds nobody.
+            if (stream && error is { Kind: LlmErrorKind.Http, Permanent: false }
+                && OpenAiClient.ThrottleAndHold(Profile, status, OpenAiClient.HeaderMap(response), text, AnthropicErrors.Explain(status, text, model)?.Message) is { } throttled)
+                throw throttled;
+            throw error;
         }
     }
 

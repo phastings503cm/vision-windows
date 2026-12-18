@@ -98,7 +98,15 @@ public sealed class ActivityMenu : UserControl
         }
         else
         {
-            foreach (var (label, item) in _clocks) label.Text = Meta(item, now);
+            // Rewritten from the items as they are now: a turn going quiet changes its line, not the list.
+            var current = items.GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First());
+            for (var i = 0; i < _clocks.Count; i++)
+            {
+                var (label, item) = _clocks[i];
+                if (current.TryGetValue(item.Id, out var latest)) _clocks[i] = (label, item = latest);
+                label.Text = Meta(item, now);
+                label.SetResourceReference(TextBlock.ForegroundProperty, MetaBrush(item, now));
+            }
         }
         DrawServers();
     }
@@ -150,7 +158,7 @@ public sealed class ActivityMenu : UserControl
         // Waiting tasks run nowhere yet: no placement line for them.
         if (item.Kind != ActivityKind.ChatTasks)
             lines.Children.Add(Line(item.Placement is { } where ? "Runs on " + where : "Not on a model server yet", item.Placement is null ? "TextFillColorTertiaryBrush" : "AccentTextFillColorPrimaryBrush"));
-        var meta = Line(Meta(item, now), "TextFillColorSecondaryBrush");
+        var meta = Line(Meta(item, now), MetaBrush(item, now));
         _clocks.Add((meta, item));
         lines.Children.Add(meta);
         if (item.Activity is { Length: > 0 } activity) lines.Children.Add(Line(activity, "TextFillColorTertiaryBrush"));
@@ -170,8 +178,14 @@ public sealed class ActivityMenu : UserControl
         if (item.StartedAt is { } started && item.Running) parts.Add((now - started).FormattedDuration());
         if (item.Tokens is > 0 and var tokens) parts.Add($"{tokens:N0} tokens");
         if (item.Steps is > 0 and var steps) parts.Add($"{steps} step{(steps == 1 ? "" : "s")}");
+        // A turn with no sign of life for a minute or more says so (a stalled stream looked like a working one).
+        if (RunActivity.Inactivity(item.QuietSince, now) is { } quiet) parts.Add(quiet);
         return string.Join(" · ", parts);
     }
+
+    /// <summary>The meta line in the caution colour while its turn has shown no activity.</summary>
+    private static string MetaBrush(ActivityItem item, DateTimeOffset now) =>
+        RunActivity.Inactivity(item.QuietSince, now) is null ? "TextFillColorSecondaryBrush" : "SystemFillColorCautionBrush";
 
     private void DrawServers()
     {

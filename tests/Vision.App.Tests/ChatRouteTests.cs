@@ -51,6 +51,7 @@ public sealed class ChatRouteTests : IDisposable
         config.Store(RouteB);
         config.Preset = PermissionPreset.FullAccess.RawValue();
         config.ComputerToolsEnabled = false;
+        config.BrowserToolsEnabled = false;
         return config;
     }
 

@@ -403,7 +403,11 @@ public sealed class AutomationsView : UserControl
             buttons.Children.Add(Ui.Button(automation!.Enabled ? "Turn off" : "Turn on", () => { Host.ToggleAutomation(automation.Id); Refresh(); ShowDetail(); }));
             buttons.Children.Add(Ui.Button("Open its chat", () =>
             {
-                if (automation.SessionId is { } id && Host.Session(id) is not null) Host.SelectedId = id;
+                if (automation.SessionId is not { } id) return;
+                // A run that went to the Chat Archive comes back to the sidebar first.
+                if (Host.Session(id) is null && Host.Archive.Chats.Any(c => c.Id == id)) Host.RestoreArchived(id);
+                // Opened the way a click opens it, so its transcript loads.
+                if (Host.Session(id) is not null) _model.Select(id);
             }, tooltip: automation.SessionId is null ? "It hasn't run yet" : "The chat its last run worked in"));
             buttons.Children.Add(Ui.Button("Delete", () =>
             {
@@ -545,7 +549,7 @@ public sealed class AutomationsView : UserControl
             text.Children.Add(Ui.Text(automation.Name, 13, FontWeights.SemiBold, wrap: false));
             var subtitle = automation.Schedule.Label +
                            (automation.LastRunAt is { } last
-                               ? $" · last {last.LocalDateTime:d MMM HH:mm} {(automation.LastStatus == "failed" ? "— failed" : automation.LastStatus ?? "")}"
+                               ? $" · last {last.LocalDateTime:d MMM HH:mm} {(automation.LastStatus is "failed" or "stopped" or "blocked" ? "— " + automation.LastStatus : automation.LastStatus ?? "")}"
                                : " · never run");
             text.Children.Add(Ui.Text(subtitle, 11.5, brushKey: "TextFillColorTertiaryBrush", wrap: false));
             grid.Children.Add(text);
@@ -640,7 +644,7 @@ public sealed class AutomationsView : UserControl
                 {
                     Background = (Brush)FindResource("AccentFillColorDefaultBrush"), CornerRadius = new CornerRadius(3),
                     Padding = new Thickness(3, 0, 3, 0), Margin = new Thickness(0, 1, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
-                    Child = new TextBlock { Text = count.ToString(CultureInfo.CurrentCulture), FontSize = 10, Foreground = Brushes.White },
+                    Child = new TextBlock { Text = count.ToString(CultureInfo.CurrentCulture), FontSize = 10, Foreground = TryFindResource("TextOnAccentFillColorPrimaryBrush") as Brush ?? Brushes.White },
                 });
             else if (hasRun)
                 stack.Children.Add(new Border

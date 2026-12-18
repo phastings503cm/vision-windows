@@ -121,6 +121,8 @@ public sealed class StallDetectionTests : IDisposable
     [InlineData("run_shell_command", "Command exited with code 2.\nerror CS1002", true)]
     [InlineData("run_shell_command", "Command timed out after 120s (it produced no output).\n", true)]
     [InlineData("run_shell_command", "Stopped after 120s limit — the command appears to be waiting", true)]
+    [InlineData("run_shell_command", "Stopped — the command appears to be waiting for interactive input (silent at a prompt for ~45s).", true)]
+    [InlineData("run_shell_command", "Command timed out after 600s while still running. If it needs longer, rerun with a larger timeout", true)]
     [InlineData("run_shell_command", "Permission denied: not allowed here", true)]
     [InlineData("edit_file", "Error: old_string not found", true)]
     [InlineData("run_shell_command", "(no output)", false)]

@@ -28,6 +28,7 @@ public sealed class TaskQueueStoreTests : IDisposable
         var q = Open();
         Assert.False(File.Exists(QueueFile));   // nothing written until something changes
         var a = q.Add("A", details: "do it", cwd: _dir["proj"]);
+        q.Flush();   // changes are gathered for half a second; Flush writes them at once
         Assert.True(File.Exists(QueueFile));
         Assert.Single(new TaskQueue(QueueFile, _clock).Tasks);
 
@@ -55,6 +56,7 @@ public sealed class TaskQueueStoreTests : IDisposable
         var a = q.Add("A");
         q.Start(a.Id, "chat-1");
         q.Finish(a.Id, QueueTaskStatus.Blocked, "needs a key");
+        q.Flush();
         var json = File.ReadAllText(QueueFile);
         Assert.Contains("\"tasks\":", json);
         Assert.Contains("\"status\": \"blocked\"", json);
@@ -70,6 +72,7 @@ public sealed class TaskQueueStoreTests : IDisposable
         var q = Open();
         var a = q.Add("📎 Pasted text", "", chatId: "chat-1", asPrompt: true,
             attachments: [new QueuedAttachment("pasted", "Pasted text", "queued/abc/1-0123456789ab.bin"), new QueuedAttachment("file", "report.pdf", "queued/abc/2-ba9876543210.bin")]);
+        q.Flush();
         var json = File.ReadAllText(QueueFile);
         Assert.Contains("\"attachments\": [", json);
         Assert.Contains("\"kind\": \"pasted\"", json);
@@ -79,6 +82,7 @@ public sealed class TaskQueueStoreTests : IDisposable
         Assert.Equal(["Pasted text", "report.pdf"], reloaded.Attachments.Select(x => x.Name));
         // A task without any writes no "attachments" key; an unreadable entry is left out, an unknown kind reads as a file.
         q.Add("plain", chatId: "chat-1", asPrompt: true);
+        q.Flush();
         Assert.Single(Regex.Matches(File.ReadAllText(QueueFile), "\"attachments\""));
         File.WriteAllText(QueueFile, """
             {"tasks":[{"id":"t1","title":"x","asPrompt":true,"attachments":[{"kind":"sound","name":"a.wav","file":"queued/b/1.bin"},{"name":"","file":"x"},null,{"kind":"image"}]}]}

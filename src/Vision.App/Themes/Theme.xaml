@@ -12,6 +12,14 @@
     <CornerRadius x:Key="CardCorner">8</CornerRadius>
     <sys:Double x:Key="TranscriptMaxWidth">800</sys:Double>
     <sys:Double x:Key="MetaFontSize">11.5</sys:Double>
+    <!-- The colour theme's own surfaces (Settings › Themes). ThemeService puts the chosen theme's colours over these, and
+         over the Fluent brushes, in a dictionary merged after this one; these are the Vision theme's light values. -->
+    <SolidColorBrush x:Key="CanvasBrush" Color="#FAF9F5" />
+    <SolidColorBrush x:Key="ComposerBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="UserBubbleBrush" Color="#F0EEE6" />
+    <SolidColorBrush x:Key="EditorBackgroundBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#D97757" />
+    <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFF" />
     <!-- The assistant's mark: a four-point sparkle. -->
     <Geometry x:Key="SparkleGeometry">M 8,0 C 8.6,4.6 11.4,7.4 16,8 C 11.4,8.6 8.6,11.4 8,16 C 7.4,11.4 4.6,8.6 0,8 C 4.6,7.4 7.4,4.6 8,0 Z</Geometry>
 

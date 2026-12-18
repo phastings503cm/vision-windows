@@ -200,6 +200,8 @@ public static class BackupExport
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
             names.Add(SecretStore.ProviderTarget("")[..^1].TrimEnd('/') + "/… (one per model route)");
+            // The integrations' API keys (ElevenLabs, Meshy), whether or not one is saved.
+            names.AddRange(Integrations.All.Select(IntegrationKeys.Target));
             var json = new JsonObject
             {
                 ["note"] = "Windows Credential Manager names the app uses. Values are not in a backup: they are encrypted for " +

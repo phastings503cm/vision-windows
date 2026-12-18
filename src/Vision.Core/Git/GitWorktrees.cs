@@ -16,10 +16,14 @@ namespace Vision.Core;
 //
 // The same rules, the same names and the same words as Vision for macOS (GitWorktrees.swift).
 
-/// <summary>Where a worktree chat lives. Stored with the chat.</summary>
+/// <summary>Where a worktree chat lives. Stored with the chat (its log's <c>worktree</c>: repoPath, worktreePath, branch,
+/// baseBranch, createdAt, autoMerge — the Mac's keys).</summary>
 public sealed record WorktreeRef(string RepoPath, string WorktreePath, string Branch, string BaseBranch)
 {
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.Now;
+    /// <summary>Merge the branch into its base by itself after every turn or goal that finishes (see
+    /// <see cref="GitWorktrees.AutoMerge"/>). Null (off) in older chats; written as true or not at all.</summary>
+    public bool? AutoMerge { get; init; }
 }
 
 /// <summary>What a worktree holds that isn't on its base branch yet.</summary>
@@ -53,7 +57,7 @@ public sealed class GitWorktrees
     public GitSync.Runner Run { get; }
     public double Timeout { get; init; } = 60;
 
-    private Task<(int Code, string Output)> Git(string cwd, IReadOnlyList<string> args) => Run(cwd, args, Timeout);
+    private Task<(int Code, string Output)> Git(string cwd, IReadOnlyList<string> args) => Run(cwd, args, Timeout, CancellationToken.None);
     private static string Trimmed(string text) => text.Trim();
 
     // MARK: Paths and names
@@ -89,8 +93,13 @@ public sealed class GitWorktrees
         return Path.Combine(parent, Path.GetFileName(trimmed) + "-worktrees");
     }
 
-    /// <summary>The branch prefix a worktree's branches carry (the Mac's `dsh/`, kept so the two agree).</summary>
-    public const string BranchPrefix = "dsh/";
+    /// <summary>The branch prefix the manual flow's branches carry (File › New Chat in a Worktree…: the Mac's <c>dsh/</c>, kept so
+    /// the two agree). A first message's worktree (Use worktree) uses <see cref="AutoWorktree.BranchPrefix"/> instead.</summary>
+    public const string ManualBranchPrefix = "dsh";
+
+    /// <summary>How many times a worktree is tried under the next free name when another chat took the name (or held a lock)
+    /// at the same moment.</summary>
+    public const int MaxCreateAttempts = 5;
 
     // MARK: Create
 
@@ -108,8 +117,19 @@ public sealed class GitWorktrees
         return top.Code == 0 ? Trimmed(top.Output) : null;
     }
 
-    /// <summary>Cut a new branch and worktree from the branch the main checkout is on.</summary>
-    public async Task<WorktreeRef> Create(string folder, string title)
+    /// <summary>Cut a new branch and worktree from the branch the main checkout is on (the manual flow: <c>dsh/&lt;title&gt;</c>).</summary>
+    public Task<WorktreeRef> Create(string folder, string title) => CreateNamed(folder, Slug(title), ManualBranchPrefix);
+
+    /// <summary>A worktree for a chat's first message: the branch is named after the prompt, under <c>vision/</c> (see
+    /// <see cref="AutoWorktree"/>).</summary>
+    public Task<WorktreeRef> CreateForPrompt(string folder, string prompt) =>
+        CreateNamed(folder, AutoWorktree.Slug(prompt), AutoWorktree.BranchPrefix);
+
+    /// <summary>Cut <c>&lt;prefix&gt;/&lt;name&gt;</c> (or <c>&lt;name&gt;-2</c>… when that's taken, as a branch or as a folder) into
+    /// <c>&lt;repo&gt;-worktrees\&lt;name&gt;</c>. Uncommitted changes in the checkout don't stop it: the worktree is cut from the last
+    /// commit. (Its git runs to the end once started — <c>worktree add</c> changes the repository, and the shared runner never
+    /// stops such a command part-way.)</summary>
+    public async Task<WorktreeRef> CreateNamed(string folder, string slug, string branchPrefix)
     {
         var repo = await MainCheckout(folder) ?? throw new WorktreeException(
             $"{folder} isn't a git repository, so it can't have a worktree.");
@@ -123,24 +143,31 @@ public sealed class GitWorktrees
         var container = Container(repo);
         Directory.CreateDirectory(container);
 
-        var slug = Slug(title);
-        var name = slug;
-        var attempt = 1;
-        while (true)
+        // Another chat may be making a worktree with the same name at this moment (two chats sent the same first message): git
+        // refuses the second (the name is taken, or a lock is held), and it tries the next name.
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var attempts = 1; ; attempts++)
         {
-            // A repository that keeps answering "taken" must not spin: after a hundred tries the title isn't the problem.
-            if (attempt > 100) throw new WorktreeException($"Couldn't find a free name for a worktree of “{title}”.");
-            var branchTaken = await Git(repo, ["rev-parse", "--verify", "--quiet", $"refs/heads/{BranchPrefix}{name}"]);
-            var folderTaken = Directory.Exists(Path.Combine(container, name));
-            if (branchTaken.Code != 0 && !folderTaken) break;
-            attempt++;
-            name = $"{slug}-{attempt}";
+            // Every branch under the prefix at once, rather than one git call per candidate.
+            var listed = await Git(repo, ["for-each-ref", "--format=%(refname)", $"refs/heads/{branchPrefix}/"]);
+            var branches = listed.Code != 0
+                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                : listed.Output.Replace("\r\n", "\n").Split('\n').Select(Trimmed).Where(line => line.Length > 0)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var name = AutoWorktree.UniqueName(slug, candidate =>
+                claimed.Contains(candidate)
+                || AutoWorktree.IsReservedName(candidate)
+                || branches.Contains($"refs/heads/{branchPrefix}/{candidate}")
+                || Directory.Exists(Path.Combine(container, candidate)));
+            var branch = $"{branchPrefix}/{name}";
+            var path = Path.Combine(container, name);
+            var added = await Git(repo, ["worktree", "add", "-b", branch, path, baseBranch]);
+            if (added.Code == 0) return new WorktreeRef(repo, path, branch, baseBranch);
+            var output = Trimmed(added.Output);
+            if (attempts >= MaxCreateAttempts || !(output.Contains("already exists", StringComparison.Ordinal) || output.Contains(".lock", StringComparison.Ordinal)))
+                throw new WorktreeException("Couldn't create the worktree: " + output);
+            claimed.Add(name);
         }
-        var branch = BranchPrefix + name;
-        var path = Path.Combine(container, name);
-        var added = await Git(repo, ["worktree", "add", "-b", branch, path, baseBranch]);
-        if (added.Code != 0) throw new WorktreeException("Couldn't create the worktree: " + Trimmed(added.Output));
-        return new WorktreeRef(repo, path, branch, baseBranch);
     }
 
     // MARK: Status
@@ -167,23 +194,72 @@ public sealed class GitWorktrees
         return new WorktreeStatus(ahead, behind, changes);
     }
 
+    /// <summary>Files in the worktree that <c>.gitignore</c> hides, other than build output and dependencies (<c>node_modules</c>,
+    /// <c>bin</c>, <c>obj</c>, …). <see cref="Status"/> doesn't see them and <see cref="CleanUp"/>'s <c>git worktree remove</c> deletes
+    /// them without asking, so a <c>.env.local</c> or a local fixtures folder would go with a worktree that looked clean. Empty when
+    /// the folder is gone or git can't say.</summary>
+    public async Task<IReadOnlyList<string>> IgnoredFiles(WorktreeRef reference)
+    {
+        if (!Directory.Exists(reference.WorktreePath)) return [];
+        var listed = await Git(reference.WorktreePath, ["status", "--porcelain", "--ignored"]);
+        return listed.Code != 0 ? [] : IgnoredWorthKeeping(listed.Output);
+    }
+
+    /// <summary>Folders that hold what a build or a package manager makes again: nothing in them is worth asking about. The
+    /// Mac's list, plus what .NET and Visual Studio make on Windows (without them every .NET worktree would refuse to go).</summary>
+    public static readonly IReadOnlySet<string> RebuiltFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "node_modules", ".build", "build", "DerivedData", "dist", "target", ".next", ".nuxt", "out", "coverage",
+        ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".gradle", "Pods", ".swiftpm", ".cache",
+        ".turbo", ".parcel-cache",
+        "bin", "obj", ".vs", "packages", "TestResults",
+    };
+
+    /// <summary>Explorer's and Finder's own files: never worth keeping.</summary>
+    private static readonly IReadOnlySet<string> ShellJunk = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".DS_Store", "Thumbs.db", "desktop.ini",
+    };
+
+    /// <summary>The ignored paths (<c>!! path</c> lines of <c>git status --porcelain --ignored</c>) outside
+    /// <see cref="RebuiltFolders"/>, and not Finder's or Explorer's own files.</summary>
+    public static IReadOnlyList<string> IgnoredWorthKeeping(string porcelain)
+    {
+        var kept = new List<string>();
+        foreach (var line in porcelain.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (!line.StartsWith("!! ", StringComparison.Ordinal)) continue;
+            var path = line[3..];
+            if (path.Length >= 2 && path.StartsWith('"') && path.EndsWith('"')) path = path[1..^1];
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0 || ShellJunk.Contains(parts[^1])) continue;
+            if (parts.Any(RebuiltFolders.Contains)) continue;
+            if (parts[^1].EndsWith(".pyc", StringComparison.Ordinal) || parts[^1].EndsWith(".o", StringComparison.Ordinal)) continue;
+            kept.Add(path);
+        }
+        return kept;
+    }
+
     /// <summary>Commit everything in the worktree, so it can merge.</summary>
     public async Task CommitAll(WorktreeRef reference, string message)
     {
         var add = await Git(reference.WorktreePath, ["add", "-A"]);
         if (add.Code != 0) throw new WorktreeException("git add failed: " + Trimmed(add.Output));
-        var commit = await Git(reference.WorktreePath, ["commit", "-m", message]);
+        var commit = await Git(reference.WorktreePath, ["commit", "-q", "-m", message]);
         if (commit.Code != 0) throw new WorktreeException("git commit failed: " + Trimmed(commit.Output));
     }
 
     // MARK: Merge
 
-    /// <summary>Merge the worktree's branch into its base branch, in the main checkout.</summary>
-    public async Task<WorktreeMergeOutcome> Merge(WorktreeRef reference, string title)
+    /// <summary>Merge the worktree's branch into its base branch, in the main checkout. Always a merge commit, unless
+    /// <paramref name="fastForward"/> lets git fast-forward when it can. <paramref name="ignoreUntracked"/> lets untracked files
+    /// (build output) stay in the worktree; uncommitted changes to tracked files still refuse.</summary>
+    public async Task<WorktreeMergeOutcome> Merge(WorktreeRef reference, string title, bool fastForward = false, bool ignoreUntracked = false)
     {
         var current = await Status(reference);
         if (!current.Exists) return new WorktreeMergeOutcome.Refused("The worktree folder is gone: " + reference.WorktreePath);
-        if (current.IsDirty) return new WorktreeMergeOutcome.Refused("The worktree has uncommitted changes. Commit them before merging.");
+        var uncommitted = ignoreUntracked ? current.Changes.Where(line => !line.StartsWith("??", StringComparison.Ordinal)).ToList() : current.Changes;
+        if (uncommitted.Count > 0) return new WorktreeMergeOutcome.Refused("The worktree has uncommitted changes. Commit them before merging.");
         if (current.Ahead == 0) return new WorktreeMergeOutcome.NothingToMerge();
 
         var head = await Git(reference.RepoPath, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -201,7 +277,7 @@ public sealed class GitWorktrees
 
         var oneLine = title.Split('\n').FirstOrDefault() ?? title;
         var merged = await Git(reference.RepoPath,
-            ["merge", "--no-ff", "--no-edit", "-m", $"Merge {reference.Branch}: {oneLine}", reference.Branch]);
+            ["merge", "-q", fastForward ? "--ff" : "--no-ff", "--no-edit", "-m", $"Merge {reference.Branch}: {oneLine}", reference.Branch]);
         if (merged.Code == 0) return new WorktreeMergeOutcome.Merged(current.Ahead);
 
         var unmerged = await Git(reference.RepoPath, ["diff", "--name-only", "--diff-filter=U"]);
@@ -213,6 +289,36 @@ public sealed class GitWorktrees
             return new WorktreeMergeOutcome.Conflict(files);
         }
         return new WorktreeMergeOutcome.Refused("git merge failed: " + Trimmed(merged.Output));
+    }
+
+    /// <summary>Merge a worktree's committed work into its base branch, fast-forwarding when possible (Auto-merge, after a turn
+    /// or goal that finished). The same conservative rules as <see cref="Merge"/>, with two differences that suit doing it
+    /// unattended: git fast-forwards when it can, and untracked files in the worktree (build output) don't hold it up —
+    /// uncommitted edits to tracked files skip the merge until they're committed. It never forces and never pushes.
+    /// <paramref name="title"/> names the merge commit.</summary>
+    public async Task<WorktreeAutoMergeResult> AutoMerge(WorktreeRef reference, string title)
+    {
+        var current = await Status(reference);
+        if (!current.Exists) return new WorktreeAutoMergeResult.Refused("The worktree folder is gone: " + reference.WorktreePath);
+        var tracked = current.Changes.Count(line => !line.StartsWith("??", StringComparison.Ordinal));
+        if (tracked > 0) return new WorktreeAutoMergeResult.SkippedUncommitted(tracked);
+        if (current.Ahead == 0) return new WorktreeAutoMergeResult.NothingToMerge();
+
+        switch (await Merge(reference, title, fastForward: true, ignoreUntracked: true))
+        {
+            case WorktreeMergeOutcome.Refused refused:
+                return new WorktreeAutoMergeResult.Refused(refused.Why);
+            case WorktreeMergeOutcome.Conflict conflict:
+                return new WorktreeAutoMergeResult.Conflict(conflict.Files);
+            case WorktreeMergeOutcome.Merged merged:
+                // A fast-forward leaves the base exactly at the branch's tip; a merge commit doesn't.
+                var baseTip = await Git(reference.RepoPath, ["rev-parse", reference.BaseBranch]);
+                var branchTip = await Git(reference.RepoPath, ["rev-parse", reference.Branch]);
+                var same = baseTip.Code == 0 && branchTip.Code == 0 && Trimmed(baseTip.Output) == Trimmed(branchTip.Output);
+                return same ? new WorktreeAutoMergeResult.FastForwarded(merged.Commits) : new WorktreeAutoMergeResult.MergeCommit(merged.Commits);
+            default:
+                return new WorktreeAutoMergeResult.NothingToMerge();
+        }
     }
 
     // MARK: Clean up
