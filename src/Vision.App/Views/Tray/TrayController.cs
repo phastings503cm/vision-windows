@@ -113,7 +113,13 @@ public sealed class TrayController : IDisposable, ILauncherHost
     private void ToggleLauncher()
     {
         // The click that took the focus from the launcher already closed it: that click means "close", not "open again".
-        if (_launcher is { } launcher && (launcher.IsVisible || (DateTime.UtcNow - launcher.ClosedAt).TotalMilliseconds < 400)) return;
+        if (_launcher is { } launcher && (DateTime.UtcNow - launcher.ClosedAt).TotalMilliseconds < 400) return;
+        // Still open, so it never had the focus to lose (Windows kept a link's launcher from taking it): bring it forward.
+        if (_launcher is { IsVisible: true } open)
+        {
+            open.Activate();
+            return;
+        }
         ShowLauncher();
     }
 

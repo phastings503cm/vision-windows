@@ -101,6 +101,8 @@ public sealed class TrayLauncherWindow : Window
 
         _openLast = Ui.LinkButton("Open", OpenLast);
         _start = Ui.Button("Start", () => Launch(goal: _goalByDefault), accent: true, tooltip: "Start an agent in the background (Enter)");
+        // The default button, as on the Mac: Enter starts it from the mode or the project too (the prompt handles its own Enter).
+        _start.IsDefault = true;
         _goal = Ui.Button("Run as Goal", () => Launch(goal: true), tooltip: "Start it as /goal: the agent keeps working until it's done (Ctrl+Enter)");
         // Stopping everything from outside the window asks first (the tray's Stop all agents… does too).
         _stopAll = Ui.LinkButton("Stop All…", () => _host.StopAllAsking());
