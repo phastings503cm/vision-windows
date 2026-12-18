@@ -77,6 +77,8 @@ public sealed record KeeperImportPlan
         // code always share a base — and the same record exported twice comes in once.
         var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var basesByTitle = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        // The vault's entries by value, read once (the plan is made again on every change of the preview's options).
+        var byFingerprint = vault.All.ToLookup(e => e.Fingerprint, StringComparer.Ordinal);
         var index = 0;
         foreach (var record in export.Records)
         {
@@ -131,7 +133,7 @@ public sealed record KeeperImportPlan
 
             // The same password and login the vault already has for this site under another name: that credential is this
             // record's, and its code and notes go beside it. (Not when this plan already handed that name out.)
-            var same = parts.Where(p => p.Part == "password").Select(p => SameCredential(vault, p.Value.Fingerprint, record, baseName))
+            var same = parts.Where(p => p.Part == "password").Select(p => SameCredential(byFingerprint[p.Value.Fingerprint], record, baseName))
                 .FirstOrDefault(e => e is not null);
             // Already brought in under the record's own names (an earlier import): those stay its names, so its code isn't added twice.
             if (same is not null && !string.Equals(same.Name, baseName, StringComparison.OrdinalIgnoreCase)
@@ -179,9 +181,8 @@ public sealed record KeeperImportPlan
     /// a password reused on another site is a different credential. The record's own name comes first, then its numbered names,
     /// then a match by URL; a copy an earlier import kept beside a taken name (NAME_KEEPER) is left to
     /// <see cref="KeeperImportItem.KeptBefore"/>.</summary>
-    private static VaultEntry? SameCredential(CredentialVault vault, string fingerprint, KeeperRecord record, string baseName) =>
-        vault.All.Where(e => e.Fingerprint == fingerprint
-                             && string.Equals(e.Username ?? "", record.Login ?? "", StringComparison.OrdinalIgnoreCase)
+    private static VaultEntry? SameCredential(IEnumerable<VaultEntry> sameValue, KeeperRecord record, string baseName) =>
+        sameValue.Where(e => string.Equals(e.Username ?? "", record.Login ?? "", StringComparison.OrdinalIgnoreCase)
                              && !e.Name.StartsWith(baseName + KeepBothSuffix, StringComparison.OrdinalIgnoreCase)
                              && SameSite(e, record.Url, baseName))
             .OrderBy(e => string.Equals(e.Name, baseName, StringComparison.OrdinalIgnoreCase) ? 0
