@@ -44,6 +44,7 @@ public static class ComposerPaste
     /// <summary>One web, file or data address and nothing else.</summary>
     public static bool IsAddress(string text) =>
         !text.Any(char.IsWhiteSpace)
-        && Uri.TryCreate(text, UriKind.Absolute, out var uri)
-        && uri.Scheme.ToLowerInvariant() is "http" or "https" or "file" or "data";
+        // A picture's data address is often longer than Uri takes (about 65,000 characters): its scheme says what it is.
+        && (text.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            || (Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme.ToLowerInvariant() is "http" or "https" or "file"));
 }

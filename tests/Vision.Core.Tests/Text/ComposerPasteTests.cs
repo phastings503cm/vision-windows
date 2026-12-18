@@ -25,6 +25,9 @@ public sealed class ComposerPasteTests
     {
         Assert.True(ComposerPaste.IsAddress("https://example.com/cat.png"));
         Assert.True(ComposerPaste.IsAddress("data:image/png;base64,iVBORw0KGgo="));
+        // A whole picture as a data address: longer than a Uri may be, an address all the same.
+        Assert.True(ComposerPaste.IsAddress("data:image/png;base64," + new string('A', 80_000)));
+        Assert.Equal(PasteKind.Image, ComposerPaste.Choice(["Bitmap", "UnicodeText"], "data:image/png;base64," + new string('A', 80_000)));
         Assert.False(ComposerPaste.IsAddress("https://example.com/a b.png"));
         Assert.False(ComposerPaste.IsAddress("mailto:pat@example.com"));
         Assert.False(ComposerPaste.IsAddress("cells"));
