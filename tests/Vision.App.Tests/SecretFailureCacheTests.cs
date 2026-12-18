@@ -51,6 +51,12 @@ public sealed class SecretFailureCacheTests : IDisposable
         public bool Failing { get; set; }
         public int Reads { get; private set; }
 
+        /// <summary>Count from zero again.</summary>
+        public void ForgetReads()
+        {
+            lock (_entries) Reads = 0;
+        }
+
         public CredentialEntry? Read(string target)
         {
             lock (_entries)
@@ -78,6 +84,9 @@ public sealed class SecretFailureCacheTests : IDisposable
     {
         var config = new AppConfig(Path.Combine(_dir, "settings.json")) { SecretClock = () => _now };
         config.Store(Route);
+        // New settings look for the one Swapper login of versions before several boxes (Vision's entry, again under the
+        // bring-over lock, then DSH's): three reads at load that aren't the cache's. Only what the test does counts.
+        _store.ForgetReads();
         return config;
     }
 
@@ -149,9 +158,10 @@ public sealed class SecretFailureCacheTests : IDisposable
         Assert.Equal("", config.SwapperSecret(box));
         Assert.Equal(1, _store.Reads);
         _store.Failing = false;
-        config.SaveSwapper(box, "token-1");
-        Assert.Equal("token-1", config.SwapperSecret(box));
-        Assert.Equal(1, _store.Reads);
+        config.SaveSwapper(box, "token-1"); // the write looks for parts of a longer secret left behind: a read of its own
+        var reads = _store.Reads;
+        Assert.Equal("token-1", config.SwapperSecret(box)); // a save is read back at once, from memory
+        Assert.Equal(reads, _store.Reads);
     }
 
     [Fact]
