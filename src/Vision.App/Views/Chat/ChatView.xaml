@@ -590,9 +590,11 @@
                 <StackPanel Grid.Column="1">
                     <TextBlock x:Name="Headline" Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Headline}" />
-                    <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                               TextWrapping="Wrap" MaxHeight="48" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"
-                               Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}" />
+                    <!-- The reasoning's newest lines: three at most, cut at the top (the end is what it is thinking now). -->
+                    <Border MaxHeight="48" ClipToBounds="True" Margin="0,3,0,0" Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}">
+                        <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                   TextWrapping="Wrap" VerticalAlignment="Bottom" />
+                    </Border>
                 </StackPanel>
             </Grid>
             <DataTemplate.Triggers>
