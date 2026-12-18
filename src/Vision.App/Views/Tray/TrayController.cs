@@ -97,7 +97,7 @@ public sealed class TrayController : IDisposable, ILauncherHost
         if (_icon is null) return;
         try
         {
-            var working = _model.Host.ActiveAgentList().Count;
+            var working = _model.ActiveAgentsNow().Count;
             _icon.SetTip(LaunchReplies.Tooltip(working, _model.Host.AttentionCount));
             _icon.SetWorking(working > 0 || _model.AnythingRunning || _model.Host.QueueRunning);
         }
@@ -169,7 +169,7 @@ public sealed class TrayController : IDisposable, ILauncherHost
     /// lists included) and says how much stopped. Vision for macOS's StopAllAgentsIntent.</summary>
     private void StopAll(Func<int, bool> ask)
     {
-        var count = _model.Host.ActiveAgentList().Count;
+        var count = _model.ActiveAgentsNow().Count;
         if (count == 0 && !AnythingToStop)
         {
             Inform("Nothing is working", LaunchReplies.Stopped(0));
