@@ -120,6 +120,8 @@ public partial class App : Application
 
         window.Show();
         Model.Start();
+        // New timestamps follow a time-zone change at once (App.TimeZone.cs).
+        StartFollowingTimeZone();
 
         var folder = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         if (folder is not null && Directory.Exists(folder)) Model.OpenProject(folder);
@@ -285,6 +287,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        StopFollowingTimeZone();
         try
         {
             // Leaves each task list's "resume on launch" alone: quitting mid-list picks it back up.

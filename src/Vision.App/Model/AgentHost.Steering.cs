@@ -27,6 +27,8 @@ public sealed partial class AgentHost
                     Session(id)?.MarkSteeringRead(message.Id);
                     LogReadSteering(id, message);
                 });
+                // What waits is kept on disk until the agent reads it (AgentHost.SteeringKept.cs).
+                inbox.Changed += () => _dispatcher.BeginInvoke(() => KeepWaitingSteers(id));
                 _steering[sessionId] = inbox;
             }
             return inbox;
@@ -50,20 +52,4 @@ public sealed partial class AgentHost
         // (It reaches the chat's log once the agent reads it — LogReadSteering — as part of the turn.)
         return message.Id;
     }
-
-    /// <summary>A run that ends before reading what is waiting hands it back: it becomes the next prompt rather than
-    /// being lost.</summary>
-    private void ReturnUnreadSteering(string sessionId)
-    {
-        if (!_steering.TryGetValue(sessionId, out var inbox) || !inbox.HasWaiting) return;
-        var remaining = inbox.TakeRemaining();
-        if (Session(sessionId) is not { } vm) return;
-        foreach (var message in remaining) vm.MarkSteeringReturned(message.Id);
-        // The words go back in the composer, so sending them again is one keystroke.
-        if (remaining.Count > 0 && vm.Id == SelectedId)
-            LastReturnedDraft = string.Join("\n\n", remaining.Select(m => m.Text).Where(t => t.Length > 0));
-    }
-
-    /// <summary>What a stopped run handed back to the composer (null when there is nothing).</summary>
-    public string? LastReturnedDraft { get; private set; }
 }

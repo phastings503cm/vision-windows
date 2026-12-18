@@ -794,6 +794,8 @@ public sealed partial class SelfTest
             host.Content = null;
             frame.Child = null;
             window.RestoreActivityMenu(menu);
+            // The same work in the sidebar's Active Agents list.
+            await CaptureActiveAgents(window, model, chat);
             chat.Running = false;
             chat.Goal = null;
             chat.ClearFinishedAgents();

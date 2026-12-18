@@ -1,0 +1,224 @@
+using System.IO;
+using System.Windows.Threading;
+using Vision.Core;
+
+namespace Vision.App.Model;
+
+// MARK: - Messages sent into a turn that the agent never read
+//
+// What the person sends while the agent works waits in the chat's steering inbox until the agent's next step. A run can end
+// before that step (it finished, was stopped, failed), and the app can quit meanwhile. Nothing is lost either way, as on the Mac:
+//  * a run that ended by itself sends what was left as the next turn; one that was stopped (or failed) puts it back in the box
+//  * until the agent reads it, a copy is kept on disk (drafts\<chat id>.steer.txt beside the conversations), and the next
+//    launch puts it back in the chat's box
+//  * words that went back to a box stay in that file too until the composer has them, so a chat nobody opened before the next
+//    quit still gets them back
+// The words reach the composer through TakeReturnedDraft / ReturnedDraftChanged.
+
+/// <summary>Words (and the files and pictures that went with them) handed back to a chat's composer.</summary>
+public sealed record ReturnedDraft(string Text, IReadOnlyList<MessageAttachment> Attachments);
+
+public sealed partial class AgentHost
+{
+    public const string NotSentNotice = "Not sent — the agent stopped before reading it. It is back in the box.";
+
+    /// <summary>Chat id → what went back to its box and the composer hasn't taken yet.</summary>
+    private readonly Dictionary<string, ReturnedDraft> _returnedDrafts = new(StringComparer.Ordinal);
+
+    /// <summary>Raised (with the chat's id) when something goes back to a chat's box.</summary>
+    public event Action<string>? ReturnedDraftChanged;
+
+    /// <summary>What went back to the chat's box, taken (the composer puts it in front of whatever it holds); null when nothing did.</summary>
+    public ReturnedDraft? TakeReturnedDraft(string chatId)
+    {
+        if (!_returnedDrafts.Remove(chatId, out var draft)) return null;
+        // The composer has it now: the copy on disk keeps only what still waits in a turn.
+        KeepWaitingSteers(chatId);
+        return draft;
+    }
+
+    /// <summary>Put words (and attachments) back in the chat's box, in front of anything already waiting to go back.</summary>
+    private void ReturnToBox(SessionVM vm, string text, IReadOnlyList<MessageAttachment>? attachments = null)
+    {
+        attachments ??= [];
+        if (text.Trim().Length == 0 && attachments.Count == 0) return;
+        if (_returnedDrafts.TryGetValue(vm.Id, out var earlier))
+        {
+            text = earlier.Text.Length == 0 ? text : text.Length == 0 ? earlier.Text : text + "\n\n" + earlier.Text;
+            attachments = [.. attachments, .. earlier.Attachments];
+        }
+        _returnedDrafts[vm.Id] = new ReturnedDraft(text, attachments);
+        // Kept on disk until the composer takes it: the chat may not be opened before the app quits.
+        KeepWaitingSteers(vm.Id);
+        ReturnedDraftChanged?.Invoke(vm.Id);
+    }
+
+    /// <summary>The run is over and messages sent into it never reached the model (they came after its last step, or it was
+    /// stopped). After a run that ended by itself they go as the next turn; after Stop, Force Stop or an error they go back to the
+    /// box, with a line saying so.</summary>
+    private void SettleLeftoverSteering(SessionVM vm, bool sendNow)
+    {
+        IReadOnlyList<SteerMessage> leftovers;
+        lock (_steering) leftovers = _steering.TryGetValue(vm.Id, out var inbox) ? inbox.TakeRemaining() : [];
+        if (leftovers.Count == 0) return;
+        // Nothing waits in the turn any more (what goes back to the box is kept again by ReturnToBox).
+        KeepWaitingSteers(vm.Id);
+        // Their bubbles go: the words come back as the next prompt, or in the box.
+        var ids = leftovers.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var bubble in vm.Entries.Where(e => ids.Contains(e.Id)).ToList()) vm.Entries.Remove(bubble);
+        var text = string.Join("\n\n", leftovers.Select(m => m.Text).Where(t => t.Length > 0));
+        var attachments = leftovers.SelectMany(m => m.Attachments).ToList();
+        if (sendNow)
+        {
+            // Once the run has let go of the chat (its own clean-up is still on the way out).
+            _dispatcher.BeginInvoke(DispatcherPriority.Background, () => SendLeftover(vm, text, attachments));
+            return;
+        }
+        ReturnLeftover(vm, text, attachments);
+    }
+
+    /// <summary>Send what the last run never read as the chat's next turn — or, when the chat is busy again (or its model server
+    /// is switching models), put it back in the box.</summary>
+    private void SendLeftover(SessionVM vm, string text, IReadOnlyList<MessageAttachment> attachments)
+    {
+        if (!Sessions.Contains(vm)) return;
+        if (!vm.Running && !_runs.ContainsKey(vm.Id) && !ChatServerSwitching(vm))
+        {
+            _refusedWhileSwitching.Remove(vm.Id);
+            Dispatch(vm, text, attachments);
+            if (!_refusedWhileSwitching.Remove(vm.Id)) return;
+        }
+        ReturnLeftover(vm, text, attachments);
+    }
+
+    private void ReturnLeftover(SessionVM vm, string text, IReadOnlyList<MessageAttachment> attachments)
+    {
+        ReturnToBox(vm, text, attachments);
+        vm.Note(NotSentNotice);
+        Log.RecordItem(vm.Id, "notice", NotSentNotice);
+    }
+
+    /// <summary>A run that ended by itself sends what was left next; one that was stopped (or failed) puts it back.</summary>
+    private void SettleLeftoverSteering(SessionVM vm, PromptOutcome outcome) =>
+        SettleLeftoverSteering(vm, sendNow: outcome is not (PromptOutcome.Stopped or PromptOutcome.Failed));
+
+    // MARK: Kept on disk until read
+
+    private const string SteerSuffix = ".steer.txt";
+
+    /// <summary>Where the messages sent into a chat's running turn and not read yet are kept.</summary>
+    private string SteersFile(string chatId) => Path.Combine(DataFolder, "drafts", chatId + SteerSuffix);
+
+    /// <summary>The disk writes, one after another (a delete asked for after a write lands after it), off the UI thread.</summary>
+    private Task _steerWrites = Task.CompletedTask;
+    private readonly Lock _steerWriteLock = new();
+
+    private void QueueSteerWrite(Action write)
+    {
+        lock (_steerWriteLock)
+        {
+            _steerWrites = _steerWrites.ContinueWith(_ =>
+            {
+                try
+                {
+                    write();
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // Best effort: the messages are still in memory, and read at the agent's next step.
+                }
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Wait (a bounded while) for the steering copies on their way to disk: at quit, and in tests.</summary>
+    internal void WaitForSteerWrites(TimeSpan? timeout = null)
+    {
+        Task pending;
+        lock (_steerWriteLock) pending = _steerWrites;
+        try
+        {
+            pending.Wait(timeout ?? TimeSpan.FromSeconds(2));
+        }
+        catch (AggregateException)
+        {
+            // A write that failed already said nothing; there is nothing more to wait for.
+        }
+    }
+
+    /// <summary>Keep what the chat's box is owed on disk: what was sent into its running turn and not read yet (until the agent
+    /// reads it, it is nowhere but in memory, and a turn can sit in one tool call for many minutes), after anything that went back
+    /// to the box and the composer hasn't taken. Called whenever either changes; nothing owed forgets the file.</summary>
+    private void KeepWaitingSteers(string chatId)
+    {
+        if (Session(chatId) is null) return;
+        IReadOnlyList<SteerMessage> waiting;
+        lock (_steering) waiting = _steering.TryGetValue(chatId, out var inbox) ? inbox.WaitingMessages : [];
+        var parts = new List<string>();
+        if (_returnedDrafts.TryGetValue(chatId, out var back)) parts.Add(SteerText(back.Text, back.Attachments));
+        parts.AddRange(waiting.Select(m => SteerText(m.Text, m.Attachments)));
+        var text = string.Join("\n\n", parts.Where(t => t.Length > 0));
+        if (text.Length == 0)
+        {
+            ForgetWaitingSteers(chatId);
+            return;
+        }
+        var path = SteersFile(chatId);
+        QueueSteerWrite(() =>
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, text, TextUtil.Utf8NoBom);
+            File.Move(temp, path, overwrite: true);
+        });
+    }
+
+    /// <summary>Words as the box gets them back after a quit: the words, and the name of each file or picture that went with them.</summary>
+    private static string SteerText(string text, IReadOnlyList<MessageAttachment> attachments) =>
+        string.Join("\n", new[] { text }.Concat(attachments.Select(a => $"[attached: {a.Name}]")).Where(t => t.Length > 0));
+
+    /// <summary>Nothing is waiting in this chat's turn any more (read, sent, back in the box, the chat deleted).</summary>
+    private void ForgetWaitingSteers(string chatId)
+    {
+        var path = SteersFile(chatId);
+        QueueSteerWrite(() => File.Delete(path));
+    }
+
+    /// <summary>At launch: messages sent into a turn that the agent hadn't read when the app quit (and words that had gone back to a
+    /// box the composer never took) go back into their chats' boxes. A file stays until the composer takes its words; one for a
+    /// chat that is gone, or with nothing in it, goes. Returns the chats that got one back.</summary>
+    private IReadOnlySet<string> RestoreWaitingSteers()
+    {
+        var restored = new HashSet<string>(StringComparer.Ordinal);
+        var folder = Path.Combine(DataFolder, "drafts");
+        string[] files;
+        try
+        {
+            if (!Directory.Exists(folder)) return restored;
+            files = Directory.GetFiles(folder, "*" + SteerSuffix);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return restored;
+        }
+        foreach (var file in files)
+        {
+            var name = Path.GetFileName(file);
+            var id = name[..^SteerSuffix.Length];
+            try
+            {
+                if (Session(id) is { } vm && File.ReadAllText(file).Trim() is { Length: > 0 } text)
+                {
+                    ReturnToBox(vm, text);
+                    restored.Add(id);
+                }
+                else File.Delete(file);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Left for the next launch.
+            }
+        }
+        return restored;
+    }
+}

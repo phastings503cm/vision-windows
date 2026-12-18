@@ -782,7 +782,8 @@ public sealed partial class AgentHost
         {
             (title, kind) = (vm.Activity ?? "Working…", "Working");
         }
-        return new CurrentWork(title, kind, record?.At ?? vm.Goal?.Started ?? vm.TurnPhase?.StartedAt ?? DateTimeOffset.Now,
+        // (A phase card left by an earlier turn doesn't set this run's clock: see CurrentPhaseStart.)
+        return new CurrentWork(title, kind, record?.At ?? vm.Goal?.Started ?? CurrentPhaseStart(vm) ?? RunningSince(vm.Id, vm.Running) ?? DateTimeOffset.Now,
             vm.Goal?.Round, vm.TurnPhase, vm.Todos, taskId);
     }
 
@@ -811,7 +812,7 @@ public sealed partial class AgentHost
                 WorkKind = work?.Kind,
                 WorkTitle = work is null ? null : TextUtil.Prefix(work.Title.Split('\n')[0], 120),
                 WorkStartedAt = work?.StartedAt,
-                Model = vm.TurnModel ?? (ChatRoute(vm) is { } p ? Effective(p).Model : null),
+                Model = ModelInUse(vm),
                 Route = vm.TurnRoute ?? (ChatRoute(vm) is { } r ? RouteLabel(r) : null),
                 RunningTool = vm.RunningTool is { } tool ? $"{tool.Label.ToLowerInvariant()} {TextUtil.Prefix(tool.Preview.Replace('\n', ' '), 80)}" : null,
                 ActivityLine = vm.Retry is { } retry ? $"waiting for the model ({retry.Reason})" : vm.Activity,

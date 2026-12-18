@@ -124,6 +124,7 @@ public sealed partial class AppModel : ObservableObject
 
     public void Start()
     {
+        StartRunControl();
         StartGuardian();
         // The MCP servers that are on connect now, so their tools are there for the first turn.
         Host.StartMcp();
@@ -199,6 +200,8 @@ public sealed partial class AppModel : ObservableObject
         Host.SelectedId = id;
         if (Host.Selected is not { } session) return;
         Host.Hydrate(session);
+        // Opened: an error it ended in has been seen.
+        Host.NoteOpened(session);
         // Make sure the context gauge has a number before the user asks.
         Host.EnsureContextProbe();
         // Following a chat into its project keeps both modes in step. (A chat without a project has none to follow; its
@@ -256,12 +259,8 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>Anything working — a turn, a queue task, or a background agent.</summary>
     public bool AnythingRunning => Host.AnythingRunning;
 
-    /// <summary>Jump to a chat by id (the queue's "Open chat").</summary>
-    public void OpenSession(string id)
-    {
-        Mode = WorkspaceMode.Chat;
-        Select(id);
-    }
+    /// <summary>Jump to a chat by id (the queue's "Open chat"), in the mode that lists it.</summary>
+    public void OpenSession(string id) => Reveal(id);
 
     // MARK: - Windows
 

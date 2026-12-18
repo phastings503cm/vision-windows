@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Vision.Core;
 
@@ -127,6 +126,8 @@ public sealed partial class AgentHost
 
     private void QueueStateChanged()
     {
+        // A list running (or winding down) keeps the PC awake, between its tasks too.
+        ReconcileKeepAwake();
         OnPropertyChanged(nameof(QueueRunning));
         OnPropertyChanged(nameof(QueueRunningCount));
         QueueChanged?.Invoke();
@@ -288,8 +289,7 @@ public sealed partial class AgentHost
 
     private async Task QueueRunLoopAsync(string chatId, ChatQueueRun run)
     {
-        // An unattended run must not stall because the PC went to sleep.
-        var awake = KeepAwake.Begin();
+        // (An unattended run must not stall because the PC went to sleep: a list that runs keeps it awake, see NeedsToStayAwake.)
         try
         {
             var erroredInARow = 0;
@@ -352,7 +352,6 @@ public sealed partial class AgentHost
         }
         finally
         {
-            KeepAwake.End(awake);
             if (_chatQueues.TryGetValue(chatId, out var current) && ReferenceEquals(current, run))
             {
                 _chatQueues.Remove(chatId);
@@ -410,18 +409,24 @@ public sealed partial class AgentHost
         run.ActiveTaskId = taskId;
         QueueStateChanged();
 
-        vm.Running = true;
-        vm.Stopping = false;
+        var generation = BeginRun(vm);
         var cts = new CancellationTokenSource();
         _runs[chatId] = cts;
+        // The run finishing — or Force Stop (or deleting the chat) letting it go, when something in it never finishes.
+        var end = BeginRunEnd(chatId);
+        var finished = false;
         try
         {
-            await RunTaskGoalAsync(vm, taskId, resuming, cts.Token);
+            var work = RunTaskGoalAsync(vm, taskId, resuming, generation, cts.Token);
+            finished = await Task.WhenAny(work, end.Task) == work;
+            if (finished) await work;
         }
         finally
         {
             if (_runs.TryGetValue(chatId, out var current) && ReferenceEquals(current, cts)) _runs.Remove(chatId);
-            cts.Dispose();
+            if (_runEnds.TryGetValue(chatId, out var waiting) && ReferenceEquals(waiting, end)) _runEnds.Remove(chatId);
+            // A run that was let go of may still be using its token: it is left to the garbage collector.
+            if (finished) cts.Dispose();
         }
 
         var status = Queue.Find(taskId)?.Status;
@@ -433,9 +438,13 @@ public sealed partial class AgentHost
             QueueTaskStatus.Failed => PromptOutcome.Failed,
             _ => PromptOutcome.Stopped,
         };
-        if (ended == PromptOutcome.Stopped) PhasesAbandon(vm, "Stopped before finishing.", completed: false);
-        FinishPrompt(vm, ended, Queue.Find(taskId)?.Log.LastOrDefault()?.Text);
-        FinishTaskSession(vm, taskId, run);
+        // (Force Stop closed the task's prompt itself; the chat may be on a new one by now.)
+        if (IsCurrentRun(vm, generation))
+        {
+            if (ended == PromptOutcome.Stopped) PhasesAbandon(vm, "Stopped before finishing.", completed: false);
+            FinishPrompt(vm, ended, Queue.Find(taskId)?.Log.LastOrDefault()?.Text);
+        }
+        FinishTaskSession(vm, taskId, run, generation);
         return status switch
         {
             QueueTaskStatus.Running => WorkOutcome.Stopped, // cancelled mid-way; FinishTaskSession requeued it
@@ -446,32 +455,29 @@ public sealed partial class AgentHost
     }
 
     /// <summary>After a task's goal loop: reset the chat's live state and, if the task was cancelled
-    /// mid-way, put it back in line exactly once.</summary>
-    private void FinishTaskSession(SessionVM vm, string taskId, ChatQueueRun run)
+    /// mid-way, put it back in line exactly once. A run Force Stop already let go of only settles its task: the chat
+    /// was reset then, and may be working again.</summary>
+    private void FinishTaskSession(SessionVM vm, string taskId, ChatQueueRun run, int generation)
     {
-        vm.Running = false;
-        vm.Stopping = false;
-        vm.Goal = null;
-        vm.Activity = null;
-        vm.Retry = null;
-        vm.RunningTool = null;
-        vm.ClearReasoning();
-        vm.EndStreaming();
         _queueSessions.Remove(vm.Id);
-        Vision.Windows.MachineControl.Activity.EndRun(vm.Id);
-        // The task is over: nothing it started in the background keeps going, servers included.
-        if (_backgroundPools.TryGetValue(vm.Id, out var pool)) pool.StopAll();
-        StopChatProcesses(vm.Id);
+        if (IsCurrentRun(vm, generation))
+        {
+            EndRun(vm);
+            Vision.Windows.MachineControl.Activity.EndRun(vm.Id);
+            // The task is over: nothing it started in the background keeps going, servers included.
+            if (_backgroundPools.TryGetValue(vm.Id, out var pool)) pool.StopAll();
+            StopChatProcesses(vm.Id);
+            Log.Touch(vm.Id);
+            vm.UpdatedAt = DateTimeOffset.Now;
+            SortSessions();
+        }
         if (run.ActiveTaskId == taskId) run.ActiveTaskId = null;
-        Log.Touch(vm.Id);
-        vm.UpdatedAt = DateTimeOffset.Now;
-        SortSessions();
         if (Queue.Find(taskId)?.Status == QueueTaskStatus.Running) Queue.MarkStopped(taskId);
         QueueStateChanged();
     }
 
     /// <summary>Run the unattended goal loop for a task and record the outcome.</summary>
-    private async Task RunTaskGoalAsync(SessionVM vm, string taskId, bool resuming, CancellationToken ct)
+    private async Task RunTaskGoalAsync(SessionVM vm, string taskId, bool resuming, int generation, CancellationToken ct)
     {
         if (Queue.Find(taskId) is not { } task) return;
         // Tasks run the same phases as an interactive turn: the task's text is the prompt. A resumed task whose turn is still
@@ -480,9 +486,10 @@ public sealed partial class AgentHost
         BeginPrompt(vm, task.GoalText, PromptSource.Task);
         try
         {
-            var outcome = await GoalLoopAsync(vm, task.GoalText, auto: true, resuming, ct);
-            // Deleted (skipped) while the last round finished: keep that verdict.
-            if (Queue.Find(taskId)?.Status != QueueTaskStatus.Running) return;
+            var outcome = await GoalLoopAsync(vm, generation, task.GoalText, auto: true, resuming, ct);
+            // Deleted (skipped) while the last round finished: keep that verdict. Let go of by Force Stop or deleting the chat:
+            // the task may already be running again in a newer run, whose verdict this isn't.
+            if (!IsCurrentRun(vm, generation) || Queue.Find(taskId)?.Status != QueueTaskStatus.Running) return;
             switch (outcome)
             {
                 case GoalOutcome.Complete:
@@ -504,13 +511,14 @@ public sealed partial class AgentHost
         }
         catch (Exception error)
         {
-            if (ct.IsCancellationRequested || Queue.Find(taskId)?.Status != QueueTaskStatus.Running) return;
+            if (ct.IsCancellationRequested || !IsCurrentRun(vm, generation) || Queue.Find(taskId)?.Status != QueueTaskStatus.Running) return;
             var why = Describe(error);
             Queue.Finish(taskId, QueueTaskStatus.Failed, why, vm.Id);
             PhasesAbandon(vm, why, completed: false);
             vm.EndStreaming();
             vm.Note(why, MessageRole.Error);
             Log.RecordItem(vm.Id, "error", why, isError: true);
+            NoteUnseenError(vm);
             Settle(taskId, vm.Id);
         }
     }
@@ -561,12 +569,12 @@ public sealed partial class AgentHost
     /// the goal every round so it survives compaction.</summary>
     /// <param name="progress">What the goal had done before it stopped (/goal-resume): the model is told, and the rounds
     /// carry on from there.</param>
-    private async Task<GoalOutcome> RunGoalAsync(SessionVM vm, string goal, bool resuming, CancellationToken ct, string? reply = null,
+    private async Task<GoalOutcome> RunGoalAsync(SessionVM vm, int generation, string goal, bool resuming, CancellationToken ct, string? reply = null,
                                                  IReadOnlyList<MessageAttachment>? attachments = null, GoalProgress? progress = null)
     {
         vm.LastGoal = goal;
         vm.BlockedGoal = null;
-        var outcome = await GoalLoopAsync(vm, goal, auto: false, resuming, ct, reply, attachments, progress);
+        var outcome = await GoalLoopAsync(vm, generation, goal, auto: false, resuming, ct, reply, attachments, progress);
         if (outcome is GoalOutcome.Complete) vm.LastGoal = null;
         // The agent needs the user: their next message is the answer, and the goal picks up from there.
         if (outcome is GoalOutcome.Blocked) vm.BlockedGoal = goal;
@@ -584,16 +592,20 @@ public sealed partial class AgentHost
     /// request the server rejects, an overflow compaction couldn't fix) are retried as a fresh round
     /// after a pause; only <see cref="GoalProtocol.MaxConsecutiveErrors"/> of them in a row end the
     /// goal (thrown).</summary>
-    private async Task<GoalOutcome> GoalLoopAsync(SessionVM vm, string goal, bool auto, bool resuming, CancellationToken ct,
+    /// <param name="generation">The token of the run the goal belongs to (<see cref="BeginRun"/>): once Force Stop has let that run go,
+    /// nothing here touches the chat again. Handed down rather than read here, because the run may already have been let go.</param>
+    private async Task<GoalOutcome> GoalLoopAsync(SessionVM vm, int generation, string goal, bool auto, bool resuming, CancellationToken ct,
                                                   string? reply = null, IReadOnlyList<MessageAttachment>? attachments = null,
                                                   GoalProgress? progress = null)
     {
+        // Let go of before it started: no round.
+        if (!IsCurrentRun(vm, generation)) return new GoalOutcome.Stopped();
         var started = DateTimeOffset.Now;
         // A goal brought back with /goal-resume counts on from the rounds it already ran.
         var round = progress is null ? 1 : progress.Rounds + 1;
         vm.Goal = new GoalState(goal, round, started);
         if (round > 1) PromptRound(vm, round);
-        var awake = KeepAwake.Begin();
+        // (The PC stays awake while the chat works: see NeedsToStayAwake.)
         try
         {
             var kickedOff = false; // the kickoff reached the model's transcript
@@ -610,6 +622,8 @@ public sealed partial class AgentHost
             while (true)
             {
                 if (ct.IsCancellationRequested) return new GoalOutcome.Stopped();
+                // The chat was deleted, or Force Stop let this run go, while the last round finished: no more rounds.
+                if (!Sessions.Contains(vm) || !IsCurrentRun(vm, generation)) return new GoalOutcome.Stopped();
                 // Under an interactive-only plan, nothing runs without the user: a queue task not at all, a /goal one round at
                 // a time (each reply of the user's takes it one round further).
                 if ((auto || kickedOff) && InteractiveOnlyRoute(vm) is { } interactive)
@@ -659,7 +673,7 @@ public sealed partial class AgentHost
                 try
                 {
                     // The first round looks up notes about the goal (or the user's answer); later ones don't.
-                    var result = await TurnAsync(vm, modelText, displayText, kickedOff ? [] : attachments ?? [], ct,
+                    var result = await TurnAsync(vm, generation, modelText, displayText, kickedOff ? [] : attachments ?? [], ct,
                         kickedOff ? null : reply ?? goal);
                     if (auto && _queueSessions.TryGetValue(vm.Id, out var taskId))
                         Queue.RecordRound(taskId, round, result.Usage?.PromptTokens ?? 0, result.Usage?.CompletionTokens ?? 0);
@@ -780,13 +794,15 @@ public sealed partial class AgentHost
         }
         finally
         {
-            KeepAwake.End(awake);
-            // Queue turns run outside RunTurnAsync, so clean up the same flags it does.
-            vm.Goal = null;
-            vm.Activity = null;
-            vm.Retry = null;
-            vm.ClearReasoning();
-            vm.EndStreaming();
+            // Queue turns run outside RunTurnAsync, so clean up the same flags it does (only while the run is still the chat's).
+            if (IsCurrentRun(vm, generation))
+            {
+                vm.Goal = null;
+                vm.Activity = null;
+                vm.Retry = null;
+                vm.ClearReasoning();
+                vm.EndStreaming();
+            }
         }
 
         void Notice(string text, bool error = false)
@@ -1002,48 +1018,6 @@ public sealed partial class AgentHost
         var fresh = new VaultGrants();
         _vaultGrants[sessionId] = fresh;
         return fresh;
-    }
-}
-
-/// <summary>Keeps Windows from going to sleep while unattended work runs (a goal, a task list).
-/// Counted: the PC may sleep again once every holder has let go. UI thread only — the execution state
-/// belongs to the thread that set it, and the UI thread lives as long as the app.</summary>
-internal static class KeepAwake
-{
-    private static int _holders;
-
-    [Flags]
-    private enum ExecutionState : uint
-    {
-        SystemRequired = 0x00000001,
-        Continuous = 0x80000000,
-    }
-
-    [DllImport("kernel32.dll")]
-    private static extern ExecutionState SetThreadExecutionState(ExecutionState flags);
-
-    public static object Begin()
-    {
-        if (_holders++ == 0) Set(ExecutionState.Continuous | ExecutionState.SystemRequired);
-        return new object();
-    }
-
-    public static void End(object token)
-    {
-        if (_holders == 0) return;
-        if (--_holders == 0) Set(ExecutionState.Continuous);
-    }
-
-    private static void Set(ExecutionState state)
-    {
-        try
-        {
-            SetThreadExecutionState(state);
-        }
-        catch (Exception)
-        {
-            // Not fatal: the work just doesn't hold off sleep.
-        }
     }
 }
 
