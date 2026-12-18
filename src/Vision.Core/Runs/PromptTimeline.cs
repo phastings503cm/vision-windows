@@ -143,11 +143,15 @@ public sealed class PromptRecord
     public DateTimeOffset? EntryAt { get; set; }
     /// <summary>Reconstructed from a transcript written before the timeline existed.</summary>
     public bool Backfilled { get; set; }
+    /// <summary>The pictures and files the prompt carried, as its message's badges (with where each is kept), so a prompt
+    /// recalled from another chat brings them back as lines. Empty for a prompt that carried none (and older files).</summary>
+    public List<AttachmentBadge> Attachments { get; set; } = [];
 
     public PromptRecord Clone()
     {
         var copy = (PromptRecord)MemberwiseClone();
         copy.Evidence = [.. Evidence];
+        copy.Attachments = [.. Attachments];
         return copy;
     }
 
@@ -570,6 +574,7 @@ public sealed class PromptTimelineStore
         Put("turnID", r.TurnId);
         Put("entryText", r.EntryText);
         Put("entryAt", r.EntryAt is { } e2 ? Iso(e2) : null);
+        Put("attachments", r.Attachments.Count == 0 ? null : EncodeAttachments(r.Attachments));
         var json = new JsonObject();
         foreach (var (key, value) in o) json[key] = value;
         return json;
@@ -617,6 +622,7 @@ public sealed class PromptTimelineStore
                 EntryAt = Date(o, "entryAt"),
                 Backfilled = o["backfilled"] is JsonValue b && b.TryGetValue<bool>(out var flag) && flag,
             };
+            record.Attachments = DecodeAttachments(o["attachments"]);
             if (o["evidence"] is JsonArray evidence)
             {
                 foreach (var item in evidence.OfType<JsonObject>())
@@ -626,6 +632,37 @@ public sealed class PromptTimelineStore
                 }
             }
             output.Add(record);
+        }
+        return output;
+    }
+
+    /// <summary>A record's attachments: <c>[{"name", "label", "image", "stored"?, "preview"?, "kept"?}]</c>, sorted keys.</summary>
+    private static JsonArray EncodeAttachments(IEnumerable<AttachmentBadge> badges) =>
+        new(badges.Select(b =>
+        {
+            var item = new JsonObject { ["image"] = b.Image };
+            if (b.Kept is { } kept) item["kept"] = kept;
+            item["label"] = b.Label;
+            item["name"] = b.Name;
+            if (b.Preview is { } preview) item["preview"] = preview;
+            if (b.Stored is { } stored) item["stored"] = stored;
+            return (JsonNode)item;
+        }).ToArray());
+
+    /// <summary>The attachments a record names; a key missing or of another shape reads as none.</summary>
+    private static List<AttachmentBadge> DecodeAttachments(JsonNode? node)
+    {
+        if (node is not JsonArray array) return [];
+        var output = new List<AttachmentBadge>();
+        foreach (var item in array.OfType<JsonObject>())
+        {
+            if (Str(item, "name") is not { } name) continue;
+            output.Add(new AttachmentBadge(name, Str(item, "label") ?? "",
+                item["image"] is JsonValue image && image.TryGetValue<bool>(out var isImage) && isImage, Str(item, "stored"))
+            {
+                Preview = Str(item, "preview"),
+                Kept = Str(item, "kept"),
+            });
         }
         return output;
     }
