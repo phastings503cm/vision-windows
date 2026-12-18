@@ -434,4 +434,33 @@ public sealed class GuardianServiceTests : IDisposable
             await Task.Delay(50);
         }
     });
+
+    /// <summary>Settings › Guardian's skill deposit and take do their file work off the UI thread and still send and write every
+    /// skill (Vision for macOS 46e9917: testDepositReadsEachSkillFolder).</summary>
+    [Fact]
+    public void ADepositSendsEachSkillAndATakeWritesThem() => UiThread.Run(async () =>
+    {
+        var (_, host, guardian, fake) = Make();
+        Assert.True(await guardian.SignInAsync("https://guardian.example.test/", "pat@503cm.com", "pw"));
+        var deploy = Path.Combine(host.SkillLocations.UserSkills, "deploy");
+        Directory.CreateDirectory(deploy);
+        File.WriteAllText(Path.Combine(deploy, "SKILL.md"), "---\nname: deploy\ndescription: Ship it\n---\nSteps");
+        fake.Override = (method, path, _) => (method, path) switch
+        {
+            ("POST", "/api/harness/skills") => FakeGuardian.Json("""{"ok":true}"""),
+            ("GET", "/api/harness/skills") => FakeGuardian.Json(
+                """{"skills":[{"name":"review","description":"Review it","files":{"SKILL.md":"---\nname: review\ndescription: Review it\n---\nLook","ref/a.md":"y"}}]}"""),
+            _ => null,
+        };
+
+        await guardian.DepositSkillsAsync();
+        List<string> sent;
+        lock (fake.Requests) sent = fake.Requests.Where(r => r is { Method: "POST", Path: "/api/harness/skills" }).Select(r => r.Body).ToList();
+        Assert.Contains("deploy", Assert.Single(sent));
+        Assert.StartsWith("Deposited 1 skill", guardian.Status);
+
+        await guardian.TakeSkillsAsync(replace: false);
+        Assert.Equal("y", File.ReadAllText(Path.Combine(host.SkillLocations.UserSkills, "review", "ref", "a.md")));
+        Assert.StartsWith("Took 1 skill", guardian.Status);
+    });
 }
