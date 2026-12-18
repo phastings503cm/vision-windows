@@ -221,7 +221,8 @@ public sealed class TurnRecorder
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The turn just can't be rewound later.
+            // The turn just can't be rewound later — and the app says so (CheckpointStore.WriteFailed).
+            _store.ReportWriteFailure(ex);
         }
     }
 
@@ -272,6 +273,7 @@ public sealed class TurnRecorder
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            _store.ReportWriteFailure(ex);
             return CheckpointStore.Hash(bytes);
         }
     }

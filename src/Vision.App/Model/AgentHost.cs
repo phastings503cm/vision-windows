@@ -120,6 +120,8 @@ public sealed partial class AgentHost : ObservableObject
         }
         RefreshDrafts();
         InitQueue();
+        // Saves that don't land are said in the banner, and chats that couldn't be read are named (AgentHost.SaveFailures.cs).
+        WatchSaves();
         // Run control: follow every chat's runs, and settle what the last launch left (AgentHost.RunControl.cs).
         InitRunControl();
         InitAgents(memory);
@@ -1915,6 +1917,8 @@ public sealed partial class AgentHost : ObservableObject
         // The PC may sleep again, and what waits in a turn reaches the disk before the app goes.
         StopWatchingKeepAwake();
         WaitForSteerWrites();
+        // The task list's and the Prompts timelines' last changes, gathered for a moment, reach the disk before the app goes.
+        FlushGatheredWrites();
     }
 
     private bool _shuttingDown;

@@ -94,7 +94,11 @@ public sealed partial class ConversationLog
                 try
                 {
                     var stored = JsonSerializer.Deserialize<SessionFile>(File.ReadAllText(file), Json);
-                    if (stored?.Session is null) continue;
+                    if (stored?.Session is null)
+                    {
+                        _unreadable.Add(file);
+                        continue;
+                    }
                     _rows[stored.Session.Id] = stored.Session;
                     _items[stored.Session.Id] = (stored.Items ?? [])
                         .Select(i => new LogItemRow(stored.Session.Id, i.Seq, i.Kind, i.Text, i.ToolName, i.ArgSummary,
@@ -111,7 +115,8 @@ public sealed partial class ConversationLog
                 }
                 catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
                 {
-                    // A damaged file is skipped, not fatal.
+                    // A damaged file is skipped, not fatal — and named at launch (ConversationLog.Health.cs).
+                    _unreadable.Add(file);
                 }
             }
         }

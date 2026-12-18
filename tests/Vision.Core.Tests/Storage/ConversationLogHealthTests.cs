@@ -1,12 +1,31 @@
 namespace Vision.Core.Tests;
 
-/// <summary>Vision for macOS 0.23's chat-log health: a chat that was deleted keeps nothing, even when a turn that ends after the
+/// <summary>Vision for macOS 0.23's chat-log health: a chat file that can't be read is skipped, left as it is, and named (so the
+/// app can say which chats aren't in the sidebar); a chat that was deleted keeps nothing, even when a turn that ends after the
 /// delete records a row for it (ConversationLogDiskTests.testARowRecordedAfterDeleteKeepsNothing).</summary>
 public sealed class ConversationLogHealthTests : IDisposable
 {
     private readonly TempDirectory _dir = new("vision-log-health");
 
     public void Dispose() => _dir.Dispose();
+
+    [Fact]
+    public void CorruptFilesAreSkippedLeftAsTheyAreAndNamed()
+    {
+        var log = new ConversationLog(_dir.Path);
+        log.Upsert("good", null, "fine", null);
+        log.RecordItem("good", "user", "hello");
+        File.WriteAllText(_dir["bad.json"], "{ this is not json");
+        File.WriteAllText(_dir["empty.json"], "{}");
+        File.WriteAllText(_dir["notes.txt"], "ignored");
+
+        var reloaded = new ConversationLog(_dir.Path);
+        Assert.Equal("good", Assert.Single(reloaded.List()).Id);
+        Assert.Equal(["bad.json", "empty.json"], reloaded.UnreadableFiles.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.All(reloaded.UnreadableFiles, f => Assert.Equal(_dir.Path, Path.GetDirectoryName(f)));
+        Assert.Equal("{ this is not json", File.ReadAllText(_dir["bad.json"])); // untouched
+        Assert.Empty(log.UnreadableFiles);
+    }
 
     [Fact]
     public void ARowRecordedAfterDeleteKeepsNothing()

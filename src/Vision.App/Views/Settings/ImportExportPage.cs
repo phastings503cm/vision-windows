@@ -93,6 +93,8 @@ public sealed class ImportExportPage : UserControl
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         try
         {
+            // Changes gathered for a moment (the task list, the Prompts timelines) go in the backup too.
+            _model.Host.FlushGatheredWrites();
             var manifest = BackupExport.ExportEverything(dialog.FolderName);
             var folder = manifest.ZippedPath is { } zip ? Path.GetDirectoryName(zip)! : dialog.FolderName;
             var sections = string.Join("\n", manifest.Sections.Where(s => s.Files > 0)
