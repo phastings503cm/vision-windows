@@ -222,6 +222,103 @@ public sealed class GoalRecallTests
     }
 
     [Fact]
+    public void AGoalThatFailedSaysWhy()
+    {
+        var progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal upload the build"),
+            ("assistant", "Uploading."),
+            ("error", "Round 1 failed: Model error: 500\nThe goal carries on — trying again in 2s (1 of 4 retries)."),
+            ("user", "↻ round 2: recover and keep going"),
+            ("error", "Model error: 500")));
+
+        Assert.NotNull(progress);
+        Assert.Equal(GoalEnd.Failed, progress.End);
+        Assert.Equal(2, progress.Rounds);
+        Assert.Contains("500", progress.Reason);
+        Assert.Contains("failed on an error: Model error: 500", GoalRecall.ResumeMessage(progress));
+        Assert.Equal("↩ Resuming the goal “upload the build” where it failed on an error — round 3.", GoalRecall.Notice(progress));
+        Assert.Equal("Failed after 2 rounds", GoalRecall.ProgressLine(progress));
+
+        // Only the first 300 characters of a long error go back to the model.
+        var lengthy = GoalRecall.Find(Rows(("user", "🎯 /goal g"), ("error", "Model error: " + new string('x', 1000))));
+        Assert.Equal(GoalRecall.ReasonChars, lengthy?.Reason?.Length);
+    }
+
+    [Fact]
+    public void AnErrorTheRunWentOnAfterDidNotEndIt()
+    {
+        var progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal tidy the docs"),
+            ("error", "Couldn't reach the worktree's folder."),
+            ("assistant", "Carrying on in the main folder.")));
+        Assert.Equal(GoalEnd.Interrupted, progress?.End);
+        Assert.Null(progress?.Reason);
+    }
+
+    [Fact]
+    public void APausedGoalCarriesItsQuestion()
+    {
+        var progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal deploy"),
+            ("assistant", "Ready to deploy."),
+            ("notice", "⏸ Goal paused — the agent needs you: which region, eu-west-1 or us-east-1?\nReply here and it carries on by itself (or send `/goal stop` to drop it).")));
+
+        Assert.Equal(GoalEnd.Paused, progress?.End);
+        Assert.Equal("which region, eu-west-1 or us-east-1?", progress?.Reason);
+        var message = GoalRecall.ResumeMessage(progress!);
+        Assert.Contains("after it paused: which region, eu-west-1 or us-east-1? You worked on it for 1 round", message);
+
+        var circles = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal fix it"),
+            ("notice", "⏸ Goal paused — the agent was going in circles.\nReply with a new direction and it carries on (or send `/goal stop` to drop it).")));
+        Assert.Equal("the agent was going in circles", circles?.Reason);
+    }
+
+    [Fact]
+    public void ProgressLineReadsLikeTheMac()
+    {
+        // GoalCheckpointTests.testARunningCheckpointReadsAsAQuitOrCrash
+        Assert.Equal("Interrupted after 1 round", GoalRecall.ProgressLine(new GoalProgress("g", 1, [], null, GoalEnd.Interrupted)));
+        Assert.Equal("Paused after 2 rounds · 1 of 1 steps done",
+            GoalRecall.ProgressLine(new GoalProgress("g", 2, [new("1", "x", TodoStatus.Completed)], null, GoalEnd.Paused, "need the API key")));
+        Assert.Equal("Interrupted after 3 rounds · 1 of 2 steps done",
+            GoalRecall.ProgressLine(new GoalProgress("g", 3, [new("1", "a", TodoStatus.Completed), new("2", "b", TodoStatus.Pending)], null,
+                GoalEnd.Interrupted)));
+        Assert.Equal("Stopped after 4 rounds", GoalRecall.ProgressLine(new GoalProgress("g", 4, [], null, GoalEnd.Stopped)));
+        Assert.Equal("Dropped after 1 round", GoalRecall.ProgressLine(new GoalProgress("g", 1, [], null, GoalEnd.Dropped)));
+    }
+
+    [Fact]
+    public void AForgottenGoalIsNotResumable()
+    {
+        Assert.Null(GoalRecall.Find(Rows(
+            ("user", "🎯 /goal x"),
+            ("notice", "Stopped. The goal was not finished — send `/goal-resume` (or press Resume Goal) to carry on from where it stopped."),
+            ("notice", "Goal forgotten: x"))));
+        // …nor is a resumed run of it, whose start lies before the forgotten notice.
+        Assert.Null(GoalRecall.Find(Rows(
+            ("user", "🎯 /goal x"),
+            ("notice", "Goal forgotten: x"),
+            ("user", "hello"))));
+        // A goal started after it is its own.
+        Assert.Equal("y", GoalRecall.Find(Rows(
+            ("user", "🎯 /goal x"),
+            ("notice", "Goal forgotten: x"),
+            ("user", "🎯 /goal y"),
+            ("notice", "Stopped.")))?.Goal);
+    }
+
+    [Fact]
+    public void AForceStoppedGoalReadsAsStopped()
+    {
+        var progress = GoalRecall.Find(Rows(
+            ("user", "🎯 /goal x"),
+            ("assistant", "Working."),
+            ("notice", "Force-stopped. Whatever was stuck may still finish in the background; nothing it does now reaches this chat.")));
+        Assert.Equal(GoalEnd.Stopped, progress?.End);
+    }
+
+    [Fact]
     public void TheLastReplyIsCapped()
     {
         var progress = GoalRecall.Find(Rows(("user", "🎯 /goal long"), ("assistant", new string('a', 5000) + "END")));

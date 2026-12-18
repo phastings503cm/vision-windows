@@ -192,6 +192,7 @@ public partial class ChatView : UserControl
         UpdateSkillsButton();
         UpdateSpark();
         UpdateGoal();
+        UpdateGoalResume();
         UpdateBackgroundBar();
         UpdateRunningTool();
         UpdateGauge();
@@ -207,6 +208,7 @@ public partial class ChatView : UserControl
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
+        OnGoalResumeChanged(e.PropertyName);
         switch (e.PropertyName)
         {
             case nameof(SessionVM.Running):

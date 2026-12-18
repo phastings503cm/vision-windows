@@ -824,9 +824,10 @@ public sealed partial class AgentHost
         foreach (var entry in entries.Reverse())
         {
             if (entry is not MessageEntryVM message) continue;
-            // The latest goal already finished, or was dropped on purpose: nothing to resume.
+            // The latest goal already finished, or was dropped or forgotten on purpose: nothing to resume.
             if (message.Role == MessageRole.Notice
-                && (message.Text.StartsWith("✅ Goal complete", StringComparison.Ordinal) || message.Text.StartsWith("Dropped the goal", StringComparison.Ordinal)))
+                && (message.Text.StartsWith("✅ Goal complete", StringComparison.Ordinal) || message.Text.StartsWith("Dropped the goal", StringComparison.Ordinal)
+                    || message.Text.StartsWith(GoalRecall.ForgottenPrefix, StringComparison.Ordinal)))
                 return null;
             if (message.Role != MessageRole.User) continue;
             foreach (var prefix in new[] { "🎯 /goal (resuming) ", "🎯 /goal " })
@@ -851,6 +852,7 @@ public sealed partial class AgentHost
             if (message.Text.StartsWith("⏸ Goal paused", StringComparison.Ordinal)) return LastGoalIn(entries.Take(i));
             if (message.Text.StartsWith("✅ Goal complete", StringComparison.Ordinal)
                 || message.Text.StartsWith("Dropped the goal", StringComparison.Ordinal)
+                || message.Text.StartsWith(GoalRecall.ForgottenPrefix, StringComparison.Ordinal)
                 || message.Text.StartsWith("Stopped.", StringComparison.Ordinal))
                 return null;
         }

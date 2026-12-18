@@ -155,7 +155,7 @@ public sealed class PlanPanel : UserControl
         // Streaming text changes constantly; the plan only cares about these.
         if (e.PropertyName is nameof(SessionVM.Todos) or nameof(SessionVM.Goal) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Running)
             or nameof(SessionVM.Activity) or nameof(SessionVM.Outline) or nameof(SessionVM.ProposedPlan) or nameof(SessionVM.Retry)
-            or nameof(SessionVM.Title))
+            or nameof(SessionVM.Title) or nameof(SessionVM.ResumableGoal))
             QueueRefresh();
     }
 
@@ -223,6 +223,13 @@ public sealed class PlanPanel : UserControl
         {
             _body.Children.Add(Section("Goal"));
             _body.Children.Add(GoalCard(goal));
+            anything = true;
+        }
+        else if (vm.ResumableGoal is { End: not GoalEnd.Dropped } unfinished)
+        {
+            // The chat's last goal didn't finish: how far it got, and Resume Goal (not while the chat works on something else).
+            _body.Children.Add(Section("Goal"));
+            _body.Children.Add(UnfinishedGoalCard(vm, unfinished));
             anything = true;
         }
         if (steps.Count > 0)
@@ -371,6 +378,40 @@ public sealed class PlanPanel : UserControl
         text.TextTrimming = TextTrimming.CharacterEllipsis;
         text.ToolTip = goal.Text;
         panel.Children.Add(text);
+        return Card(panel);
+    }
+
+    /// <summary>A goal that stopped before it was done (stopped, paused, failed, or cut off by a restart): "Not finished", the goal,
+    /// how far it got, and Resume Goal (which sends /goal-resume).</summary>
+    private UIElement UnfinishedGoalCard(SessionVM vm, GoalProgress progress)
+    {
+        var panel = new StackPanel();
+        var head = new DockPanel();
+        var glyph = Ui.Glyph(Icons.Pause, 12, "SystemFillColorCautionBrush");
+        glyph.Margin = new Thickness(0, 0, 8, 0);
+        head.Children.Add(glyph);
+        head.Children.Add(Ui.Text("Not finished — send /goal-resume to pick it back up", 12.5, FontWeights.SemiBold));
+        panel.Children.Add(head);
+        var text = Ui.Text(progress.Goal, 12, brushKey: "TextFillColorSecondaryBrush");
+        text.MaxHeight = 64;
+        text.Margin = new Thickness(0, 4, 0, 0);
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.ToolTip = progress.Goal;
+        panel.Children.Add(text);
+        var line = Ui.Text(GoalRecall.ProgressLine(progress), 11, brushKey: "TextFillColorTertiaryBrush");
+        line.Margin = new Thickness(0, 4, 0, 0);
+        panel.Children.Add(line);
+        var resume = Ui.Button("Resume Goal", () =>
+        {
+            if (!vm.Running) Host.Send("/goal-resume", vm.Id);
+        }, tooltip: AgentHost.ResumeGoalTooltip);
+        resume.Padding = new Thickness(10, 3, 10, 3);
+        resume.MinWidth = 0;
+        resume.FontSize = 12;
+        resume.HorizontalAlignment = HorizontalAlignment.Left;
+        resume.Margin = new Thickness(0, 8, 0, 0);
+        resume.IsEnabled = !vm.Running;
+        panel.Children.Add(resume);
         return Card(panel);
     }
 
