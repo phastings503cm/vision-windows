@@ -194,7 +194,9 @@ public sealed class TrayIcon : IDisposable
         Shell_NotifyIcon(NimModify, ref data);
     }
 
-    /// <summary>A native menu at (<paramref name="x"/>, <paramref name="y"/>); the chosen item runs after it closes.</summary>
+    /// <summary>A native menu at (<paramref name="x"/>, <paramref name="y"/>); the chosen item runs after it closes, once this
+    /// window's message is over (Quit closes the window, which disposes this one, and a question runs a message loop of its
+    /// own).</summary>
     public void ShowMenu(IReadOnlyList<TrayMenuItem> items, int x, int y)
     {
         var menu = CreatePopupMenu();
@@ -212,7 +214,7 @@ public sealed class TrayIcon : IDisposable
             SetForegroundWindow(Handle);
             var chosen = TrackPopupMenuEx(menu, TpmReturnCmd | TpmRightButton | TpmNoNotify, x, y, Handle, IntPtr.Zero);
             PostMessage(Handle, WmNull, IntPtr.Zero, IntPtr.Zero);
-            if (chosen > 0 && chosen <= items.Count && items[chosen - 1] is { Enabled: true, Run: { } run }) run();
+            if (chosen > 0 && chosen <= items.Count && items[chosen - 1] is { Enabled: true, Run: { } run }) _window.Dispatcher.BeginInvoke(run);
         }
         finally
         {

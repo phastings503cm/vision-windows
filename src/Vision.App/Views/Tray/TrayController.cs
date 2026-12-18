@@ -55,6 +55,9 @@ public sealed class TrayController : IDisposable, ILauncherHost
         var controller = new TrayController(model, window, withIcon: true);
         Current = controller;
         window.Closed += (_, _) => controller.Dispose();
+        // Signing out, shutting down, or an installer closing Vision: the window closes for good then, whatever "Keep running in
+        // the notification area" says.
+        if (System.Windows.Application.Current is { } app) app.SessionEnding += (_, _) => window.NoteSessionEnding();
         return controller;
     }
 

@@ -17,11 +17,36 @@ public partial class MainWindow : ITrayWindow
     /// <summary>File › Exit or the tray's Quit is closing the window: it quits rather than hiding in the notification area.</summary>
     private bool _quitRequested;
 
+    /// <summary>Windows is signing out or shutting down, or an installer is closing Vision: the window closes for good (WPF closes
+    /// it whatever Closing says), so it must not hide or say "still running" on its way out.</summary>
+    private bool _sessionEnding;
+
+    /// <summary>The session is ending (Application.SessionEnding, hooked by the tray): the X quits from now on.</summary>
+    internal void NoteSessionEnding() => _sessionEnding = true;
+
+    /// <summary>The window forward — unless it is closing: while its quit question is open WPF allows no Show (nor a second Close),
+    /// and that question is what is in front. False then. The tray, its launcher and links come here, and any of them can be used
+    /// while that question waits.</summary>
+    private bool TryBringToFront()
+    {
+        try
+        {
+            BringToFront();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    void ITrayWindow.BringToFront() => TryBringToFront();
+
     /// <summary>"What is Vision working on" (the tray icon, a vision://status link): the window forward with the activity menu
     /// open.</summary>
     public void ShowActivity()
     {
-        BringToFront();
+        if (!TryBringToFront()) return;
         // Once the window has the focus: a popup opened while it is still coming forward closes again.
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
@@ -34,7 +59,7 @@ public partial class MainWindow : ITrayWindow
     public void ShowActiveAgents()
     {
         if (Sidebar.Visibility != Visibility.Visible) ToggleSidebar();
-        BringToFront();
+        if (!TryBringToFront()) return;
         Sidebar.ActiveAgents?.Refresh();
     }
 
@@ -45,7 +70,8 @@ public partial class MainWindow : ITrayWindow
         _quitRequested = true;
         try
         {
-            BringToFront();
+            // Already closing: the question it is asking decides.
+            if (!TryBringToFront()) return;
             Close();
         }
         finally
@@ -59,7 +85,8 @@ public partial class MainWindow : ITrayWindow
     /// quitting, and the first time say where Vision went. True when it was hidden (the close is cancelled).</summary>
     private bool HideInsteadOfClosing()
     {
-        if (!TrayClosing.Hides(Model.Config.KeepRunningInTray, TrayController.Current?.IconShown == true, _quitRequested)) return false;
+        if (!TrayClosing.Hides(Model.Config.KeepRunningInTray, TrayController.Current?.IconShown == true, _quitRequested || _sessionEnding))
+            return false;
         SavePlacement();
         Hide();
         if (TrayClosing.SaysStillRunning(Model.Config))
