@@ -482,12 +482,8 @@ public partial class ChatView : UserControl
     private void UpdateMeta()
     {
         if (_session is not { } session) return;
-        PresetGlyph.Text = Icons.ForPreset(session.Preset);
-        PresetText.Text = session.Preset.Label();
-        var fullAccess = session.Preset == PermissionPreset.FullAccess;
-        PresetGlyph.SetResourceReference(TextBlock.ForegroundProperty, fullAccess ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        PresetText.SetResourceReference(TextBlock.ForegroundProperty, fullAccess ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        PresetInfo.ToolTip = session.Preset.Detail();
+        // The preset as an icon (ChatView.ConversationLook.cs): its name and what it means are on hover.
+        UpdatePresetIcon(session.Preset);
 
         // This chat's own model: another chat (another project) may be on another one at the same time.
         var route = _model.Host.ChatRoute(session);
@@ -518,9 +514,6 @@ public partial class ChatView : UserControl
         ProjectInfo.Visibility = session.ProjectName is null ? Visibility.Collapsed : Visibility.Visible;
         ProjectText.Text = session.ProjectName ?? "";
         ProjectInfo.ToolTip = session.WorkspacePath;
-
-        UsageText.Text = session.LastUsage is { } usage ? $"{usage.PromptTokens:N0} in · {usage.CompletionTokens:N0} out" : "";
-        UsageText.Visibility = session.LastUsage is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateGauge()
@@ -541,7 +534,8 @@ public partial class ChatView : UserControl
         var free = Math.Max(0, limit - used);
         Gauge.ToolTip = GaugeText.ToolTip =
             $"{model}: {used:N0} of {limit:N0} tokens used — {free:N0} left. The window comes from {_model.Host.ContextSource(session)}.\n" +
-            $"Auto-compaction starts near {(int)(Vision.Core.Compaction.TriggerFraction * 100)}%; /compact compacts now.";
+            $"Auto-compaction starts near {(int)(Vision.Core.Compaction.TriggerFraction * 100)}%; /compact compacts now." +
+            LastTurnLine(session.LastUsage);
     }
 
     private void UpdateSkillsButton()

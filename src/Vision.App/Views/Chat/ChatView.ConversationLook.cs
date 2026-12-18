@@ -2,6 +2,7 @@ using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Vision.App.Infrastructure;
 using Vision.App.Model;
 using Vision.Core;
 
@@ -101,6 +102,34 @@ public partial class ChatView
     {
         if (_session is { } session) _model.ShowPrompts(session);
     }
+
+    // MARK: The composer row (Vision for macOS 0.23)
+
+    /// <summary>The permission preset as an icon: secondary for the usual Workspace write, the accent for Plan only, red for Full
+    /// access; "Workspace write: Reads anywhere…" on hover, and "Permissions: Workspace write" to a screen reader.</summary>
+    private void UpdatePresetIcon(PermissionPreset preset)
+    {
+        PresetGlyph.Text = Icons.ForPreset(preset);
+        PresetGlyph.SetResourceReference(TextBlock.ForegroundProperty, PresetTint(preset));
+        PresetInfo.ToolTip = PresetToolTip(preset);
+        System.Windows.Automation.AutomationProperties.SetName(PresetInfo, PresetAccessibleName(preset));
+    }
+
+    internal static string PresetTint(PermissionPreset preset) => preset switch
+    {
+        PermissionPreset.FullAccess => "SystemFillColorCriticalBrush",
+        PermissionPreset.Plan => "AccentTextFillColorPrimaryBrush",
+        _ => "TextFillColorSecondaryBrush",
+    };
+
+    internal static string PresetToolTip(PermissionPreset preset) => $"{preset.Label()}: {preset.Detail()}";
+
+    internal static string PresetAccessibleName(PermissionPreset preset) => $"Permissions: {preset.Label()}";
+
+    /// <summary>The context meter's tooltip ends with the last turn's tokens (they used to sit in the row):
+    /// "Last turn: 12,345 tokens in · 678 out."</summary>
+    internal static string LastTurnLine(LlmUsage? usage) =>
+        usage is { } u ? $"\nLast turn: {u.PromptTokens:N0} tokens in · {u.CompletionTokens:N0} out." : "";
 
     // MARK: Self-test
 
