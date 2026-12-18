@@ -1,6 +1,7 @@
 namespace Vision.Core.Tests;
 
-/// <summary>The vault window's search (the Mac's 22e326e): sorted once, search text built once, filtering only per keystroke.</summary>
+/// <summary>The vault window's search (the Mac's 22e326e): sorted once, search text built once, filtering only per keystroke —
+/// and the live code's ticks on whole seconds (0a02779).</summary>
 public sealed class VaultSearchTests : IDisposable
 {
     private readonly TempDirectory _dir = new("vision-vault-search");
@@ -47,5 +48,18 @@ public sealed class VaultSearchTests : IDisposable
         var vault = Vault();
         var sorted = vault.All;
         Assert.Same(sorted, CredentialVault.Filter(sorted, sorted.Select(e => e.Haystack).ToList(), "   "));
+    }
+
+    [Theory]
+    [InlineData(0, 1005)]
+    [InlineData(1, 1004)]
+    [InlineData(500, 505)]
+    [InlineData(999, 6)]
+    public void ALiveCodeTicksJustAfterEachWholeSecond(int millisecond, int expected)
+    {
+        var now = new DateTimeOffset(2026, 12, 17, 10, 0, 29, millisecond, TimeSpan.Zero);
+        var wait = CodeTicks.UntilNextSecond(now);
+        Assert.Equal(expected, wait.TotalMilliseconds);
+        Assert.Equal(CodeTicks.MarginMilliseconds, (now + wait).Millisecond);
     }
 }

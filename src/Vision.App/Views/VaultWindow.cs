@@ -360,8 +360,12 @@ public sealed class VaultWindow : Window
 
     private void Delete(VaultEntry entry)
     {
-        if (!Dialog.Confirm($"Delete {entry.Name}?",
-                $"The value is removed from the vault. Anything that writes {entry.Placeholder} will stop working.", "Delete", destructive: true))
+        // A one-time code's setup key is usually nowhere else: deleting it can lock the account's two-factor sign-in.
+        var (title, message) = entry.Kind == VaultKind.OneTimeCode
+            ? ($"Delete the one-time code {entry.Name}?",
+               "The setup key is deleted from the vault. Unless another authenticator has it, you won't be able to make codes for this account any more.")
+            : ($"Delete {entry.Name}?", $"The value is removed from the vault. Anything that writes {entry.Placeholder} will stop working.");
+        if (!Dialog.Confirm(title, message, "Delete", destructive: true))
             return;
         try
         {
@@ -518,7 +522,18 @@ public sealed class VaultWindow : Window
                 return;
             }
             if (!await _window.UnlockAsync()) return;
-            _codeTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Normal, (_, _) => ShowCode(), Dispatcher);
+            if (_codeTimer is null)
+            {
+                var timer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
+                timer.Tick += (_, _) =>
+                {
+                    // Each tick lands just after a whole second, so the code changes the moment its period ends.
+                    timer.Interval = CodeTicks.UntilNextSecond(DateTimeOffset.UtcNow);
+                    ShowCode();
+                };
+                _codeTimer = timer;
+            }
+            _codeTimer.Interval = CodeTicks.UntilNextSecond(DateTimeOffset.UtcNow);
             _codeTimer.Start();
             ShowCode();
         }
