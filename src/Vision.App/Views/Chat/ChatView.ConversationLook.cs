@@ -81,9 +81,31 @@ public partial class ChatView
         if ((sender as FrameworkElement)?.DataContext is ToolRunRow line) line.IsExpanded = !line.IsExpanded;
     }
 
+    private void InitConversationLook()
+    {
+        // The turn footer leaves Review out while the Changed Files panel is open (it says it all).
+        _files.ReviewOffered = !_model.ChangedFilesShown;
+        _model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppModel.ChangedFilesShown)) _files.ReviewOffered = !_model.ChangedFilesShown;
+        };
+    }
+
+    // MARK: The turn footer: "4 files changed › · Review · 12 prompts ›"
+
+    private void TurnFiles_Click(object sender, RoutedEventArgs e) => _files.FilesOpen = !_files.FilesOpen;
+
+    private void TurnReview_Click(object sender, RoutedEventArgs e) => _model.ShowChangedFiles();
+
+    private void TurnPrompts_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is { } session) _model.ShowPrompts(session);
+    }
+
     // MARK: Self-test
 
     internal ToolRunFolder? SelfTestFolder => _folder;
+    internal TurnFooter SelfTestTurnFooter => _files;
 }
 
 // MARK: - The working line (Vision for macOS 0.23)

@@ -35,7 +35,7 @@ public partial class ChatView : UserControl
     private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
-    private readonly FilesFooter _files = new();
+    private readonly TurnFooter _files = new();
     private IReadOnlyList<Skill> _slashSkills = [];
     private int _slashSkillsRevision = -1;
     private readonly DispatcherTimer _gaugeTimer;
@@ -120,6 +120,7 @@ public partial class ChatView : UserControl
         InitWorktreeBar();
         InitVoice();
         InitComposer();
+        InitConversationLook();
     }
 
     // MARK: - Session
@@ -1617,50 +1618,5 @@ public sealed partial class ThinkingFooter : ObservableObject
         else Headline = "Working…" + session.QuietSuffix(DateTimeOffset.Now);
         var reasoning = session.Reasoning;
         Tail = reasoning.Length == 0 ? null : TextUtil.Suffix(reasoning, 400).Replace('\n', ' ').Trim();
-    }
-}
-
-/// <summary>The "Files changed" chips at the end of the transcript.</summary>
-public sealed partial class FilesFooter : ObservableObject
-{
-    private SessionVM? _session;
-
-    public ObservableCollection<ChangedFileChip> Files { get; } = [];
-    [ObservableProperty] private bool _isVisible;
-
-    public SessionVM? Session
-    {
-        get => _session;
-        set
-        {
-            if (_session is not null) _session.ChangedFiles.CollectionChanged -= OnChanged;
-            _session = value;
-            if (_session is not null) _session.ChangedFiles.CollectionChanged += OnChanged;
-            Rebuild();
-        }
-    }
-
-    private void OnChanged(object? sender, NotifyCollectionChangedEventArgs e) => Rebuild();
-
-    private void Rebuild()
-    {
-        Files.Clear();
-        if (_session is { } session)
-        {
-            foreach (var change in session.ChangedFiles)
-            {
-                var name = session.WorkspacePath is { } root && change.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
-                    ? Path.GetRelativePath(root, change.Path)
-                    : Path.GetFileName(change.Path);
-                var (key, fallback, label) = change.Kind switch
-                {
-                    FileChangeKind.Created => ("SystemFillColorSuccessBrush", Colors.SeaGreen, "created"),
-                    FileChangeKind.Deleted => ("SystemFillColorCriticalBrush", Colors.IndianRed, "deleted"),
-                    _ => ("SystemFillColorCautionBrush", Colors.DarkOrange, "modified"),
-                };
-                Files.Add(new ChangedFileChip(change.Path, name, ThemeService.Brush(key, fallback), $"{change.Path} — {label}"));
-            }
-        }
-        IsVisible = Files.Count > 0;
     }
 }

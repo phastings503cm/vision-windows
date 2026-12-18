@@ -573,12 +573,45 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- Files this session's tools touched. -->
-        <DataTemplate DataType="{x:Type chat:FilesFooter}">
+        <!-- Under a finished turn, one quiet line (TurnFooter): "4 files changed › · Review · 12 prompts ›". The files open as
+             chips under it; Review opens the Changed Files panel; the prompts open the Prompts panel. -->
+        <DataTemplate DataType="{x:Type chat:TurnFooter}">
             <StackPanel Margin="28,0,0,14" Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
-                <TextBlock Text="Files changed" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Margin="0,0,0,6" />
-                <ItemsControl ItemsSource="{Binding Files}">
+                <StackPanel Orientation="Horizontal">
+                    <Button Style="{StaticResource SubtleButton}" Padding="4,1" Margin="-4,0,0,0" Click="TurnFiles_Click"
+                            ToolTip="{Binding FilesToolTip}" AutomationProperties.Name="{Binding FilesLabel}"
+                            Visibility="{Binding HasFiles, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Page}" Margin="0,0,5,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{Binding FilesLabel}" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FilesChevron" Style="{StaticResource Glyph}" FontSize="8" Text="{x:Static infra:Icons.ChevronRight}"
+                                       Margin="5,1,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="·" Style="{StaticResource MetaText}" Margin="2,0" VerticalAlignment="Center"
+                               Visibility="{Binding ShowsReview, Converter={StaticResource BoolToVisibility}}" />
+                    <Button Style="{StaticResource SubtleButton}" Padding="4,1" Click="TurnReview_Click" ToolTip="{x:Static chat:TurnFooter.ReviewToolTip}"
+                            AutomationProperties.Name="Review the changed files"
+                            Visibility="{Binding ShowsReview, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="Review" FontSize="{StaticResource MetaFontSize}" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    </Button>
+                    <TextBlock Text="·" Style="{StaticResource MetaText}" Margin="2,0" VerticalAlignment="Center"
+                               Visibility="{Binding ShowsPromptsSeparator, Converter={StaticResource BoolToVisibility}}" />
+                    <Button Style="{StaticResource SubtleButton}" Padding="4,1" Click="TurnPrompts_Click" ToolTip="{x:Static chat:TurnFooter.PromptsToolTip}"
+                            AutomationProperties.Name="{Binding PromptsLabel}"
+                            Visibility="{Binding HasPrompts, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.History}" Margin="0,0,5,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{Binding PromptsLabel}" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="8" Text="{x:Static infra:Icons.ChevronRight}" Margin="5,1,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <!-- The files this chat's tools touched, as chips (each opens in the editor; right-click for more). -->
+                <ItemsControl ItemsSource="{Binding Files}" Margin="0,6,0,0" Visibility="{Binding ShowsChips, Converter={StaticResource BoolToVisibility}}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <WrapPanel />
@@ -599,7 +632,7 @@
                                 <Border Style="{StaticResource Chip}">
                                     <StackPanel Orientation="Horizontal">
                                         <Ellipse Width="7" Height="7" Fill="{Binding Tint}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" />
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11" />
                                     </StackPanel>
                                 </Border>
                             </Button>
@@ -607,6 +640,11 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding FilesOpen}" Value="True">
+                    <Setter TargetName="FilesChevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </UserControl.Resources>
 

@@ -122,6 +122,8 @@ public partial class MainWindow : Window
         InitWorktrees();
         // Voice input (Ctrl+Shift+Space) into the prompt or the focused box, Esc to stop, and the Session menu's voice items.
         InitVoice();
+        // The turn footer's Review and prompts links (MainWindow.ConversationLook.cs).
+        InitConversationLook();
     }
 
     // MARK: - State → chrome
