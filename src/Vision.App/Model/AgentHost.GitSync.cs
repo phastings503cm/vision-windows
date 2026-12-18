@@ -84,10 +84,12 @@ public sealed partial class AgentHost
             _gitSyncRunning.Add(key);
             _gitSyncAt[key] = DateTimeOffset.Now;
         }
+        // "Syncing with origin…" while the turn waits on git, so a slow fetch doesn't look stuck (AgentHost.GitSyncStatus.cs).
+        ShowSyncing(vm.Id);
         try
         {
             // Stop ends the sync at once (and never part-way through a rebase or merge); a stopped sync says nothing.
-            var report = await _git.CheckAsync(workspace, cancellationToken).ConfigureAwait(false);
+            var report = await (GitCheckForTesting ?? _git.CheckAsync)(workspace, cancellationToken).ConfigureAwait(false);
             // Nothing to say for the ordinary cases (not a repo, no remote, up to date).
             if (report.Notice is not { Length: > 0 } notice) return;
             cancellationToken.ThrowIfCancellationRequested();
@@ -115,6 +117,7 @@ public sealed partial class AgentHost
         finally
         {
             lock (_gitSyncAt) _gitSyncRunning.Remove(key);
+            ClearSyncing(vm.Id);
         }
     }
 }
