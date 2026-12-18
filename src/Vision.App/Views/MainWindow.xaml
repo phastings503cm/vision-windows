@@ -182,14 +182,6 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="StopButton" Margin="6,0,0,0" Padding="10,4" Click="Stop_Click" Visibility="Collapsed"
-                            ToolTip="Stop the agent (Ctrl+.)">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Stop}" Margin="0,0,6,0"
-                                       Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
-                            <TextBlock x:Name="StopLabel" Text="Stop" />
-                        </StackPanel>
-                    </Button>
                     <!-- Everything working right now, with the model each runs on: a live count. -->
                     <Button x:Name="ActivityButton" Style="{StaticResource IconButton}" Margin="4,0,0,0"
                             ToolTip="Background activity (Ctrl+Shift+A) — what is working right now, on which model, assigned to what"
@@ -221,9 +213,6 @@
                                        Visibility="Collapsed" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="VaultButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Key}" Margin="2,0,0,0"
-                            ToolTip="Credentials vault (Ctrl+Shift+K) — API keys and passwords the agent can use without seeing them"
-                            AutomationProperties.Name="Credentials vault" Click="Vault_Click" />
                     <Button x:Name="QueueButton" Style="{StaticResource IconButton}" Margin="2,0,0,0"
                             ToolTip="Task list (Ctrl+Shift+Q) — line up tasks for this chat and let it work them unattended"
                             AutomationProperties.Name="Task list" Click="ToggleQueue_Click">
@@ -233,6 +222,10 @@
                                      Fill="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
                         </Grid>
                     </Button>
+                    <!-- The credentials vault and the other windows: one menu (MainWindow.ToolbarTidy.cs). -->
+                    <Button x:Name="MoreButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.More}" Margin="2,0,0,0"
+                            ToolTip="More — the credentials vault, every prompt, the chat archive" AutomationProperties.Name="More"
+                            Click="More_Click" />
                     <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Settings}" Margin="2,0,0,0"
                             ToolTip="Settings (Ctrl+,)" AutomationProperties.Name="Settings" Click="Settings_Click" />
                 </StackPanel>
