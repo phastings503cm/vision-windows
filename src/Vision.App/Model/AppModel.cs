@@ -98,6 +98,8 @@ public sealed partial class AppModel : ObservableObject
         Code.ImageRequested += path => ImageRequested?.Invoke(path);
         // The open project follows a chat into its first message's worktree; an archived chat's place goes to the next one.
         InitWorktrees();
+        // Deleting the chat on screen opens the next one the way a click does (AppModel.Responsiveness.cs).
+        InitResponsiveness();
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
@@ -118,13 +120,18 @@ public sealed partial class AppModel : ObservableObject
     public SessionVM? SelectedSession => Host.Selected;
     public bool NeedsSetup => !Config.WizardCompleted || !Config.IsConfigured;
 
-    partial void OnModeChanged(WorkspaceMode value) => Config.LastMode = value switch
+    partial void OnModeChanged(WorkspaceMode value)
     {
-        WorkspaceMode.Code => "code",
-        WorkspaceMode.Agent => "agent",
-        WorkspaceMode.Automations => "automations",
-        _ => "chat",
-    };
+        Config.LastMode = value switch
+        {
+            WorkspaceMode.Code => "code",
+            WorkspaceMode.Agent => "agent",
+            WorkspaceMode.Automations => "automations",
+            _ => "chat",
+        };
+        // Code mode comes on screen at the open project (AppModel.Responsiveness.cs).
+        FollowProjectIntoCodeMode(value);
+    }
 
     public void Start()
     {
@@ -172,7 +179,9 @@ public sealed partial class AppModel : ObservableObject
         Project = path;
         if (remember) Config.TouchProject(path);
         Host.AdoptProject(path);
-        Code.Open(path);
+        // Re-rooted only while code mode is showing: a sidebar click in another mode keeps its terminals and editors
+        // (AppModel.Responsiveness.cs).
+        if (Mode == WorkspaceMode.Code) Code.Open(path);
 
         if (!activateSession) return;
         // Return to this project's most recent chat rather than piling up empty ones.

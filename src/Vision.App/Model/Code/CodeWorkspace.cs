@@ -123,9 +123,12 @@ public sealed partial class CodeWorkspace : ObservableObject
 
     // MARK: - Project lifecycle
 
-    public void Open(string root)
+    /// <summary>Show <paramref name="root"/>. Moving away from a project with unsaved edits asks first; false when the user kept
+    /// them (code mode stays where it was).</summary>
+    public bool Open(string root)
     {
-        if (string.Equals(root, Root, StringComparison.OrdinalIgnoreCase)) return;
+        if (string.Equals(root, Root, StringComparison.OrdinalIgnoreCase)) return true;
+        if (Root is not null && HasUnsavedChanges && !ConfirmCloseAll()) return false;
         Close();
         Root = root;
         // A project opens on the chat; its own last layout, if it has one, follows.
@@ -140,6 +143,7 @@ public sealed partial class CodeWorkspace : ObservableObject
         Tree = node;
         _watcher = new FsWatcher(root, _dispatcher, FilesChangedOnDisk);
         RestoreState(root);
+        return true;
     }
 
     public void Close()
