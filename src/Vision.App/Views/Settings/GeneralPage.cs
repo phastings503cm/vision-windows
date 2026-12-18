@@ -164,6 +164,9 @@ public sealed class GeneralPage : UserControl
             "when one needs the real mouse, chats take turns and wait while you use it. Ctrl+Alt+. stops them from any app.",
             Ui.Toggle(config.MachineOwnAppsOnly, on => config.MachineOwnAppsOnly = on), Icons.Shield));
 
+        // Your browser (Ludworks Browser's browser_* tools)
+        BrowserSettings.AddTo(page, _model);
+
         // Agent mode
         page.Children.Add(Ui.Section("Agent mode"));
         page.Children.Add(Ui.Row("Save skills without asking",

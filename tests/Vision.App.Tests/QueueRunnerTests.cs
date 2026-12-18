@@ -53,6 +53,7 @@ public sealed class QueueRunnerTests : IDisposable
             config.Activate(new ProviderProfile(ProviderKind.OpenAICompat, "stub", "http://stub.test/v1", "stub-model"));
             config.Preset = PermissionPreset.FullAccess.RawValue();
             config.ComputerToolsEnabled = false;
+            config.BrowserToolsEnabled = false;
             _config = config;
         }
         var host = new AgentHost(config, new ConversationLog(Path.Combine(_dir, "log")), Dispatcher.CurrentDispatcher,

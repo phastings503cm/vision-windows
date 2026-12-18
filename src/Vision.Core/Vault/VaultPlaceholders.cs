@@ -23,8 +23,9 @@ public static partial class VaultPlaceholders
         "goal_complete", "goal_blocked", "memory_save", "memory_update", "memory_search", "memory_forget", "memory_timeline", "delegate",
     };
 
-    /// <summary>Whether a call to <paramref name="toolName"/> gets its placeholders replaced by values.</summary>
-    public static bool SubstitutesInto(string toolName) => !NonExecutingTools.Contains(toolName);
+    /// <summary>Whether a call to <paramref name="toolName"/> gets its placeholders replaced by values. The browser tools never
+    /// get one either: a vault value is never typed into a web page (<see cref="BrowserTool"/> refuses the placeholder instead).</summary>
+    public static bool SubstitutesInto(string toolName) => !NonExecutingTools.Contains(toolName) && !BrowserCatalog.IsBrowserTool(toolName);
 
     /// <summary>The credential names a tool call refers to, in order, without repeats (compared
     /// case-insensitively; the first spelling wins).</summary>

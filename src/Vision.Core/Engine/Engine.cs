@@ -444,6 +444,8 @@ public sealed class Engine
             if (call.Name == RunShellCommandTool.ToolName && RunShellCommandTool.WatchdogLimit(arguments) is var shell && shell > timeout) timeout = shell;
             // A Meshy model waits as long as the call asked (up to 25 minutes) and then downloads: the model paid for isn't dropped.
             timeout = MeshyGenerate3DTool.Watchdog(call.Name, arguments, timeout);
+            // A browser call may wait for the browser to start, or for the user to let Vision in: it gets its own, longer limit.
+            timeout = BrowserTool.TimeoutFor(executor, timeout);
             var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;

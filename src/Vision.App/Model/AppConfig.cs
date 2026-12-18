@@ -649,6 +649,8 @@ public sealed partial class AppConfig : ObservableObject
         public string? ColorTheme { get; set; }
         public bool? CheckForUpdates { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
+        /// <summary>Settings › General › Your browser; only a "no" is written (older builds ignore it).</summary>
+        public bool? BrowserToolsEnabled { get; set; }
         /// <summary>Fix spelling and grammar in the composer as the user types.</summary>
         public bool? AutoCorrectPrompts { get; set; }
         /// <summary>Settings › General › Chats › Name chats ("off", "firstReply"; absent = "keepUp", the default).</summary>
@@ -734,6 +736,7 @@ public sealed partial class AppConfig : ObservableObject
             ColorTheme = ThemeCatalog.Theme(stored?.ColorTheme).Id;
             CheckForUpdates = stored?.CheckForUpdates ?? true;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
+            BrowserToolsEnabled = stored?.BrowserToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
             ChatNaming = StoredChatNaming(stored?.ChatNaming);
             PasteAttachmentsEnabled = stored?.PasteAttachmentsEnabled ?? true;
@@ -916,6 +919,7 @@ public sealed partial class AppConfig : ObservableObject
             ColorTheme = ColorTheme,
             CheckForUpdates = CheckForUpdates,
             ComputerToolsEnabled = ComputerToolsEnabled,
+            BrowserToolsEnabled = BrowserToolsEnabled ? null : false,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
             AutoCorrectPrompts = AutoCorrectPrompts ? null : false,
             ChatNaming = ChatNamingToStore,

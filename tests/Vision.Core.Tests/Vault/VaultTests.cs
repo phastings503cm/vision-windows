@@ -289,6 +289,9 @@ public sealed class VaultTests : IDisposable
         foreach (var name in new[] { "agent", "queue_task", "propose_skill", "todo_write", "use_skill", "vault_search",
                                      "agent_status", "agent_stop", "exit_plan_mode" })
             Assert.False(VaultPlaceholders.SubstitutesInto(name), name);
+        // A vault value is never typed into a web page.
+        Assert.False(VaultPlaceholders.SubstitutesInto("browser_type"));
+        Assert.False(VaultPlaceholders.SubstitutesInto("browser_batch"));
     }
 
     // MARK: - Search tool
