@@ -429,6 +429,62 @@ public sealed class KeeperImportTests : IDisposable
         foreach (var secret in Secrets) Assert.DoesNotContain(secret, text);
     }
 
+    // MARK: - Typed records (Keeper's "fields" / "custom" arrays)
+
+    /// <summary>The Mac's "Typed record" (KeeperImportTests.swift): login, password, URL and code in "fields", a labelled field
+    /// in "custom", and a file reference that is left out.</summary>
+    private const string TypedExport = """
+        {
+          "records": [
+            {
+              "title": "Typed record",
+              "$type": "login",
+              "fields": [
+                {"type": "login", "value": ["typed-user"]},
+                {"type": "password", "value": ["fake-pass-3"]},
+                {"type": "url", "value": ["https://typed.example.com"]},
+                {"type": "oneTimeCode", "value": ["otpauth://totp/Typed:typed-user?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA512&period=60"]},
+                {"type": "fileRef", "value": ["ignored-uid"]}
+              ],
+              "custom": [{"type": "text", "label": "Account number", "value": ["42"]}]
+            }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void ReadsATypedRecord()
+    {
+        var export = KeeperReader.Parse(TypedExport);
+        Assert.Empty(export.Problems);
+        var typed = Assert.Single(export.Records);
+        Assert.Equal(("Typed record", "login", "typed-user", "https://typed.example.com"), (typed.Title, typed.Type, typed.Login, typed.Url));
+        Assert.Equal(CredentialVault.Fingerprint("fake-pass-3"), typed.Password!.Fingerprint);
+        Assert.True(TotpSecret.TryParse(Assert.Single(typed.OneTimeCodes).Reveal(), out var code, out _));
+        Assert.Equal((TotpAlgorithm.Sha512, 60), (code!.Algorithm, code.Period));
+        var field = Assert.Single(typed.Fields); // the file reference is not a field
+        Assert.Equal(("Account number", "42"), (field.Label, field.Value.Reveal()));
+    }
+
+    [Fact]
+    public void ATypedRecordComesInAsPasswordCodeAndNotes()
+    {
+        var vault = Vault();
+        var plan = KeeperImportPlan.Build(KeeperReader.Parse(TypedExport), vault);
+        Assert.Equal([("TYPED_RECORD", VaultKind.Password), ("TYPED_RECORD_TOTP", VaultKind.OneTimeCode), ("TYPED_RECORD_NOTES", VaultKind.Other)],
+            plan.Items.Select(i => (i.Name, i.Kind)));
+        Assert.Equal("Account number: 42", plan.Items[2].Value.Reveal());
+        Assert.Equal("6 digits every 60 s · Typed", plan.Items[1].Detail);
+        var result = KeeperImporter.Import(plan, plan.Items.Select(i => i.Id), vault);
+        Assert.Equal(["TYPED_RECORD", "TYPED_RECORD_TOTP", "TYPED_RECORD_NOTES"], result.Added);
+        Assert.Equal(("typed-user", "https://typed.example.com"), (vault.Entry("TYPED_RECORD")!.Username, vault.Entry("TYPED_RECORD")!.Url));
+        Assert.Equal("fake-pass-3", vault.Value(vault.Entry("TYPED_RECORD")!.Id));
+
+        var words = string.Join("\n", plan.Items.Select(i => i.ToString() + i.Detail + i.Description)) + result.Summary + File.ReadAllText(vault.MetadataPath);
+        Assert.DoesNotContain("fake-pass-3", words);
+        Assert.DoesNotContain("GEZDGNBVGY3TQOJQ", words);
+    }
+
     private sealed class CountingStore : ISecretBlobStore
     {
         private byte[]? _data;
