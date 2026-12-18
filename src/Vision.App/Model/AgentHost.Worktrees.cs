@@ -178,7 +178,25 @@ public sealed partial class AgentHost
             }
             var title = vm.Title;
             var status = await Task.Run(() => git.Status(reference));
-            if (status.Exists && status.IsDirty)
+            if (!status.Exists)
+            {
+                // The folder went (removed by hand): there is nothing in it to merge. What is left is let go of as Vision for macOS's
+                // Finish does — git forgets the worktree, and its branch goes only when the base already has it (`branch -d`
+                // refuses otherwise, and then the chat keeps its worktree record so Discard Work… can still take the branch).
+                try
+                {
+                    await Task.Run(() => git.CleanUp(reference));
+                }
+                catch (WorktreeException error)
+                {
+                    Report(vm, "Didn't merge: the worktree folder is gone. " + error.Message, error: true);
+                    return false;
+                }
+                SetChatWorktree(vm, null);
+                Report(vm, $"🌿 The worktree folder was already gone, so “{reference.Branch}” was removed.");
+                return true;
+            }
+            if (status.IsDirty)
             {
                 // Commit what the chat changed first, so the merge has something to carry.
                 try
@@ -311,20 +329,24 @@ public sealed partial class AgentHost
             : "Archived; its worktree folder was already gone";
         if (status.Exists)
         {
-            // One git job at a time in the main checkout: `branch -d` racing another chat's merge would fail on its locks.
-            var failure = await ExclusiveGit(async () =>
+            // One git job at a time in the main checkout: `branch -d` racing another chat's merge would fail on its locks. Having
+            // waited behind one, it checks again: a message sent meanwhile is working in that folder, so the chat and its worktree
+            // stay (removing the worktree under a running turn would pull its folder away).
+            var (skipped, failure) = await ExclusiveGit(async () =>
             {
+                if (!StillReadyToMerge(vm, reference) || _runs.ContainsKey(vm.Id)) return (true, (string?)null);
                 try
                 {
                     await Task.Run(() => git.CleanUp(reference));
-                    return (string?)null;
+                    return (false, (string?)null);
                 }
                 catch (WorktreeException error)
                 {
                     // CleanUp refuses rather than lose anything; what it kept stays on disk.
-                    return error.Message;
+                    return (false, error.Message);
                 }
             });
+            if (skipped) return null;
             if (failure is not null) reason = "Archived; " + failure;
         }
         return ArchiveSession(vm.Id, reason) ? reason : null;

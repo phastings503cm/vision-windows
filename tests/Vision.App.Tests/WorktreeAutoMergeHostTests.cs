@@ -62,6 +62,22 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
     });
 
     [Fact]
+    public void ATurnTheHarnessStoppedForGoingInCirclesDoesNotMerge() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        host.SetWorktreeAutoMerge(vm, true);
+        // The same call with the same result, over and over: the run is stopped as stalled, mid-work.
+        Server.Reset((_, _) => new FakeReply.ToolCall("read_file", """{"file_path":"nothing-here.txt"}"""));
+        host.Send("find nothing-here.txt", vm.Id);
+        await WaitUntil("stalled", () => !vm.Running && Server.Seen.Count >= 8);
+        await Task.Delay(300);
+        Assert.False(File.Exists(Path.Combine(repo, "feature.txt")));
+        Assert.False(Said(vm, "Auto-merge"));
+    });
+
+    [Fact]
     public void AStoppedGoalDoesNotMerge() => Run(async host =>
     {
         if (Repo() is not { } repo) return;
@@ -114,6 +130,22 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         Assert.Null(one.Worktree);
         Assert.Null(two.Worktree);
         Assert.Null(host.Log.Session(one.Id)!.Worktree); // the stored record goes too
+    });
+
+    [Fact]
+    public void MergingAWorktreeWhoseFolderIsGoneLetsItGo() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app"));
+        host.Worktrees = git.Make();
+        var vm = (await host.NewWorktreeChatAsync(git.Repo, "Gone"))!;
+        Directory.Delete(vm.Worktree!.WorktreePath, recursive: true);
+        await host.MergeWorktreeAsync(vm);
+        Assert.Null(vm.Worktree);
+        Assert.Null(host.Log.Session(vm.Id)!.Worktree);
+        // Git forgets the worktree; the branch goes only as `branch -d` lets it (never forced), and nothing is merged.
+        Assert.Contains("worktree prune", git.Calls);
+        Assert.Contains("branch -d dsh/gone", git.Calls);
+        Assert.DoesNotContain(git.Calls, c => c.StartsWith("merge", StringComparison.Ordinal) || c.StartsWith("branch -D", StringComparison.Ordinal));
     });
 
     [Fact]

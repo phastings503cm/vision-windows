@@ -148,6 +148,30 @@ public sealed class ChatArchiveHostTests : RunControlHarness
     });
 
     [Fact]
+    public void AnArchiveThatWaitedBehindAnotherGitJobChecksAgain() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { RemoveGate = new TaskCompletionSource() };
+        host.Worktrees = git.Make();
+        var other = (await host.NewWorktreeChatAsync(git.Repo, "Other"))!;
+        var vm = (await host.NewWorktreeChatAsync(git.Repo, "Busy"))!;
+        // Another chat's discard holds the checkout's git (at its worktree remove) while this one is archived.
+        var discarding = host.DiscardWorktreeAsync(other);
+        await WaitUntil("the other's remove", () => git.Calls.Any(c => c.StartsWith("worktree remove", StringComparison.Ordinal)));
+        var archiving = host.ArchiveWorktreeChatAsync(vm);
+        await WaitUntil("git looking", () => git.Calls.Contains("status --porcelain --ignored"));
+        await Task.Delay(100);
+        vm.Running = true; // a message sent while it waited its turn
+        git.RemoveGate.SetResult();
+        await discarding;
+        Assert.Null(await archiving);
+        Assert.Contains(vm, host.Sessions);
+        Assert.True(Directory.Exists(vm.Worktree!.WorktreePath)); // never pulled from under the turn
+        Assert.Single(git.Calls, c => c.StartsWith("worktree remove", StringComparison.Ordinal));
+        Assert.Empty(host.Archive.Chats);
+        vm.Running = false;
+    });
+
+    [Fact]
     public void AChatThatStartedRunningMeanwhileStays() => Run(async host =>
     {
         var git = new ScriptedGit(Path.Combine(Dir, "app")) { IgnoredGate = new TaskCompletionSource() };

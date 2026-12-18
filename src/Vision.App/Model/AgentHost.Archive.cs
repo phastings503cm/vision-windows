@@ -40,15 +40,15 @@ public sealed partial class AgentHost
         if (Session(id) is not { } vm || vm.Running) return false;
         var wasAgent = vm.IsAgent;
         var wasSelected = SelectedId == id;
-        // A worktree still being made for its first message is let go (and cleaned up once git is done).
-        ResolveAllGates(id, false);
-        if (_runs.Remove(id, out var cts)) cts.Cancel();
-        vm.WorktreeSetup = null;
         if (Archive.Archive(id, Log, reason) is null)
         {
             Banner = $"Couldn't archive “{vm.Title}”: its file couldn't be moved. It stays in the sidebar.";
             return false;
         }
+        // A worktree still being made for its first message is let go (and cleaned up once git is done).
+        ResolveAllGates(id, false);
+        if (_runs.Remove(id, out var cts)) cts.Cancel();
+        vm.WorktreeSetup = null;
         LetGoOfArchivedChat(id);
         Sessions.Remove(vm);
         string? next = null;
