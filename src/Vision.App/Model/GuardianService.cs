@@ -661,6 +661,8 @@ public sealed partial class GuardianService : ObservableObject
                 log.Upsert(chat.Id, cwd, chat.Title, PermissionPreset.WorkspaceWrite.RawValue());
                 log.Resync(chat.Id, chat.Rows);
                 log.SetStartedAt(chat.Id, TranscriptStamp.Known(chat.Rows.FirstOrDefault()?.At)); // when it began, not when it came back
+                // Written, and not held in memory: it is read back when it is opened.
+                log.Release(chat.Id);
                 brought++;
             }
             _host.Reload();
