@@ -557,6 +557,7 @@ public sealed partial class TaskQueue
             return;
         }
         UnreadableFilePath = aside;
+        DiagnosticLog.Notice(DiagnosticCategory.Persistence, $"unreadable {Path.GetFileName(path)} set aside as {Path.GetFileName(aside)}");
         LoadProblem = $"The task queue file couldn't be read, so the queue starts empty. The old file was kept as {Path.GetFileName(aside)}.";
     }
 }

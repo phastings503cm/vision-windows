@@ -294,6 +294,8 @@ public partial class App : Application
         {
             // Leaves each task list's "resume on launch" alone: quitting mid-list picks it back up.
             Model?.Shutdown();
+            // Any other task list open in this process (an upgrade's look at it) writes what it gathered too.
+            TaskQueue.FlushAll();
             // Programs the agent started (game engines, dev servers) must not outlive the app that
             // owns their consoles.
             ProcessManager.Shared.StopAll();
