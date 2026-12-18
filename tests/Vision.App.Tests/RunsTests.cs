@@ -228,6 +228,7 @@ public sealed class RunsTests : IDisposable
         var all = second.AllPromptRecords();
         Assert.Equal([("Ship 1.0", PromptSource.Goal, PromptOutcome.Completed), ("Thanks", PromptSource.Typed, PromptOutcome.Unknown)],
             all.Where(r => r.ChatId == id).Select(r => (r.Text, r.Source, r.Outcome)));
+        second.PromptStore.Flush(id); // written a moment later, or at once on a flush
         Assert.True(File.Exists(second.PromptStore.FilePath(id)));
         second.StopAll();
     });
