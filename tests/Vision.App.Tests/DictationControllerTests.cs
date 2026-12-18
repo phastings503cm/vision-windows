@@ -458,6 +458,58 @@ public sealed class DictationControllerTests
         Assert.Equal("real", rig.Controller.Heard);
     });
 
+    [Fact]
+    public void AnEngineReplacedWhileItStartsIsLetGo() => UiThread.Run(async () =>
+    {
+        // The session ends by itself and a fresh engine starts slowly; before it is up the microphone changes and another
+        // restart takes over. The slow one mustn't be left on the microphone, listening with nobody hearing it.
+        var rig = new Rig();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = await rig.ListenAsync(new RecordingSink());
+        rig.Prepare = engine =>
+        {
+            if (rig.Engines.Count == 1) engine.StartGate = gate;
+        };
+        first.End(1, "TimeoutExceeded", harmless: true);
+        await Until(() => rig.EngineCount == 2, "the fresh engine");
+        rig.Wait(2);
+        rig.Audio.Change();
+        await Settle();
+        gate.SetResult();
+        await Until(() => rig.EngineCount == 3 && rig.Engine(2).Started, "the engine for the new microphone");
+        await Settle();
+        var replaced = rig.Engine(1);
+        Assert.True(replaced.Cancelled);
+        Assert.True(replaced.Disposed);
+        Assert.False(rig.Engine(2).Disposed);
+        Assert.Equal(DictationPhase.Listening, rig.Controller.Phase);
+        rig.Engine(2).Final(1, "heard");
+        replaced.Final(1, "lost");
+        await Settle();
+        Assert.Equal("heard", rig.Controller.Heard);
+    });
+
+    [Fact]
+    public void APlaceThatFailsToTakeTheLastWordsStillEndsListening() => UiThread.Run(async () =>
+    {
+        var rig = new Rig();
+        await rig.ListenAsync(new ThrowingSink());
+        rig.Controller.Stop();
+        await Until(() => rig.Controller.Phase == DictationPhase.Idle, "idle");
+        Assert.Null(rig.Controller.StartedAt);
+        // Voice input isn't stuck at "Finishing…": it starts again.
+        await rig.ListenAsync(new RecordingSink());
+    });
+
+    /// <summary>A place for words that breaks when listening ends.</summary>
+    private sealed class ThrowingSink : IDictationSink
+    {
+        public void Show(string transcript) { }
+        public void Finish(string transcript) => throw new InvalidOperationException("the box went away");
+        public bool CanSubmit => false;
+        public void Submit() { }
+    }
+
     // MARK: Read aloud, Sensitive chats
 
     [Fact]

@@ -285,7 +285,9 @@ public sealed partial class DictationController : ObservableObject
             engine.Event += heard => Post(number, heard);
             _liveEngine = number;
             await engine.StartAsync();
-            if (!current())
+            // Stopped meanwhile, or replaced before it was even up (its session ended at once, or the microphone changed, and
+            // another restart took over): off the microphone, so there's never a second engine listening unheard.
+            if (!current() || _liveEngine != number)
             {
                 if (_liveEngine == number) _liveEngine = 0;
                 await DiscardAsync(engine, locked: true);
@@ -308,52 +310,61 @@ public sealed partial class DictationController : ObservableObject
 
     private async Task FinishAsync()
     {
-        StopMonitors();
-        var engine = _engine;
-        _engine = null;
-        if (engine is not null)
+        try
         {
-            await _microphone.WaitAsync();
-            try
+            StopMonitors();
+            var engine = _engine;
+            _engine = null;
+            if (engine is not null)
             {
-                // The last words arrive shortly after the audio ends; wait a moment for them, not forever.
-                var stop = engine.StopAsync();
-                if (await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(DictationTiming.FinishWaitSeconds))) != stop)
-                    _ = stop.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
-                // What the stop delivered was posted to this thread before it finished: let it land first.
-                await Dispatcher.Yield(DispatcherPriority.Background);
-                _liveEngine = 0;
-                await DiscardAsync(engine, locked: true);
+                await _microphone.WaitAsync();
+                try
+                {
+                    // The last words arrive shortly after the audio ends; wait a moment for them, not forever.
+                    var stop = engine.StopAsync();
+                    if (await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(DictationTiming.FinishWaitSeconds))) != stop)
+                        _ = stop.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+                    // What the stop delivered was posted to this thread before it finished: let it land first.
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    _liveEngine = 0;
+                    await DiscardAsync(engine, locked: true);
+                }
+                finally
+                {
+                    _microphone.Release();
+                }
             }
-            finally
-            {
-                _microphone.Release();
-            }
-        }
 
-        // The sink stays this dictation's while it takes the last words (the prompt holds back auto-correct until then).
-        var sink = _sink;
-        var text = _transcript.Text;
-        var wantsSend = _sendPending;
-        _sendPending = false;
-        if (sink is { CanSubmit: true } && _settings().VoiceSend && VoiceCommand.StrippingSend(text) is { } stripped)
-        {
-            sink.Show(stripped); // takes the spoken command out of the prompt
-            sink.Finish(stripped);
-            // Always: the composer's own send decides whether there is anything to go (words typed before, pictures, file or
-            // folder chips), and does nothing when there isn't.
-            sink.Submit();
+            // The sink stays this dictation's while it takes the last words (the prompt holds back auto-correct until then).
+            var sink = _sink;
+            var text = _transcript.Text;
+            var wantsSend = _sendPending;
+            _sendPending = false;
+            if (sink is { CanSubmit: true } && _settings().VoiceSend && VoiceCommand.StrippingSend(text) is { } stripped)
+            {
+                sink.Show(stripped); // takes the spoken command out of the prompt
+                sink.Finish(stripped);
+                // Always: the composer's own send decides whether there is anything to go (words typed before, pictures, file or
+                // folder chips), and does nothing when there isn't.
+                sink.Submit();
+            }
+            else
+            {
+                sink?.Finish(text);
+                if (wantsSend && sink is { CanSubmit: true } && text.Length > 0) sink.Submit();
+            }
         }
-        else
+        finally
         {
-            sink?.Finish(text);
-            if (wantsSend && sink is { CanSubmit: true } && text.Length > 0) sink.Submit();
+            // Whatever the place for the words did, listening is over: a sink that threw mustn't leave voice input stuck at
+            // "Finishing…", where neither the shortcut nor the microphone could start it again.
+            _sink = null;
+            _liveEngine = 0;
+            Level = 0;
+            StartedAt = null;
+            SendsByItself = false;
+            Phase = DictationPhase.Idle;
         }
-        _sink = null;
-        Level = 0;
-        StartedAt = null;
-        SendsByItself = false;
-        Phase = DictationPhase.Idle;
     }
 
     private void Fail(DictationFailure failure) => Fail(failure.Message, failure.SettingsUri);
