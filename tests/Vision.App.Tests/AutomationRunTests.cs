@@ -35,6 +35,14 @@ public sealed class AutomationRunTests : RunControlHarness
         return host.Sessions.First(s => !before.Contains(s.Id) && s.Title == automation.Name);
     }
 
+    /// <summary><see cref="RunControlHarness.Texts"/> for an automation's chat: a finished run lets go of its timeline (EndAutomationRun
+    /// evicts it once the run winds down), so it is read back from disk first, as opening the chat would.</summary>
+    private static List<string> RunTexts(AgentHost host, SessionVM vm, params MessageRole[] roles)
+    {
+        if (!vm.Loaded) host.Hydrate(vm);
+        return Texts(vm, roles);
+    }
+
     /// <summary>How each of its runs ended, oldest first (the "running" line a run starts with left out).</summary>
     private static List<string> Endings(AgentHost host, Automation automation) =>
         host.Automations.Automation(automation.Id)!.History.Where(r => r.Status != "running").Select(r => r.Status).ToList();
@@ -144,7 +152,8 @@ public sealed class AutomationRunTests : RunControlHarness
         var vm = await RunNow(host, automation);
         await WaitUntil("paused for an answer", () => !vm.Running && host.AutomationChatIds.Count == 0);
         Assert.Equal(["blocked"], Endings(host, automation));
-        Assert.Contains("Which branch should I merge?", host.Automations.Automation(automation.Id)!.History[^1].Detail);
+        // The reason as the goal protocol reads it: a marker line's trailing punctuation is decoration (GoalProtocol.Status).
+        Assert.Contains("Which branch should I merge", host.Automations.Automation(automation.Id)!.History[^1].Detail);
         Assert.NotNull(vm.BlockedGoal);
 
         Server.Reset((_, _) => new FakeReply.Text("Done.\nGOAL_COMPLETE"));
@@ -167,7 +176,7 @@ public sealed class AutomationRunTests : RunControlHarness
             Assert.Equal(PermissionPreset.Plan, vm.Preset);
             await WaitUntil("asked", () => vm.PendingGates.Count > 0);
             await WaitUntil("denied and finished", () => !vm.Running);
-            Assert.Contains(Texts(vm, MessageRole.Error),
+            Assert.Contains(RunTexts(host, vm, MessageRole.Error),
                 t => t.Contains("auto-denied", StringComparison.Ordinal) && t.Contains("automations run unattended", StringComparison.Ordinal));
             Assert.Empty(host.AutomationChatIds);
             Assert.Equal(["completed"], Endings(host, automation));
