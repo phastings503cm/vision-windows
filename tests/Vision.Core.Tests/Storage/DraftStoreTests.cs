@@ -111,6 +111,27 @@ public sealed class DraftStoreTests : IDisposable
     }
 
     [Fact]
+    public void AChatIdThatIsNoFileNameReadsBackAfterAPreload()
+    {
+        // An imported chat's id may hold characters a file name can't: its file is named for it, and it still reads back.
+        const string id = "imported:chat/1";
+        var first = Store();
+        first.Save(id, "from an imported chat");
+        first.Flush();
+        Assert.True(File.Exists(Path.Combine(first.Folder, "imported_chat_1.txt")));
+        var store = Store();
+        store.Preload();
+        Assert.True(store.Flush());
+        Assert.Equal("from an imported chat", store.Load(id));
+        store.Save(id, "edited");
+        store.Flush();
+        Assert.Equal("edited", store.Load(id));
+        store.Clear(id);
+        store.Flush();
+        Assert.Equal("", store.Load(id));
+    }
+
+    [Fact]
     public void AFailedWriteIsReportedAndKeptInMemory()
     {
         // The folder's name is taken by a file: nothing can be written in it.

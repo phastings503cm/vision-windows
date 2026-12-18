@@ -20,8 +20,9 @@ public sealed class DraftStore
     private readonly Lock _lock = new();
     /// <summary>Drafts handed to the writer and not on disk yet, by chat, with the number of the save that asked for each.</summary>
     private readonly Dictionary<string, (string Text, long Generation)> _inFlight = new(StringComparer.Ordinal);
-    /// <summary>What the files hold, once <see cref="Preload"/> has read them (and every write since keeps it current); null
-    /// until then, when <see cref="Load"/> reads the file.</summary>
+    /// <summary>What the files hold, by file name (<see cref="FileName"/>: a chat id that isn't a file name as it is reads back
+    /// all the same), once <see cref="Preload"/> has read them (and every write since keeps it current); null until then, when
+    /// <see cref="Load"/> reads the file.</summary>
     private Dictionary<string, string>? _onDisk;
     private long _generation;
 
@@ -81,8 +82,8 @@ public sealed class DraftStore
             {
                 if (failure is null && _onDisk is { } disk)
                 {
-                    if (text.Length == 0) disk.Remove(chatId);
-                    else disk[chatId] = text;
+                    if (text.Length == 0) disk.Remove(FileName(chatId));
+                    else disk[FileName(chatId)] = text;
                 }
                 // Only the newest save forgets the copy in memory: a failed one keeps it, so the box still gets it back.
                 if (failure is null && _inFlight.TryGetValue(chatId, out var pending) && pending.Generation == generation) _inFlight.Remove(chatId);
@@ -97,7 +98,7 @@ public sealed class DraftStore
         lock (_lock)
         {
             if (_inFlight.TryGetValue(chatId, out var pending)) return pending.Text;
-            if (_onDisk is { } disk) return disk.GetValueOrDefault(chatId, "");
+            if (_onDisk is { } disk) return disk.GetValueOrDefault(FileName(chatId), "");
         }
         return ReadFile(PathFor(chatId));
     }
@@ -111,7 +112,7 @@ public sealed class DraftStore
 
     private void ReadAll()
     {
-        var read = new Dictionary<string, string>(StringComparer.Ordinal);
+        var read = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             if (Directory.Exists(Folder))
@@ -122,7 +123,7 @@ public sealed class DraftStore
                     // Only "<chat id>.txt": the steering copies ("<chat id>.steer.txt") are not drafts.
                     if (name.IndexOf('.') != name.Length - 4) continue;
                     var text = ReadFile(file);
-                    if (text.Length > 0) read[name[..^4]] = text;
+                    if (text.Length > 0) read[name] = text;
                 }
             }
         }
