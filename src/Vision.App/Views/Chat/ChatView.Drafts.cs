@@ -54,6 +54,8 @@ public partial class ChatView
     private void SaveDraftNow(SessionVM session)
     {
         _draftTimer?.Stop();
+        // A chat just deleted (the box leaves it afterwards): its draft went with it and stays gone.
+        if (!_model.Host.KeepsDraftFor(session.Id)) return;
         var text = ForDisk(Composer.Text);
         if (Drafts.Load(session.Id) != text) Drafts.Save(session.Id, text);
     }

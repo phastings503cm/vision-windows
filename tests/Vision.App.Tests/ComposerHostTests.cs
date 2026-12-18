@@ -168,10 +168,13 @@ public sealed class ComposerHostTests : RunControlHarness
         var next = MakeHost();
         Assert.Equal("half a thought\n", next.ComposerDrafts.Load(vm.Id));
         next.WaitForSteerWrites();
+        Assert.True(host.KeepsDraftFor(vm.Id));
         host.DeleteSession(vm.Id);
         host.WaitForSteerWrites();
         Assert.False(File.Exists(file));
         Assert.Equal("", host.ComposerDrafts.Load(vm.Id));
+        // The composer leaving the deleted chat saves nothing for it.
+        Assert.False(host.KeepsDraftFor(vm.Id));
         await Task.CompletedTask;
     });
 }

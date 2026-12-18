@@ -46,11 +46,19 @@ public sealed partial class AgentHost
                  "until then, new work may not survive a restart.";
     }
 
+    /// <summary>Chats deleted in this run: the composer, saving the box of the chat it is leaving, saves nothing for them.</summary>
+    private readonly HashSet<string> _deletedDrafts = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a draft may be saved for <paramref name="chatId"/> (false once the chat has been deleted: the composer leaves
+    /// it after the delete, and would otherwise write its box back).</summary>
+    public bool KeepsDraftFor(string chatId) => !_deletedDrafts.Contains(chatId);
+
     /// <summary>A deleted chat's unsent draft goes with it — and, once the writer is through what was asked of it before, its
     /// attachments folder once more: a copy of what waited in its turn, queued before the chat went, keeps its pictures and files
     /// there as it lands.</summary>
     private void ForgetComposerDraft(string chatId)
     {
+        _deletedDrafts.Add(chatId);
         ComposerDrafts.Clear(chatId);
         var store = AttachmentStoreFor(chatId);
         ComposerDrafts.Enqueue(store.RemoveAll);
