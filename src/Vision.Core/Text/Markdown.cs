@@ -11,7 +11,22 @@ public abstract record MarkdownBlock
     public sealed record Code(string? Language, string Text) : MarkdownBlock;
     public sealed record ListItem(string Marker, string Text, int Depth) : MarkdownBlock;
     public sealed record Quote(string Text) : MarkdownBlock;
-    public sealed record Table(IReadOnlyList<string> Header, IReadOnlyList<IReadOnlyList<string>> Rows) : MarkdownBlock;
+    public sealed record Table(IReadOnlyList<string> Header, IReadOnlyList<IReadOnlyList<string>> Rows) : MarkdownBlock
+    {
+        /// <summary>By content, like every other block, so a re-parse of the same text compares equal (the transcript keeps the
+        /// blocks already on screen while a reply streams).</summary>
+        public bool Equals(Table? other) =>
+            other is not null && Header.SequenceEqual(other.Header) && Rows.Count == other.Rows.Count
+            && Rows.Zip(other.Rows).All(pair => pair.First.SequenceEqual(pair.Second));
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (var cell in Header) hash.Add(cell);
+            hash.Add(Rows.Count);
+            return hash.ToHashCode();
+        }
+    }
     public sealed record Rule : MarkdownBlock;
 }
 

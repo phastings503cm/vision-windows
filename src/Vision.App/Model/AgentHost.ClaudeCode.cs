@@ -232,14 +232,17 @@ public sealed partial class AgentHost
         var policy = new PermissionPolicy(vm.Preset, workspace);
         Func<string, string>? mapPath = wsl ? ClaudeCodeCli.FromWslPath : null;
 
-        // What a run Force Stop let go of still reports is dropped (its token no longer matches the chat's).
-        void Sink(EngineEvent evt) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => ApplyIfCurrent(evt, sessionId, generation));
+        // What a run Force Stop let go of still reports is dropped (its token no longer matches the chat's). Streamed text is
+        // batched on its way (AgentHost.Streaming.cs); the activity line and notices show after what streamed before them.
+        var (sink, deliverEvents) = RunEventSink(sessionId, generation);
         void Activity(string? text) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
         {
+            deliverEvents();
             if (Session(sessionId) is { Running: true } live && IsCurrentRun(live, generation)) live.Activity = text;
         });
         void Notice(string text) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
         {
+            deliverEvents();
             if (Session(sessionId) is not { } live) return;
             live.Note(text);
             Log.RecordItem(sessionId, "notice", text);
@@ -271,7 +274,7 @@ public sealed partial class AgentHost
                 Unsupported = unsupported,
                 ProjectSettings = folder.LoadsProjectSettings,
             };
-            var stream = new ClaudeCodeStream(Sink, workspace, Activity, Notice, mapPath);
+            var stream = new ClaudeCodeStream(sink, workspace, Activity, Notice, mapPath);
             var message = ClaudeCodeCommand.UserMessage(prompt, parts);
             var starter = ClaudeCodeStarterForTesting;
             try
@@ -294,6 +297,8 @@ public sealed partial class AgentHost
             }
             finally
             {
+                // What Claude Code streamed is on screen before the turn is wrapped up (or retried).
+                deliverEvents();
                 // Whatever happened, the session it opened is the one to carry on (a lost one is replaced on the next turn).
                 if (stream.SessionId is { } opened)
                     Log.SetClaudeSession(sessionId, opened, stream.Result?.TotalCostUsd ?? (opened == session ? lastCost : null),
@@ -334,6 +339,7 @@ public sealed partial class AgentHost
             }
             break;
         }
+        EndRunEvents(sessionId, deliverEvents);
 
         // Let go of while Claude Code worked (Force Stop): what it brought back doesn't reach the chat.
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();

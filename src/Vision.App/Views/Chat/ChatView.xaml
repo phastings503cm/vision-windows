@@ -654,6 +654,34 @@
             </StackPanel>
         </ScrollViewer>
 
+        <!-- While the transcript isn't following its newest output: back to the end, naming what the agent is running there. -->
+        <Button x:Name="JumpPill" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,8"
+                Visibility="Collapsed" Click="JumpPill_Click" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                ToolTip="Scroll to the end of the chat" AutomationProperties.Name="Jump to latest">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Pill" CornerRadius="14" Padding="10,5" BorderThickness="1" Background="{DynamicResource ComposerBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" SnapsToDevicePixels="True">
+                        <ContentPresenter />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Down}" Margin="0,1,7,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                <TextBlock x:Name="JumpPillText" FontSize="12" FontWeight="Medium" MaxWidth="360" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            </StackPanel>
+        </Button>
+
         <!-- Permission question -->
         <Border x:Name="GateHost" Grid.Row="2" Visibility="Collapsed" BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Background="{DynamicResource LayerFillColorDefaultBrush}">

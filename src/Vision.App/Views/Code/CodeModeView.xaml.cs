@@ -599,11 +599,12 @@ public partial class CodeModeView : UserControl
         if (TabOf(sender) is { } buffer) ShellIntegration.RevealInExplorer(buffer.Path);
     }
 
-    private void RevealTabInTree_Click(object sender, RoutedEventArgs e)
+    private async void RevealTabInTree_Click(object sender, RoutedEventArgs e)
     {
         if (TabOf(sender) is not { } buffer) return;
         _code.ShowTree = true;
-        if (_code.Tree?.ExpandToward(buffer.Path) is { } node) node.IsSelected = true;
+        // Each folder on the way is read off the UI thread.
+        if (_code.Tree is { } tree && await tree.ExpandTowardAsync(buffer.Path) is { } node) node.IsSelected = true;
     }
 
     private void MentionTab_Click(object sender, RoutedEventArgs e)

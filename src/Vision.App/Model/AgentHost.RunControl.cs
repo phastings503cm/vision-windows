@@ -78,6 +78,8 @@ public sealed partial class AgentHost
         var token = FlowRunToken.Value;
         _dispatcher.BeginInvoke(() =>
         {
+            // The text the run streamed before it set the plan shows first.
+            DeliverRunEvents(sessionId);
             if (Session(sessionId) is { } vm && (token is null || IsCurrentRun(vm, token.Value))) vm.SetTodos(todos);
         });
     }

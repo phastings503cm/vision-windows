@@ -690,6 +690,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return false;
         if (cancel.IsCancellationRequested) return false;
+        // What the run streamed before it asked shows before the question does.
+        DeliverRunEvents(sessionId);
         // Tool-call ids repeat ("call-0" every turn, in every chat): key the question by a token of its
         // own, so two chats can't overwrite each other's answer and an old timer can't answer a newer
         // question.
@@ -1393,8 +1395,9 @@ public sealed partial class AgentHost : ObservableObject
         if (attachments.Count > 0) attachments = await PrepareAttachmentsAsync(attachments, vm, userEntryId, profile, window);
 
         // Engine events arrive on a pool thread; hop to the UI thread so the timeline is only ever
-        // mutated from one place.
-        void Sink(EngineEvent evt) => _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => ApplyIfCurrent(evt, sessionId, generation));
+        // mutated from one place. They go through one ordered buffer that batches the streamed chunks (about 30
+        // deliveries a second, not one per token — AgentHost.Streaming.cs).
+        var (sink, deliverEvents) = RunEventSink(sessionId, generation);
         var progress = new RunProgress();
         RunResult result;
         try
@@ -1405,16 +1408,19 @@ public sealed partial class AgentHost : ObservableObject
                 ChatProcesses.Current = sessionId;
                 // And what the engine reports on its own thread is known to come from this run.
                 FlowRunToken.Value = generation;
-                return engine.RunAsync(input, modelText, attachments, Sink, ct, progress);
+                return engine.RunAsync(input, modelText, attachments, sink, ct, progress);
             }, CancellationToken.None);
         }
         catch (Exception) when (!IsCurrentRun(vm, generation))
         {
             // Let go of meanwhile: the chat's transcript is rebuilt from what it shows, not from this run.
+            EndRunEvents(sessionId, deliverEvents);
             throw new OperationCanceledException();
         }
         catch (Exception)
         {
+            // What the run streamed before it failed is on screen before the failure is.
+            EndRunEvents(sessionId, deliverEvents);
             // Keep what the run already did — tool calls that ran and their results — so the model's
             // memory matches the files on disk and the timeline, instead of rolling back to before
             // the run.
@@ -1428,6 +1434,8 @@ public sealed partial class AgentHost : ObservableObject
             vm.Retry = null;
             throw;
         }
+        // What the run said last is on screen before the turn is wrapped up.
+        EndRunEvents(sessionId, deliverEvents);
         // Let go of while it ran (Force Stop): its engine and transcript don't go back into the chat.
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         vm.Retry = null;
