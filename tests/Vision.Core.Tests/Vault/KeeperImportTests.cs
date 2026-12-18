@@ -537,6 +537,24 @@ public sealed class KeeperImportTests : IDisposable
         Assert.Equal(("GMAIL_2", KeeperItemStatus.AlreadyInVault), (gmail.Items[0].Name, gmail.Items[0].Status));
     }
 
+    // MARK: - Agent access
+
+    [Fact]
+    public void NotesAreKeptFromTheAgent()
+    {
+        var vault = Vault();
+        var plan = KeeperImportPlan.Build(KeeperReader.ReadFile(Fixture("keeper-export.json")), vault);
+        KeeperImporter.Import(plan, plan.Items.Select(i => i.Id), vault, VaultAccess.Allowed);
+
+        var notes = vault.All.Where(e => e.Name.EndsWith("_NOTES", StringComparison.Ordinal)).ToList();
+        Assert.Equal(4, notes.Count);
+        Assert.All(notes, e => Assert.Equal(VaultAccess.Never, e.Access));
+        Assert.All(notes, e => Assert.EndsWith("— kept from the agent", e.Description));
+        Assert.All(vault.All.Except(notes), e => Assert.Equal(VaultAccess.Allowed, e.Access));
+        // They are not offered to the model at all.
+        Assert.DoesNotContain("_NOTES", VaultPrompt.Section(vault.All));
+    }
+
     private sealed class CountingStore : ISecretBlobStore
     {
         private byte[]? _data;

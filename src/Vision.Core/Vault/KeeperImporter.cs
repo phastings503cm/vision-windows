@@ -8,7 +8,8 @@ namespace Vision.Core;
 // Each Keeper record becomes up to three credentials, named after its title:
 //   GITHUB        the password (with the login and website as username and URL)
 //   GITHUB_TOTP   the two-factor secret, a One-time code credential: the vault makes the current code from it
-//   GITHUB_NOTES  the notes and custom fields (security questions, PINs, recovery codes), encrypted like the rest
+//   GITHUB_NOTES  the notes and custom fields (security questions, PINs, recovery codes), encrypted like the rest, and kept
+//                 from the agent (Never) whatever access the import gives the others: they are for the user's eyes
 // The plan is shown first; the import then adds what the user ticked in one save. Duplicates are matched by name:
 // the same value already under that name is left alone, a different one is kept, replaced or skipped as the user
 // chose. A password the vault already holds for the same login and the same site under another name (MAIL for a record
@@ -109,7 +110,8 @@ public sealed record KeeperImportPlan
                 var what = new List<string>();
                 if (record.Notes is { Length: > 0 }) what.Add("notes");
                 if (record.Fields.Count > 0) what.Add(record.Fields.Count == 1 ? "1 field" : $"{record.Fields.Count} fields");
-                parts.Add(("notes", "_NOTES", VaultKind.Other, new SecretText(notes), $"Notes for {title}, from Keeper{where}", string.Join(" and ", what)));
+                parts.Add(("notes", "_NOTES", VaultKind.Other, new SecretText(notes), $"Notes for {title}, from Keeper{where} — kept from the agent",
+                    string.Join(" and ", what)));
             }
 
             // A part an earlier record with this title already brought, value and all, comes in once.
@@ -394,9 +396,14 @@ public static class KeeperImporter
 
     private enum Outcome { Added, Replaced, AlreadyThere, Skipped }
 
+    /// <summary>Whether a planned credential is a record's notes and custom fields (NAME_NOTES): those are for the user's eyes,
+    /// and the agent never gets them, whatever access the import gives the rest.</summary>
+    public static bool IsNotes(KeeperImportItem item) => item.Kind == VaultKind.Other && item.Id.EndsWith(":notes", StringComparison.Ordinal);
+
     private static Outcome Add(CredentialVault vault, KeeperImportItem item, VaultAccess access, OpenClawConflict conflict,
                                out string? name, out string? reason)
     {
+        if (IsNotes(item)) access = VaultAccess.Never;
         name = item.Name;
         reason = null;
         var value = item.Value.Reveal();
