@@ -1002,6 +1002,7 @@ public sealed partial class AgentHost : ObservableObject
                           "(`/goal-resume` brings the goal back).";
                     vm.Note(text);
                     if (dropped is not null) Log.RecordItem(vm.Id, "notice", text);
+                    RefreshResumableGoal(vm);
                     UserSpoke(vm.Id);
                     return;
                 }
@@ -1018,6 +1019,12 @@ public sealed partial class AgentHost : ObservableObject
                     {
                         vm.Note("Usage: `/goal <what you want done>` — the agent keeps working, round after round, until it " +
                                 "declares the goal complete (or needs you). Stop it any time with Ctrl+.");
+                        return;
+                    }
+                    // With the progress the timeline still has for it, the same as /goal-resume.
+                    if (ProgressToResume(vm, previous) is { } saved)
+                    {
+                        work = ResumeGoal(vm, saved);
                         return;
                     }
                     UserSpoke(vm.Id);
@@ -1047,15 +1054,7 @@ public sealed partial class AgentHost : ObservableObject
                     RefuseWhileSwitching(vm, "The Spark is switching models right now — send again once it says it's ready.");
                     return;
                 }
-                // The plan panel shows the goal's own steps again straight away (after a restart, or over a later chat's list).
-                if (progress.Steps.Count > 0) vm.SetTodos(progress.Steps);
-                vm.BlockedGoal = null;
-                var resumed = GoalRecall.Notice(progress);
-                vm.Note(resumed);
-                Log.RecordItem(vm.Id, "notice", resumed);
-                UserSpoke(vm.Id);
-                work = StartRun(vm, ct => RunTurnAsync(vm, progress.Goal, [], goal: progress.Goal, modelText: null, ct, resumingGoal: true,
-                    progress: progress));
+                work = ResumeGoal(vm, progress);
                 break;
             }
 
@@ -1229,7 +1228,7 @@ public sealed partial class AgentHost : ObservableObject
             vm.EndStreaming();
             // A deliberate Stop is not a pause for an answer.
             vm.BlockedGoal = null;
-            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal-resume` to carry on from where it stopped." : "Stopped.";
+            var note = goal is not null ? "Stopped. The goal was not finished — send `/goal-resume` (or press Resume Goal) to carry on from where it stopped." : "Stopped.";
             vm.Note(note);
             Log.RecordItem(sessionId, "notice", note);
         }
@@ -2073,6 +2072,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return;
         _transcripts[sessionId] = newMessages;
+        // What the summary lists as key facts is kept in memory, attributed to this chat (AgentHost.CompactionMemory.cs).
+        RememberKeyFacts(vm, summary);
         // What was recalled may have been summarised away: it may be recalled again. So may what was read ("that text
         // is still above" must not be said of text that is now only in the summary).
         if (_recalls.TryGetValue(sessionId, out var recalled)) recalled.Reset();

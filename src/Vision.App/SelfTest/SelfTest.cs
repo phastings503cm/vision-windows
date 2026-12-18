@@ -208,6 +208,10 @@ public sealed partial class SelfTest
             window.ShowPlanPanel(false);
             chat.Running = false;
 
+            // A goal Stop left unfinished: the Resume Goal bar and the plan panel's "Not finished" card.
+            await CaptureGoalResume(window, model);
+            model.Select(chat.Id);
+
             // The turn's phases, the task list's "Now" card, the Prompts timeline and the background-activity menu.
             await CaptureRuns(window, model);
 

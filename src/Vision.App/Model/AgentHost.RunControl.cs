@@ -61,6 +61,8 @@ public sealed partial class AgentHost
         // What the run did is written now, not after the delay.
         Log.EndTurn(vm.Id);
         ReconcileKeepAwake();
+        // A goal the run left unfinished is offered again (AgentHost.GoalResume.cs).
+        RefreshResumableGoal(vm);
     }
 
     /// <summary>An engine event, applied only while the run that sent it is still the chat's own.</summary>
@@ -156,6 +158,7 @@ public sealed partial class AgentHost
         SortSessions();
         vm.Note(ForceStoppedNotice);
         Log.RecordItem(id, "notice", ForceStoppedNotice);
+        RefreshResumableGoal(vm);
         SettleLeftoverSteering(vm, sendNow: false);
         // The stuck engine still holds the chat's inbox: the next run gets one of its own, so a message sent into it can't be
         // taken by the old engine (whose events no longer reach the chat) and vanish.

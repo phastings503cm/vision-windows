@@ -681,6 +681,24 @@
                                    TextTrimming="CharacterEllipsis" />
                     </DockPanel>
                 </Border>
+                <!-- The chat's last /goal didn't finish (stopped, paused, failed, or cut off by a restart): pick it back up, or forget it. -->
+                <Border x:Name="GoalResumeBanner" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
+                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
+                                MinWidth="20" MinHeight="20" Padding="3" Margin="4,0,0,0" VerticalAlignment="Center" Click="ForgetGoal_Click"
+                                ToolTip="Forget this goal" AutomationProperties.Name="Forget this goal" />
+                        <Button x:Name="ResumeGoalButton" DockPanel.Dock="Right" Content="Resume Goal" Padding="10,2" Margin="8,0,0,0" FontSize="12"
+                                VerticalAlignment="Center" Style="{DynamicResource AccentButtonStyle}" Click="ResumeGoal_Click" />
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Pause}" Margin="0,0,8,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="GoalResumeTitle" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="GoalResumeText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <!-- Background subagents still working in this chat -->
                 <Border x:Name="BackgroundBar" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
                         Background="{DynamicResource SubtleFillColorSecondaryBrush}">

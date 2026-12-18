@@ -128,6 +128,8 @@ public sealed partial class AgentHost
         RebuildFileEdits(vm);
         // A goal that paused for an answer before the app closed is still waiting for it.
         if (vm.BlockedGoal is null && PausedGoalIn(vm.Entries) is { } paused) vm.BlockedGoal = paused;
+        // An unfinished goal is offered again (the Resume Goal bar, the plan panel: AgentHost.GoalResume.cs).
+        RefreshResumableGoal(vm);
         // The Prompts timeline: read from its file, or backfilled from what was just replayed.
         LoadPromptHistory(vm);
         // A hydrated session has no live engine; rebuild the model transcript so a follow-up turn keeps the conversation

@@ -8,10 +8,14 @@ namespace Vision.Core;
 // Each Keeper record becomes up to three credentials, named after its title:
 //   GITHUB        the password (with the login and website as username and URL)
 //   GITHUB_TOTP   the two-factor secret, a One-time code credential: the vault makes the current code from it
-//   GITHUB_NOTES  the notes and custom fields (security questions, PINs, recovery codes), encrypted like the rest
+//   GITHUB_NOTES  the notes and custom fields (security questions, PINs, recovery codes), encrypted like the rest, and kept
+//                 from the agent (Never) whatever access the import gives the others: they are for the user's eyes
 // The plan is shown first; the import then adds what the user ticked in one save. Duplicates are matched by name:
 // the same value already under that name is left alone, a different one is kept, replaced or skipped as the user
-// chose. Values are never logged, shown or written anywhere but the vault.
+// chose. A password the vault already holds for the same login and the same site under another name (MAIL for a record
+// called "Webmail") is that credential: nothing new is added, and the record's code and notes go beside it (MAIL_TOTP).
+// A password reused on another site is a different credential and still comes in. Values are never logged, shown or
+// written anywhere but the vault.
 
 /// <summary>Where a planned credential stands against the vault as it is now.</summary>
 public enum KeeperItemStatus
@@ -46,6 +50,8 @@ public sealed record KeeperImportItem
     public string? KeepBothName { get; init; }
     /// <summary>An earlier import already kept this value under <see cref="KeepBothName"/>.</summary>
     public bool KeptBefore { get; init; }
+    /// <summary>The vault already holds this password for the same login and site under another name (<see cref="Name"/>).</summary>
+    public bool SameSiteMatch { get; init; }
 }
 
 /// <summary>What an export would bring, credential by credential, checked against the vault.</summary>
@@ -71,6 +77,8 @@ public sealed record KeeperImportPlan
         // code always share a base — and the same record exported twice comes in once.
         var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var basesByTitle = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        // The vault's entries by value, read once (the plan is made again on every change of the preview's options).
+        var byFingerprint = vault.All.ToLookup(e => e.Fingerprint, StringComparer.Ordinal);
         var index = 0;
         foreach (var record in export.Records)
         {
@@ -104,7 +112,8 @@ public sealed record KeeperImportPlan
                 var what = new List<string>();
                 if (record.Notes is { Length: > 0 }) what.Add("notes");
                 if (record.Fields.Count > 0) what.Add(record.Fields.Count == 1 ? "1 field" : $"{record.Fields.Count} fields");
-                parts.Add(("notes", "_NOTES", VaultKind.Other, new SecretText(notes), $"Notes for {title}, from Keeper{where}", string.Join(" and ", what)));
+                parts.Add(("notes", "_NOTES", VaultKind.Other, new SecretText(notes), $"Notes for {title}, from Keeper{where} — kept from the agent",
+                    string.Join(" and ", what)));
             }
 
             // A part an earlier record with this title already brought, value and all, comes in once.
@@ -122,9 +131,19 @@ public sealed record KeeperImportPlan
                 continue;
             }
 
+            // The same password and login the vault already has for this site under another name: that credential is this
+            // record's, and its code and notes go beside it. (Not when this plan already handed that name out.)
+            var same = parts.Where(p => p.Part == "password").Select(p => SameCredential(byFingerprint[p.Value.Fingerprint], record, baseName))
+                .FirstOrDefault(e => e is not null);
+            // Already brought in under the record's own names (an earlier import): those stay its names, so its code isn't added twice.
+            if (same is not null && !string.Equals(same.Name, baseName, StringComparison.OrdinalIgnoreCase)
+                && parts.Any(p => vault.Entry(Suffixed(baseName, p.Suffix)) is { } held && held.Fingerprint == p.Value.Fingerprint))
+                same = null;
+            if (same is not null && parts.Any(p => taken.ContainsKey(Suffixed(same.Name, p.Suffix)))) same = null;
             // The record's base name: the first of GMAIL, GMAIL_2, … none of whose names this plan has handed out.
-            var unique = baseName;
-            for (var n = 2; parts.Any(p => taken.ContainsKey(Suffixed(unique, p.Suffix))); n++) unique = Suffixed(baseName, $"_{n}");
+            var unique = same?.Name ?? baseName;
+            for (var n = 2; same is null && parts.Any(p => taken.ContainsKey(Suffixed(unique, p.Suffix))); n++) unique = Suffixed(baseName, $"_{n}");
+            var sameSite = same is not null && !string.Equals(same.Name, baseName, StringComparison.OrdinalIgnoreCase);
             earlier.Add(unique);
             foreach (var p in parts)
             {
@@ -150,10 +169,35 @@ public sealed record KeeperImportPlan
                         : KeeperItemStatus.NameTaken,
                     KeepBothName = keepBoth,
                     KeptBefore = keepBoth is not null && vault.Entry(keepBoth) is { } kept && kept.Fingerprint == fingerprint,
+                    SameSiteMatch = sameSite && p.Part == "password",
                 });
             }
         }
         return new KeeperImportPlan { Format = export.Format, RecordCount = export.Records.Count, Items = items, Problems = problems };
+    }
+
+    /// <summary>The vault's credential that is the same as a record's password: the same value and login (case aside) for the
+    /// same site — the same URL, or the name the record's title gives (GITHUB_WORK, or GITHUB_WORK_2). Null when there is none:
+    /// a password reused on another site is a different credential. The record's own name comes first, then its numbered names,
+    /// then a match by URL; a copy an earlier import kept beside a taken name (NAME_KEEPER) is left to
+    /// <see cref="KeeperImportItem.KeptBefore"/>.</summary>
+    private static VaultEntry? SameCredential(IEnumerable<VaultEntry> sameValue, KeeperRecord record, string baseName) =>
+        sameValue.Where(e => string.Equals(e.Username ?? "", record.Login ?? "", StringComparison.OrdinalIgnoreCase)
+                             && !e.Name.StartsWith(baseName + KeepBothSuffix, StringComparison.OrdinalIgnoreCase)
+                             && SameSite(e, record.Url, baseName))
+            .OrderBy(e => string.Equals(e.Name, baseName, StringComparison.OrdinalIgnoreCase) ? 0
+                          : e.Name.StartsWith(baseName + "_", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+            .FirstOrDefault();
+
+    /// <summary>Whether <paramref name="entry"/> is for the site a record is: both have the same URL, or its name is the one the
+    /// record's title gives, or that name with a number ("GITHUB_WORK_2").</summary>
+    internal static bool SameSite(VaultEntry entry, string? url, string baseName)
+    {
+        if (entry.Url is { Length: > 0 } a && url is { Length: > 0 } b && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(entry.Name, baseName, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!entry.Name.StartsWith(baseName + "_", StringComparison.OrdinalIgnoreCase)) return false;
+        var suffix = entry.Name[(baseName.Length + 1)..];
+        return suffix.Length > 0 && suffix.All(char.IsAsciiDigit);
     }
 
     /// <summary>Whether importing <paramref name="item"/> would change the vault, given what to do with a taken name.</summary>
@@ -169,7 +213,7 @@ public sealed record KeeperImportPlan
     public static string Outcome(KeeperImportItem item, OpenClawConflict conflict) => item.Status switch
     {
         KeeperItemStatus.New => "New",
-        KeeperItemStatus.AlreadyInVault => "Already in the vault",
+        KeeperItemStatus.AlreadyInVault => item.SameSiteMatch ? $"Already in the vault as {item.Name}" : "Already in the vault",
         _ => conflict switch
         {
             OpenClawConflict.Replace => $"Replaces the vault's {item.Name}",
@@ -353,9 +397,14 @@ public static class KeeperImporter
 
     private enum Outcome { Added, Replaced, AlreadyThere, Skipped }
 
+    /// <summary>Whether a planned credential is a record's notes and custom fields (NAME_NOTES): those are for the user's eyes,
+    /// and the agent never gets them, whatever access the import gives the rest.</summary>
+    public static bool IsNotes(KeeperImportItem item) => item.Kind == VaultKind.Other && item.Id.EndsWith(":notes", StringComparison.Ordinal);
+
     private static Outcome Add(CredentialVault vault, KeeperImportItem item, VaultAccess access, OpenClawConflict conflict,
                                out string? name, out string? reason)
     {
+        if (IsNotes(item)) access = VaultAccess.Never;
         name = item.Name;
         reason = null;
         var value = item.Value.Reveal();

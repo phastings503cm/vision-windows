@@ -10,6 +10,9 @@ namespace Vision.Core;
 //           "folders": [ { "folder" } | { "shared_folder", "folder" } ] } ], "shared_folders": [...] }
 //         A two-factor secret is a custom field holding an otpauth:// link — "$oneTimeCode" in today's exports,
 //         "TFC:Keeper" in older ones.
+//         Typed (v3) records keep their parts in "fields" and "custom" arrays of { "type", "label", "value": [...] } instead:
+//         "login", "password" and "url" fill those when the record has none, "oneTimeCode" / "otp" / "totp" are two-factor
+//         secrets, "fileRef" (an attachment) is left out, and anything else is a field named by its label (or its type).
 //   CSV:  Folder, Title, Login, Password, Website Address, Notes, Shared Folder, then custom fields as label, value
 //         pairs ("TFC:Keeper", "otpauth://…"). Usually no header row; notes write line breaks as \n.
 // The file is only read. Every value that could be a secret is held as SecretText, so printing a record shows
@@ -141,6 +144,41 @@ public static class KeeperReader
             }
         }
 
+        // Typed records: the login, password and website can live here rather than at the top.
+        var login = Str(e, "login");
+        var password = Str(e, "password");
+        var url = Str(e, "login_url") ?? Str(e, "url");
+        foreach (var key in new[] { "fields", "custom" })
+        {
+            if (!e.TryGetProperty(key, out var typed) || typed.ValueKind != JsonValueKind.Array) continue;
+            foreach (var item in typed.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.Object))
+            {
+                var type = Str(item, "type") ?? "";
+                var label = Str(item, "label") is { Length: > 0 } named ? named : type;
+                if (!item.TryGetProperty("value", out var value)) continue;
+                switch (type.ToLowerInvariant())
+                {
+                    case "login":
+                        login ??= FirstString(value);
+                        break;
+                    case "password":
+                        password ??= FirstString(value);
+                        break;
+                    case "url":
+                        url ??= FirstString(value);
+                        break;
+                    case "onetimecode" or "otp" or "totp":
+                        foreach (var text in Strings(value).Where(t => t.Length > 0)) codes.Add(new SecretText(text));
+                        break;
+                    case "fileref":
+                        break;
+                    default:
+                        AddField(label, value, codes, fields);
+                        break;
+                }
+            }
+        }
+
         var folders = new List<string>();
         if (e.TryGetProperty("folders", out var folderList) && folderList.ValueKind == JsonValueKind.Array)
         {
@@ -155,9 +193,9 @@ public static class KeeperReader
         {
             Title = Str(e, "title") ?? "",
             Type = Str(e, "$type"),
-            Login = Str(e, "login"),
-            Password = Str(e, "password") is { } password ? new SecretText(password) : null,
-            Url = Str(e, "login_url") ?? Str(e, "url"),
+            Login = login,
+            Password = password is not null ? new SecretText(password) : null,
+            Url = url,
             Notes = Str(e, "notes") is { } notes ? new SecretText(notes) : null,
             Folders = folders,
             OneTimeCodes = codes,
@@ -208,6 +246,11 @@ public static class KeeperReader
 
     private static string? Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } s ? s : null;
+
+    /// <summary>A typed field's value as one string: the first non-empty one of its array (a login or password has one).</summary>
+    private static string? FirstString(JsonElement value) => Strings(value).FirstOrDefault(s => s.Length > 0) is { } text
+        ? text
+        : value.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ? value.GetRawText() : null;
 
     private static IEnumerable<string> Strings(JsonElement value) => value.ValueKind switch
     {

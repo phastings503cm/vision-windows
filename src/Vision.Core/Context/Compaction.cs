@@ -184,6 +184,7 @@ public static class Compaction
             "- Work done: files created/edited (with paths), commands run, key results\n" +
             "- Open items: unfinished steps, unresolved errors, pending questions\n" +
             "- State: exactly where the conversation stands now and the very next step\n" +
+            CompactionFacts.Instruction + "\n" +
             focusLine + prior + "\n" +
             "Be factual and specific (paths, commands, versions, error messages). Omit small talk. Output only the note.\n\n" +
             "<conversation>\n" + body + "</conversation>";

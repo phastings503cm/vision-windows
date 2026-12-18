@@ -485,8 +485,7 @@ public sealed class MemoryStore
     private static bool MayFoldInto(MemoryDraft draft, MemoryItem existing)
     {
         if (existing.Source.StartsWith("file:", StringComparison.Ordinal) || existing.Source.StartsWith("import:", StringComparison.Ordinal)) return false;
-        if (string.Equals(draft.Source, "agent", StringComparison.Ordinal)
-            && (!string.Equals(existing.Source, "agent", StringComparison.Ordinal) || existing.Pinned))
+        if (MemorySources.ModelWritten(draft.Source) && (!MemorySources.ModelWritten(existing.Source) || existing.Pinned))
             return false;
         return true;
     }
