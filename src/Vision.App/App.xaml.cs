@@ -74,6 +74,8 @@ public partial class App : Application
             return;
         }
         FontResolver.Apply(Resources);
+        // Failures, retries, sleep and wake and a window that stopped answering go to logs\vision-<date>.log in the data folder.
+        DiagnosticLog.Open(AppPaths.Logs);
         // Deleting a skill is recoverable, like everything else deleted from the app.
         SkillManager.RecycleBin = ShellIntegration.MoveToRecycleBin;
         PlainChat.RecycleBin = ShellIntegration.MoveToRecycleBin;
@@ -297,6 +299,8 @@ public partial class App : Application
             ProcessManager.Shared.StopAll();
             Model?.Config.SaveNow();
             Model?.Spark.Dispose();
+            // What the log was handed last reaches the disk.
+            DiagnosticLog.Close();
         }
         catch (Exception ex)
         {
@@ -343,6 +347,7 @@ public partial class App : Application
                 .AppendLine(exception.ToString())
                 .ToString();
             File.WriteAllText(path, text);
+            DiagnosticLog.Fault(DiagnosticCategory.Lifecycle, $"unexpected error ({source}): {exception.GetType().Name}; report saved as {Path.GetFileName(path)}");
             // Keep the folder from growing without bound.
             foreach (var old in new DirectoryInfo(directory).GetFiles("crash-*.txt").OrderByDescending(f => f.CreationTimeUtc).Skip(20))
                 old.Delete();
