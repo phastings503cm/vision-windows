@@ -691,6 +691,8 @@
         <!-- Composer -->
         <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
             <StackPanel MaxWidth="{StaticResource TranscriptMaxWidth}" Margin="24,10,24,10">
+                <!-- A worktree chat's branch and Auto-merge; Use worktree / "Creating worktree…" / why git couldn't (ChatView.Worktrees.cs) -->
+                <ContentControl x:Name="WorktreeBarHost" Focusable="False" />
                 <!-- Spark swap progress -->
                 <Border x:Name="SparkBanner" CornerRadius="8" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed"
                         Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">

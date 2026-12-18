@@ -118,6 +118,8 @@ public partial class MainWindow : Window
         Closing += OnClosing;
         // The taskbar badge for chats that need the user, and the Active Agents list's link to the activity popup.
         InitRunControl();
+        // Use worktree in the File menu, the worktree bar's Merge, and the Chat Archive (MainWindow.Worktrees.cs).
+        InitWorktrees();
     }
 
     // MARK: - State → chrome

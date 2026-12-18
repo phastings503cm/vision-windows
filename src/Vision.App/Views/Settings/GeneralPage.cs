@@ -229,6 +229,10 @@ public sealed class GeneralPage : UserControl
             "Never forces, never resets, never touches uncommitted work — anything it refuses to guess at is said in the chat. " +
             "`/git-sync off` in a chat turns it off there; a prompt that says “don't sync” is honored by itself.",
             Ui.Toggle(config.GitSyncEnabled, on => config.GitSyncEnabled = on), Icons.Refresh));
+        page.Children.Add(Ui.Row("Clean up a worktree when its chat is archived",
+            "Worktree chats can be archived from the sidebar; the worktree and branch go with them only when they hold nothing that " +
+            "isn't merged. Unmerged work is never deleted — Merge or Discard Worktree… opens instead.",
+            Ui.Toggle(config.CleanUpWorktreeWhenArchived, on => config.CleanUpWorktreeWhenArchived = on), Icons.Delete));
 
         // What a request may carry
         page.Children.Add(Ui.Section("Pictures"));

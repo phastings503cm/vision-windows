@@ -105,7 +105,7 @@
                                 </MultiBinding>
                             </Grid.ToolTip>
                             <Grid.ContextMenu>
-                                <ContextMenu>
+                                <ContextMenu Opened="ChatMenu_Opened">
                                     <MenuItem Header="Rename…" InputGestureText="F2" Click="Rename_Click" />
                                     <MenuItem Header="Rename with AI" Click="RenameWithAI_Click" />
                                     <MenuItem Header="Stop Agent" Click="StopSession_Click"
@@ -117,6 +117,8 @@
                                     <MenuItem Header="Export as JSON…" Click="ExportJson_Click" />
                                     <MenuItem Header="Send to Guardian" Click="SendToGuardian_Click" />
                                     <Separator />
+                                    <MenuItem Header="Merge or Discard Worktree…" Tag="worktree" Click="FinishWorktree_Click" />
+                                    <MenuItem Header="Archive" Tag="archive" Click="Archive_Click" />
                                     <MenuItem Header="Delete…" InputGestureText="Del" Click="Delete_Click" />
                                 </ContextMenu>
                             </Grid.ContextMenu>
@@ -137,6 +139,9 @@
                                     <TextBlock Text="{Binding ProjectName}" FontSize="11" Style="{StaticResource TertiaryText}"
                                                MaxWidth="120" TextTrimming="CharacterEllipsis"
                                                Visibility="{Binding ProjectName, Converter={StaticResource NullToVisibility}}" />
+                                    <!-- A worktree chat: its branch is on hover. -->
+                                    <TextBlock Text=" ⎇" FontSize="11" Style="{StaticResource TertiaryText}" ToolTip="{Binding WorktreeTooltip}"
+                                               Visibility="{Binding HasWorktree, Converter={StaticResource BoolToVisibility}}" />
                                     <TextBlock Text=" · " FontSize="11" Style="{StaticResource TertiaryText}"
                                                Visibility="{Binding ProjectName, Converter={StaticResource NullToVisibility}}" />
                                     <TextBlock Text="{Binding UpdatedLabel}" FontSize="11" Style="{StaticResource TertiaryText}" />
@@ -161,6 +166,8 @@
                         Click="Settings_Click" ToolTip="Settings (Ctrl+,)" />
                 <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Education}"
                         Click="Skills_Click" ToolTip="Skills" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Library}"
+                        Click="ChatArchive_Click" ToolTip="Chat archive" AutomationProperties.Name="Chat archive" />
                 <Button Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Click="NewChat_Click" ToolTip="New chat (Ctrl+N)">
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Style="{StaticResource Glyph}" FontSize="13" Text="{x:Static infra:Icons.Edit}" Margin="0,0,8,0" />

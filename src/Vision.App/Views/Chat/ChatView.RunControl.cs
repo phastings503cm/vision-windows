@@ -2,6 +2,7 @@ using System.Windows.Automation;
 using System.Windows.Threading;
 using Vision.App.Infrastructure;
 using Vision.App.Model;
+using Vision.Core;
 
 namespace Vision.App.Views.Chat;
 
@@ -64,8 +65,12 @@ public partial class ChatView
     private void PickUpReturnedDraft(SessionVM session)
     {
         if (_model.Host.TakeReturnedDraft(session.Id) is not { } back) return;
-        var text = back.Text;
+        // The files and folders it linked come back as chips, not as "@path" lines in the box.
+        var parts = PromptPaths.Split(back.Text);
+        var text = parts.Typed;
         Composer.Text = Composer.Text.Length == 0 ? text : text.Length == 0 ? Composer.Text : text + "\n\n" + Composer.Text;
+        foreach (var link in parts.Linked)
+            if (!_links.Any(l => string.Equals(l.Bare, link.Bare, StringComparison.OrdinalIgnoreCase))) _links.Add(link);
         foreach (var attachment in back.Attachments) Add(attachment);
         Composer.CaretIndex = Composer.Text.Length;
     }

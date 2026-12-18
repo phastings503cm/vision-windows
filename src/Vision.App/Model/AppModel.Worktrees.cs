@@ -11,8 +11,9 @@ namespace Vision.App.Model;
 
 public sealed partial class AppModel
 {
-    /// <summary>The worktree bar's Merge Back… / Finish…: the window confirms and merges.</summary>
-    public event Action<SessionVM>? WorktreeMergeRequested;
+    /// <summary>The worktree bar's Merge Back… / Finish…, and the sidebar's Merge or Discard Worktree…: the window says what the
+    /// worktree holds and merges it back, or discards it, as the user chooses.</summary>
+    public event Action<SessionVM>? FinishWorktreeRequested;
 
     /// <summary>Session › Chat Archive…, and the sidebar's archive button.</summary>
     public event Action? ChatArchiveRequested;
@@ -44,8 +45,8 @@ public sealed partial class AppModel
         return owner is not null && Host.UsesWorktrees(owner.RepoPath) ? owner.RepoPath : path;
     }
 
-    /// <summary>Ask the window to confirm and merge a worktree chat's branch back.</summary>
-    public void RequestWorktreeMerge(SessionVM session) => WorktreeMergeRequested?.Invoke(session);
+    /// <summary>Ask the window to finish a worktree chat: merge its branch back, or discard it.</summary>
+    public void FinishWorktree(SessionVM session) => FinishWorktreeRequested?.Invoke(session);
 
     public void ShowChatArchive() => ChatArchiveRequested?.Invoke();
 
