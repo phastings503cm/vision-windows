@@ -278,7 +278,9 @@ public sealed class TranscriptFollowDriverTests
         Assert.True(host.Driver.IsUserScrolling);
         var held = host.Scroller.VerticalOffset;
         rows.Add(new Row(300, 20));
-        await Spin(100);
+        // Laid out in this same dispatcher turn: the quiet timer cannot end the held gesture on a busy runner before the check
+        // (a synthetic press leaves the real mouse button up, so the first tick after Quiet ends it).
+        host.Scroller.UpdateLayout();
         Assert.Equal(held, host.Scroller.VerticalOffset, 1);
         Assert.True(host.Driver.Following);
         // Released without having moved: it settles back onto the end.
