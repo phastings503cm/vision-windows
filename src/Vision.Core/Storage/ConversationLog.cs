@@ -131,6 +131,7 @@ public sealed partial class ConversationLog
         {
             row = new LogSession { Id = id, Title = title, Cwd = cwd, Preset = preset, UpdatedAt = DateTimeOffset.Now, StartedAt = DateTimeOffset.Now };
             _rows[id] = row;
+            _deleted.Remove(id);
         }
         row.Title = title;
         row.UpdatedAt = DateTimeOffset.Now;
@@ -227,6 +228,7 @@ public sealed partial class ConversationLog
     {
         session.StartedAt ??= TranscriptStamp.Known(rows.FirstOrDefault()?.At);
         _rows[session.Id] = session;
+        _deleted.Remove(session.Id);
         _items[session.Id] = rows.Select((r, i) => r with { SessionId = session.Id, Seq = i }).ToList();
         Persist(session.Id);
     }
@@ -237,6 +239,8 @@ public sealed partial class ConversationLog
                            string? output = null, bool isError = false, IReadOnlyList<AttachmentBadge>? attachments = null,
                            IReadOnlyList<FileEdit>? edits = null, bool steered = false)
     {
+        // A chat that was deleted keeps nothing (a turn that ends after the delete, say).
+        if (_deleted.Contains(id)) return;
         if (!_items.TryGetValue(id, out var list)) _items[id] = list = [];
         list.Add(new LogItemRow(id, list.Count, kind, text, toolName, argSummary, output, isError, DateTimeOffset.Now)
         {
@@ -259,6 +263,7 @@ public sealed partial class ConversationLog
 
     public void Delete(string id)
     {
+        _deleted.Add(id);
         _rows.Remove(id);
         _items.Remove(id);
         try { File.Delete(FilePath(id)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -268,6 +273,7 @@ public sealed partial class ConversationLog
     /// tracks the compacted transcript exactly).</summary>
     public void Resync(string id, IReadOnlyList<LogItemRow> rows)
     {
+        if (_deleted.Contains(id)) return;
         _items[id] = rows.ToList();
         Persist(id);
     }

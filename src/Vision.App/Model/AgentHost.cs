@@ -262,7 +262,7 @@ public sealed partial class AgentHost : ObservableObject
         _browserChats.Remove(id);
         ChatProcesses.Forget(id);
         // The servers and watchers it started go with it.
-        StopChatProcesses(id);
+        var stoppedProcesses = StopChatProcesses(id);
         _vaultGrants.Remove(id);
         _autoContinuations.Remove(id);
         _agentQueuedCount.Remove(id);
@@ -282,6 +282,9 @@ public sealed partial class AgentHost : ObservableObject
         AttachmentStoreFor(id).RemoveAll();
         _pendingShield.Remove(id);
         ForgetPowerState(id);
+        // The rest of what the host keeps per chat (AgentHost.ForgetChat.cs).
+        ForgetLeftoverChatState(id);
+        LogChatDeleted(id, stoppedProcesses);
         if (Session(id) is { } vm) Sessions.Remove(vm);
         // A chat without a project takes its scratch folder with it, to the Recycle Bin: its task list, which worked in the
         // chat (and so in that folder), has just gone too.
