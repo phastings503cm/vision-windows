@@ -117,38 +117,10 @@ public sealed class ChatArchive
 
     /// <summary>Just what the index needs from a chat file: its session row and when its first row happened — not the message
     /// text and tool output.</summary>
-    private static ArchivedChat? Header(string path)
-    {
-        try
-        {
-            using var stream = File.OpenRead(path);
-            using var document = JsonDocument.Parse(stream);
-            if (!document.RootElement.TryGetProperty("session", out var sessionElement)) return null;
-            var session = sessionElement.Deserialize<LogSession>(SessionJson);
-            if (session is null || session.Id.Length == 0) return null;
-            DateTimeOffset? firstAt = null;
-            if (document.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
-                foreach (var item in items.EnumerateArray())
-                {
-                    if (item.TryGetProperty("at", out var at) && at.ValueKind == JsonValueKind.String && at.TryGetDateTimeOffset(out var date))
-                        firstAt = date;
-                    break;
-                }
-            return Row(session, firstAt, path);
-        }
-        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException
-                                          or NotSupportedException)
-        {
-            // Not a chat this build can read (a damaged file, or another app's format): left out of the list, never touched.
-            return null;
-        }
-    }
-
-    private static readonly JsonSerializerOptions SessionJson = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
-    };
+    private static ArchivedChat? Header(string path) =>
+        // The log's own reading of a chat file's header: its start comes from its first row (sealed runs included) when the
+        // session has none. A file this build can't read is left out of the list, never touched.
+        ConversationLog.ReadHeader(path) is { Id.Length: > 0 } session ? Row(session, null, path) : null;
 
     /// <summary>The archive's row for a chat: its project is the folder name of its repository (a worktree chat) or its folder.</summary>
     public static ArchivedChat Row(LogSession session, DateTimeOffset? firstAt, string file)
@@ -165,19 +137,45 @@ public sealed class ChatArchive
     // MARK: Archive, restore, delete
 
     /// <summary>Move chat <paramref name="id"/> out of <paramref name="log"/> and into the archive, recording
-    /// <paramref name="reason"/>. Its row is in the list at once; its file is read back and its readable copy written off this
-    /// thread. Null when the log has no such chat or its file couldn't be moved (it then stays in the log, nothing lost).
-    /// Call it where the log is used (the UI thread).</summary>
+    /// <paramref name="reason"/>. The log writes the chat's last changes and moves its file on its writer; this waits for that
+    /// one chat to arrive, so the caller lets go of it only once its file is here. Its row is in the list at once; its readable
+    /// copy is written off this thread. Null when the log has no such chat or its file couldn't be moved (it then stays in the
+    /// log, nothing lost). Call it where the log is used (the UI thread).</summary>
     public ArchivedChat? Archive(string id, ConversationLog log, string reason)
     {
-        if (log.Session(id) is not { } session) return null;
-        var firstAt = log.LoadItems(id).FirstOrDefault()?.At;
+        if (log.Session(id) is not { } live) return null;
+        // (A chat without a start time takes its first row's: its timeline is read only then.)
+        var firstAt = live.StartedAt is null ? log.ReadRows(id)?.FirstOrDefault()?.At : null;
         var target = FileOf(id);
+        var source = log.StoredPath(id);
         // A chat archived before (and restored since) mustn't be searched by its old text.
         Texts.TryRemove(target, out _);
-        if (!log.ReleaseForArchive(id, Directory, reason)) return null;
+        if (log.ReleaseForArchive(id, Directory, reason) is not { } move) return null;
+        // This chat's own last write and move (the writer does them in order; it is quick). One that takes longer than this goes
+        // on its way, as on the Mac: a move that then fails leaves the file with the live chats, taken back in.
+        try
+        {
+            move.Wait(TimeSpan.FromSeconds(30));
+        }
+        catch (AggregateException)
+        {
+            // Counted as not moved below.
+        }
+        if (move.IsCompleted && !(move.IsCompletedSuccessfully && move.Result))
+        {
+            // The file stays with the live chats (the archive's stamp taken off again), so nothing is lost.
+            log.TakeBack(source);
+            return null;
+        }
+        if (!move.IsCompleted)
+            _ = move.ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully && t.Result) return;
+                log.TakeBack(source);
+                Edit(chats => chats.RemoveAll(c => c.Id == id && c.File == target));
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         // The row goes in now, from the session the log held (stamped with the archive's time and reason as it went).
-        var row = Row(session, firstAt, target);
+        var row = Row(live, firstAt, target);
         Edit(chats =>
         {
             chats.RemoveAll(c => c.Id == id);

@@ -147,25 +147,35 @@ public sealed partial class ConversationLog
 
     /// <summary>Hand a chat over to an archive folder: its last changes are written and its file, the output kept beside it and
     /// its sidecar are moved into <paramref name="directory"/> on the writer, after that write. The chat is forgotten here at
-    /// once. The task says whether the file got there (false: it stayed where it was — <see cref="Adopt"/> takes it back).
-    /// Null when there is no such chat.</summary>
-    public Task<bool>? ReleaseForArchive(string id, string directory)
+    /// once. The task says whether the file got there (false: it stayed where it was — <see cref="Adopt"/> or
+    /// <see cref="TakeBack"/> takes it back). A <paramref name="reason"/> marks the chat archived (now, for that reason) in the
+    /// file that moves. The file is named after the chat in the archive. Null when there is no such chat.</summary>
+    public Task<bool>? ReleaseForArchive(string id, string directory, string? reason = null)
     {
         var moved = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_state)
         {
             if (!_rows.ContainsKey(id)) return null;
             _due.Remove(id);
+            StampArchived(id, reason);
             // Queued before the move, and on the same writer, so the move takes the file with these changes in it.
             Write(id);
             var source = FilePath(id);
             Forget(id);
-            var target = Path.Combine(directory, Path.GetFileName(source));
+            var target = Path.Combine(directory, id + ".json");
             _io.Post(() =>
             {
-                var done = MoveChat(source, target);
-                _slots.ForgetBlobs(id);
-                moved.SetResult(done);
+                var done = false;
+                try
+                {
+                    done = MoveChat(source, target);
+                }
+                finally
+                {
+                    // Whatever happened, whoever waits on the move hears how it went.
+                    _slots.ForgetBlobs(id);
+                    moved.TrySetResult(done);
+                }
             });
         }
         return moved.Task;

@@ -238,10 +238,11 @@ public sealed partial class AgentHost
     }
 
     /// <summary>Nothing is using the chat: no turn, no run, no task list working it, no question for the user, no background
-    /// agent, nothing streaming.</summary>
+    /// agent, nothing streaming, no first message waiting on its worktree.</summary>
     private bool IsIdleForEviction(SessionVM vm) =>
         !vm.Running && !_runs.ContainsKey(vm.Id) && !_queueSessions.ContainsKey(vm.Id) && !IsQueueRunning(vm.Id)
-        && vm.PendingGates.Count == 0 && vm.RunningBackgroundJobs.Count == 0 && vm.StreamingId is null;
+        && vm.PendingGates.Count == 0 && vm.RunningBackgroundJobs.Count == 0 && vm.StreamingId is null
+        && vm.WorktreeSetup is null;
 
     /// <summary>The model-facing state of a chat, which the next turn rebuilds from its timeline.</summary>
     private void DropModelState(string chatId)

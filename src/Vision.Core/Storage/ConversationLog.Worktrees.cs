@@ -36,25 +36,34 @@ public sealed partial class ConversationLog
     /// <summary>Store the worktree a chat works in (null: none). Written only when it changes.</summary>
     public void SetWorktree(string id, WorktreeRef? worktree)
     {
-        if (!_rows.TryGetValue(id, out var row) || row.Worktree == worktree) return;
-        row.Worktree = worktree;
-        Persist(id);
+        lock (_state)
+        {
+            if (!_rows.TryGetValue(id, out var row) || row.Worktree == worktree) return;
+            row.Worktree = worktree;
+            Persist(id);
+        }
     }
 
     /// <summary>Store whether the chat is a code chat or a conversation (<see cref="CodeBucket"/>, <see cref="ChatBucket"/>).</summary>
     public void SetBucket(string id, string? bucket)
     {
-        if (!_rows.TryGetValue(id, out var row) || row.Bucket == bucket) return;
-        row.Bucket = bucket;
-        Persist(id);
+        lock (_state)
+        {
+            if (!_rows.TryGetValue(id, out var row) || row.Bucket == bucket) return;
+            row.Bucket = bucket;
+            Persist(id);
+        }
     }
 
     /// <summary>Move the chat to another folder (a first message's worktree), without counting it as activity.</summary>
     public void SetCwd(string id, string? cwd)
     {
-        if (!_rows.TryGetValue(id, out var row) || row.Cwd == cwd) return;
-        row.Cwd = cwd;
-        Persist(id);
+        lock (_state)
+        {
+            if (!_rows.TryGetValue(id, out var row) || row.Cwd == cwd) return;
+            row.Cwd = cwd;
+            Persist(id);
+        }
     }
 
     /// <summary>A stored worktree, read leniently: the Mac's keys (repoPath, worktreePath, branch, baseBranch, createdAt as an ISO

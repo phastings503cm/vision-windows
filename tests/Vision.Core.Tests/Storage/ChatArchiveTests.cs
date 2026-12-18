@@ -61,6 +61,23 @@ public sealed class ChatArchiveTests : IDisposable
     }
 
     [Fact]
+    public void AChatWhoseFileCouldNotBeMovedStaysInTheLog()
+    {
+        Seed("c11");
+        // Something in the archive folder's place: the move fails.
+        Directory.Delete(_archive.Directory, recursive: true);
+        File.WriteAllText(_archive.Directory, "in the way");
+        Assert.Null(_archive.Archive("c11", _log, "x"));
+        Assert.Empty(_archive.Chats);
+        var row = _log.Session("c11");
+        Assert.NotNull(row);
+        Assert.Null(row!.ArchivedAt); // the archive's stamp is taken off again
+        Assert.Equal("the zebra word", _log.LoadItems("c11")[0].Text);
+        Assert.True(File.Exists(Path.Combine(_log.StorageDirectory, "c11.json")));
+        File.Delete(_archive.Directory);
+    }
+
+    [Fact]
     public void RestoreBringsItBackWithItsTimeline()
     {
         Seed("c2");

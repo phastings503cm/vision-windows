@@ -17,6 +17,8 @@ public sealed class WorktreeLogTests : IDisposable
     {
         var log = NewLog();
         log.Upsert("s1", @"C:\code\app-worktrees\fix", "Fix", "workspaceWrite");
+        // (Chats are written in the background a moment after they change: what is gathered is written now.)
+        log.Flush(wait: true);
         Assert.DoesNotContain("\"worktree\"", File.ReadAllText(FileOf("s1")));
 
         var created = new DateTimeOffset(2026, 12, 1, 9, 30, 0, TimeSpan.Zero);
@@ -26,6 +28,7 @@ public sealed class WorktreeLogTests : IDisposable
         Assert.Equal(reference, stored);
         Assert.Equal(created, stored!.CreatedAt);
         Assert.Null(stored.AutoMerge);
+        log.Flush(wait: true);
         var json = File.ReadAllText(FileOf("s1"));
         Assert.Contains("\"repoPath\"", json);
         Assert.Contains("\"baseBranch\"", json);
@@ -36,6 +39,7 @@ public sealed class WorktreeLogTests : IDisposable
 
         log.SetWorktree("s1", null);
         Assert.Null(NewLog().Session("s1")!.Worktree);
+        log.Flush(wait: true);
         Assert.DoesNotContain("\"worktree\"", File.ReadAllText(FileOf("s1")));
     }
 

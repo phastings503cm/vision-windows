@@ -58,8 +58,10 @@ public sealed partial class AgentHost
             SelectedId = next;
             if (Selected is { } opened)
             {
-                Hydrate(opened);
+                // Opened the way a click opens it: a long chat is read off the UI thread (AgentHost.ChatLog.cs).
+                HydrateAsync(opened);
                 NoteOpened(opened);
+                RememberOpened(opened);
             }
         }
         ChatArchived?.Invoke(id, next);
@@ -95,6 +97,8 @@ public sealed partial class AgentHost
         _chatTasksPaused.Remove(id);
         _pendingPromptSource.Remove(id);
         _pendingShield.Remove(id);
+        // It is no longer one of the chats opened lately that keep their timelines (AgentHost.ChatLog.cs).
+        ForgetOpened(id);
         ForgetPowerState(id);
         // Its worktree's record went with its file.
         lock (_chatWorktrees) _chatWorktrees.Remove(id);
@@ -113,8 +117,9 @@ public sealed partial class AgentHost
         Reload();
         if (Session(id) is not { } vm) return null;
         SelectedId = id;
-        Hydrate(vm);
+        HydrateAsync(vm);
         NoteOpened(vm);
+        RememberOpened(vm);
         return vm;
     }
 
