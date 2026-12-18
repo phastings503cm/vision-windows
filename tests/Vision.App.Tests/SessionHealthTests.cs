@@ -124,8 +124,9 @@ public sealed class SessionHealthTests : IDisposable
 
             host.DeleteSession(vm.Id);
             Assert.Empty(FieldsMentioning(host, vm.Id));
+            // The chat log deletes on its writer, after what was queued: wait for that before asking it for the chat's rows.
+            host.Log.Flush(wait: true);
             Assert.Empty(host.Log.LoadItems(vm.Id));
-            host.Log.Flush(wait: true); // (the chat log deletes on its writer, after what was queued)
             Assert.False(File.Exists(Path.Combine(LogFolder, vm.Id + ".json")));
             host.FlushGatheredWrites();
             Assert.False(File.Exists(host.PromptStore.FilePath(vm.Id)));
@@ -152,8 +153,9 @@ public sealed class SessionHealthTests : IDisposable
             // The reply arrives after the chat went: nothing comes back.
             await Task.Delay(1_000);
             Assert.Empty(FieldsMentioning(host, vm.Id));
+            // The chat log deletes on its writer, after what was queued: wait for that before asking it for the chat's rows.
+            host.Log.Flush(wait: true);
             Assert.Empty(host.Log.LoadItems(vm.Id));
-            host.Log.Flush(wait: true); // (the chat log deletes on its writer, after what was queued)
             Assert.False(File.Exists(Path.Combine(LogFolder, vm.Id + ".json")));
             Assert.DoesNotContain(host.Sessions, s => s.Id == vm.Id);
         }
