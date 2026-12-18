@@ -198,14 +198,8 @@ public partial class ChatView
             return;
         }
         if (!_edgeArmed || edge == 0) return;
-        Func<int> load = edge < 0 ? LoadEarlier : LoadNewer;
-        _pageQueued = true;
         // On a later dispatcher turn, never while a scroll change is being handled.
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
-        {
-            _pageQueued = false;
-            load();
-        });
+        QueuePage(edge < 0 ? LoadEarlier : LoadNewer);
     }
 
     /// <summary>Which page the reader's scroll asks for: -1 the page before (the visible top within a screenful of the window's
@@ -226,17 +220,30 @@ public partial class ChatView
     /// event: it loads the next page itself.</summary>
     private void OnTranscriptWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_scroller is null || _window is null || _paging) return;
+        // (One page at a time: a touchpad sends many small wheel events before the first page is in.)
+        if (_scroller is null || _window is null || _paging || _pageQueued || _rowHold.IsHolding) return;
         if (e.Delta > 0 && _scroller.VerticalOffset <= 0.5 && _window.Earlier > 0)
         {
             _edgeArmed = true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadEarlier());
+            QueuePage(LoadEarlier);
         }
         else if (e.Delta < 0 && _scroller.VerticalOffset >= _scroller.ScrollableHeight - 0.5 && _window.Later > 0)
         {
             _edgeArmed = true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, () => LoadNewer());
+            QueuePage(LoadNewer);
         }
+    }
+
+    /// <summary>Load a page on a later dispatcher turn (never while a scroll change or a wheel event is being handled), one at a
+    /// time.</summary>
+    private void QueuePage(Func<int> load)
+    {
+        _pageQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            _pageQueued = false;
+            load();
+        });
     }
 
     // MARK: Jumping to a row
