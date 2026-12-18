@@ -331,8 +331,8 @@ public sealed partial class DictationController : ObservableObject
             }
         }
 
+        // The sink stays this dictation's while it takes the last words (the prompt holds back auto-correct until then).
         var sink = _sink;
-        _sink = null;
         var text = _transcript.Text;
         var wantsSend = _sendPending;
         _sendPending = false;
@@ -349,6 +349,7 @@ public sealed partial class DictationController : ObservableObject
             sink?.Finish(text);
             if (wantsSend && sink is { CanSubmit: true } && text.Length > 0) sink.Submit();
         }
+        _sink = null;
         Level = 0;
         StartedAt = null;
         SendsByItself = false;
