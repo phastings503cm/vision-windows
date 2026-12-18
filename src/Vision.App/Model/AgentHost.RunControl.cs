@@ -188,7 +188,9 @@ public sealed partial class AgentHost
         {
             vm.RunGeneration++;
             EndAutomationRun(vm, "stopped", "The chat was deleted.");
-            // The run it let go no longer resets the chat on its way out, so it stops showing as working here.
+            // The run it let go no longer resets the chat on its way out, so it stops showing as working here. Its half-written
+            // reply is not read aloud as it goes.
+            Voice.SpeechReader.Shared.Hush(id);
             vm.Running = false;
             vm.Stopping = false;
             vm.StopRequestedAt = null;
