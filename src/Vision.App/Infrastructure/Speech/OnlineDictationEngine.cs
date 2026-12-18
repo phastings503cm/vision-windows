@@ -103,7 +103,9 @@ public sealed class OnlineDictationEngine(string? languageTag, int firstPhrase) 
         }, CancellationToken.None).ConfigureAwait(false);
     }
 
-    public async Task StopAsync()
+    // Stopping, cancelling and letting go run off the UI thread too, as the recognizer was made there.
+
+    public Task StopAsync() => Task.Run(async () =>
     {
         var (recognizer, started) = Current();
         if (recognizer is null || !started) return;
@@ -116,9 +118,9 @@ public sealed class OnlineDictationEngine(string? languageTag, int firstPhrase) 
         {
             // Already over (it ended by itself): nothing more to hear.
         }
-    }
+    });
 
-    public async Task CancelAsync()
+    public Task CancelAsync() => Task.Run(async () =>
     {
         var (recognizer, started) = Current();
         if (recognizer is null) return;
@@ -132,7 +134,7 @@ public sealed class OnlineDictationEngine(string? languageTag, int firstPhrase) 
         {
             // Already over.
         }
-    }
+    });
 
     public async ValueTask DisposeAsync()
     {

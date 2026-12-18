@@ -107,7 +107,9 @@ public sealed class LocalDictationEngine(CultureInfo culture, int firstPhrase) :
         }, CancellationToken.None).ConfigureAwait(false);
     }
 
-    public async Task StopAsync()
+    public Task StopAsync() => Task.Run(StopHereAsync);
+
+    private async Task StopHereAsync()
     {
         SpeechRecognitionEngine? engine;
         Task? completed;
@@ -129,7 +131,9 @@ public sealed class LocalDictationEngine(CultureInfo culture, int firstPhrase) :
         if (completed is not null) await completed.ConfigureAwait(false);
     }
 
-    public Task CancelAsync()
+    public Task CancelAsync() => Task.Run(CancelHere);
+
+    private void CancelHere()
     {
         SpeechRecognitionEngine? engine;
         lock (_lock)
@@ -145,7 +149,6 @@ public sealed class LocalDictationEngine(CultureInfo culture, int firstPhrase) :
         {
             // Already over.
         }
-        return Task.CompletedTask;
     }
 
     public async ValueTask DisposeAsync()

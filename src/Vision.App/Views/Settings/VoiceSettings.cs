@@ -175,7 +175,15 @@ internal static class VoiceSettings
 
         async void ShowPrivacy()
         {
-            var (mic, speech) = await Task.Run(() => (SpeechPrivacy.Microphone(), SpeechPrivacy.OnlineSpeech()));
+            PrivacyState mic, speech;
+            try
+            {
+                (mic, speech) = await Task.Run(() => (SpeechPrivacy.Microphone(), SpeechPrivacy.OnlineSpeech()));
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                (mic, speech) = (PrivacyState.Unknown, PrivacyState.Unknown);
+            }
             microphone.Text = mic == PrivacyState.Denied ? "Off for desktop apps — voice input can't hear you" : "Allowed for desktop apps";
             microphone.SetResourceReference(TextBlock.ForegroundProperty, mic == PrivacyState.Denied ? "SystemFillColorCautionBrush" : "TextFillColorSecondaryBrush");
             online.Text = speech switch
