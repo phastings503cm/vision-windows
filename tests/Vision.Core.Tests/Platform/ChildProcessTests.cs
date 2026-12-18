@@ -73,7 +73,8 @@ public sealed class ChildProcessTests : IDisposable
         var result = await Run(Script(
             "head -c 300000 /dev/zero | tr '\\0' e >&2 & head -c 400000 /dev/zero | tr '\\0' o; wait",
             "[Console]::Error.Write('e' * 300000); [Console]::Out.Write('o' * 400000)"), 30);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+        // A deadlock would run into the 30 s limit; PowerShell alone can take several seconds to start on a busy Windows runner.
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(OperatingSystem.IsWindows() ? 20 : 10), $"took {clock.Elapsed}");
         Assert.True(result.Ok, $"{result.Status} {result.LaunchError}");
         Assert.Equal(400_000, result.Output.Length);
         Assert.Equal(300_000, result.Error.Length);
@@ -176,7 +177,9 @@ public sealed class ChildProcessTests : IDisposable
         }
     }
 
-    [Fact]
+    // Unix only: there the count is open file descriptors, exactly the pipes this is about. Windows' HandleCount also counts
+    // the runtime's own thread, event and wait handles, which moved by about one per run on the CI runner.
+    [UnixFact]
     public async Task AFinishedRunDoesNotHoldItsHandlesUntilTheDeadline()
     {
         // Dozens of quick git calls, each with a long limit, must not pile up open handles.
