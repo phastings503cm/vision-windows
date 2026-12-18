@@ -139,7 +139,8 @@ public sealed partial class AgentHost
                 : inbox.Withdraw(messageId);
             if (!stillWaiting) return;
         }
-        vm.AnswerSteering(messageId, answer.Text, answer.Relay);
+        // (Its bubble gone meanwhile — the chat was cleared or rewound — the answer has nowhere to go.)
+        if (vm.AnswerSteering(messageId, answer.Text, answer.Relay) is null) return;
         if (!answer.Relay)
         {
             // Answered here, so it reaches the chat's log now (a relayed one does when the agent reads it). Not as a message the
