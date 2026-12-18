@@ -259,6 +259,9 @@ public sealed partial class SelfTest
             // The prompt box: auto-correct as you type (code untouched, Undo), and a pasted picture.
             await CapturePromptBox(window, model);
 
+            // Voice input into the prompt, with a scripted recognizer: the listening bar, words revised in place, and its error.
+            await CaptureVoice(window, model);
+
             // Near the end, since it leaves a chat holding 10,000 lines: a very large paste, measured.
             await ProbeLargePaste(window, model);
 
