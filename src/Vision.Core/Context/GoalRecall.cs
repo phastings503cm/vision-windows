@@ -61,7 +61,7 @@ public static class GoalRecall
     public const int LastReplyChars = 800;
 
     public const string NothingToResume =
-        "There is no stopped goal to resume in this chat. Start one with `/goal <what you want done>`.";
+        "There's no unfinished goal in this chat to resume. Start one with `/goal <what you want done>`.";
 
     public static string AlreadyRunning(string goal) =>
         $"The goal “{TextUtil.Prefix(goal, 80)}” is already running — there is nothing to resume.";
@@ -131,6 +131,8 @@ public static class GoalRecall
         {
             var row = rows[i];
             var text = row.Text ?? "";
+            // A tool the run called after an error: the run went on, so that error did not end it.
+            if (end == GoalEnd.Failed && inRun && row.Kind == "tool") (end, reason) = (GoalEnd.Interrupted, null);
             switch (row.Kind)
             {
                 case "user" when KickoffGoal(text) == goal:

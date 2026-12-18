@@ -253,6 +253,11 @@ public sealed class GoalRecallTests
             ("assistant", "Carrying on in the main folder.")));
         Assert.Equal(GoalEnd.Interrupted, progress?.End);
         Assert.Null(progress?.Reason);
+
+        // A tool it called after the error says the same, before any words.
+        var rows = Rows(("user", "🎯 /goal tidy the docs"), ("error", "Couldn't reach the worktree's folder."));
+        rows.Add(new LogItemRow("chat", 2, "tool", "Read README.md", "read_file", "README.md", "…", false, DateTimeOffset.Now));
+        Assert.Equal(GoalEnd.Interrupted, GoalRecall.Find(rows)?.End);
     }
 
     [Fact]
