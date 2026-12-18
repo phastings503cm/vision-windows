@@ -23,7 +23,7 @@ public sealed record SteerMessage(string Id, string Text, IReadOnlyList<MessageA
 /// is still waiting when a run ends (it arrived after the last check) is the caller's to send as the next turn —
 /// <see cref="TakeRemaining"/>.
 /// </summary>
-public sealed class SteeringInbox
+public sealed partial class SteeringInbox
 {
     private readonly Lock _lock = new();
     private readonly List<SteerMessage> _waiting = [];
