@@ -243,7 +243,7 @@ public partial class ChatView
             ("Copy Image", () => ImageClipboard.CopyFile(path)),
             ("Save Image…", () => _ = ImageClipboard.SaveAsync(Window.GetWindow(this), name, path)),
             ("-", null),
-            ("Open", () => ShellIntegration.Open(path)),
+            ("Open", () => OpenFile(path)),
             ("Reveal in Explorer", () => ShellIntegration.RevealInExplorer(path)),
             ("Copy Path", () => Copy(path)),
         ];
@@ -276,15 +276,24 @@ public partial class ChatView
 
     private void EnlargeFile(string path) => ImageViewerWindow.Show(Window.GetWindow(this), path);
 
-    /// <summary>A file or folder opened the way Explorer would (stands in for the Mac's Quick Look).</summary>
+    /// <summary>A file or folder opened the way Explorer would (stands in for the Mac's Quick Look). A folder that isn't there
+    /// opens nothing (it is never made by looking at it).</summary>
     private static void OpenPath(string path, bool folder)
     {
-        if (folder) ShellIntegration.OpenFolder(path);
+        if (!folder) OpenFile(path);
+        else if (PromptPaths.IsNetwork(path) || Directory.Exists(path)) ShellIntegration.Open(path);
+    }
+
+    /// <summary>A file opened in its app — or, when opening it would run something (a program, a script, a shortcut), shown in
+    /// Explorer instead: a card's click stands in for Quick Look, which only looks (AttachmentOpening).</summary>
+    private static void OpenFile(string path)
+    {
+        if (AttachmentOpening.RunsWhenOpened(path)) ShellIntegration.RevealInExplorer(path);
         else ShellIntegration.Open(path);
     }
 
-    /// <summary>A file waiting in the box opened in its app: written first, off the UI thread, to %TEMP%\Vision\Preview\…; a
-    /// pasted text opens in the viewer to edit.</summary>
+    /// <summary>A file waiting in the box opened in its app: written first, off the UI thread, to %TEMP%\Vision\Preview\&lt;hash&gt;\…
+    /// (once by content, so opening it again doesn't copy it again); a pasted text opens in the viewer to edit.</summary>
     private void OpenChip(ComposerChip chip)
     {
         if (chip.IsPasted)
@@ -297,10 +306,11 @@ public partial class ChatView
         {
             try
             {
-                var folder = Path.Combine(Path.GetTempPath(), "Vision", "Preview", Guid.NewGuid().ToString("N"));
+                var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(attachment.Data))[..16];
+                var folder = Path.Combine(Path.GetTempPath(), "Vision", "Preview", hash);
                 Directory.CreateDirectory(folder);
                 var path = Path.Combine(folder, AttachmentStoreName(attachment.Name));
-                File.WriteAllBytes(path, attachment.Data);
+                if (!File.Exists(path)) File.WriteAllBytes(path, attachment.Data);
                 return path;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -309,7 +319,7 @@ public partial class ChatView
             }
         }).ContinueWith(written =>
         {
-            if (written.Result is { } path) ShellIntegration.Open(path);
+            if (written.IsCompletedSuccessfully && written.Result is { } path) OpenFile(path);
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -375,8 +385,8 @@ public partial class ChatView
     {
         var card = new FileCard(name, compact: true, new CardActions
         {
-            Open = path is null ? null : () => ShellIntegration.Open(path),
-            Menu = path is null ? [] : [("Open", () => ShellIntegration.Open(path)), ("Reveal in Explorer", () => ShellIntegration.RevealInExplorer(path)), ("Copy Path", () => Copy(path))],
+            Open = path is null ? null : () => OpenFile(path),
+            Menu = path is null ? [] : [("Open", () => OpenFile(path)), ("Reveal in Explorer", () => ShellIntegration.RevealInExplorer(path)), ("Copy Path", () => Copy(path))],
         }, namedByLine: false);
         card.SetName(name, tile);
         card.SetSecondary(secondary);
