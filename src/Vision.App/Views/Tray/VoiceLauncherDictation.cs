@@ -21,7 +21,9 @@ internal sealed class VoiceLauncherDictation : ILauncherDictation
         PropertyChangedEventManager.AddHandler(_dictation, OnChanged, "");
     }
 
-    public bool IsListening => _dictation.Phase is DictationPhase.Starting or DictationPhase.Listening;
+    /// <summary>The launcher's own dictation is listening, or about to (waiting for one into the window's prompt to let go). A
+    /// dictation into the prompt isn't the launcher's: its mic stays off for it.</summary>
+    public bool IsListening => _waiting is not null || (_ours && _dictation.Phase is DictationPhase.Starting or DictationPhase.Listening);
 
     public event Action? ListeningChanged;
 
@@ -75,9 +77,14 @@ internal sealed class VoiceLauncherDictation : ILauncherDictation
             case nameof(DictationController.ErrorMessage):
                 if (_ours && _dictation.ErrorMessage is { Length: > 0 } problem)
                 {
-                    // Said in the launcher, not left above the window's prompt for later.
-                    _dictation.Dismiss();
-                    Failed?.Invoke(problem);
+                    // It has stopped by itself; once the controller has finished stopping, the launcher says why (and it isn't left
+                    // above the window's prompt for later).
+                    _ours = false;
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(() =>
+                    {
+                        if (_dictation.ErrorMessage == problem) _dictation.Dismiss();
+                        Failed?.Invoke(problem);
+                    });
                 }
                 break;
         }

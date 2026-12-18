@@ -4,7 +4,7 @@ namespace Vision.App.Views.Tray;
 /// once something has set <see cref="LauncherDictation.Provider"/>.</summary>
 public interface ILauncherDictation
 {
-    /// <summary>Listening right now.</summary>
+    /// <summary>The launcher's dictation is listening right now (or about to).</summary>
     bool IsListening { get; }
 
     /// <summary>Raised (on the UI thread) when <see cref="IsListening"/> changes.</summary>

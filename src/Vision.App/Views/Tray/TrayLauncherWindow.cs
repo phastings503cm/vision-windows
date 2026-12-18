@@ -47,8 +47,12 @@ public sealed class TrayLauncherWindow : Window
     /// <summary>Opened as "Run a goal" (the Jump List's task, a vision://goal link): Enter starts a goal too.</summary>
     private bool _goalByDefault;
     private DateTime _lastLaunchAt = DateTime.MinValue;
-    /// <summary>The text typed before dictation started; what is heard goes after it.</summary>
-    private string? _dictationBase;
+    /// <summary>The launcher's own dictation is on (or starting).</summary>
+    private bool _dictating;
+    /// <summary>Counts dictations and launches: words heard for a prompt that has since been sent are dropped.</summary>
+    private int _dictationRun;
+    /// <summary>The dictation service whose events the launcher follows.</summary>
+    private ILauncherDictation? _dictationEvents;
     private bool _closingForGood;
     /// <summary>The rows drawn now, by agent id, and what decides their layout (see <see cref="ActiveAgentRow.Shape"/>).</summary>
     private readonly Dictionary<string, ActiveAgentRow> _rows = new(StringComparer.Ordinal);
@@ -133,6 +137,11 @@ public sealed class TrayLauncherWindow : Window
     {
         _closingForGood = true;
         StopDictation();
+        if (_dictationEvents is { } events)
+        {
+            events.ListeningChanged -= OnListeningChanged;
+            events.Failed -= OnDictationFailed;
+        }
         _timer.Stop();
         Close();
     }
@@ -404,6 +413,8 @@ public sealed class TrayLauncherWindow : Window
         {
             var projectName = session.IsAgent || session.WorkspacePath is null ? null : AgentLaunchRequest.FolderName(session.WorkspacePath);
             ShowResult(LaunchReplies.Started(request, projectName), failed: false, session);
+            // Words still on their way from the last dictation don't refill the box.
+            _dictationRun++;
             _prompt.Clear();
             // In the list straight away, not at the next tick.
             Refresh();
@@ -547,22 +558,23 @@ public sealed class TrayLauncherWindow : Window
 
     // MARK: Dictation
 
-    /// <summary>The mic: start listening, the words going after what is typed (each update replacing the last), or stop.</summary>
+    /// <summary>The mic: start listening, the words going after what was typed (each update replacing the last), or stop. The
+    /// last words still land after a stop; after a launch they don't.</summary>
     internal void ToggleDictation()
     {
         if (LauncherDictation.Provider is not { } provider) return;
-        if (provider.IsListening || _dictationBase is not null)
+        if (_dictating)
         {
             StopDictation();
             return;
         }
-        var start = _prompt.Text.Trim();
-        _dictationBase = start;
-        provider.ListeningChanged += UpdateMic;
-        provider.Failed += OnDictationFailed;
+        Follow(provider);
+        var typed = _prompt.Text.Trim();
+        var run = ++_dictationRun;
+        _dictating = true;
         provider.Start(heard =>
         {
-            if (_dictationBase is not { } typed) return;
+            if (run != _dictationRun) return; // the prompt was sent meanwhile
             _prompt.Text = typed.Length == 0 ? heard : heard.Length == 0 ? typed : typed + " " + heard;
             _prompt.CaretIndex = _prompt.Text.Length;
         });
@@ -571,21 +583,36 @@ public sealed class TrayLauncherWindow : Window
 
     private void StopDictation()
     {
-        if (_dictationBase is null) return;
-        _dictationBase = null;
-        if (LauncherDictation.Provider is { } provider)
+        if (!_dictating) return;
+        _dictating = false;
+        LauncherDictation.Provider?.Stop();
+        UpdateMic();
+    }
+
+    /// <summary>Hear when the service's listening changes and when it fails (once per service).</summary>
+    private void Follow(ILauncherDictation provider)
+    {
+        if (ReferenceEquals(_dictationEvents, provider)) return;
+        if (_dictationEvents is { } old)
         {
-            provider.Stop();
-            provider.ListeningChanged -= UpdateMic;
-            provider.Failed -= OnDictationFailed;
+            old.ListeningChanged -= OnListeningChanged;
+            old.Failed -= OnDictationFailed;
         }
+        _dictationEvents = provider;
+        provider.ListeningChanged += OnListeningChanged;
+        provider.Failed += OnDictationFailed;
+    }
+
+    /// <summary>It stopped by itself (a long silence, voice input stopped from the window): the mic is off again.</summary>
+    private void OnListeningChanged()
+    {
+        if (_dictating && LauncherDictation.Provider is { IsListening: false }) _dictating = false;
         UpdateMic();
     }
 
     /// <summary>Listening couldn't start or stopped early: why, on the result line.</summary>
     private void OnDictationFailed(string problem)
     {
-        if (_dictationBase is null) return;
         StopDictation();
         ShowResult(problem, failed: true, null);
     }

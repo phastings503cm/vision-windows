@@ -385,7 +385,9 @@ public sealed class TrayLauncherTests : RunControlHarness
         var prompt = new Box();
         controller.Start(new DictationTarget.Into(prompt));
         await WaitUntil("the prompt's dictation", () => controller.Phase == DictationPhase.Listening);
+        Assert.False(mic.IsListening); // the prompt's dictation isn't the launcher's
         mic.Start(heard.Add);
+        Assert.True(mic.IsListening); // about to: waiting for the prompt's to let go
         await WaitUntil("the launcher's dictation", () => mic.IsListening && engines.Count == 2 && controller.Phase == DictationPhase.Listening);
         engines[1].Say("fix the tests");
         await WaitUntil("words", () => heard.Contains("fix the tests"));
