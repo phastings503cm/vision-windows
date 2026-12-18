@@ -522,6 +522,9 @@ public sealed class VaultWindow : Window
                 return;
             }
             if (!await _window.UnlockAsync()) return;
+            // The owner check finished after this editor was replaced (another credential picked, the vault changed): its code
+            // isn't shown, and no timer is left ticking for a view that is gone.
+            if (!IsLoaded) return;
             if (_codeTimer is null)
             {
                 var timer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
