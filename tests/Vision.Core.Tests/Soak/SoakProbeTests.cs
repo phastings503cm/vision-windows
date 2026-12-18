@@ -127,8 +127,11 @@ public sealed class SoakProbeTests
         // The thread watched never answers: a frozen window.
         using var monitor = new LagMonitor(_ => { });
         monitor.Start();
-        await Task.Delay(400);
-        Assert.True(monitor.TakeWindowMax() >= 300);
+        // The ping goes out once the monitor's thread runs; from then on the wait only grows, read after read.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        double waited;
+        while ((waited = monitor.TakeWindowMax()) < 300 && DateTime.UtcNow < deadline) await Task.Delay(50);
+        Assert.True(waited >= 300, $"waited {waited} ms");
         Assert.Equal(0, monitor.Summary().Count);
         monitor.Stop();
     }
