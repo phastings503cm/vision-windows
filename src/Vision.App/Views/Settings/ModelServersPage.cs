@@ -39,7 +39,12 @@ public sealed class ModelServersPage : UserControl
         page.Children.Add(_boxes);
         Content = Ui.Scroll(page);
 
-        PropertyChangedEventHandler handler = (_, _) => QueueRefresh();
+        PropertyChangedEventHandler handler = (_, e) =>
+        {
+            // The switch's elapsed time ticks in place; only a change to a box redraws the cards.
+            if (e.PropertyName == nameof(SparkController.ProgressLine)) TickProgress();
+            else QueueRefresh();
+        };
         spark.PropertyChanged += handler;
         Unloaded += (_, _) => spark.PropertyChanged -= handler;
         Refresh();
@@ -58,8 +63,18 @@ public sealed class ModelServersPage : UserControl
         });
     }
 
+    /// <summary>Each switching box's progress line, to tick in place.</summary>
+    private readonly Dictionary<SwapperBox, TextBlock> _progress = [];
+
+    private void TickProgress()
+    {
+        foreach (var (box, line) in _progress)
+            if (box.ProgressLine is { } text) line.Text = text;
+    }
+
     private void Refresh()
     {
+        _progress.Clear();
         _boxes.Children.Clear();
         var spark = _model.Spark;
         if (spark.Boxes.Count == 0)
@@ -94,20 +109,28 @@ public sealed class ModelServersPage : UserControl
                 ? $"Serving {active.Title} · {active.EffectiveContext:N0}-token context" + (active.Speed() is { } speed ? $" · {speed}" : "")
                 : "Nothing is serving right now.";
         var head = new DockPanel();
-        var actions = Ui.Buttons(
-            Ui.Button("Open its web page", () => ShellIntegration.Open(box.Connection.Url)),
-            Ui.Button("Rename", () =>
+        // Rename and Remove… are in a "⋯" menu beside the web page.
+        var more = IconButton(Icons.More, "Rename or remove this box", () => { });
+        System.Windows.Automation.AutomationProperties.SetName(more, $"More actions for {box.Name}");
+        more.Click += (_, _) =>
+        {
+            var menu = new ContextMenu();
+            menu.Items.Add(Menus.Item("Rename…", () =>
             {
                 if (Dialog.Prompt("Rename", "A name for this box:", box.Name, "Rename") is { } name) spark.Rename(box, name);
-            }),
-            IconButton(Icons.Delete, "Remove", () =>
+            }, Icons.Rename));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Menus.Item("Remove…", () =>
             {
                 if (!Dialog.Confirm($"Remove {box.Name}?",
                         "Vision forgets this box and its connection. Its models stay where they are, and its routes in AI Models stay too. " +
                         "The box still lists this app's connection: revoke it on the Swapper's Connect tab if you won't use it again.",
                         "Remove", destructive: true)) return;
                 spark.Remove(box);
-            }));
+            }, Icons.Delete));
+            Menus.Open(menu, more);
+        };
+        var actions = Ui.Buttons(Ui.Button("Open its web page", () => ShellIntegration.Open(box.Connection.Url)), more);
         DockPanel.SetDock(actions, Dock.Right);
         head.Children.Add(actions);
         DockPanel.SetDock(dot, Dock.Left);
@@ -121,7 +144,12 @@ public sealed class ModelServersPage : UserControl
         // Not answering now: what it said last stays above, and why it isn't answering shows here.
         if (box.LastError is { } stale && box.Status is not null && box.UntrustedFingerprint is null)
             card.Children.Add(Spaced(Ui.Status(stale, "SystemFillColorCriticalBrush")));
-        if (box.ProgressLine is { } line) card.Children.Add(Spaced(Ui.Status(line, "SystemFillColorCautionBrush")));
+        if (box.ProgressLine is { } line)
+        {
+            var progress = Ui.Status(line, "SystemFillColorCautionBrush");
+            _progress[box] = progress;
+            card.Children.Add(Spaced(progress));
+        }
         if (box.InstallLine is { } installing) card.Children.Add(Spaced(Ui.Status(installing, "SystemFillColorCautionBrush")));
         if (box.InstallError is { } installError) card.Children.Add(Spaced(Ui.Status(installError, "SystemFillColorCriticalBrush")));
         if (box.UntrustedFingerprint is { } fingerprint)

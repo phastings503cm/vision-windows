@@ -32,6 +32,31 @@ public sealed class SwapperStatusTests
     private static SwapperStatus Decode(string json) =>
         JsonSerializer.Deserialize<SwapperStatus>(json, SwapperStatus.Json) ?? throw new InvalidOperationException("null");
 
+    /// <summary>A status read again is a fresh object: the same answer must compare the same, or every poll redraws the menus
+    /// (testAnUnchangedStatusPollDoesNotRedrawTheBox).</summary>
+    [Fact]
+    public void TheSameAnswerReadTwiceIsTheSame()
+    {
+        var first = Decode(Payload);
+        var again = Decode(Payload);
+        Assert.NotEqual(first, again); // a record's lists compare by reference
+        Assert.True(first.SameAs(again));
+        Assert.True(first.Job.SameAs(again.Job));
+        Assert.True(((SwapperStatus?)null).SameAs(null));
+        Assert.False(first.SameAs(null));
+    }
+
+    [Fact]
+    public void AnyChangeInTheAnswerIsAChange()
+    {
+        var first = Decode(Payload);
+        Assert.False(first.SameAs(Decode(Payload.Replace("\"busy\": false", "\"busy\": true"))));
+        Assert.False(first.SameAs(Decode(Payload.Replace("\"label\": \"Starting flash\", \"state\": \"running\"", "\"label\": \"Starting flash\", \"state\": \"done\""))));
+        Assert.False(first.SameAs(Decode(Payload.Replace("\"healthy\": true", "\"healthy\": false"))));
+        Assert.False(first.SameAs(Decode(Payload.Replace("\"openclaw_primary\": \"standard\"", "\"openclaw_primary\": \"flash\""))));
+        Assert.False(first.SameAs(first with { Models = null }));
+    }
+
     [Fact]
     public void DecodesSnakeCaseFields()
     {
