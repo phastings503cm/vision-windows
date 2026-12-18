@@ -119,10 +119,10 @@ public sealed class TurnStyleHostTests : IDisposable
         Assert.True(vm.TurnPlanned);
         Assert.Equal(1, opened); // the plan panel opens by itself, once
 
-        // The next turn starts without the card again: a question is simply answered.
+        // The next turn starts without the card again: a question is simply answered. (Reset forgets the requests seen so far.)
         _server.Reset((_, _) => new FakeReply.Text("Port 9000."));
         host.Send("which port is it on now?", vm.Id);
-        await WaitUntil("answered", () => !vm.Running && _server.Seen.Count == 3);
+        await WaitUntil("answered", () => !vm.Running && _server.Seen.Count == 1);
         Assert.False(vm.TurnPlanned);
     });
 
@@ -155,7 +155,7 @@ public sealed class TurnStyleHostTests : IDisposable
 
         _server.Reset((_, _) => new FakeReply.ToolCall("goal_complete", """{"summary":"Done."}"""));
         host.Send("/goal ship the release", vm.Id);
-        await WaitUntil("goal done", () => !vm.Running && _server.Seen.Count == 3);
+        await WaitUntil("goal done", () => !vm.Running && _server.Seen.Count == 1); // one round: Reset forgot the first turn's two
         Assert.True(vm.TurnPlanned);
     });
 
