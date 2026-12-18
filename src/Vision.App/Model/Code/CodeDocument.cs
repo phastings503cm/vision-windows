@@ -34,6 +34,11 @@ public sealed class CodeDocument : EditorBuffer
     public static new CodeDocument? Open(string path) =>
         ReadFile(path) is { } read ? new CodeDocument(path, read.Text, read.Format) : null;
 
+    /// <summary>A file read off the UI thread (<see cref="EditorBuffer.ReadForCheck"/>), opened here: the document belongs to the
+    /// thread that makes it, so only the read may happen elsewhere.</summary>
+    public static CodeDocument? FromRead(string path, (string Text, TextFileFormat Format)? read) =>
+        read is { } r ? new CodeDocument(path, r.Text, r.Format) : null;
+
     public override string Text
     {
         get => Document.Text;

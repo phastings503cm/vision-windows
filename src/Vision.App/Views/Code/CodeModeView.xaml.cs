@@ -336,6 +336,9 @@ public partial class CodeModeView : UserControl
         FilterBox.SelectAll();
     }
 
+    /// <summary>How long the Go to file box waits after a keystroke before walking the project.</summary>
+    private static readonly TimeSpan FilterDelay = TimeSpan.FromMilliseconds(150);
+
     private async void Filter_Changed(object sender, TextChangedEventArgs e)
     {
         var query = FilterBox.Text.Trim();
@@ -347,14 +350,23 @@ public partial class CodeModeView : UserControl
             return;
         }
         Tree.Visibility = Visibility.Collapsed;
+        // "Searching…" while the walk runs, rather than a "No matches" that flashes before the results.
+        if (FilterResults.Visibility != Visibility.Visible)
+        {
+            NoMatches.Text = "Searching…";
+            NoMatches.Visibility = Visibility.Visible;
+        }
         var cts = _filterSearch = new CancellationTokenSource();
         try
         {
+            // A pause in the typing first: a newer query cancels this one before it walks anything.
+            await Task.Delay(FilterDelay, cts.Token);
             var paths = await _code.SearchFilesAsync(query, cts.Token);
             if (cts.IsCancellationRequested) return;
             var hits = paths.Select(p => new FileHit(p, Path.GetFileName(p), Path.GetDirectoryName(_code.RelativePath(p)) ?? "")).ToList();
             FilterResults.ItemsSource = hits;
             FilterResults.Visibility = hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            NoMatches.Text = "No matches";
             NoMatches.Visibility = hits.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
             if (hits.Count > 0) FilterResults.SelectedIndex = 0;
         }
