@@ -178,6 +178,10 @@ public sealed partial class SelfTest
             Note($"probe paging: a scroll up 600 px from the end without input stayed {end - scroller.VerticalOffset:F0} px up " +
                  $"({up:F0} px from the end); pinned {view.SelfTestPagingPinned}");
             if (up <= 32 || view.SelfTestPagingPinned) Fail("probe-long-chat", new InvalidOperationException("a scroll up from the end snapped back"));
+            // Away from the end, the pill over the bottom of the transcript leads back to it.
+            Note($"probe paging: away from the end, the jump pill says “{view.SelfTestJumpPill ?? "(hidden)"}”");
+            if (view.SelfTestJumpPill?.StartsWith("Jump to", StringComparison.Ordinal) != true)
+                Fail("probe-long-chat", new InvalidOperationException("no Jump to latest pill while the transcript isn't following"));
 
             // The very long prompt: collapsed, Copy gives it back whole, Show more opens it in its own box, Show less closes it.
             var longRow = chat.Entries.OfType<MessageEntryVM>().First(m => ReferenceEquals(m.Text, longText) || m.Text.Length == longText.Length);

@@ -321,6 +321,33 @@ public sealed class TranscriptFollowDriverTests
     });
 
     [Fact]
+    public void AnAnimatedJumpWithLayoutOnTheWayLandsFollowing() => UiThread.Run(async () =>
+    {
+        var rows = Rows(300);
+        var host = Host.Of(rows);
+        await Spin();
+        // A screenful and a half up: near enough for the jump to glide there rather than jump.
+        host.Wheel(() => host.Scroller.ScrollToVerticalOffset(host.Scroller.VerticalOffset - host.Scroller.ViewportHeight * 1.5));
+        await Spin((int)TranscriptScrollDriver.WheelQuiet.TotalMilliseconds + 300);
+        Assert.False(host.Driver.Following);
+
+        host.Driver.Send(new TranscriptFollow.Event.JumpRequested());
+        Assert.True(host.Driver.IsAnimating);
+        await Spin((int)TranscriptScrollDriver.AnimationDuration.TotalMilliseconds / 3);
+        // Rows fold and arrive while it is on its way.
+        for (var i = 0; i < 6; i++) rows.RemoveAt(rows.Count - 10);
+        for (var i = 0; i < 10; i++) rows.Add(new Row(1_000 + i, 20));
+        await Spin((int)TranscriptScrollDriver.AnimationDuration.TotalMilliseconds);
+        rows[^2].Height = 200;
+        await Spin();
+        Assert.False(host.Driver.IsAnimating);
+        AssertFollowingAtTheEnd(host, "jump landed");
+        for (var i = 0; i < 10; i++) rows.Add(new Row(2_000 + i, 20));
+        await Spin();
+        AssertFollowingAtTheEnd(host, "growth after the jump");
+    });
+
+    [Fact]
     public void OpeningATallCardAtTheEndWhileStreamingKeepsItsHeaderInView() => UiThread.Run(async () =>
     {
         var rows = Rows(300);
