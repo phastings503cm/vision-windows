@@ -22,14 +22,29 @@ public partial class ChatView
     /// <summary>When a row was last jumped to (Find, Prompts): the transcript appearing right after is that jump's doing.</summary>
     private long _jumpedAt = long.MinValue / 2;
 
+    /// <summary>The follow flag as code written before the follow rules uses it (<c>_pinned = true; ScrollIfPinned();</c> after
+    /// sending something for the reader): read, whether the transcript follows; set true, what the reader's own message does (the
+    /// newest page, its end in view, following again); set false, stop following, as a jump elsewhere does. New code calls
+    /// <see cref="JumpToLatest"/> or uses <c>_follow</c>.</summary>
+    private bool _pinned
+    {
+        get => _follow.Following;
+        set
+        {
+            if (value) JumpToLatest(sent: true);
+            else _follow.Send(new TranscriptFollow.Event.BreakAway());
+        }
+    }
+
     private void InitFollow()
     {
         _follow.FollowingChanged += _ => UpdateJumpPill();
         _follow.ReaderScrolled += OnReaderScrolled;
         // Following, the end is what stays in view: rows held in place for a page that came in would pull it back up.
         _follow.Pinning += EndHold;
-        // Back down to the end by hand: pages read earlier can go while a reply streams.
-        _follow.ReturnedToEnd += TrimWhileFollowing;
+        // Back down to the end by hand: pages read earlier can go while a reply streams. On a later dispatcher turn: this can
+        // come from inside a scroll change, and letting rows go lays the transcript out again.
+        _follow.ReturnedToEnd += () => Dispatcher.BeginInvoke(DispatcherPriority.Background, TrimWhileFollowing);
         // The pager rows' buttons are not the reader scrolling or opening something.
         _follow.IgnoresPress = source => PagerRowOf(source) is not null;
         // Show less: the message's own scroll back to its top is the app's, not the reader breaking away.
@@ -71,6 +86,13 @@ public partial class ChatView
                 Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, _follow.EndSettling);
             });
         });
+    }
+
+    /// <summary>The chat's rows were replaced in one change (its whole timeline read in at once): while following, its end once
+    /// they are laid out, and the panel's own moves meanwhile are not taken for the reader scrolling away.</summary>
+    private void RowsReplaced()
+    {
+        if (_follow.Following) PinWhileSettling();
     }
 
     private void TranscriptAppeared()

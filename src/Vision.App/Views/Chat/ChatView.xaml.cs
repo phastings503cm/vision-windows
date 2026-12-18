@@ -244,6 +244,7 @@ public partial class ChatView : UserControl
     {
         UpdateStarter();
         if (e.NewItems is { } added && added.OfType<TodosEntryVM>().Any()) UpdateTodoCards();
+        if (e.Action == NotifyCollectionChangedAction.Reset) RowsReplaced();
         PageOnEntriesChanged();
         ScrollIfPinned();
         UpdateJumpPill();
