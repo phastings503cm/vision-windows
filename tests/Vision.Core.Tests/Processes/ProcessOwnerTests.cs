@@ -219,6 +219,22 @@ public sealed partial class ProcessToolTests
         Assert.Equal(0, _manager.StopAll("chat-a"));
     }
 
+    [Fact]
+    public void StopAllSinceATimeLeavesWhatTheChatStartedBefore()
+    {
+        var server = _manager.Start("sleep 30", _tools.Root.Path, owner: "chat-a");
+        var since = server.StartedAt.AddTicks(1);
+        while (DateTimeOffset.Now < since) Thread.Sleep(1);
+        var fromTask = _manager.Start("sleep 30", _tools.Root.Path, owner: "chat-a");
+        var other = _manager.Start("sleep 30", _tools.Root.Path, owner: "chat-b");
+
+        Assert.Equal(1, _manager.StopAll("chat-a", since));
+        Assert.False(fromTask.IsRunning);
+        Assert.True(server.IsRunning, "a server the user started before the task keeps serving");
+        Assert.True(other.IsRunning, "another chat's process is untouched");
+        Assert.Equal([server.Id], _manager.All("chat-a").Select(p => p.Id));
+    }
+
     // MARK: Waiting with `until`
 
     [Fact]

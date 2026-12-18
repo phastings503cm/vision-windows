@@ -147,7 +147,8 @@ public sealed partial class AgentHost
         if (_backgroundPools.TryGetValue(id, out var pool)) pool.StopAll();
         // Unattended work ends here, so the servers and watchers it started go too, as when it ends by itself (FinishTaskSession,
         // EndAutomationRun) — whose clean-up a let-go run no longer reaches.
-        if (_queueSessions.ContainsKey(id) || IsAutomationChat(id)) StopChatProcesses(id);
+        if (_queueSessions.ContainsKey(id)) StopTaskProcesses(id);
+        else if (IsAutomationChat(id)) StopChatProcesses(id);
         PhasesAbandon(vm, "Force-stopped.", completed: false);
         FinishPrompt(vm, PromptOutcome.Stopped, "Force-stopped.");
         FinishCheckpoint(vm);

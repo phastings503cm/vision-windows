@@ -34,6 +34,9 @@ public sealed partial class AgentHost
     private readonly Dictionary<string, ChatQueueRun> _chatQueues = new();
     /// <summary>Session id → the task it is working.</summary>
     private readonly Dictionary<string, string> _queueSessions = new();
+    /// <summary>When each chat's current task-list task began, so its end stops only the background processes the task
+    /// started (keyed by chat; the task id guards against a newer task in the same chat).</summary>
+    private readonly Dictionary<string, (string TaskId, DateTimeOffset Since)> _queueTaskSince = new();
 
     /// <summary>Some chat is working its task list.</summary>
     public bool QueueRunning => _chatQueues.Values.Any(r => r.Running);
@@ -412,6 +415,7 @@ public sealed partial class AgentHost
                                                                   || m.Text == TaskKickoffDisplay(task.GoalText, true)));
         Queue.Start(taskId, chatId);
         _queueSessions[chatId] = taskId;
+        _queueTaskSince[chatId] = (taskId, DateTimeOffset.Now);
         run.ActiveTaskId = taskId;
         QueueStateChanged();
 
@@ -460,6 +464,13 @@ public sealed partial class AgentHost
         };
     }
 
+    /// <summary>Stop the background processes <paramref name="taskId"/> (or, with null, the chat's current task) started in
+    /// its chat, and only those. Returns how many were still running.</summary>
+    private int StopTaskProcesses(string chatId, string? taskId = null) =>
+        _queueTaskSince.TryGetValue(chatId, out var began) && (taskId is null || began.TaskId == taskId)
+            ? ChatProcessManager.StopAll(chatId, began.Since)
+            : 0;
+
     /// <summary>After a task's goal loop: reset the chat's live state and, if the task was cancelled
     /// mid-way, put it back in line exactly once. A run Force Stop already let go of only settles its task: the chat
     /// was reset then, and may be working again.</summary>
@@ -470,13 +481,15 @@ public sealed partial class AgentHost
         {
             EndRun(vm);
             Vision.Windows.MachineControl.Activity.EndRun(vm.Id);
-            // The task is over: nothing it started in the background keeps going, servers included.
+            // The task is over: nothing it started in the background keeps going, servers included. A server the user
+            // started in this chat before the task keeps serving (the task ran in the user's own chat).
             if (_backgroundPools.TryGetValue(vm.Id, out var pool)) pool.StopAll();
-            StopChatProcesses(vm.Id);
+            StopTaskProcesses(vm.Id, taskId);
             Log.Touch(vm.Id);
             vm.UpdatedAt = DateTimeOffset.Now;
             SortSessions();
         }
+        if (_queueTaskSince.TryGetValue(vm.Id, out var began) && began.TaskId == taskId) _queueTaskSince.Remove(vm.Id);
         if (run.ActiveTaskId == taskId) run.ActiveTaskId = null;
         if (Queue.Find(taskId)?.Status == QueueTaskStatus.Running) Queue.MarkStopped(taskId);
         QueueStateChanged();
