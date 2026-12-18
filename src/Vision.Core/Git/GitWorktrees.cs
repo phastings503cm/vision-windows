@@ -156,6 +156,7 @@ public sealed class GitWorktrees
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var name = AutoWorktree.UniqueName(slug, candidate =>
                 claimed.Contains(candidate)
+                || AutoWorktree.IsReservedName(candidate)
                 || branches.Contains($"refs/heads/{branchPrefix}/{candidate}")
                 || Directory.Exists(Path.Combine(container, candidate)));
             var branch = $"{branchPrefix}/{name}";

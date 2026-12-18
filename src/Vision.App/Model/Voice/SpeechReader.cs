@@ -196,6 +196,10 @@ public sealed partial class SpeechReader : ObservableObject
         if (hushing is not null) _hushed[hushing] = _now();
     }
 
+    /// <summary>Don't read out the reply <paramref name="sessionId"/>'s turn ends on (the chat is being deleted), without
+    /// stopping what is being read now.</summary>
+    public void Hush(string sessionId) => _hushed[sessionId] = _now();
+
     /// <summary>A turn in the chat on screen ended: with "Read replies aloud" on, read its last answer.</summary>
     public void TurnEnded(SessionVM session)
     {

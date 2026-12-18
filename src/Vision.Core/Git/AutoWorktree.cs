@@ -88,6 +88,15 @@ public static class AutoWorktree
         return output.ToString();
     }
 
+    /// <summary>A name Windows keeps for a device (con, prn, aux, nul, com0–com9, lpt0–lpt9, any case): no folder can be called
+    /// that, so worktree names treat it as taken and "aux" becomes "aux-2".</summary>
+    public static bool IsReservedName(string name)
+    {
+        var n = name.ToLowerInvariant();
+        return n is "con" or "prn" or "aux" or "nul"
+               || (n.Length == 4 && (n.StartsWith("com", StringComparison.Ordinal) || n.StartsWith("lpt", StringComparison.Ordinal)) && char.IsAsciiDigit(n[3]));
+    }
+
     /// <summary><paramref name="name"/>, or <c>name-2</c>, <c>name-3</c>… — the first that <paramref name="isTaken"/> doesn't claim.</summary>
     public static string UniqueName(string name, Func<string, bool> isTaken)
     {

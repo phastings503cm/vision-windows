@@ -147,7 +147,8 @@ public sealed partial class AgentHost
         if (_backgroundPools.TryGetValue(id, out var pool)) pool.StopAll();
         // Unattended work ends here, so the servers and watchers it started go too, as when it ends by itself (FinishTaskSession,
         // EndAutomationRun) — whose clean-up a let-go run no longer reaches.
-        if (_queueSessions.ContainsKey(id) || IsAutomationChat(id)) StopChatProcesses(id);
+        if (_queueSessions.ContainsKey(id)) StopTaskProcesses(id);
+        else if (IsAutomationChat(id)) StopChatProcesses(id);
         PhasesAbandon(vm, "Force-stopped.", completed: false);
         FinishPrompt(vm, PromptOutcome.Stopped, "Force-stopped.");
         FinishCheckpoint(vm);
@@ -187,7 +188,9 @@ public sealed partial class AgentHost
         {
             vm.RunGeneration++;
             EndAutomationRun(vm, "stopped", "The chat was deleted.");
-            // The run it let go no longer resets the chat on its way out, so it stops showing as working here.
+            // The run it let go no longer resets the chat on its way out, so it stops showing as working here. Its half-written
+            // reply is not read aloud as it goes.
+            Voice.SpeechReader.Shared.Hush(id);
             vm.Running = false;
             vm.Stopping = false;
             vm.StopRequestedAt = null;

@@ -22,6 +22,29 @@ public sealed class GoalRecallTests
     }
 
     [Fact]
+    public void AMessageReadMidRunKeepsTheGoalsLaterProgress()
+    {
+        var rows = Rows(
+            ("user", "🎯 /goal ship the release"),
+            ("assistant", "Planning."));
+        rows.Add(new LogItemRow("chat", 2, "user", "also update the changelog", null, null, null, false, DateTimeOffset.Now) { Steered = true });
+        rows.Add(new LogItemRow("chat", 3, "user", "how's it going?", null, "status-reply", null, false, DateTimeOffset.Now) { Steered = true });
+        rows.Add(TodoRow("Task list updated:\n✓ bump the version\n◐ update the changelog"));
+        rows.AddRange(Rows(
+            ("user", "↻ round 2: keep going"),
+            ("assistant", "Changelog next."),
+            ("notice", "Stopped. The goal was not finished — send `/goal-resume` to carry on from where it stopped.")));
+
+        var progress = GoalRecall.Find(rows);
+
+        Assert.NotNull(progress);
+        Assert.Equal(2, progress.Rounds);
+        Assert.Equal(GoalEnd.Stopped, progress.End);
+        Assert.Equal(["bump the version", "update the changelog"], progress.Steps.Select(s => s.Content));
+        Assert.Equal("Changelog next.", progress.LastReply);
+    }
+
+    [Fact]
     public void FindsAGoalThatWasStoppedWithItsRoundsAndTaskList()
     {
         var rows = Rows(

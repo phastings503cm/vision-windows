@@ -171,6 +171,27 @@ public sealed class ProcessManager
         return running;
     }
 
+    /// <summary>What <paramref name="owner"/> started at or after <paramref name="since"/>, stopped and dropped as
+    /// <see cref="StopAll(string)"/> does; what it started before keeps running. A task-list task runs in the user's own chat
+    /// on Windows, so its end takes only what the task started, never a server the user had running there already.
+    /// Returns how many were still running.</summary>
+    public int StopAll(string owner, DateTimeOffset since)
+    {
+        List<BackgroundProcess> mine;
+        lock (_lock)
+        {
+            mine = _processes.Values.Where(p => string.Equals(p.Owner, owner, StringComparison.Ordinal) && p.StartedAt >= since).ToList();
+            foreach (var process in mine) _processes.Remove(process.Id);
+        }
+        var running = 0;
+        foreach (var process in mine)
+        {
+            if (process.IsRunning) running++;
+            process.Stop(kill: false);
+        }
+        return running;
+    }
+
     /// <summary>End every running process at once (the app is quitting).</summary>
     public void StopAll()
     {

@@ -55,6 +55,12 @@ public sealed class AutoWorktreeTests
         Assert.Equal("fix", AutoWorktree.UniqueName("fix", _ => false));
         Assert.Equal("fix-2", AutoWorktree.UniqueName("fix", name => name == "fix"));
         Assert.Equal("fix-4", AutoWorktree.UniqueName("fix", name => name is "fix" or "fix-2" or "fix-3"));
+        // Windows device names can't name a folder.
+        Assert.Equal("aux-2", AutoWorktree.UniqueName("aux", AutoWorktree.IsReservedName));
+        Assert.True(AutoWorktree.IsReservedName("COM3"));
+        Assert.True(AutoWorktree.IsReservedName("nul"));
+        Assert.False(AutoWorktree.IsReservedName("console"));
+        Assert.False(AutoWorktree.IsReservedName("com"));
     }
 
     // MARK: Typed words only (the paths a prompt links never name the branch)
