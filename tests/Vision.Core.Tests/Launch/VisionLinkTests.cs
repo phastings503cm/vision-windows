@@ -190,6 +190,8 @@ public sealed class VisionLinkTests
         Assert.Equal("Vision doesn't know the link command “delete”.", Assert.Throws<LaunchInputException>(() => Parse("vision://delete")).Message);
         Assert.Equal("Only a plain task or /goal can be started from outside Vision.", Assert.Throws<LaunchInputException>(() => Parse("vision://agent?prompt=%2Fclear")).Message);
         Assert.Equal("That isn't a vision:// link.", Assert.Throws<LaunchInputException>(() => Parse("https://example.com")).Message);
+        Assert.Equal("The task is too long (over 20000 characters).",
+            Assert.Throws<LaunchInputException>(() => Parse("vision://agent?prompt=" + new string('a', AgentLaunchRequest.MaxPromptLength + 1))).Message);
     }
 
     /// <summary>The Jump List's "Start an agent on" tasks (the counterpart of Siri learning the recent projects): each opens the

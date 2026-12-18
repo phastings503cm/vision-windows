@@ -55,7 +55,7 @@ public sealed class LaunchInputException(LaunchInputError error, string? detail 
         return error switch
         {
             LaunchInputError.EmptyPrompt => "There was no task to give the agent.",
-            LaunchInputError.PromptTooLong => $"The task is too long (over {AgentLaunchRequest.MaxPromptLength:N0} characters).",
+            LaunchInputError.PromptTooLong => $"The task is too long (over {AgentLaunchRequest.MaxPromptLength.ToString(System.Globalization.CultureInfo.InvariantCulture)} characters).",
             LaunchInputError.SlashCommand => $"Only a plain task or /goal can be started from outside {app}.",
             LaunchInputError.UnknownProject => $"“{what}” isn't one of your recent projects in {app}.",
             LaunchInputError.UnknownMode => $"“{what}” isn't a mode — use chat, code or agent.",
@@ -202,11 +202,13 @@ public sealed record AgentLaunchRequest(string Prompt, string? ProjectPath, Agen
         }
     }
 
-    /// <summary>The first line of <paramref name="text"/>, cut to <paramref name="limit"/> characters with an ellipsis.</summary>
+    /// <summary>The first line of <paramref name="text"/>, cut to <paramref name="limit"/> characters with an ellipsis. Characters
+    /// as you see them, as Vision for macOS counts them: an emoji or an accented letter is one, and is never cut in half.</summary>
     public static string Shorten(string text, int limit = 48)
     {
         var line = text.Split('\n', 2)[0].TrimEnd('\r');
-        return line.Length <= limit ? line : line[..(limit - 1)].TrimEnd() + "…";
+        var characters = new System.Globalization.StringInfo(line);
+        return characters.LengthInTextElements <= limit ? line : characters.SubstringByTextElements(0, limit - 1).TrimEnd() + "…";
     }
 
     /// <summary>This request, sent where <paramref name="plan"/> says it runs, as what it runs in: a confirmation shows the

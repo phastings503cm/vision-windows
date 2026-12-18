@@ -103,6 +103,16 @@ public sealed class AgentLaunchTests
         Assert.Equal("first line", AgentLaunchRequest.Shorten("first line\nsecond"));
     }
 
+    /// <summary>Characters as they are seen, as the Mac counts them: an emoji (two UTF-16 units) or a letter with a combining
+    /// accent is one, and a cut never leaves half of one in a balloon or on the launcher's result line.</summary>
+    [Fact]
+    public void ShorteningCountsCharactersAsTheyAreSeen()
+    {
+        Assert.Equal("👍👍👍👍", AgentLaunchRequest.Shorten("👍👍👍👍", 4));
+        Assert.Equal("👍👍👍…", AgentLaunchRequest.Shorten("👍👍👍👍👍", 4));
+        Assert.Equal("e\u0301e\u0301…", AgentLaunchRequest.Shorten("e\u0301e\u0301e\u0301e\u0301", 3));
+    }
+
     /// <summary>Stop All from outside the window asks first, saying how much stops (Vision for macOS's StopAllAgentsIntent).</summary>
     [Fact]
     public void StopAllSaysWhatItStops()
