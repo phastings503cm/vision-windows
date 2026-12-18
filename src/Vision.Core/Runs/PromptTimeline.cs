@@ -471,6 +471,10 @@ public sealed partial class PromptTimelineStore
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
+                // There but unreadable (another program holds it): what it holds is unknown, so this session never writes
+                // over it, as with a file that can't be set aside.
+                _unwritable.Add(key);
+                DiagnosticLog.Error(DiagnosticCategory.Persistence, $"{Path.GetFileName(path)} couldn't be read ({error.Message}); not written this session");
                 return null;
             }
             // What is there already counts as the last write: a big timeline gathers its changes longer from the start.
