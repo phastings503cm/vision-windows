@@ -364,9 +364,9 @@ public sealed partial class ConversationLog
             _slots.CountWrite(data.Length + blobBytes + metaBytes);
             return new WriteResult(slot.ItemsGeneration, data.Length, null);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
-            // Not saved: said now, rather than at the next launch when the chat is simply shorter.
+            // Not saved, whatever the reason: said now, rather than at the next launch when the chat is simply shorter.
             return new WriteResult(slot.ItemsGeneration, null, error);
         }
     }
