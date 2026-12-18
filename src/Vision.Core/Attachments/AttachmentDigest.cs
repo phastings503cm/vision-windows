@@ -205,6 +205,11 @@ public sealed record AttachmentBadge
     /// <summary>A picture the transcript can show as a thumbnail.</summary>
     [JsonIgnore] public bool HasPreview => Image && Preview is not null;
 
+    /// <summary>A file's own copy, kept with the chat as it was sent (<see cref="AttachmentStore.SaveFile"/>, relative to its
+    /// folder), so a recalled prompt can name it by its path and its card can open it. Null for pictures, pastes, and files
+    /// sent before files were kept (Vision for macOS ignores it).</summary>
+    public string? Kept { get; init; }
+
     public AttachmentBadge() { }
 
     public AttachmentBadge(string name, string label, bool image = false, string? stored = null)

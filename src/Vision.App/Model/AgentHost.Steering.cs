@@ -49,6 +49,7 @@ public sealed partial class AgentHost
         if (text.Trim().Length == 0 && attachments is not { Count: > 0 }) return null;
         var message = SteeringFor(sessionId).Post(text, attachments);
         vm.AppendSteering(message.Id, text, DateTimeOffset.Now);
+        ShowSteeringAttachments(vm, message.Id, text, attachments);
         // (It reaches the chat's log once the agent reads it — LogReadSteering — as part of the turn.)
         return message.Id;
     }

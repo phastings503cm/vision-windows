@@ -93,13 +93,11 @@ public sealed class ImageViewerWindow : Window
         _scale.ScaleX = _scale.ScaleY = next;
     }
 
-    private void SaveAs()
-    {
-        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "PNG image|*.png", FileName = "image.png" };
-        if (dialog.ShowDialog(this) != true) return;
-        if (ImageTools.ToPng(_image) is { } png)
-            try { File.WriteAllBytes(dialog.FileName, png); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-    }
+    /// <summary>Save As…, suggesting the picture's own name (its file's, or the title it was opened with), its bytes kept as
+    /// they are when it is a file.</summary>
+    private void SaveAs() =>
+        _ = ImageClipboard.SaveAsync(this, _path is not null ? Path.GetFileName(_path) : Title is { Length: > 0 } title && title != "Image" ? title : "image.png",
+            _path, image: _image);
 
     public static void Show(Window? owner, BitmapSource image, string title = "Image", string? path = null) =>
         new ImageViewerWindow(image, title, path) { Owner = owner }.Show();

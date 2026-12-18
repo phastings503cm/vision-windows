@@ -43,15 +43,18 @@ public sealed partial class AgentHost
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var output = new List<string>();
+        var open = Session(sessionId);
         void Take(IEnumerable<PromptRecord> records)
         {
             foreach (var record in records)
             {
-                var text = record.Text.Trim();
+                if (record.Text.Trim().Length == 0) continue;
+                // With the pictures and files it carried, as lines with their kept paths (AgentHost.Composer.cs).
+                var text = RecallTextOf(record, record.ChatId == sessionId || record.ChatId.Length == 0 ? open : null).Trim();
                 if (text.Length > 0 && seen.Add(text)) output.Add(text);
             }
         }
-        if (Session(sessionId) is { } vm)
+        if (open is { } vm)
         {
             if (!vm.PromptHistoryLoaded) LoadPromptHistory(vm);
             Take(vm.PromptHistory.AsEnumerable().Reverse());

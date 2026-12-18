@@ -288,8 +288,78 @@ public sealed class AttachmentStore
         }
     }
 
+    /// <summary>The absolute path a badge's <see cref="AttachmentBadge.Preview"/> names, whether or not the file is still there
+    /// (for a line that names the picture: no disk is touched); null when it would point anywhere but this chat's images folder.</summary>
+    public string? ImagePathUnchecked(string preview) => InFolder(ImagesFolder, preview);
+
+    // MARK: Files sent in the chat
+
+    /// <summary>Where the files sent in the chat are kept as they were (a PDF, a ZIP, a spreadsheet), inside its folder, so a
+    /// recalled prompt can name each one by its path ("@C:\…\files\&lt;hash&gt;\report.pdf") and a sent message's card can open
+    /// it. Deleting the chat deletes them too.</summary>
+    public const string FilesFolder = "files";
+
+    /// <summary>Keep a file sent in the chat, under files/&lt;hash&gt;/&lt;its name&gt;: once by content, so the same file sent again
+    /// keeps the one copy. Returns its path relative to the chat's folder, with forward slashes.</summary>
+    public string SaveFile(MessageAttachment file) => SaveOnce(FilesFolder, file.Name, file.Data);
+
+    /// <summary>The file a badge's <see cref="AttachmentBadge.Kept"/> names; null when it is gone or would point anywhere but
+    /// this chat's files folder.</summary>
+    public string? KeptPath(string kept) => InFolder(FilesFolder, kept) is { } path && System.IO.File.Exists(path) ? path : null;
+
+    /// <summary>The absolute path a badge's <see cref="AttachmentBadge.Kept"/> names, without looking whether it is there; null
+    /// when it would point anywhere but this chat's files folder.</summary>
+    public string? KeptPathUnchecked(string kept) => InFolder(FilesFolder, kept);
+
+    /// <summary>Write <paramref name="data"/> under &lt;folder&gt;/&lt;hash&gt;/&lt;name&gt; unless it is there already (the race-safe way
+    /// <see cref="SaveImage"/> does); the path relative to the chat's folder.</summary>
+    private string SaveOnce(string kind, string fileName, byte[] data)
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(data))[..16];
+        var name = SafeFileName(fileName, kind == FilesFolder ? "file" : "image.png");
+        var folder = Path.Combine(Directory, kind, hash);
+        var path = Path.Combine(folder, name);
+        if (!System.IO.File.Exists(path))
+        {
+            System.IO.Directory.CreateDirectory(folder);
+            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                System.IO.File.WriteAllBytes(temporary, data);
+                System.IO.File.Move(temporary, path, overwrite: false);
+            }
+            catch (IOException) when (System.IO.File.Exists(path))
+            {
+                // Saved meanwhile by another send.
+            }
+            finally
+            {
+                try { System.IO.File.Delete(temporary); } catch (IOException) { } // gone already, or left for RemoveAll
+            }
+        }
+        return $"{kind}/{hash}/{name}";
+    }
+
+    /// <summary>The absolute path <paramref name="relative"/> names inside this chat's <paramref name="folder"/>; null when it
+    /// would point anywhere else.</summary>
+    private string? InFolder(string folder, string relative)
+    {
+        try
+        {
+            var root = Path.GetFullPath(Path.Combine(Directory, folder));
+            var path = Path.GetFullPath(Path.Combine(Directory, relative.Replace('/', Path.DirectorySeparatorChar)));
+            return path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? path : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>A name that is a file name on Windows and macOS alike: no folders, no reserved characters, not too long.</summary>
-    internal static string SafeFileName(string name)
+    internal static string SafeFileName(string name) => SafeFileName(name, "image.png");
+
+    private static string SafeFileName(string name, string fallback)
     {
         var last = name.Replace('\\', '/').Split('/')[^1];
         var clean = new StringBuilder(last.Length);
@@ -301,7 +371,7 @@ public sealed class AttachmentStore
             if (ext.Length > 16) ext = "";
             safe = safe[..(100 - ext.Length)] + ext;
         }
-        if (safe.Length == 0 || safe.All(c => c == '.')) return "image.png";
+        if (safe.Length == 0 || safe.All(c => c == '.')) return fallback;
         // CON, NUL, COM1 … are devices on Windows, whatever their extension.
         var stem = safe.Split('.')[0].TrimEnd();
         return ReservedNames.Contains(stem) ? "_" + safe : safe;

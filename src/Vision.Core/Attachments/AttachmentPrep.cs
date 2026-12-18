@@ -274,12 +274,25 @@ public static class AttachmentPrep
                     storedName = null; // it still goes; a long one just can't be read further
                 }
             }
+            // The file itself is kept too (not a paste: its text is all there is), so a recalled prompt can name it by its path.
+            string? kept = null;
+            if (store is not null && digest.Format != DigestFormat.Pasted)
+            {
+                try
+                {
+                    kept = store.SaveFile(attachment);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    kept = null; // it still goes; a recalled prompt just can't name it
+                }
+            }
             var isLong = digest.Readable && digest.TextLength > budget.InlineChars;
             var inline = InlineText(storedName ?? attachment.Name, digest, budget, isLong ? storedName : null);
             // The full text now lives in the store (or whole in Text); don't carry it twice.
             var prepared = attachment with { Text = inline.Text, Parts = inline.Parts, Digest = digest.WithoutText() };
             output.Add(prepared);
-            badges.Add(AttachmentBadge.Of(prepared, storedName));
+            badges.Add(AttachmentBadge.Of(prepared, storedName) with { Kept = kept });
         }
         return new Prepared(output, badges);
     }

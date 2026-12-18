@@ -42,6 +42,6 @@ public sealed partial class AgentHost
     private void LogReadSteering(string sessionId, SteerMessage message)
     {
         if (Session(sessionId) is null) return;
-        Log.RecordItem(sessionId, "user", message.Text, steered: true);
+        Log.RecordItem(sessionId, "user", message.Text, steered: true, attachments: SteeringBadges(sessionId, message.Id));
     }
 }
