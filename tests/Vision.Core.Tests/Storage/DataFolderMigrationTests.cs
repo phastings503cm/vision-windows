@@ -135,6 +135,8 @@ public sealed class DataFolderMigrationTests : IDisposable
         queue.Add("Convert the data", "details", cwd: scratch, chatId: "c1");
         queue.Add("Project task", cwd: "/work/app", chatId: "c2");
         Directory.CreateDirectory(scratch);
+        // The app writes its chats before the folder is moved (the move runs before the log opens at launch).
+        log.Flush(wait: true);
 
         var outcome = new DataFolderMigration(_legacy, _root).Run();
         Assert.Equal(DataMigrationResult.Moved, outcome.Result);

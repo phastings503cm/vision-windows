@@ -160,9 +160,33 @@ public static class ChatSearch
     public static IReadOnlyList<Result> Run(ConversationLog log, string query, ChatSource? source = null, int maxChats = 200, CancellationToken cancellationToken = default) =>
         Run(Snapshot(log), query, source, maxChats, cancellationToken);
 
-    /// <summary>Every chat and its rows as they are now — taken on the log's thread, so the search itself can run on another.</summary>
+    /// <summary>Every chat, with its rows read when the search reaches it (on the search's own thread) and not kept: searching
+    /// every chat doesn't load every timeline into memory, or read hundreds of files on the UI thread.</summary>
     public static IReadOnlyList<(LogSession Session, IReadOnlyList<LogItemRow> Rows)> Snapshot(ConversationLog log) =>
-        log.List().Select(s => (s, (IReadOnlyList<LogItemRow>)log.LoadItems(s.Id).ToArray())).ToList();
+        log.List().Select(s => (s, (IReadOnlyList<LogItemRow>)new RowsOnDemand(log, s.Id))).ToList();
+
+    /// <summary>A chat's rows, read from the log when they are looked at and held only weakly, so a search through every chat
+    /// lets each one's rows go once it has moved on.</summary>
+    private sealed class RowsOnDemand(ConversationLog log, string id) : IReadOnlyList<LogItemRow>
+    {
+        private WeakReference<IReadOnlyList<LogItemRow>>? _held;
+
+        private IReadOnlyList<LogItemRow> Rows
+        {
+            get
+            {
+                if (_held is { } held && held.TryGetTarget(out var rows)) return rows;
+                rows = log.ReadRows(id) ?? [];
+                _held = new WeakReference<IReadOnlyList<LogItemRow>>(rows);
+                return rows;
+            }
+        }
+
+        public LogItemRow this[int index] => Rows[index];
+        public int Count => Rows.Count;
+        public IEnumerator<LogItemRow> GetEnumerator() => Rows.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     public static IReadOnlyList<Result> Run(IReadOnlyList<(LogSession Session, IReadOnlyList<LogItemRow> Rows)> chats, string query, ChatSource? source = null,
                                             int maxChats = 200, CancellationToken cancellationToken = default)

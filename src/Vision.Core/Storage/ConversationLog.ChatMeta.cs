@@ -12,19 +12,27 @@ public sealed partial class ConversationLog
     /// never touched. (A message sent into a running turn is part of that turn, not a prompt.)</summary>
     public void UpdateLast(string id, string kind, Func<LogItemRow, LogItemRow> change)
     {
-        if (!_items.TryGetValue(id, out var list)) return;
-        var index = list.FindLastIndex(r => r.Kind == kind || (r.Kind == "user" && !r.Steered));
-        if (index < 0 || list[index].Kind != kind) return;
-        list[index] = change(list[index]);
-        Persist(id);
+        lock (_state)
+        {
+            // A chat that's gone keeps nothing; one whose timeline isn't in memory has it read first.
+            if (!_rows.ContainsKey(id)) return;
+            if (!_items.TryGetValue(id, out var list)) _items[id] = list = ReadItems(id) ?? [];
+            var index = list.FindLastIndex(r => r.Kind == kind || (r.Kind == "user" && !r.Steered));
+            if (index < 0 || list[index].Kind != kind) return;
+            list[index] = change(list[index]);
+            Persist(id);
+        }
     }
 
     /// <summary>Store when the chat began (an imported or restored chat: its first row's time, when that has one).</summary>
     public void SetStartedAt(string id, DateTimeOffset? startedAt)
     {
-        if (!_rows.TryGetValue(id, out var row) || row.StartedAt == startedAt) return;
-        row.StartedAt = startedAt;
-        Persist(id);
+        lock (_state)
+        {
+            if (!_rows.TryGetValue(id, out var row) || row.StartedAt == startedAt) return;
+            row.StartedAt = startedAt;
+            Persist(id);
+        }
     }
 
     /// <summary>A row's time, read leniently: anything that isn't a date reads as none.</summary>

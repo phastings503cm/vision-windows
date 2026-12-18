@@ -6,12 +6,27 @@ namespace Vision.Core.Tests;
 public sealed class ChatMetaLogTests : IDisposable
 {
     private readonly TempDirectory _dir = new("vision-meta-log");
+    private readonly List<ConversationLog> _logs = [];
 
-    public void Dispose() => _dir.Dispose();
+    public void Dispose()
+    {
+        foreach (var log in _logs) log.Flush(wait: true);
+        _dir.Dispose();
+    }
 
-    private ConversationLog NewLog() => new(_dir.Path);
+    private ConversationLog NewLog()
+    {
+        var log = new ConversationLog(_dir.Path);
+        _logs.Add(log);
+        return log;
+    }
 
-    private string Raw(string id) => File.ReadAllText(Path.Combine(_dir.Path, id + ".json"));
+    /// <summary>The chat's file as on disk, once every log has written what it was gathering.</summary>
+    private string Raw(string id)
+    {
+        foreach (var log in _logs) log.Flush(wait: true);
+        return File.ReadAllText(Path.Combine(_dir.Path, id + ".json"));
+    }
 
     [Fact]
     public void AnOlderLogWithoutTimesStillLoadsAndShowsNoTime()
