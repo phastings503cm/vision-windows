@@ -119,6 +119,7 @@ public sealed partial class AgentHost
     private CheckpointStore WatchCheckpointSaves(CheckpointStore store)
     {
         store.WriteFailed += reason => ReportSaveFailure(CheckpointStore.What, reason);
+        store.WriteRecovered += () => ClearSaveFailure(CheckpointStore.What);
         return store;
     }
 }

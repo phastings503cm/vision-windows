@@ -218,6 +218,7 @@ public sealed class TurnRecorder
         try
         {
             _store.Save(turn);
+            _store.NoteWriteLanded();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

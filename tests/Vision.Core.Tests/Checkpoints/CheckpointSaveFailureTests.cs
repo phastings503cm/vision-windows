@@ -33,5 +33,16 @@ public sealed class CheckpointSaveFailureTests : IDisposable
         Assert.NotEmpty(told);
         Assert.All(told, reason => Assert.False(string.IsNullOrWhiteSpace(reason)));
         Assert.Equal("a turn's checkpoint", CheckpointStore.What);
+
+        // The next turn's checkpoint lands: the store says that too (the app takes its banner down).
+        var recovered = 0;
+        store.WriteRecovered += () => Interlocked.Increment(ref recovered);
+        File.Delete(_data["checkpoints"]);
+        var next = new TurnRecorder(store, "chat-1", "turn-2", _tools.Root.Path, "Fix it again");
+        await new EditTool().ExecuteAsync(Args.Json(new { file_path = "src/Stock.cs", old_string = "line 1", new_string = "line one" }),
+            _tools.Context with { Checkpoint = next }, default);
+        Assert.NotNull(next.Finish());
+        Assert.Equal(1, recovered);
+        Assert.NotNull(store.Load("chat-1", "turn-2"));
     }
 }
