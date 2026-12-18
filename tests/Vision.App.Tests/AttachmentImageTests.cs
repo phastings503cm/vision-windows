@@ -126,4 +126,36 @@ public sealed class AttachmentImageTests
         Assert.Null(cards[0].OriginalOf(cards[0].Images[0]));
         Assert.All(cards, c => Assert.Single(c.Images));
     }
+
+    /// <summary>A tool's screenshot is made into its card's thumbnail on the engine's thread, frozen, and reaches the card
+    /// ready to show (Vision for macOS 0.22's ImageThumbnails).</summary>
+    [Fact]
+    public async Task AToolScreenshotIsThumbnailedOffTheUiThread()
+    {
+        var png = ImageTools.ToPng(Noise(1600, 900))!;
+        var images = new Vision.Core.EngineEvent.ToolImages("call-1",
+            [new Vision.Core.MessageAttachment(Vision.Core.AttachmentKind.Image, "screen.png", png),
+             new Vision.Core.MessageAttachment(Vision.Core.AttachmentKind.Image, "broken.png", [1, 2, 3])]);
+        var made = await Task.Run(() => AgentHost.WithThumbnails(images));
+
+        var thumbnails = Assert.IsType<ToolThumbnails>(made);
+        var (thumbnail, original) = Assert.Single(thumbnails.Images); // what isn't a picture is left out
+        Assert.True(thumbnail.IsFrozen);
+        Assert.Equal(AgentHost.ToolCardEdge, thumbnail.PixelWidth);
+        Assert.Same(png, original);
+
+        var vm = new SessionVM("t", "T", null);
+        vm.StartTool("call-1", "screenshot", "");
+        vm.AttachImages(thumbnails.Id, thumbnails.Images);
+        var card = Assert.IsType<ToolEntryVM>(vm.Entries[^1]);
+        Assert.Same(thumbnail, Assert.Single(card.Images));
+        Assert.Same(png, card.OriginalOf(thumbnail));
+    }
+
+    [Fact]
+    public void AnythingElseGoesThroughAsItIs()
+    {
+        var text = new Vision.Core.EngineEvent.TextDelta("hi");
+        Assert.Same(text, AgentHost.WithThumbnails(text));
+    }
 }

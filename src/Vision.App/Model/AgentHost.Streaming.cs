@@ -28,6 +28,8 @@ public sealed partial class AgentHost
         }
         void Sink(EngineEvent evt)
         {
+            // Pictures a tool captured are made into thumbnails here, on the engine's thread (AgentHost.ToolThumbnails.cs).
+            evt = WithThumbnails(evt);
             if (events.Push(evt) is not { } wait) return;
             if (wait <= TimeSpan.Zero) _dispatcher.BeginInvoke(DispatcherPriority.Normal, Deliver);
             else _ = Task.Delay(wait).ContinueWith(_ => _dispatcher.BeginInvoke(DispatcherPriority.Normal, Deliver), TaskScheduler.Default);

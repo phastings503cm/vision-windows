@@ -1647,6 +1647,11 @@ public sealed partial class AgentHost : ObservableObject
                 PhasesPlanSettled(vm);
                 break;
 
+            case ToolThumbnails thumbnails:
+                // Decoded off the UI thread on their way here (AgentHost.ToolThumbnails.cs).
+                vm.AttachImages(thumbnails.Id, thumbnails.Images);
+                break;
+
             case EngineEvent.ToolImages images:
                 vm.AttachImages(images.Id, images.Images
                     .Select(i => (Thumbnail: ImageTools.Thumbnail(i.Data), Original: i.Data))
