@@ -103,6 +103,8 @@ internal sealed class TranscriptScrollDriver
         {
             if (Mouse.LeftButton != MouseButtonState.Pressed) MouseReleased();
         }), handledEventsToo: true);
+        // Found after the chat was shown (the transcript's first layout): its end, if following.
+        Pin();
     }
 
     /// <summary>Where the transcript is scrolled: the visible top below the content's top, the visible bottom above its end.</summary>
