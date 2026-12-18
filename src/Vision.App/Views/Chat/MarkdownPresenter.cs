@@ -9,8 +9,9 @@ using Vision.Core;
 namespace Vision.App.Views.Chat;
 
 /// <summary>Renders markdown into a read-only, selectable document: paragraphs, headings, lists,
-/// quotes, tables, rules, and fenced code blocks with a copy button. While a reply streams in, the
-/// document is rebuilt at most a few times a second rather than on every token.</summary>
+/// quotes, tables, rules, and fenced code blocks with a copy button. While a reply streams in, its text is
+/// parsed off the UI thread at most every <see cref="MarkdownParsePacer.Interval"/>, and only the blocks
+/// that changed are rebuilt: a code block, a table or a selection above the growing paragraph stays as it is.</summary>
 public sealed class MarkdownPresenter : RichTextBox
 {
     public static readonly DependencyProperty MarkdownProperty = DependencyProperty.Register(
@@ -22,57 +23,131 @@ public sealed class MarkdownPresenter : RichTextBox
         set => SetValue(MarkdownProperty, value);
     }
 
-    private readonly DispatcherTimer _throttle;
+    private readonly MarkdownParsePacer _pacer = new();
+    /// <summary>The text the document shows.</summary>
     private string? _rendered;
+    /// <summary>The blocks the document shows, and what each was built into (in the same order; null for one that builds nothing).</summary>
+    private IReadOnlyList<MarkdownBlock> _shownBlocks = [];
+    private readonly List<Block?> _built = [];
+    /// <summary>The last block, whose bottom margin is taken away, and the margin it was built with.</summary>
+    private (Block Block, Thickness Margin)? _trimmed;
 
     public MarkdownPresenter()
     {
         SetResourceReference(StyleProperty, "SelectableDocument");
         Document = new FlowDocument { PagePadding = new Thickness(0), TextAlignment = TextAlignment.Left };
         Document.SetResourceReference(FlowDocument.ForegroundProperty, "TextFillColorPrimaryBrush");
-        _throttle = new DispatcherTimer(TimeSpan.FromMilliseconds(90), DispatcherPriority.Background, (_, _) =>
-        {
-            _throttle!.Stop();
-            Render();
-        }, Dispatcher);
-        _throttle.Stop();
         Loaded += (_, _) =>
         {
             Document.FontFamily = FontFamily;
             Document.FontSize = FontSize;
             if (_rendered != Markdown) Render();
         };
+        // Off screen, a parse still to come is dropped (shown afresh when it is back).
+        Unloaded += (_, _) => _pacer.Cancel();
+        // A recycled control now shows another row: a parse of the previous row's text must not land on it.
+        DataContextChanged += (_, _) =>
+        {
+            if (_pacer.Pending) Render();
+        };
     }
 
     private static void OnMarkdownChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var presenter = (MarkdownPresenter)d;
-        // First paint immediately (a recycled container must not show the previous message);
-        // follow-up changes while streaming are coalesced.
-        if (presenter._rendered is null || !presenter.IsLoaded || !((string)e.NewValue).StartsWith(presenter._rendered, StringComparison.Ordinal))
-        {
-            presenter._throttle.Stop();
+        var text = (string?)e.NewValue ?? "";
+        // First paint immediately (a recycled container must not show the previous message), and any change that isn't
+        // more of the same reply; more of a streaming reply is parsed off the UI thread, a few times a second.
+        if (presenter._rendered is null || !presenter.IsLoaded || !text.StartsWith(presenter._rendered, StringComparison.Ordinal))
             presenter.Render();
-        }
-        else if (!presenter._throttle.IsEnabled)
+        else
+            presenter.Schedule(text);
+    }
+
+    /// <summary>The whole document, built afresh now.</summary>
+    private void Render()
+    {
+        _pacer.Cancel();
+        var source = Markdown ?? "";
+        var blocks = Vision.Core.Markdown.Parse(source);
+        Document.Blocks.Clear();
+        _built.Clear();
+        _shownBlocks = [];
+        _trimmed = null;
+        Apply(source, blocks);
+        _pacer.LastParsedAt = DateTimeOffset.UtcNow;
+    }
+
+    /// <summary>More of a streaming reply: parsed once the pacer allows, off the UI thread.</summary>
+    private void Schedule(string text)
+    {
+        _pacer.Latest = text;
+        if (_pacer.Pending) return;
+        _pacer.Pending = true;
+        var generation = _pacer.Generation;
+        Task.Delay(_pacer.Delay(DateTimeOffset.UtcNow)).ContinueWith(
+            _ => Dispatcher.BeginInvoke(DispatcherPriority.Background, () => StartParse(generation)), TaskScheduler.Default);
+    }
+
+    private void StartParse(int generation)
+    {
+        if (generation != _pacer.Generation) return;
+        var text = _pacer.Latest;
+        Task.Run(() => Vision.Core.Markdown.Parse(text)).ContinueWith(parse => Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
-            presenter._throttle.Start();
+            if (generation != _pacer.Generation) return;
+            if (parse.IsFaulted)
+            {
+                // (The parser takes any text; should it ever not, the reply is still shown.)
+                Render();
+                return;
+            }
+            Apply(text, parse.Result);
+            _pacer.LastParsedAt = DateTimeOffset.UtcNow;
+            _pacer.Pending = false;
+            // More text came while that parse ran: it gets its turn (the stream may have paused, sending no more).
+            if (_pacer.Latest == text) return;
+            if (_pacer.Latest.StartsWith(text, StringComparison.Ordinal)) Schedule(_pacer.Latest);
+            else Render();
+        }), TaskScheduler.Default);
+    }
+
+    /// <summary>Show <paramref name="blocks"/>: the blocks already on screen that are the same stay as they are (their layout,
+    /// a selection, a code block's copied tick); the first that differs and everything after it are built afresh.</summary>
+    private void Apply(string source, IReadOnlyList<MarkdownBlock> blocks)
+    {
+        var document = Document;
+        var keep = 0;
+        while (keep < _shownBlocks.Count && keep < blocks.Count && keep < _built.Count && blocks[keep].Equals(_shownBlocks[keep])) keep++;
+        for (var i = _built.Count - 1; i >= keep; i--)
+        {
+            if (_built[i] is { } gone) document.Blocks.Remove(gone);
+            _built.RemoveAt(i);
+        }
+        for (var i = keep; i < blocks.Count; i++)
+        {
+            var built = Build(blocks[i]);
+            if (built is not null) document.Blocks.Add(built);
+            _built.Add(built);
+        }
+        _shownBlocks = blocks;
+        _rendered = source;
+        // The last block sits flush with the bottom; one that is no longer last gets its own margin back.
+        var last = document.Blocks.LastBlock;
+        if (_trimmed is { } trimmed && !ReferenceEquals(trimmed.Block, last))
+        {
+            if (trimmed.Block.Parent is not null) trimmed.Block.Margin = trimmed.Margin;
+            _trimmed = null;
+        }
+        if (last is not null && _trimmed is null)
+        {
+            _trimmed = (last, last.Margin);
+            last.Margin = new Thickness(last.Margin.Left, last.Margin.Top, last.Margin.Right, 0);
         }
     }
 
-    private void Render()
-    {
-        var source = Markdown ?? "";
-        _rendered = source;
-        var blocks = Vision.Core.Markdown.Parse(source);
-        var document = Document;
-        document.Blocks.Clear();
-        foreach (var block in blocks)
-        {
-            if (Build(block) is { } built) document.Blocks.Add(built);
-        }
-        if (document.Blocks.LastBlock is { } last) last.Margin = new Thickness(last.Margin.Left, last.Margin.Top, last.Margin.Right, 0);
-    }
+    /// <summary>The blocks the document is built from now, for tests.</summary>
+    internal IReadOnlyList<MarkdownBlock> ShownBlocks => _shownBlocks;
 
     private Block? Build(MarkdownBlock block)
     {
