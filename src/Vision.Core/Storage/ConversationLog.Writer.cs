@@ -30,13 +30,17 @@ public sealed partial class ConversationLog
     /// <summary>How many whole runs of a chat with <paramref name="count"/> rows are sealed.</summary>
     internal static int SealableRuns(int count) => Math.Max(0, count - SealKeepRows) / SealRunRows;
 
-    /// <summary>A chat's write failed (a full disk, a folder that lost its permissions, a file another program holds), with the
-    /// reason. Raised on the log's writer thread for every failed write (the chat is tried again a little later); the UI that
-    /// reports it marshals to its own thread and decides how often to say so. A handler must not wait for the log's writes.</summary>
-    public static event Action<string, Exception>? WriteFailed;
+    /// <summary>A chat couldn't be written to disk (a full disk, a folder that lost its permissions, a file another program
+    /// holds), with the reason — at most once every <see cref="WriteFailureQuietPeriod"/>, since every later write usually fails
+    /// the same way (the chat is tried again a little later on its own). Raised on a thread-pool thread, never the writer's own:
+    /// a handler marshals to the UI thread itself (BeginInvoke), and can't hold the writer up.</summary>
+    public event Action<string>? WriteFailed;
 
-    /// <summary>A chat's write reached the disk (raised on the log's writer thread): a failure reported earlier is over.</summary>
-    public static event Action<string>? WriteSucceeded;
+    /// <summary>How long after a reported write failure the next one goes unsaid (Vision for macOS: two minutes).</summary>
+    public static readonly TimeSpan WriteFailureQuietPeriod = TimeSpan.FromSeconds(120);
+
+    /// <summary>When a write failure was last reported (<see cref="Now"/>'s clock).</summary>
+    private long? _lastWriteFailureAt;
 
     /// <summary>Bytes the log has written to disk since it was opened: chat files, blobs and sidecars. Read by the soak test.</summary>
     public long BytesWritten => _slots.BytesWritten;
@@ -218,6 +222,7 @@ public sealed partial class ConversationLog
     /// newer one is still on its way.</summary>
     private void Finished(string id, WriteResult result)
     {
+        var report = false;
         lock (_state)
         {
             if (result.Error is null)
@@ -226,22 +231,28 @@ public sealed partial class ConversationLog
                     _unwritten.Remove(id);
                 if (result.Bytes is { } bytes && _rows.ContainsKey(id)) _lastWrittenBytes[id] = bytes;
             }
-            else if (_rows.ContainsKey(id) && !_due.ContainsKey(id))
+            else
             {
-                // Not saved: the rows stay in memory (and readable), and the chat is tried again a little later.
-                _due[id] = Now + (long)RetryAfterFailure.TotalMilliseconds;
-                ScheduleFlush();
+                // Not saved: the rows stay in memory (and readable). A disk that refused (full, a file held by a scanner) is tried
+                // again a little later; a file that can't be read, or a folder that is gone, isn't worth trying every 30 s.
+                if (_rows.ContainsKey(id) && !_due.ContainsKey(id) && result.Error is IOException or UnauthorizedAccessException
+                    && Directory.Exists(_dir))
+                {
+                    _due[id] = Now + (long)RetryAfterFailure.TotalMilliseconds;
+                    ScheduleFlush();
+                }
+                if (_lastWriteFailureAt is not { } last || Now - last >= (long)WriteFailureQuietPeriod.TotalMilliseconds)
+                {
+                    _lastWriteFailureAt = Now;
+                    report = true;
+                }
             }
         }
-        if (result.Error is { } error)
-        {
-            Trace.TraceWarning($"chat {id} couldn't be written: {error.Message}");
-            WriteFailed?.Invoke(id, error);
-        }
-        else
-        {
-            WriteSucceeded?.Invoke(id);
-        }
+        if (result.Error is not { } error) return;
+        Trace.TraceWarning($"chat {id} couldn't be written: {error.Message}");
+        // Off the writer: a handler that waits on the UI thread while the UI thread waits on the writer (a quit's flush) would
+        // otherwise hold both.
+        if (report && WriteFailed is { } handlers) ThreadPool.QueueUserWorkItem(_ => handlers(error.Message));
     }
 
     /// <summary>Write the newest snapshot waiting for a chat (on the writer). Null when there was none: it was deleted, or an

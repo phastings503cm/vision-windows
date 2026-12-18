@@ -256,7 +256,7 @@ public sealed class ConversationLogDiskTests : IDisposable
     }
 
     [Fact]
-    public void ADetailsOnlyWriteNeverGoesOverAFileItCannotRead()
+    public async Task ADetailsOnlyWriteNeverGoesOverAFileItCannotRead()
     {
         var log = MakeLog();
         log.Upsert("w", null, "W", null);
@@ -265,23 +265,43 @@ public sealed class ConversationLogDiskTests : IDisposable
         log.Release("w");
         log.WaitForQueuedWrites();
         File.WriteAllText(log.StoredPath("w"), "{ damaged");
-        var failed = new List<string>();
-        void OnFailed(string id, Exception _)
+        var failed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.WriteFailed += reason => failed.TrySetResult(reason);
+        log.Touch("w", "Renamed");   // its timeline isn't loaded: only the details change
+        log.Flush(wait: true);
+        Assert.Equal("{ damaged", File.ReadAllText(log.StoredPath("w")));
+        // Said, rather than found out at the next launch.
+        Assert.False(string.IsNullOrEmpty(await failed.Task.WaitAsync(TimeSpan.FromSeconds(10))));
+    }
+
+    /// <summary>Every later write usually fails the same way: the failure is said once, not once per write (Vision for macOS:
+    /// at most every two minutes).</summary>
+    [Fact]
+    public async Task AWriteThatKeepsFailingIsReportedOnce()
+    {
+        var log = MakeLog();
+        log.Upsert("f", null, "F", null);
+        log.RecordItem("f", "user", "kept");
+        log.Flush(wait: true);
+        log.Release("f");
+        log.WaitForQueuedWrites();
+        File.WriteAllText(log.StoredPath("f"), "{ damaged");
+        var reports = 0;
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.WriteFailed += _ =>
         {
-            lock (failed) failed.Add(id);
-        }
-        ConversationLog.WriteFailed += OnFailed;
-        try
+            Interlocked.Increment(ref reports);
+            first.TrySetResult();
+        };
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            log.Touch("w", "Renamed");   // its timeline isn't loaded: only the details change
+            log.Touch("f", $"Renamed {attempt}");
             log.Flush(wait: true);
         }
-        finally
-        {
-            ConversationLog.WriteFailed -= OnFailed;
-        }
-        Assert.Equal("{ damaged", File.ReadAllText(log.StoredPath("w")));
-        lock (failed) Assert.Contains("w", failed);
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(200);
+        Assert.Equal(1, Volatile.Read(ref reports));
+        Assert.Equal("{ damaged", File.ReadAllText(log.StoredPath("f")));
     }
 
     // MARK: Gathering
