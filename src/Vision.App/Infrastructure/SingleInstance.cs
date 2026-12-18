@@ -53,6 +53,16 @@ public sealed class SingleInstance : IDisposable
     {
         try
         {
+            // This launch was the user's doing (a click on a folder, a link, the Jump List): the running instance may come
+            // forward with what it is handed.
+            AllowSetForegroundWindow(AnyProcess);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Not on Windows (the tests): nothing to allow.
+        }
+        try
+        {
             using var client = new NamedPipeClientStream(".", _pipeName, PipeDirection.Out);
             client.Connect(3000);
             var payload = Encoding.UTF8.GetBytes(string.Join('\n', args));
@@ -92,6 +102,11 @@ public sealed class SingleInstance : IDisposable
             }
         });
     }
+
+    private const int AnyProcess = -1; // ASFW_ANY
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
 
     public void Dispose()
     {

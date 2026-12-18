@@ -269,6 +269,15 @@ public sealed class GeneralPage : UserControl
             {
                 if (!ShellIntegration.SetFolderMenu(on)) Dialog.Info("Couldn't change the Explorer menu", "Windows refused the registry change.");
             }), Icons.Folder));
+        page.Children.Add(Ui.Row("Ctrl+Alt+Space opens the launcher",
+            "From any app, open the tray icon's New agent launcher: type a task, Enter starts it in the background. Off unless you " +
+            "turn it on, because some keyboard tools use this key too.",
+            Ui.Toggle(config.LauncherHotkey, on =>
+            {
+                config.LauncherHotkey = on;
+                if (Tray.TrayController.Current is { } tray && !tray.ApplyHotkey())
+                    Dialog.Info("Ctrl+Alt+Space is taken", "Another app already uses Ctrl+Alt+Space, so Vision can't. The launcher is still a click on Vision's icon in the notification area.");
+            }), Icons.Keyboard));
         page.Children.Add(Ui.Row("Check for updates", "Look for a newer release on startup. Nothing downloads without you clicking through.",
             Ui.Toggle(config.CheckForUpdates, on => config.CheckForUpdates = on), Icons.Download));
 

@@ -364,6 +364,19 @@ public partial class MainWindow : Window
         if (ActivityPopup.IsOpen) _activityMenu.Refresh();
     }
 
+    /// <summary>"What is Vision working on" (the tray icon, a vision://status link): the window forward with the activity menu
+    /// open.</summary>
+    public void ShowActivity()
+    {
+        BringToFront();
+        // Once the window has the focus: a popup opened while it is still coming forward closes again.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            ActivityPopup.IsOpen = true;
+            _activityMenu.Refresh();
+        });
+    }
+
     /// <summary>The self-test renders the menu as it would show.</summary>
     public ActivityMenu SelfTestActivityMenu()
     {
@@ -966,6 +979,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
         "Ctrl+,\tSettings",
+        "Ctrl+Alt+Space\tFrom any app: the tray's New agent launcher (turn it on in Settings › General)",
         "",
         "In the chat: Ctrl+F finds text anywhere in it (Enter: older match, Shift+Enter: newer); Ctrl+C in a message with nothing selected copies the whole message.",
         "In the terminal: Ctrl+Shift+C / Ctrl+Shift+V copy and paste; Ctrl+C copies when text is selected.",

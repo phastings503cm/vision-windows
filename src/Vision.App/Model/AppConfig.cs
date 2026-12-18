@@ -95,6 +95,8 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>"system", "light" or "dark".</summary>
     [ObservableProperty] private string _theme = "system";
     [ObservableProperty] private bool _checkForUpdates = true;
+    /// <summary>Ctrl+Alt+Space opens the tray launcher from any app. Off unless turned on: keyboard tools use that key too.</summary>
+    [ObservableProperty] private bool _launcherHotkey;
     [ObservableProperty] private bool _computerToolsEnabled = true;
     /// <summary>Fix spelling and grammar in what the user types in the composer, as they type it.</summary>
     [ObservableProperty] private bool _autoCorrectPrompts = true;
@@ -662,6 +664,7 @@ public sealed partial class AppConfig : ObservableObject
         public string? Theme { get; set; }
         public string? ColorTheme { get; set; }
         public bool? CheckForUpdates { get; set; }
+        public bool? LauncherHotkey { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Settings › General › Your browser; only a "no" is written (older builds ignore it).</summary>
         public bool? BrowserToolsEnabled { get; set; }
@@ -755,6 +758,7 @@ public sealed partial class AppConfig : ObservableObject
             Theme = stored?.Theme ?? "system";
             ColorTheme = ThemeCatalog.Theme(stored?.ColorTheme).Id;
             CheckForUpdates = stored?.CheckForUpdates ?? true;
+            LauncherHotkey = stored?.LauncherHotkey ?? false;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             BrowserToolsEnabled = stored?.BrowserToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
@@ -941,6 +945,8 @@ public sealed partial class AppConfig : ObservableObject
             Theme = Theme,
             ColorTheme = ColorTheme,
             CheckForUpdates = CheckForUpdates,
+            // Off is the default: only an explicit "yes" is written.
+            LauncherHotkey = LauncherHotkey ? true : null,
             ComputerToolsEnabled = ComputerToolsEnabled,
             BrowserToolsEnabled = BrowserToolsEnabled ? null : false,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
