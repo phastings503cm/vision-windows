@@ -260,8 +260,8 @@ public sealed class BackgroundAgentsTests : IDisposable
             var n = i;
             var (job, error) = pool.Launch($"job {n}", _ => Task.FromResult((true, $"report {n}")));
             Assert.Null(error);
-            await pool.WaitAsync(job!.Id, TimeSpan.FromSeconds(5));
-            ids.Add(job.Id);
+            Assert.True(SpinWait.SpinUntil(() => pool.Job(job!.Id)?.Status != BackgroundAgentStatus.Running, TimeSpan.FromSeconds(5)));
+            ids.Add(job!.Id);
         }
         // Nothing handed to the main agent yet: every finished job is still waiting to be announced, so none goes.
         Assert.Equal(total, pool.All.Count);

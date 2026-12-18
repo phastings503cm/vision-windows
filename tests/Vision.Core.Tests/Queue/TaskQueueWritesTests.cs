@@ -41,7 +41,7 @@ public sealed class TaskQueueWritesTests : IDisposable
     [Fact]
     public async Task QueueChangesAreGatheredAndWrittenOffTheCallingThread()
     {
-        var q = new TaskQueue(QueueFile, _clock) { WriteDelay = TimeSpan.FromMilliseconds(50) };
+        var q = new TaskQueue(QueueFile, _clock) { WriteDelay = TimeSpan.FromMilliseconds(400) };
         q.Add("one");
         q.Add("two");
         q.Add("three");

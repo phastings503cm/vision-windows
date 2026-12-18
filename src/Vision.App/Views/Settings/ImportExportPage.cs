@@ -183,6 +183,8 @@ public sealed class ImportExportPage : UserControl
         var wanted = choices.Where(c => c.Box.IsChecked == true).Select(c => c.Module).ToHashSet();
         try
         {
+            // What was gathered for a moment lands first, so it can't write over what the backup brings in a moment later.
+            _model.Host.FlushGatheredWrites();
             var report = BackupImport.Restore(pick.FileName, wanted);
             _model.Host.ReloadAfterRestore();
             _model.RefreshAll();
