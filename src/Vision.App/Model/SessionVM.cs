@@ -495,6 +495,8 @@ public sealed partial class SessionVM : ObservableObject
         }
         if (index >= 0) BackgroundJobs[index] = job;
         else BackgroundJobs.Add(job);
+        // Bounded like the pool: the oldest finished rows go (SessionVM.Health.cs).
+        if (job.Status != BackgroundAgentStatus.Running) TrimBackgroundJobs();
         OnPropertyChanged(nameof(RunningBackgroundJobs));
     }
 
