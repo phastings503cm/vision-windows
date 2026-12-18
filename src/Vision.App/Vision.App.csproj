@@ -23,6 +23,9 @@
   <ItemGroup>
     <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <!-- Voice input's "Recognize speech on this PC": the desktop speech recognizer's dictation (SAPI), which WinRT doesn't
+         offer (its dictation is online only). Microsoft's own package; no other dependencies. -->
+    <PackageReference Include="System.Speech" Version="10.0.14" />
   </ItemGroup>
 
   <ItemGroup>

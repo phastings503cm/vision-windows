@@ -366,7 +366,7 @@ public sealed partial class SessionVM : ObservableObject
     public HashSet<string> TurnFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Id of the assistant entry currently receiving streamed deltas.</summary>
-    public string? StreamingId { get; private set; }
+    public string? StreamingId { get => _streamingId; private set => SetStreaming(value); }
 
     /// <summary>Raised whenever the transcript grows or the streaming message changes, so the view
     /// can keep the bottom in sight.</summary>
