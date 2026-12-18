@@ -16,3 +16,12 @@ public sealed partial class ToolEntryVM
     /// <summary>The space under this call's row when it stands on its own in the transcript (set by the folding).</summary>
     [ObservableProperty] private double _gapBelow = TurnGap;
 }
+
+public sealed partial class SessionVM
+{
+    /// <summary>The current turn shows its plan card (Settings › General › Planning): from the start under Always plan, otherwise
+    /// once the work turns out to be planned — the agent laid out a step list or proposed a plan, or it is a /goal or a task-list
+    /// task (AgentHost.ConversationLook.cs). A question or a small task never gets it and is simply answered; the phases still run
+    /// underneath (they time the turn and feed the Prompts timeline).</summary>
+    [ObservableProperty] private bool _turnPlanned;
+}

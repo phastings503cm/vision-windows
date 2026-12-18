@@ -24,6 +24,9 @@ public sealed class GeneralPage : UserControl
         // Light or dark for the Vision theme; the colour themes are on their own page (Settings › Themes).
         page.Children.Add(LightOrDarkRow.Build(config));
 
+        // How the agent answers: Planning (Automatic, Always plan, Just talk)
+        TurnStyleSection.AddTo(page, config);
+
         // Permissions
         page.Children.Add(Ui.Section("Permissions for new chats"));
         var presets = new StackPanel();

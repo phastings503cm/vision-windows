@@ -1180,6 +1180,8 @@ public sealed partial class AgentHost : ObservableObject
         // A new prompt begins a new turn: fresh phases. A resumed goal continues the same turn when it is still on screen.
         // Either way the prompt gets its row in the Prompts timeline.
         if (!automatic && (!resumingGoal || vm.TurnPhase is not { IsOver: false })) PhasesBegin(vm, modelText ?? goal ?? text);
+        // A goal is planned work from its first round: it gets the plan card (Settings › General › Planning).
+        if (!automatic && goal is not null) MarkPlanned(vm, longRunning: true);
         var source = goal is not null ? PromptSource.Goal : modelText is not null && text.StartsWith('/') ? PromptSource.Skill : PromptSource.Typed;
         if (!automatic) BeginPrompt(vm, text, source);
         // What the turn's tools change is recorded, so the turn can be rewound.
@@ -1631,6 +1633,7 @@ public sealed partial class AgentHost : ObservableObject
                     if (steps.Count >= PlanExtractor.MinSteps && (vm.Todos.Count == 0 || vm.Todos.All(t => t.Status == TodoStatus.Completed)))
                     {
                         vm.Outline = steps;
+                        MarkPlanned(vm);
                         AutoOpenPlan(vm);
                     }
                 }
@@ -1683,13 +1686,14 @@ public sealed partial class AgentHost : ObservableObject
 
             case EngineEvent.Todos todos:
                 vm.SetTodos(todos.Items);
-                AutoOpenPlan(vm);
+                TodosArrived(vm, todos.Items);
                 // The todo list is the plan: it settles (or refines) the estimate.
                 PhasesTodos(vm);
                 break;
 
             case EngineEvent.PlanProposed proposed:
                 vm.ProposedPlan = proposed.Text;
+                MarkPlanned(vm);
                 AutoOpenPlan(vm);
                 break;
 

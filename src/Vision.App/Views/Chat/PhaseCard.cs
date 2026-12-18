@@ -44,12 +44,13 @@ public sealed partial class PhaseFooter : ObservableObject
 
     private void OnSession(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(SessionVM.Running) or nameof(SessionVM.TurnPhase)) OnPhase();
+        if (e.PropertyName is nameof(SessionVM.Running) or nameof(SessionVM.TurnPhase) or nameof(SessionVM.TurnPlanned)) OnPhase();
     }
 
     private void OnPhase()
     {
-        IsVisible = _session is { PhasesEnabled: true, TurnPhase: not null };
+        // Only for planned work (Settings › General › Planning): a question or a small task is simply answered.
+        IsVisible = _session is { PhasesEnabled: true, TurnPhase: not null, TurnPlanned: true };
         Changed?.Invoke();
     }
 }

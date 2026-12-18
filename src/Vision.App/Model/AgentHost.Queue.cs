@@ -489,6 +489,8 @@ public sealed partial class AgentHost
         // Tasks run the same phases as an interactive turn: the task's text is the prompt. A resumed task whose turn is still
         // on screen keeps it.
         if (!resuming || vm.TurnPhase is not { IsOver: false }) PhasesBegin(vm, task.GoalText);
+        // A task-list task is planned work: it gets the plan card.
+        MarkPlanned(vm, longRunning: true);
         BeginPrompt(vm, task.GoalText, PromptSource.Task);
         try
         {
