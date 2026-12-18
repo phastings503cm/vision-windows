@@ -152,6 +152,9 @@ public sealed class GeneralPage : UserControl
         // Chats: how the model names them
         ChatNamingSection.AddTo(page, config);
 
+        // Voice: voice input (Ctrl+Shift+Space) and reading replies aloud
+        VoiceSettings.AddTo(page, _model);
+
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
         page.Children.Add(Ui.Row("Let the agent see and use this PC",

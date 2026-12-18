@@ -79,6 +79,10 @@
                         <MenuItem Header="_Stop Turn" InputGestureText="Ctrl+." Click="Stop_Click" />
                         <MenuItem Header="Stop _All Agents" InputGestureText="Ctrl+Shift+." Click="StopAll_Click" />
                         <Separator />
+                        <MenuItem x:Name="VoiceMenuItem" Header="Start V_oice Input" InputGestureText="Ctrl+Shift+Space" Click="Voice_Click"
+                                  ToolTip="Types what you say into the focused text box, or the prompt; again or Esc stops" />
+                        <MenuItem x:Name="StopSpeakingMenuItem" Header="Stop Sp_eaking" Click="StopSpeaking_Click" />
+                        <Separator />
                         <MenuItem Header="Task _List" InputGestureText="Ctrl+Shift+Q" Click="ToggleQueue_Click" />
                         <MenuItem Header="Task _Log…" Click="QueueLog_Click" />
                         <MenuItem Header="All _Prompts…" InputGestureText="Ctrl+Alt+H" Click="AllPrompts_Click" />

@@ -23,9 +23,12 @@
                            ToolTip="{Binding At, Converter={StaticResource Stamp}, ConverterParameter=full}"
                            Visibility="{Binding HasTime, Converter={StaticResource BoolToVisibility}}"
                            Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                <!-- Copy (10-19 #13): the whole message — a prompt as it was sent — shown while the pointer is over the row. -->
-                <chat:CopyButton x:Name="CopyRow" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Height="20"
-                                 Margin="0,-6,0,1" Visibility="Hidden" ToolTip="Copy this message" />
+                <!-- Copy (10-19 #13): the whole message — a prompt as it was sent — shown while the pointer is over the row. Before it on
+                     a finished reply, the speaker (Read Aloud): always under a turn's last answer, on the others under the pointer. -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,-6,0,1">
+                    <chat:ReadAloudButton x:Name="ReadRow" Height="20" Visibility="Collapsed" />
+                    <chat:CopyButton x:Name="CopyRow" Height="20" Visibility="Hidden" ToolTip="Copy this message" />
+                </StackPanel>
                 <Grid x:Name="Marker" Grid.Row="1" Width="18" Height="18" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="0,2,0,0"
                       ToolTip="{Binding At, Converter={StaticResource Stamp}, ConverterParameter=full}">
                     <Path x:Name="Sparkle" Data="{StaticResource SparkleGeometry}" Stretch="Uniform" Width="14" Height="14"
@@ -166,6 +169,27 @@
                 </Trigger>
                 <Trigger SourceName="CopyRow" Property="chat:CopyButton.IsCopied" Value="True">
                     <Setter TargetName="CopyRow" Property="Visibility" Value="Visible" />
+                </Trigger>
+                <!-- Read Aloud on a finished reply: under the turn's last answer (the one with its stats), under the pointer on the
+                     replies along the way, and while it is the one being read. -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding HasStats}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="ReadRow" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding IsMouseOver, ElementName=Row}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="ReadRow" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <Trigger SourceName="ReadRow" Property="chat:ReadAloudButton.IsReading" Value="True">
+                    <Setter TargetName="ReadRow" Property="Visibility" Value="Visible" />
                 </Trigger>
                 <DataTrigger Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}">
                     <Setter TargetName="CopyRow" Property="ToolTip" Value="Copy this reply (or Ctrl+C in it with nothing selected)" />
@@ -837,6 +861,9 @@
                     </DockPanel>
                 </Border>
 
+                <!-- Voice input: listening (the level, the time, Stop), or why it couldn't. -->
+                <chat:DictationBar x:Name="Dictation" />
+
                 <!-- Input row -->
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -844,8 +871,14 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="AttachButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Add}" VerticalAlignment="Bottom"
-                            Margin="0,0,6,3" Click="Attach_Click" ToolTip="Attach an image or file" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <Button x:Name="AttachButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Add}" VerticalAlignment="Bottom"
+                                Margin="0,0,6,3" Click="Attach_Click" ToolTip="Attach an image or file" />
+                        <!-- Voice input into the prompt (Ctrl+Shift+Space); it stays on while the agent works, as Enter sends into the turn. -->
+                        <Button x:Name="MicButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Microphone}" VerticalAlignment="Bottom"
+                                Margin="-4,0,6,3" Click="Mic_Click" ToolTip="Voice input: type by talking (Ctrl+Shift+Space)"
+                                AutomationProperties.Name="Start voice input" />
+                    </StackPanel>
                     <Border x:Name="ComposerBorder" Grid.Column="1" CornerRadius="8" BorderThickness="1"
                             Background="{DynamicResource ComposerBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
                         <!-- The colour theme's composer shows through the box when it's pointed at or typed in too (Fluent's

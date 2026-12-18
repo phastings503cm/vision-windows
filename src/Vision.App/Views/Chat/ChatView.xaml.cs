@@ -122,6 +122,7 @@ public partial class ChatView : UserControl
         };
         InitRunControl();
         InitWorktreeBar();
+        InitVoice();
     }
 
     // MARK: - Session
@@ -132,6 +133,7 @@ public partial class ChatView : UserControl
         set
         {
             if (ReferenceEquals(value, _session)) return;
+            SwitchVoice(value);
             Detach();
             _session = value;
             Attach();
@@ -655,6 +657,8 @@ public partial class ChatView : UserControl
         // Any edit the user makes ends the offer to undo the last correction.
         HideCorrectionNotice();
         if (!_model.Config.AutoCorrectPrompts) return;
+        // Not under words the recognizer is still revising (the send corrects them on the way out).
+        if (DictatingHere) return;
         _autoCorrectTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
         _autoCorrectTimer.Interval = AutoCorrectPause;
         _autoCorrectTimer.Stop();
@@ -837,6 +841,8 @@ public partial class ChatView : UserControl
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
         var text = ComposedText();
+        // A reply being read aloud goes quiet once there is something to send.
+        if (text.Length > 0 || _attachments.Count > 0) StopReading();
         // While the agent works, Enter sends into the running turn: the model reads it at its next step (Vision for macOS
         // 0.21). One that lands after the run ended goes as the next prompt.
         if (session.Running && (text.Length > 0 || _attachments.Count > 0))
@@ -892,6 +898,8 @@ public partial class ChatView : UserControl
     private void Stop_Click(object sender, RoutedEventArgs e)
     {
         if (_session is { } session) StopOrForceStop(session);
+        // The reply being read goes quiet, and the one the stop cuts short isn't read when the turn ends.
+        if (_session is { } stopped) StopReading(stopped.Id);
     }
 
     private void AddTask_Click(object sender, RoutedEventArgs e) => AddToTasks();

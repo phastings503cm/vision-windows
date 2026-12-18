@@ -63,6 +63,11 @@ public static class Icons
     public const string Export = "\uEDE1";
     public const string Puzzle = "\uEA86";
     public const string Keyboard = "\uE765";
+    /// <summary>Voice input (the microphone beside the prompt, the listening bar), and a microphone that can't be used.</summary>
+    public const string Microphone = "\uE720";
+    public const string MicrophoneOff = "\uEC54";
+    /// <summary>A speaker: read a reply aloud.</summary>
+    public const string Volume = "\uE767";
     public const string Mouse = "\uE962";
     public const string Camera = "\uE722";
     public const string OpenInWindow = "\uE8A7";

@@ -690,6 +690,8 @@ public sealed partial class AppConfig : ObservableObject
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
         public int? PicturesPerRequest { get; set; }
+        /// <summary>Settings › General › Voice (AppConfig.Voice.cs); absent while every voice setting is at its default.</summary>
+        public StoredVoice? Voice { get; set; }
         public bool? GitSyncEnabled { get; set; }
         public bool? ApiServerEnabled { get; set; }
         public bool? AgentSavesSkills { get; set; }
@@ -775,6 +777,7 @@ public sealed partial class AppConfig : ObservableObject
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
+            ReadVoice(stored?.Voice);
             GitSyncEnabled = stored?.GitSyncEnabled ?? true;
             ApiServerEnabled = stored?.ApiServerEnabled ?? false;
             ApiServerPort = Math.Clamp(stored?.ApiServerPort ?? 8337, 1, 65535);
@@ -960,6 +963,7 @@ public sealed partial class AppConfig : ObservableObject
             ValidationRetryCap = ValidationRetryCap,
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
+            Voice = WriteVoice(),
             GitSyncEnabled = GitSyncEnabled,
             ApiServerEnabled = ApiServerEnabled,
             ApiServerPort = ApiServerPort,

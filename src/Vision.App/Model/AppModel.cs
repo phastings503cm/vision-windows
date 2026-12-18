@@ -106,6 +106,8 @@ public sealed partial class AppModel : ObservableObject
         Host.StartAutomations(tick: Vision.App.SelfTest.Current is null);
         // The local API server (Settings › General), when it is switched on: the primary model on loopback.
         Host.StartApiServer();
+        // Voice input and reading aloud (Settings › General › Voice).
+        InitVoice(dispatcher);
     }
 
     public bool IsChatMode => Mode == WorkspaceMode.Chat;
@@ -249,8 +251,11 @@ public sealed partial class AppModel : ObservableObject
 
     public void StopSelected()
     {
+        var hushing = SelectedSession is { Running: true } running ? running.Id : null;
         // A first message waiting on git for its worktree stops too (it comes back to the box once git is done).
         if (SelectedSession is { } session && (session.Running || session.WorktreeSetup is WorktreeSetup.Creating)) Host.StopSession(session.Id);
+        // Ctrl+. also silences a reply being read, even with nothing running; the reply a stopped turn cuts short isn't read.
+        Voice.SpeechReader.Shared.Stop(hushing);
     }
 
     public void StopAll() => Host.StopAll();
@@ -260,6 +265,7 @@ public sealed partial class AppModel : ObservableObject
     {
         _dispatchTimer?.Stop();
         StopHealth();
+        ShutdownVoice();
         Host.Shutdown();
     }
 

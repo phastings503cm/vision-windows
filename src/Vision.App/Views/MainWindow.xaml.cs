@@ -120,6 +120,8 @@ public partial class MainWindow : Window
         InitRunControl();
         // Use worktree in the File menu, the worktree bar's Merge, and the Chat Archive (MainWindow.Worktrees.cs).
         InitWorktrees();
+        // Voice input (Ctrl+Shift+Space) into the prompt or the focused box, Esc to stop, and the Session menu's voice items.
+        InitVoice();
     }
 
     // MARK: - State → chrome
@@ -846,6 +848,7 @@ public partial class MainWindow : Window
         Bind(Key.P, ModifierKeys.Control, GoToFile);
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
         RegisterThemePickerShortcut(); // Ctrl+Alt+T: the Color Theme picker, from any window
+        RegisterVoiceShortcut(); // Ctrl+Shift+Space: voice input
     }
 
     private void NewChat()
@@ -940,6 +943,7 @@ public partial class MainWindow : Window
         "Ctrl+Up / Ctrl+Down\tEarlier prompts, this chat's then every chat's (Alt+Up/Down too)",
         "Ctrl+Enter\tAdd to tasks: it starts by itself when the work before it finishes",
         "Ctrl+.\tStop the agent  ·  Ctrl+Shift+.: stop all",
+        "Ctrl+Shift+Space\tVoice input: type by talking into the prompt  ·  again or Esc stops",
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4\tChat / Code / Agent / Automations",
         "Ctrl+P\tGo to file",
         "Ctrl+B\tToggle file tree",
