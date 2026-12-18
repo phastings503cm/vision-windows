@@ -241,6 +241,27 @@ public sealed class TranscriptFollowDriverTests
     });
 
     [Fact]
+    public void TheViewMovingInTheSamePassAsTheContentResizingIsLayout() => UiThread.Run(async () =>
+    {
+        var rows = Rows(300);
+        var host = Host.Of(rows);
+        await Spin();
+        AssertFollowingAtTheEnd(host, "start");
+        // The view moved up and rows at the end folded away in the same layout pass: layout, not the reader.
+        host.Scroller.ScrollToVerticalOffset(host.Scroller.VerticalOffset - 200);
+        for (var i = 0; i < 15; i++) rows.RemoveAt(rows.Count - 1);
+        host.Scroller.UpdateLayout();
+        await Spin();
+        AssertFollowingAtTheEnd(host, "moved, then resized");
+        // A row near the end growing with the view moving down in the same pass.
+        rows[^4].Height = 300;
+        host.Scroller.ScrollToVerticalOffset(host.Scroller.VerticalOffset + 150);
+        host.Scroller.UpdateLayout();
+        await Spin();
+        AssertFollowingAtTheEnd(host, "resized, then moved");
+    });
+
+    [Fact]
     public void NothingPinsWhileAMouseHeldSelectionDragIsUnderWay() => UiThread.Run(async () =>
     {
         var rows = Rows(300);
