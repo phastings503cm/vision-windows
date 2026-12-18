@@ -485,6 +485,58 @@ public sealed class KeeperImportTests : IDisposable
         Assert.DoesNotContain("GEZDGNBVGY3TQOJQ", words);
     }
 
+    // MARK: - The same credential under another name
+
+    [Fact]
+    public void AReusedPasswordOnAnotherSiteIsNotADuplicate()
+    {
+        // KeeperImportTests.testAReusedPasswordOnAnotherSiteIsNotADuplicate
+        var vault = Vault();
+        vault.Add("NETFLIX", "reused-pass", VaultKind.Password, username: "me@example.com");
+        var export = KeeperReader.Parse("""
+            [
+              {"title":"Hulu","login":"me@example.com","password":"reused-pass"},
+              {"title":"Netflix","login":"me@example.com","password":"reused-pass"}
+            ]
+            """);
+        var plan = KeeperImportPlan.Build(export, vault);
+        Assert.Equal([("HULU", KeeperItemStatus.New), ("NETFLIX", KeeperItemStatus.AlreadyInVault)], plan.Items.Select(i => (i.Name, i.Status)));
+        Assert.Equal("Already in the vault", KeeperImportPlan.Outcome(plan.Items[1], OpenClawConflict.KeepBoth));
+    }
+
+    [Fact]
+    public void TheSameLoginForTheSameSiteUnderAnotherNameIsAlreadyThere()
+    {
+        var vault = Vault();
+        vault.Add("MAIL", "fake-mail-pass", VaultKind.Password, username: "Pat@Example.com", url: "https://mail.example.com");
+        var export = KeeperReader.Parse("""
+            [
+              {"title":"Webmail","login":"pat@example.com","password":"fake-mail-pass","login_url":"https://mail.example.com",
+               "custom_fields":{"$oneTimeCode":"otpauth://totp/Mail:pat?secret=JBSWY3DPEHPK3PXP"}},
+              {"title":"Other webmail","login":"someone-else@example.com","password":"fake-mail-pass","login_url":"https://mail.example.com"}
+            ]
+            """);
+        var plan = KeeperImportPlan.Build(export, vault);
+        Assert.Equal(
+            [("MAIL", KeeperItemStatus.AlreadyInVault), ("MAIL_TOTP", KeeperItemStatus.New), ("OTHER_WEBMAIL", KeeperItemStatus.New)],
+            plan.Items.Select(i => (i.Name, i.Status)));
+        Assert.Equal("Already in the vault as MAIL", KeeperImportPlan.Outcome(plan.Items[0], OpenClawConflict.KeepBoth));
+        Assert.False(KeeperImportPlan.WouldImport(plan.Items[0], OpenClawConflict.Replace));
+
+        // The code comes in beside the password it belongs to; the password isn't stored twice.
+        var result = KeeperImporter.Import(plan, plan.Items.Select(i => i.Id), vault);
+        Assert.Equal(["MAIL_TOTP", "OTHER_WEBMAIL"], result.Added);
+        Assert.Equal(["MAIL"], result.AlreadyThere);
+        Assert.Null(vault.Entry("WEBMAIL"));
+        // Planned again, everything is where it was put.
+        Assert.All(KeeperImportPlan.Build(export, vault).Items, i => Assert.Equal(KeeperItemStatus.AlreadyInVault, i.Status));
+
+        // A name with a number counts as the same site too ("Gmail" → GMAIL_2).
+        vault.Add("GMAIL_2", "fake-gmail", VaultKind.Password);
+        var gmail = KeeperImportPlan.Build(KeeperReader.Parse("""[{"title":"Gmail","password":"fake-gmail"}]"""), vault);
+        Assert.Equal(("GMAIL_2", KeeperItemStatus.AlreadyInVault), (gmail.Items[0].Name, gmail.Items[0].Status));
+    }
+
     private sealed class CountingStore : ISecretBlobStore
     {
         private byte[]? _data;
