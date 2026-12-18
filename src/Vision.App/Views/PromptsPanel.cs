@@ -502,7 +502,17 @@ public sealed class AllPromptsWindow : Window
         titles.Children.Add(_count);
         header.Children.Add(titles);
         _search.Margin = new Thickness(16, 0, 16, 8);
-        _search.TextChanged += (_, _) => Draw();
+        // A pause in the typing first: each search looks through every prompt on this PC.
+        _searchPause.Tick += (_, _) =>
+        {
+            _searchPause.Stop();
+            Draw();
+        };
+        _search.TextChanged += (_, _) =>
+        {
+            _searchPause.Stop();
+            _searchPause.Start();
+        };
 
         var listScroll = new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var detailHost = new Border { Child = new ScrollViewer { Content = _detail, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, Padding = new Thickness(14), BorderThickness = new Thickness(1, 0, 0, 0) };
@@ -541,16 +551,41 @@ public sealed class AllPromptsWindow : Window
         {
             _model.Host.RunsChanged -= Soon;
             _later.Stop();
+            _searchPause.Stop();
         };
         Reload();
     }
 
     private readonly DispatcherTimer _later = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
+    /// <summary>How long the search waits after a keystroke.</summary>
+    private readonly DispatcherTimer _searchPause = new() { Interval = TimeSpan.FromMilliseconds(200) };
+
+    /// <summary>The most prompts the list shows; a search stops there (as on the Mac).</summary>
+    public const int MaxShown = 2_000;
+
+    /// <summary>Each prompt's search text, lowercased once (and again only when the prompt or its chat's title changed).</summary>
+    private readonly Dictionary<string, (PromptRecord Record, string? Title, string Text)> _searchText = new(StringComparer.Ordinal);
+
     public void Reload()
     {
-        _records = _model.Host.AllPromptRecords();
+        // Newest first, so a search that stops at the limit keeps the newest.
+        _records = _model.Host.AllPromptRecords().OrderByDescending(r => r.At).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
         Draw();
+    }
+
+    /// <summary>Search text for new and changed prompts; prompts that went are forgotten.</summary>
+    private void KeepSearchText(Dictionary<string, string> titles)
+    {
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var record in _records)
+        {
+            live.Add(record.Id);
+            var title = titles.GetValueOrDefault(record.ChatId);
+            if (_searchText.TryGetValue(record.Id, out var kept) && ReferenceEquals(kept.Record, record) && kept.Title == title) continue;
+            _searchText[record.Id] = (record, title, PromptTimeline.SearchText(record, title));
+        }
+        foreach (var gone in _searchText.Keys.Where(id => !live.Contains(id)).ToList()) _searchText.Remove(gone);
     }
 
     /// <summary>Select one (the self-test).</summary>
@@ -565,7 +600,10 @@ public sealed class AllPromptsWindow : Window
     private void Draw()
     {
         var titles = Titles();
-        var shown = PromptTimeline.Filter(_records, _search.Text, titles);
+        KeepSearchText(titles);
+        var shown = PromptTimeline.Search(_records, _search.Text,
+            record => _searchText.TryGetValue(record.Id, out var kept) ? kept.Text : PromptTimeline.SearchText(record, titles.GetValueOrDefault(record.ChatId)),
+            MaxShown);
         var chats = _records.Select(r => r.ChatId).Distinct().Count();
         _count.Text = $"{_records.Count} prompt{(_records.Count == 1 ? "" : "s")} across {chats} chat{(chats == 1 ? "" : "s")} on this PC"
                       + (shown.Count != _records.Count ? $" · {shown.Count} shown" : "");

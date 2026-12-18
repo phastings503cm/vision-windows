@@ -85,6 +85,30 @@ public sealed class PromptTimelineTests
         Assert.Empty(PromptTimeline.Filter([a, b], "parser docs", titles));
     }
 
+    /// <summary>All Prompts searches with each prompt's text lowercased once, and stops at its limit (Vision for macOS's
+    /// PromptHistoryStore.search, testThePromptLedgerCountsChangesAndKeepsSearchCurrent).</summary>
+    [Fact]
+    public void SearchWithKeptTextStopsAtTheLimit()
+    {
+        var records = Enumerable.Range(0, 10).Select(i => Record($"Zebra crash {i}", Now.AddMinutes(-i))).ToList();
+        records.Add(Record("Rename things", Now.AddHours(-1)));
+        var asked = 0;
+        string Text(PromptRecord record)
+        {
+            asked++;
+            return PromptTimeline.SearchText(record, "Login bug");
+        }
+
+        var found = PromptTimeline.Search(records, "ZEBRA", Text, limit: 3);
+        Assert.Equal(["Zebra crash 0", "Zebra crash 1", "Zebra crash 2"], found.Select(r => r.Text));
+        Assert.Equal(3, asked); // stopped at the limit instead of looking through everything
+
+        Assert.Equal(11, PromptTimeline.Search(records, "  ", Text, limit: 100).Count);
+        Assert.Equal(10, PromptTimeline.Search(records, "login zebra", Text, limit: 100).Count); // the chat's title and the text together
+        Assert.Empty(PromptTimeline.Search(records, "payments", Text, limit: 100));
+        Assert.Equal("fix the parser", PromptTimeline.SearchText(Record("Fix the PARSER", Now), null).Split('\n')[0]);
+    }
+
     // MARK: The quote
 
     [Fact]

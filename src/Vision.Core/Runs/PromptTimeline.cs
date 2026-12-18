@@ -249,10 +249,36 @@ public static class PromptTimeline
         if (words.Length == 0) return records.ToList();
         return records.Where(record =>
         {
-            var haystack = string.Join("\n", record.Text, record.CompletionNote ?? "", record.Reason ?? "", record.Headline,
-                record.Source.Label(), chatTitles?.GetValueOrDefault(record.ChatId) ?? "", record.Model ?? "").ToLowerInvariant();
+            var haystack = SearchText(record, chatTitles?.GetValueOrDefault(record.ChatId));
             return words.All(w => haystack.Contains(w, StringComparison.Ordinal));
         }).ToList();
+    }
+
+    /// <summary>What a search looks through for one prompt, lowercased: its words, how it ended, its chat's title and its model.
+    /// Worth keeping per prompt: All Prompts searches thousands of them as the user types.</summary>
+    public static string SearchText(PromptRecord record, string? chatTitle) =>
+        string.Join("\n", record.Text, record.CompletionNote ?? "", record.Reason ?? "", record.Headline,
+            record.Source.Label(), chatTitle ?? "", record.Model ?? "").ToLowerInvariant();
+
+    /// <summary>The prompts every word of <paramref name="query"/> is in (any case), in the order given, stopping at
+    /// <paramref name="limit"/> rather than looking through everything. <paramref name="searchText"/> gives a prompt's
+    /// <see cref="SearchText"/>, usually kept from before.</summary>
+    public static IReadOnlyList<PromptRecord> Search(IEnumerable<PromptRecord> records, string query, Func<PromptRecord, string> searchText,
+                                                     int limit)
+    {
+        var words = query.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var found = new List<PromptRecord>();
+        foreach (var record in records)
+        {
+            if (found.Count >= limit) break;
+            if (words.Length > 0)
+            {
+                var haystack = searchText(record);
+                if (!words.All(w => haystack.Contains(w, StringComparison.Ordinal))) continue;
+            }
+            found.Add(record);
+        }
+        return found;
     }
 
     // MARK: Talking about an earlier prompt
