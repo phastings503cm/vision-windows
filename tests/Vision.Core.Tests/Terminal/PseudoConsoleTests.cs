@@ -5,6 +5,8 @@ namespace Vision.Core.Tests.Terminal;
 
 /// <summary>End to end through ConPTY: a real cmd.exe draws into the emulator.</summary>
 [SupportedOSPlatform("windows")]
+// Alone: a handle count of the whole test process means nothing while the rest of the suite opens files and processes.
+[Collection(TimingSensitive.Name)]
 public class PseudoConsoleTests
 {
     [WindowsFact]
