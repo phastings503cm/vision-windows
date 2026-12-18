@@ -15,10 +15,10 @@ public partial class SidebarView
 {
     private const string ForceStopTag = "ForceStop";
 
-    /// <summary>The chat's menu opens: Force Stop can be chosen once the chat has been stopping long enough.</summary>
-    private void ChatMenu_Opened(object sender, RoutedEventArgs e)
+    /// <summary>The chat's menu opens (ChatMenu_Opened, SidebarView.Archive.cs): Force Stop can be chosen once the chat has been
+    /// stopping long enough.</summary>
+    private static void OfferForceStop(ContextMenu menu, SessionVM session)
     {
-        if (sender is not ContextMenu menu || menu.DataContext is not SessionVM session) return;
         foreach (var item in menu.Items.OfType<MenuItem>().Where(i => Equals(i.Tag, ForceStopTag)))
         {
             var offered = AgentHost.OffersForceStop(session, DateTimeOffset.Now);

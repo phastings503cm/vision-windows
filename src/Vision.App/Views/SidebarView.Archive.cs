@@ -37,6 +37,8 @@ public partial class SidebarView
                     break;
             }
         }
+        // Force Stop, while the chat is stopping (SidebarView.RunControl.cs).
+        OfferForceStop(menu, session);
     }
 
     private void Archive_Click(object sender, RoutedEventArgs e)
