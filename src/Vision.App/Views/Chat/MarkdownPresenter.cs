@@ -45,10 +45,12 @@ public sealed class MarkdownPresenter : RichTextBox
         };
         // Off screen, a parse still to come is dropped (shown afresh when it is back).
         Unloaded += (_, _) => _pacer.Cancel();
-        // A recycled control now shows another row: a parse of the previous row's text must not land on it.
-        DataContextChanged += (_, _) =>
+        // A recycled control now shows another row: a parse of the previous row's text must not land on it, and the new row's
+        // text is drawn at once even when it happens to start with the previous row's (it is not more of the same reply).
+        DataContextChanged += (_, e) =>
         {
             if (_pacer.Pending) Render();
+            if (e.OldValue is not null) _rendered = null;
         };
     }
 

@@ -64,18 +64,27 @@ public sealed class MarkdownPresenterTests
     public void AStreamingReplyIsParsedAFewTimesASecondNotPerChunk() => UiThread.Run(async () =>
     {
         var presenter = Host("Hello");
+        await Task.Delay(50);
+        Assert.True(presenter.IsLoaded);
         var text = "Hello";
         var changes = 0;
+        // Every document the presenter showed meanwhile (each parse that landed is a new list of blocks).
+        var shown = new HashSet<object>(ReferenceEqualityComparer.Instance) { presenter.ShownBlocks };
         var started = DateTime.UtcNow;
         while (DateTime.UtcNow - started < TimeSpan.FromMilliseconds(250))
         {
             text += " word";
             presenter.Markdown = text;
             changes++;
+            // Not on the chunk: more of the same reply is parsed later, off the UI thread.
+            Assert.False(presenter.ShownBlocks.SequenceEqual(Markdown.Parse(text)), "parsed on the UI thread, on the chunk");
+            shown.Add(presenter.ShownBlocks);
             await Task.Delay(5);
+            shown.Add(presenter.ShownBlocks);
         }
-        // Well within the first interval: the document is still the first paint, not one rebuild per chunk.
         Assert.True(changes > 10);
+        // Within one interval (300 ms) at most one parse lands, however many chunks came.
+        Assert.True(shown.Count <= 2, $"{shown.Count - 1} parses landed for {changes} chunks in 250 ms");
         await Settle(presenter, text);
         Assert.Equal(text, new TextRange(presenter.Document.ContentStart, presenter.Document.ContentEnd).Text.TrimEnd('\r', '\n'));
     });
