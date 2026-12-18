@@ -153,12 +153,14 @@ public sealed partial class AgentHost
     // MARK: Try Again and Edit and Resend
 
     /// <summary>The prompt a failed turn can send again: when the chat isn't running, its last entry is an error and its last
-    /// prompt — the one that failed — was typed (not a goal or a task) and isn't empty.</summary>
+    /// prompt — the one that failed — was typed (not a goal or a task) and isn't empty. Its message is the user's row, or — when
+    /// the model never received it — the notice that row became ("Not delivered to the model: …"), which keeps what it carried.</summary>
     public RetryPrompt? RetryPromptOf(SessionVM vm)
     {
         if (vm.Running || vm.Entries.LastOrDefault() is not MessageEntryVM { Role: MessageRole.Error }) return null;
         if (PromptsOf(vm).LastOrDefault() is not { Source: PromptSource.Typed, Outcome: PromptOutcome.Failed } record || record.Text.Trim().Length == 0) return null;
-        var message = vm.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m is { IsUser: true, Steering: null } && m.Text == record.Text);
+        var message = vm.Entries.OfType<MessageEntryVM>().LastOrDefault(m => (m is { IsUser: true, Steering: null } && m.Text == record.Text)
+                                                                             || (m is { Role: MessageRole.Notice } && m.Text == UndeliveredPrefix + record.Text));
         return new RetryPrompt(record.Text, message);
     }
 

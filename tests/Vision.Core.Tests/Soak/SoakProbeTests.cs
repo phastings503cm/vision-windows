@@ -77,7 +77,8 @@ public sealed class SoakProbeTests
         using var child = Process.Start(start)!;
         try
         {
-            await WaitFor(() => ProcessProbe.Children().Total >= before + 1, "the child to be counted");
+            // A child an earlier test left behind can end meanwhile, so "one more than before" may never come; at least one counts.
+            await WaitFor(() => ProcessProbe.Children().Total >= 1, "the child to be counted", seconds: 20);
         }
         finally
         {

@@ -252,6 +252,8 @@ public sealed class GoalResumeHostTests : IDisposable
         var note = host.Memory.All().Single(n => n.Source == CompactionFacts.Source);
         Assert.Equal(("The user deploys from main.", vm.Id, MemoryKinds.Fact), (note.Body, note.ChatId, note.Kind));
         Assert.Equal(MemoryStore.NormalizeProject(Project("main")), note.Project);
-        Assert.Contains(note, host.Memory.Timeline().Select(e => e.Item));
+        // On the timeline of its project, as learned in this chat. (A timeline without a project lists only notes kept everywhere.)
+        var timeline = host.Memory.Timeline(new MemoryTimelineOptions { Project = Project("main"), ChatId = vm.Id });
+        Assert.Contains(note.Id, timeline.Select(e => e.Item.Id));
     });
 }

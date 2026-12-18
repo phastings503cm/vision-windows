@@ -5,6 +5,8 @@ namespace Vision.Core.Tests.Terminal;
 
 /// <summary>End to end through ConPTY: a real cmd.exe draws into the emulator.</summary>
 [SupportedOSPlatform("windows")]
+// Alone: a handle count of the whole test process means nothing while the rest of the suite opens files and processes.
+[Collection(TimingSensitive.Name)]
 public class PseudoConsoleTests
 {
     [WindowsFact]
@@ -90,15 +92,20 @@ public class PseudoConsoleTests
             await exited.Task.WaitAsync(TimeSpan.FromSeconds(30));
             session.Dispose(); // a second Dispose (closing the tab later) is a no-op
         }
-        await RunOnce(); // warm up
-        await Task.Delay(500);
+        // Warm up the runtime as well as the console: the first ConPTY runs grow the thread pool, and every
+        // runtime thread carries handles of its own that count here. A session that gave nothing back would
+        // still hold its process and thread, two pipes and its pseudo console: over 20 runs, well over 100.
+        for (var i = 0; i < 5; i++) await RunOnce();
+        await Task.Delay(1_500);
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         self.Refresh();
         var before = self.HandleCount;
         for (var i = 0; i < 20; i++) await RunOnce();
-        await Task.Delay(2_000);
+        await Task.Delay(2_500);
         self.Refresh();
-        Assert.True(self.HandleCount - before < 40, $"{before} handles before, {self.HandleCount} after");
+        // The runtime's own thread, event and wait handles can still move the count by a few per run on a busy
+        // Windows CI runner (45 over 20 was seen), so leave headroom below what a leaked session would show.
+        Assert.True(self.HandleCount - before < 80, $"{before} handles before, {self.HandleCount} after");
     }
 
     [WindowsFact]

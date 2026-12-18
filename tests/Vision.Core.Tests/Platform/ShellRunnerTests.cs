@@ -246,7 +246,9 @@ public sealed class ShellRunnerPromptTests : IDisposable
 
     /// <summary>Ported from testOneShotCommandsGiveBackTheirDescriptors: each command closes its pipes when it ends, not
     /// when the garbage collector gets to them (a busy chat runs hundreds).</summary>
-    [Fact]
+    // Unix only: there the count is open file descriptors, exactly the pipes this is about. Windows' HandleCount also counts
+    // the runtime's own thread, event and wait handles, which moved by about one per run on the CI runner.
+    [UnixFact]
     public async Task OneShotCommandsGiveBackTheirHandles()
     {
         await ShellRunner.RunAsync("echo warm-up", _cwd.Path, AgentShell.Default, TimeSpan.FromSeconds(30));

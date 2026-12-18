@@ -509,7 +509,10 @@ public sealed class DataFolderMigrationTests : IDisposable
         File.WriteAllText(L("conversations", "chat-1.json"),
             $$$"""{"session":{"id":"chat-1","cwd":"{{{other}}}","cwd":"{{{scratch}}}"},"items":[{"seq":0,"kind":"user","text":"hi","text":"hello"}]}""");
         // The app's own reader takes the last one.
-        Assert.Equal(L("Chats", "chat-1"), new ConversationLog(L("conversations")).List().Single(c => c.Id == "chat-1").Cwd);
+        var log = new ConversationLog(L("conversations"));
+        Assert.Equal(L("Chats", "chat-1"), log.List().Single(c => c.Id == "chat-1").Cwd);
+        // Opening the log writes the chat's .meta sidecar in the background; the move runs before the log opens at launch.
+        log.Flush(wait: true);
 
         var outcome = new DataFolderMigration(_legacy, _root).Run();
 

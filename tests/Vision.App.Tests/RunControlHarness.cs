@@ -46,12 +46,13 @@ public abstract class RunControlHarness : IDisposable
             queueFile: Path.Combine(Dir, "task-queue.json"),
             skillLocations: new SkillLocations(Dir, Path.Combine(Dir, "support")),
             vault: new CredentialVault(Path.Combine(Dir, "vault"), new MemoryBlobStore()),
-            memory: new MemoryStore(Path.Combine(Dir, "memory")))
+            memory: new MemoryStore(Path.Combine(Dir, "memory")),
+            // From the constructor on: "the next launch" reads back what the last one kept there (a waiting first message's files).
+            attachmentsRoot: Path.Combine(Dir, "attachments"))
         {
             HttpHandlerForTesting = handler ?? Server,
             RetryPolicy = new RetryPolicy { Delay = _ => TimeSpan.FromMilliseconds(50) },
             GoalErrorBackoff = _ => TimeSpan.FromMilliseconds(50),
-            AttachmentsRootForTesting = Path.Combine(Dir, "attachments"),
             // Never the PC's real sleep setting.
             KeepAwakeSetterForTesting = _ => { },
         };

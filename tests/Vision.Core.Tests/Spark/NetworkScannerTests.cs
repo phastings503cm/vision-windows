@@ -251,22 +251,6 @@ public sealed class NetworkScannerTests
     }
 
     [Fact]
-    public async Task A24OfClosedPortsIsQuick()
-    {
-        // 254 hosts × as many ports as a default scan. Loopback refuses at once, so this measures the
-        // scanner's own overhead, which must leave room for a real LAN's timeouts within a few seconds.
-        // Free ports rather than the default ones: every 127.x address is this machine, which may well
-        // run an SSH server or a model server itself (the Windows CI runner has OpenSSH on port 22).
-        var targets = Enumerable.Range(1, 254).Select(i => IPAddress.Parse($"127.0.1.{i}")).ToList();
-        var ports = NetworkScanner.DefaultPorts.Select(p => p with { Port = FreePort.Get() }).ToList();
-        var watch = Stopwatch.StartNew();
-        var found = await Collect(new ScanOptions { Targets = targets, Ports = ports, ResolveNames = false, IncludeLoopback = false });
-        watch.Stop();
-        Assert.Empty(found);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
-    }
-
-    [Fact]
     public async Task CancellingStopsTheScan()
     {
         using var cts = new CancellationTokenSource();
@@ -302,6 +286,33 @@ public sealed class NetworkScannerTests
         var local = new FoundHost(IPAddress.Loopback, [new FoundService(11434, ServiceKind.Ollama, "Ollama")]);
         Assert.False(local.LooksLikeSpark);
         Assert.Equal("This PC (localhost)", local.Headline);
+    }
+}
+
+/// <summary>A whole /24 against the clock: it runs on its own (Timing-sensitive collection), so the rest of the suite can't
+/// skew it, and its 384 sockets in flight stay off the rest.</summary>
+[Collection(TimingSensitive.Name)]
+public sealed class NetworkScannerTimingTests
+{
+    [Fact]
+    public async Task A24OfClosedPortsIsQuick()
+    {
+        // 254 hosts × as many ports as a default scan. On Linux all of 127/8 refuses at once, so this measures the scanner's
+        // own overhead, which must leave room for a real LAN's timeouts within a few seconds. macOS answers only 127.0.0.1
+        // (the rest is silent) and Windows answers a refused SYN by trying again for a second or two, so there every probe
+        // waits out the 700 ms connect timeout, as on a LAN: 2,794 probes, 384 at a time, are 8 rounds — about 5.6 s of
+        // waiting before any overhead, which is why this runs on its own.
+        // Free ports rather than the default ones: every 127.x address is this machine, which may well
+        // run an SSH server or a model server itself (the Windows CI runner has OpenSSH on port 22).
+        var targets = Enumerable.Range(1, 254).Select(i => IPAddress.Parse($"127.0.1.{i}")).ToList();
+        var ports = NetworkScanner.DefaultPorts.Select(p => p with { Port = FreePort.Get() }).ToList();
+        var found = new List<FoundHost>();
+        var watch = Stopwatch.StartNew();
+        await foreach (var host in NetworkScanner.ScanAsync(new ScanOptions { Targets = targets, Ports = ports, ResolveNames = false, IncludeLoopback = false }))
+            found.Add(host);
+        watch.Stop();
+        Assert.Empty(found);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
     }
 }
 
