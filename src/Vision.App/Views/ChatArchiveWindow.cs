@@ -132,6 +132,7 @@ public sealed class ChatArchiveWindow : Window
         Closed += (_, _) =>
         {
             _model.Host.ArchiveChanged -= OnArchiveChanged;
+            _typing.Stop();
             _searching?.Cancel();
         };
         Loaded += (_, _) =>

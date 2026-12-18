@@ -173,9 +173,18 @@ public sealed partial class AgentHost
                 // never stops such a command part-way — so a Stop is answered once it is done.
                 reference = await Task.Run(() => git.CreateForPrompt(project, branchPrompt));
             }
-            catch (Exception error) when (error is WorktreeException or IOException or UnauthorizedAccessException)
+            catch (Exception error)
             {
+                // Whatever went wrong, the message waits with the reason — never stuck behind "Creating worktree…".
                 WorktreeFailed(vm, pending, error.Message);
+                return;
+            }
+            if (_shuttingDown && Session(sessionId) is not null)
+            {
+                // Vision is quitting: the chat reopens in its worktree, and the message — still kept on disk — goes back in its box
+                // at the next launch (forgetting it now could race the quit and lose it).
+                Log.SetCwd(sessionId, reference.WorktreePath);
+                Log.SetWorktree(sessionId, Config.AutoMerges(reference.RepoPath) ? reference with { AutoMerge = true } : reference);
                 return;
             }
             vm.WorktreeSetup = null;
@@ -388,7 +397,12 @@ public sealed partial class AgentHost
                 }
                 File.Delete(file);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            catch (JsonException)
+            {
+                // Damaged: nothing in it can be put back, and it would fail the same way at every launch.
+                try { File.Delete(file); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 // Left for the next launch.
             }
@@ -409,6 +423,11 @@ public sealed partial class AgentHost
         {
             if (e.PropertyName == nameof(SelectedId) && Selected is { HasWorktree: true } selected) _ = RefreshWorktreeStatusAsync(selected);
         };
+        // The chat open at launch was selected before anything listened: its bar reads its worktree once the app is up.
+        _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (Selected is { HasWorktree: true } selected) _ = RefreshWorktreeStatusAsync(selected);
+        });
     }
 
     private void OnSessionsChangedForWorktrees(object? sender, NotifyCollectionChangedEventArgs e)
