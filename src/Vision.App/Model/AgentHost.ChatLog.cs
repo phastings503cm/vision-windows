@@ -84,11 +84,21 @@ public sealed partial class AgentHost
                 return new BackgroundRead(rows, entries, ReplayMessages(entries));
             }).ConfigureAwait(false);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception error)
         {
+            // Whatever went wrong here, the read still lands: the ordinary way (on the UI thread) sorts the chat out, rather than
+            // leaving it "Loading…" for good with every turn in it waiting on a read that never ends.
+            Trace.TraceWarning($"chat {id} couldn't be read in the background: {error.Message}");
             read = null;
         }
-        await _dispatcher.InvokeAsync(() => Land(vm, read));
+        try
+        {
+            await _dispatcher.InvokeAsync(() => Land(vm, read));
+        }
+        catch (OperationCanceledException)
+        {
+            // The app is closing (its UI thread no longer takes work): nothing to land.
+        }
     }
 
     /// <summary>A background read is back (on the UI thread): its timeline goes in place in one change — unless the chat was

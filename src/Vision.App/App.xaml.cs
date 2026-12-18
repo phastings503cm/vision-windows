@@ -97,8 +97,9 @@ public partial class App : Application
         ThemeService.Instance.Attach(config);
         var log = new ConversationLog();
         Model = new AppModel(config, log, Dispatcher);
-        // Signing out or shutting Windows down may end the process without OnExit: chats' pending changes are written first.
-        SessionEnding += (_, _) => FlushChatLog();
+        // Signing out or shutting Windows down may end the process without OnExit, and so may a crash: chats' pending changes
+        // are written first (App.ChatLog.cs).
+        WriteChatsBeforeTheProcessEnds();
         // The screen edges glow while a chat uses the computer; Ctrl+Alt+. stops it from any app.
         MachineGlowController.Install(Model, Dispatcher);
 
