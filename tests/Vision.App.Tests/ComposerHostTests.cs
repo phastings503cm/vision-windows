@@ -80,6 +80,22 @@ public sealed class ComposerHostTests : RunControlHarness
     });
 
     [Fact]
+    public void TryAgainWithAKeptPictureGoneSaysNothingOfLines() => Run(async host =>
+    {
+        Server.Reset((_, n) => n == 1 ? new FakeReply.Http(400, """{"error":"bad request"}""") : new FakeReply.Text("Done."));
+        var vm = Chat(host);
+        host.Send("What is in this picture?", vm.Id, [Shot()]);
+        await WaitUntil("on record", () => host.RetryPromptOf(vm) is not null);
+        var badge = host.RetryPromptOf(vm)!.Message!.Attachments.Single();
+        File.Delete(host.AttachmentStoreFor(vm.Id).ImagePath(badge.Preview!)!);
+        Assert.True(await host.TryAgainAsync(vm.Id));
+        await WaitUntil("answered", () => !vm.Running && Texts(vm, MessageRole.Assistant).Contains("Done."));
+        // The prompt had no line to go as plain text: the picture just didn't go again.
+        Assert.DoesNotContain(vm.Entries.OfType<MessageEntryVM>(), m => m.Text.Contains("went as plain text", StringComparison.Ordinal));
+        Assert.Empty(vm.Entries.OfType<MessageEntryVM>().Last(m => m.IsUser).Attachments);
+    });
+
+    [Fact]
     public void TryAgainReadsThePicturesThePromptsLinesName() => Run(async host =>
     {
         var file = Path.Combine(Dir, "desktop shot.png");

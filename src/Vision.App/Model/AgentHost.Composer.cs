@@ -46,8 +46,15 @@ public sealed partial class AgentHost
                  "until then, new work may not survive a restart.";
     }
 
-    /// <summary>A deleted chat's unsent draft goes with it.</summary>
-    private void ForgetComposerDraft(string chatId) => ComposerDrafts.Clear(chatId);
+    /// <summary>A deleted chat's unsent draft goes with it — and, once the writer is through what was asked of it before, its
+    /// attachments folder once more: a copy of what waited in its turn, queued before the chat went, keeps its pictures and files
+    /// there as it lands.</summary>
+    private void ForgetComposerDraft(string chatId)
+    {
+        ComposerDrafts.Clear(chatId);
+        var store = AttachmentStoreFor(chatId);
+        ComposerDrafts.Enqueue(store.RemoveAll);
+    }
 
     // MARK: What a prompt carried, written back as lines
 
@@ -160,6 +167,8 @@ public sealed partial class AgentHost
             if (KeptPathOf(store, badge) is { } path && !lines.Any(l => PromptPaths.Covers(l, badge, path))) paths.Add(path);
         }
         var loaded = await ReferencedPictures.LoadAsync(paths);
+        // Only a line can have "gone as plain text": a kept copy that is gone just doesn't go again.
+        loaded = loaded with { Missing = loaded.Missing.Where(p => lines.Any(l => string.Equals(l.Path, p, StringComparison.Ordinal))).ToList() };
         if (kept.Count > 0 || remembered is null) return loaded;
         var pictures = remembered.Where(a => a.Kind == AttachmentKind.Image).ToList();
         return loaded with { Attachments = ReferencedPictures.Merge(loaded.Attachments, pictures) };
