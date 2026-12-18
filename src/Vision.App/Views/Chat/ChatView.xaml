@@ -332,36 +332,30 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- The agent's plan (one line while the plan panel shows it). -->
+        <!-- The agent's to-do list as one quiet line, "To-do list · 3 of 7 done ›", that opens to the items (the plan panel has
+             them in full). -->
         <DataTemplate DataType="{x:Type model:TodosEntryVM}">
-            <Grid>
-            <DockPanel x:Name="CompactPlan" Margin="28,0,0,12" LastChildFill="False" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.CheckList}" Margin="0,0,8,0"
-                           VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           ToolTip="{Binding At, Converter={StaticResource Stamp}}" />
-                <TextBlock Text="{Binding Summary}" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
-                <TextBlock Text=" · " Style="{StaticResource MetaText}" VerticalAlignment="Center" />
-                <Button Style="{StaticResource SubtleButton}" Padding="3,0" VerticalAlignment="Center" Click="ShowTodoCard_Click"
-                        ToolTip="Show the plan here too">
-                    <TextBlock Text="Show" FontSize="11.5" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+            <StackPanel Margin="28,0,0,14">
+                <Button Style="{StaticResource SubtleButton}" Padding="4,1" Margin="-4,0,0,0" HorizontalAlignment="Left" Click="TodoLine_Click"
+                        AutomationProperties.Name="{Binding Summary}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding Summary}" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   ToolTip="{Binding At, Converter={StaticResource Stamp}}" />
+                        <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" FontSize="9" Text="{x:Static infra:Icons.ChevronRight}" Margin="5,1,0,0"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
                 </Button>
-            </DockPanel>
-            <Border x:Name="FullPlan" Margin="28,0,0,12" Style="{StaticResource Card}">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,6">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding Progress}" Style="{StaticResource MetaText}" />
-                        <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.CheckList}" Margin="0,0,8,0"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <TextBlock Text="Plan" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    </DockPanel>
-                    <ItemsControl ItemsSource="{Binding Items}">
+                <!-- Opened: the items, indented, with a hairline on the left. -->
+                <Border x:Name="Items" Visibility="Collapsed" Margin="2,4,0,0" Padding="12,0,0,0" BorderThickness="1,0,0,0"
+                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                    <ItemsControl ItemsSource="{Binding Items}" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type core:TodoItem}">
                                 <DockPanel Margin="0,2">
-                                    <TextBlock x:Name="State" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="12" Margin="0,2,8,0"
+                                    <TextBlock x:Name="State" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="11" Margin="0,2,8,0"
                                                VerticalAlignment="Top" Text="{x:Static infra:Icons.CircleRing}"
                                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                                    <TextBlock x:Name="Text" Text="{Binding Content}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Text" Text="{Binding Content}" FontSize="13" TextWrapping="Wrap" />
                                 </DockPanel>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding Status}" Value="{x:Static core:TodoStatus.InProgress}">
@@ -379,13 +373,12 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </StackPanel>
-            </Border>
-            </Grid>
+                </Border>
+            </StackPanel>
             <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding ShowCompact}" Value="True">
-                    <Setter TargetName="FullPlan" Property="Visibility" Value="Collapsed" />
-                    <Setter TargetName="CompactPlan" Property="Visibility" Value="Visible" />
+                <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                    <Setter TargetName="Items" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="Chevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>

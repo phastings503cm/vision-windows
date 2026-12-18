@@ -92,6 +92,12 @@ public partial class ChatView
         };
     }
 
+    /// <summary>The to-do list's line clicked: it opens to the items (or shuts).</summary>
+    private void TodoLine_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is TodosEntryVM list) list.IsExpanded = !list.IsExpanded;
+    }
+
     // MARK: The turn footer: "4 files changed › · Review · 12 prompts ›"
 
     private void TurnFiles_Click(object sender, RoutedEventArgs e) => _files.FilesOpen = !_files.FilesOpen;
