@@ -122,6 +122,8 @@ public sealed partial class AgentHost : ObservableObject
         InitQueue();
         // Run control: follow every chat's runs, and settle what the last launch left (AgentHost.RunControl.cs).
         InitRunControl();
+        // Use worktree's waiting first messages, the chat archive, and worktree chats' status (AgentHost.AutoWorktree.cs).
+        InitWorktrees();
         InitAgents(memory);
         HarnessMemory = new HarnessMemory(DataFolder);
         Vault.Changed += (_, _) => _dispatcher.BeginInvoke(() => VaultRevision = Vault.Revision);
@@ -227,6 +229,7 @@ public sealed partial class AgentHost : ObservableObject
         NoteNewChatTitle(vm);
         AssignInitialChoice(vm);
         AssignInitialSensitivity(vm);
+        AssignInitialBucket(vm);
         if (select) SelectedId = id;
         return vm;
     }
@@ -335,6 +338,7 @@ public sealed partial class AgentHost : ObservableObject
                 StartedAt = TranscriptStamp.Known(row.StartedAt),
             };
             FollowMovedRoute(vm); // its route moved off a retired model (AgentHost.RetiredModels.cs)
+            RestoreWorktreeState(vm, row); // a code chat or not, and the worktree it works in (AgentHost.AutoWorktree.cs)
             Sessions.Add(vm);
         }
         SortSessions();
@@ -488,7 +492,7 @@ public sealed partial class AgentHost : ObservableObject
         // The credentials the agent may use, by name — never a value.
         if (VaultPrompt.Section(Vault.All, shell.Kind) is { Length: > 0 } vaultSection) prompt += "\n\n" + vaultSection;
         // Auto-merge (the project's switch in code mode): only while it is on does the agent hear about merging.
-        prompt = AutoMerge.AddTo(prompt, AutoMergeOn(vm), vm.Preset);
+        prompt = WithAutoMerge(prompt, vm);
         if (vm.Preset == PermissionPreset.Plan)
             prompt += "\n\n--- Plan mode ---\nDo not modify anything. Research and produce a plan, then call `exit_plan_mode` with it and stop.";
         // The chat's subagent servers are listed once, in the agent tool's description (cached with the tools), not here.
@@ -621,8 +625,9 @@ public sealed partial class AgentHost : ObservableObject
         return engine;
     }
 
-    /// <summary>The chat's project has Auto-merge on (a chat without a project never does).</summary>
-    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && Config.AutoMerges(project);
+    /// <summary>The chat's project has Auto-merge on (a chat without a project never does). A worktree chat has a switch of its
+    /// own instead, and the app merges for it (AgentHost.AutoMerge.cs).</summary>
+    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && WorktreeFor(vm.Id) is null && Config.AutoMerges(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -736,6 +741,8 @@ public sealed partial class AgentHost : ObservableObject
         if (Session(sessionId) is not { } vm) return;
         // Sent to: its error has been seen.
         NoteOpened(vm);
+        // Its first message still waits on its worktree (being made, or failed): this one stays in the box.
+        if (RefuseWhileWorktreeSetup(vm)) return;
         if (vm.Running || _runs.ContainsKey(sessionId))
         {
             // /goal-resume while a /goal still runs: nothing to bring back. (A queue task's rounds set vm.Goal too, but it is not a goal.)
@@ -768,6 +775,8 @@ public sealed partial class AgentHost : ObservableObject
             }
             var display = "/" + skill.Slug + (args.Length == 0 ? "" : " " + args);
             UserSpoke(sessionId);
+            // A code chat's first message, with Use worktree on: its worktree first (AgentHost.AutoWorktree.cs).
+            if (NeedsNewWorktree(vm)) return SendInNewWorktree(vm, new PendingWorktreeSend(display, expanded, [], text, null));
             return StartRun(vm, ct => RunTurnAsync(vm, display, [], goal: null, modelText: expanded, ct));
         }
         if (ChatServerSwitching(vm))
@@ -780,6 +789,7 @@ public sealed partial class AgentHost : ObservableObject
         UserSpoke(sessionId);
         if (vm.BlockedGoal is { } blocked)
             return StartRun(vm, ct => RunTurnAsync(vm, text, attachments, goal: blocked, modelText: null, ct, resumingGoal: true, reply: text));
+        if (NeedsNewWorktree(vm)) return SendInNewWorktree(vm, new PendingWorktreeSend(text, null, attachments, text, null));
         return StartRun(vm, ct => RunTurnAsync(vm, text, attachments, goal: null, modelText: null, ct));
     }
 
@@ -1001,6 +1011,11 @@ public sealed partial class AgentHost : ObservableObject
                 }
                 vm.BlockedGoal = null;
                 UserSpoke(vm.Id);
+                if (NeedsNewWorktree(vm))
+                {
+                    work = SendInNewWorktree(vm, new PendingWorktreeSend(goal.Text, null, [], goal.Text, goal.Text));
+                    break;
+                }
                 work = StartRun(vm, ct => RunTurnAsync(vm, goal.Text, [], goal: goal.Text, modelText: null, ct));
                 break;
 
@@ -1154,17 +1169,21 @@ public sealed partial class AgentHost : ObservableObject
         var outcome = PromptOutcome.Completed;
         string? reason = null;
         var naming = NamingTurnStarted(vm);
+        // A goal that completed, or a turn that ended by itself (not at the step limit, not stalled): Auto-merge may merge it.
+        var finished = false;
         try
         {
             if (goal is not null)
             {
-                if (await RunGoalAsync(vm, generation, goal, resumingGoal, ct, reply, attachments, progress) is GoalOutcome.Blocked blocked)
+                var goalOutcome = await RunGoalAsync(vm, generation, goal, resumingGoal, ct, reply, attachments, progress);
+                finished = goalOutcome is GoalOutcome.Complete;
+                if (goalOutcome is GoalOutcome.Blocked blocked)
                 {
                     outcome = PromptOutcome.NeedsYou;
                     reason = blocked.Reason;
                 }
             }
-            else await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null);
+            else finished = await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null) is { HitIterationLimit: false, Stalled: false };
             // The engine run ended: validate what happened (a goal validated itself before it was accepted).
             if (!automatic)
             {
@@ -1178,6 +1197,8 @@ public sealed partial class AgentHost : ObservableObject
             }
             // The chat's name may want to follow what the turn did (AgentHost.ChatNaming.cs).
             ChatTurnFinished(vm, naming, goal, goalCompleted: goal is not null && outcome != PromptOutcome.NeedsYou);
+            // A worktree chat with Auto-merge on merges what the turn committed (AgentHost.AutoMerge.cs).
+            if (FinishedForAutoMerge(finished, goal, outcome)) AutoMergeAfterTurn(vm);
         }
         catch (Exception) when (!IsCurrentRun(vm, generation))
         {

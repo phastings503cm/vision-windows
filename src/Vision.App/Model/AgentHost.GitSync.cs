@@ -67,6 +67,8 @@ public sealed partial class AgentHost
     /// </summary>
     public async Task GitSyncBeforeTurnAsync(SessionVM vm, string prompt, CancellationToken cancellationToken)
     {
+        // A worktree's branch stays local until the chat is done with it: syncing would publish it to origin on the first turn.
+        if (WorktreeFor(vm.Id) is not null) return;
         if (!Config.GitSyncEnabled) return;
         if (GitSyncOffFor(vm.Id)) return;
         if (GitSync.PromptDeclinesSync(prompt)) return;
