@@ -36,8 +36,6 @@ public partial class ChatView : UserControl
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
     private readonly TurnFooter _files = new();
-    private IReadOnlyList<Skill> _slashSkills = [];
-    private int _slashSkillsRevision = -1;
     private readonly DispatcherTimer _gaugeTimer;
     /// <summary>The walk through the prompts sent before (Ctrl+Up / Ctrl+Down), while it is on.</summary>
     private PromptRecall? _recall;
@@ -429,18 +427,13 @@ public partial class ChatView : UserControl
             new(Icons.Globe, "Summarise a web page"),
             new(Icons.CheckList, "Plan something with me"),
         };
-        try
-        {
-            var disabled = _model.Config.DisabledSkills;
-            foreach (var skill in _model.Host.Skills(session)
-                         .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
-                         .Take(2))
-                openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // No skills to offer; the general openers stand.
-        }
+        // The skills come from the shared list, read off the UI thread: the general openers show at once, and the skills join them
+        // when the list is in (a folder that can't be read offers none).
+        var disabled = _model.Config.DisabledSkills;
+        foreach (var skill in CachedSkills(session, UpdateStarter)
+                     .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
+                     .Take(2))
+            openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
         return openers;
     }
 
@@ -995,14 +988,11 @@ public partial class ChatView : UserControl
             SlashPopup.IsOpen = false;
             return;
         }
-        if (_slashSkillsRevision != _model.Host.SkillsRevision || _slashSkills.Count == 0)
-        {
-            _slashSkillsRevision = _model.Host.SkillsRevision;
-            _slashSkills = _model.Host.Skills(_session);
-        }
+        // This chat's project's skills, shared and read off the UI thread (ChatView.ConversationLook.cs); the commands show at once.
+        var skills = CachedSkills(_session, () => UpdateSlashHints());
         var disabled = _model.Config.DisabledSkills;
         var matches = SlashCommand.Catalog.Where(c => c.Usage.StartsWith(text, StringComparison.Ordinal)).ToList();
-        matches.AddRange(_slashSkills
+        matches.AddRange(skills
             .Where(s => s.UserInvocable && !s.Shadowed && !disabled.Contains(s.Id) && ("/" + s.Slug).StartsWith(text, StringComparison.Ordinal))
             .Take(8)
             .Select(s => new SlashCommand.Info("/" + s.Slug + (s.ArgumentHint is { } hint ? " " + hint : ""),
