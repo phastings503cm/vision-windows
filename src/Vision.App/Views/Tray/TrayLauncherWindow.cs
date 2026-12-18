@@ -347,7 +347,6 @@ public sealed class TrayLauncherWindow : Window
     {
         _project.Items.Clear();
         _project.Items.Add(new ComboBoxItem { Content = "No project", Tag = null, ToolTip = "A chat without a project" });
-        if (_projects.Count > 0) _project.Items.Add(new Separator());
         foreach (var path in _projects)
             _project.Items.Add(new ComboBoxItem { Content = AgentLaunchRequest.FolderName(path), Tag = path, ToolTip = path });
         _project.SelectedItem = _project.Items.OfType<ComboBoxItem>()
