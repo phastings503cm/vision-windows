@@ -212,7 +212,10 @@ public sealed class GeneralPage : UserControl
             ShowApiState();
         });
         var apiStack = Ui.Stack(
-            DockRow(Ui.Stack(Ui.Text("Serve the primary model to programs on this PC", 13.5)), apiToggle),
+            DockRow(Ui.Stack(Ui.Text("Serve the primary model to programs on this PC", 13.5)), apiToggle).WithHelp(
+                "An OpenAI-shaped endpoint on 127.0.0.1 only (nothing off this PC can reach it), for a script, an editor plugin or a " +
+                "scheduled job that wants your model without its own provider. It always serves whatever the model menu has as the " +
+                "primary: change it in the app and the next request follows."),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0),
@@ -221,10 +224,7 @@ public sealed class GeneralPage : UserControl
             apiState);
         ShowApiState();
         _model.Host.ApiChanged += ShowApiState;
-        page.Children.Add(Ui.Card(apiStack).WithHelp(
-            "An OpenAI-shaped endpoint on 127.0.0.1 only (nothing off this PC can reach it), for a script, an editor plugin or a " +
-            "scheduled job that wants your model without its own provider. It always serves whatever the model menu has as the " +
-            "primary: change it in the app and the next request follows."));
+        page.Children.Add(Ui.Card(apiStack));
 
         // Git
         page.Children.Add(Ui.Section("Git"));
