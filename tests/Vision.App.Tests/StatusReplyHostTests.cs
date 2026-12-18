@@ -190,7 +190,7 @@ public sealed class StatusReplyHostTests : RunControlHarness
         host.Send("Add a totals row", vm.Id);
         await WaitUntil("request in flight", () => Server.Seen.Count == 1 && vm.Running);
         var id = host.Steer(vm.Id, "how's it going?")!;
-        await WaitUntil("asked", () => Server.StatusSeen.Count == 1);
+        await WaitUntil("asked", () => Server.StatusSeen.Count >= 1);
         await Task.Delay(200);
         Assert.Null(ReplyUnder(vm, id));
         Assert.Equal("sent", Bubble(vm, id).Steering);

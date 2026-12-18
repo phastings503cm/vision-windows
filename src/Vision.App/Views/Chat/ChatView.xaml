@@ -886,7 +886,7 @@
                         <!-- While the agent works, what you type next goes on this chat's tasks and starts by itself after. -->
                         <Button x:Name="AddTaskButton" Margin="8,0,0,3" MinHeight="34" Padding="10,6" Click="AddTask_Click" Visibility="Collapsed"
                                 Style="{DynamicResource AccentButtonStyle}"
-                                ToolTip="Add to tasks (Enter while it works, Ctrl+Enter any time) — it starts by itself when the work before it finishes"
+                                ToolTip="Add to tasks (Ctrl+Enter) — it starts by itself when the work before it finishes"
                                 AutomationProperties.Name="Add to tasks">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Glyph}" Text="{x:Static infra:Icons.Add}" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" />
