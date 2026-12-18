@@ -37,44 +37,6 @@
                         <StackPanel>
                             <!-- Markdown for replies and notices, plain text for prompts; a very long one collapses (10-19 #14). -->
                             <chat:MessageBody x:Name="Body" Text="{Binding Text, Mode=OneWay}" Kind="Reply" FontSize="14" />
-                            <!-- The files and folders a prompt linked (issue #3): an icon and a name each, the whole path in the
-                                 tooltip. The prompt itself keeps the full paths, so Copy and Up in an empty box give them back. -->
-                            <ItemsControl x:Name="LinkedList" ItemsSource="{Binding Linked}" Focusable="False" Margin="0,6,0,-4"
-                                          Visibility="Collapsed">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <WrapPanel />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type core:LinkedPath}">
-                                        <Button Style="{StaticResource SubtleButton}" Padding="0" Margin="0,0,6,4" Click="RevealLinkedPath_Click"
-                                                ToolTip="{Binding Tooltip}" AutomationProperties.Name="{Binding Path}">
-                                            <Button.ContextMenu>
-                                                <ContextMenu>
-                                                    <MenuItem Header="Reveal in Explorer" Click="RevealLinkedPath_Click" />
-                                                    <MenuItem Header="Copy Path" Click="CopyLinkedPath_Click" />
-                                                </ContextMenu>
-                                            </Button.ContextMenu>
-                                            <Border Style="{StaticResource Chip}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock x:Name="LinkGlyph" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,6,0"
-                                                               VerticalAlignment="Center" Text="{x:Static infra:Icons.Page}"
-                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="260"
-                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </Border>
-                                        </Button>
-                                        <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding IsFolder}" Value="True">
-                                                <Setter TargetName="LinkGlyph" Property="Text" Value="{x:Static infra:Icons.Folder}" />
-                                                <Setter TargetName="LinkGlyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                                            </DataTrigger>
-                                        </DataTemplate.Triggers>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
                         </StackPanel>
                     </Border>
                     <!-- Beside the body's own Show more: the whole of a long prompt also opens in a window of its own. -->
@@ -88,53 +50,25 @@
                                        Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                         </StackPanel>
                     </Button>
-                    <!-- What the message carried: names and how each went, never content — a picture also small above its badge. -->
-                    <ItemsControl ItemsSource="{Binding Attachments}" Margin="0,6,0,0" Focusable="False"
-                                  Visibility="{Binding HasAttachments, Converter={StaticResource BoolToVisibility}}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type core:AttachmentBadge}">
-                                <StackPanel Margin="0,0,6,4">
-                                    <!-- The picture as it was sent, kept with the chat: click for the whole of it, right-click to copy it. -->
-                                    <Border CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                                            HorizontalAlignment="Left" Margin="0,0,0,4" Cursor="Hand" ToolTip="Click to enlarge"
-                                            Visibility="{Binding HasPreview, Converter={StaticResource BoolToVisibility}}"
-                                            Loaded="BadgePicture_Loaded" MouseLeftButtonUp="BadgePicture_Click">
-                                        <Border.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="Copy Image" Click="CopyBadgePicture_Click" />
-                                                <MenuItem Header="Open Image" Click="OpenBadgePicture_Click" />
-                                            </ContextMenu>
-                                        </Border.ContextMenu>
-                                        <Image MaxHeight="120" MaxWidth="240" Stretch="Uniform" />
-                                    </Border>
-                                    <Border Style="{StaticResource Chip}" HorizontalAlignment="Left" ToolTip="{Binding Tooltip}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock x:Name="BadgeGlyph" Style="{StaticResource Glyph}" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"
-                                                       Text="{x:Static infra:Icons.Attach}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                            <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="220"
-                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"
-                                                       Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
-                                            <TextBlock Text="{Binding Label}" FontSize="11.5" MaxWidth="420" TextTrimming="CharacterEllipsis"
-                                                       VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding Image}" Value="True">
-                                        <Setter TargetName="BadgeGlyph" Property="Text" Value="{x:Static infra:Icons.Picture}" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding IsPasted}" Value="True">
-                                        <Setter TargetName="BadgeGlyph" Property="Text" Value="{x:Static infra:Icons.Document}" />
-                                    </DataTrigger>
-                                </DataTemplate.Triggers>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <!-- What the message carried, and the files, folders and pictures its lines name: the composer's cards, compact
+                         (SentCardsView; the bubble shows only the words above the lines). Click a picture to enlarge it, right-click
+                         to copy or save it; click a file to open it, a linked path to reveal it. -->
+                    <chat:SentCardsView Margin="0,6,0,-6" />
+                    <!-- Under a failed turn's error: Try Again, and Edit and Resend (ChatView.Retry.cs). -->
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVisibility}}">
+                        <Button Style="{StaticResource SubtleButton}" Padding="8,3" Click="TryAgain_Click"
+                                ToolTip="{x:Static chat:ChatView.TryAgainTooltip}" AutomationProperties.Name="Try Again">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Refresh}" Margin="0,0,6,0"
+                                           VerticalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock Text="Try Again" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SubtleButton}" Padding="8,3" Margin="4,0,0,0" Click="EditAndResend_Click"
+                                ToolTip="{x:Static chat:ChatView.EditAndResendTooltip}" AutomationProperties.Name="Edit and Resend">
+                            <TextBlock Text="Edit and Resend" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        </Button>
+                    </StackPanel>
                     <!-- What the privacy shield masked before this reply's request went to a model that isn't private. -->
                     <Border Style="{StaticResource Chip}" HorizontalAlignment="Left" Margin="0,6,0,0"
                             Visibility="{Binding HasShield, Converter={StaticResource BoolToVisibility}}"
@@ -177,8 +111,8 @@
                     <Setter TargetName="Bubble" Property="Padding" Value="12,8" />
                     <Setter TargetName="Body" Property="Kind" Value="{x:Static core:LongTextKind.Prompt}" />
                     <Setter TargetName="Body" Property="Text" Value="{Binding Typed, Mode=OneWay}" />
-                    <Setter TargetName="Body" Property="Visibility" Value="{Binding HasTyped, Converter={StaticResource BoolToVisibility}}" />
-                    <Setter TargetName="LinkedList" Property="Visibility" Value="{Binding HasLinked, Converter={StaticResource BoolToVisibility}}" />
+                    <!-- A prompt that was only links and pictures has no text bubble: its cards are under it. -->
+                    <Setter TargetName="Bubble" Property="Visibility" Value="{Binding HasTyped, Converter={StaticResource BoolToVisibility}}" />
                     <Setter TargetName="CopyRow" Property="ToolTip" Value="Copy this prompt as you sent it (or Ctrl+C in it with nothing selected)" />
                     <Setter TargetName="Sparkle" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="MarkerGlyph" Property="Visibility" Value="Visible" />
@@ -186,6 +120,15 @@
                     <Setter TargetName="MarkerGlyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <Setter TargetName="Marker" Property="Margin" Value="0,9,0,0" />
                 </DataTrigger>
+                <!-- Only attachments, no words: no empty bubble above the cards. -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.User}" />
+                        <Condition Binding="{Binding Text}" Value="" />
+                        <Condition Binding="{Binding HasAttachments}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Bubble" Property="Visibility" Value="Collapsed" />
+                </MultiDataTrigger>
                 <DataTrigger Binding="{Binding Role}" Value="{x:Static model:MessageRole.Notice}">
                     <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource SystemFillColorCautionBackgroundBrush}" />
                     <Setter TargetName="Bubble" Property="Padding" Value="12,8" />
@@ -262,6 +205,7 @@
                                     <Border.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="Copy Image" Click="CopyToolImage_Click" />
+                                            <MenuItem Header="Save Image…" Click="SaveToolImage_Click" />
                                             <MenuItem Header="Open Image" Click="OpenToolImage_Click" />
                                         </ContextMenu>
                                     </Border.ContextMenu>
@@ -729,91 +673,10 @@
                     <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <TextBlock x:Name="RunningToolText" Style="{StaticResource MetaText}" TextTrimming="CharacterEllipsis" MaxWidth="700" />
                 </StackPanel>
-                <!-- Linked files and folders (issue #3): sent as their full paths after what is typed, shown here by name. -->
-                <ItemsControl x:Name="LinkList" Margin="0,0,0,6" Visibility="Collapsed" Focusable="False">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="{x:Type core:LinkedPath}">
-                            <Border Style="{StaticResource Chip}" Margin="0,0,6,4" Padding="8,2,2,2" ToolTip="{Binding Tooltip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock x:Name="LinkGlyph" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center"
-                                               Text="{x:Static infra:Icons.Page}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="260"
-                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
-                                            MinWidth="20" MinHeight="20" Padding="3" Margin="6,0,0,0" Click="RemoveLink_Click"
-                                            ToolTip="Remove this link" AutomationProperties.Name="Remove this link" />
-                                </StackPanel>
-                            </Border>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Binding="{Binding IsFolder}" Value="True">
-                                    <Setter TargetName="LinkGlyph" Property="Text" Value="{x:Static infra:Icons.Folder}" />
-                                    <Setter TargetName="LinkGlyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <!-- Queued attachments -->
-                <ItemsControl x:Name="AttachmentList" Margin="0,0,0,6" Visibility="Collapsed">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <WrapPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <!-- "report.pdf  PDF · 42 pages · sent as text"; a large paste: "Pasted text · 10,214 lines · 412 KB · …". -->
-                        <DataTemplate DataType="{x:Type chat:ComposerChip}">
-                            <Border Style="{StaticResource Chip}" Margin="0,0,6,4" Padding="8,2,2,2" ToolTip="{Binding Tooltip}">
-                                <StackPanel Orientation="Horizontal">
-                                    <!-- A picture shows itself, small: click for the whole of it, right-click to copy it. -->
-                                    <Border Width="32" Height="32" CornerRadius="4" Margin="-4,2,8,2" VerticalAlignment="Center" Cursor="Hand"
-                                            ToolTip="Click to enlarge" MouseLeftButtonUp="ChipPicture_Click"
-                                            Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}}">
-                                        <Border.Background>
-                                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
-                                        </Border.Background>
-                                        <Border.ContextMenu>
-                                            <ContextMenu>
-                                                <MenuItem Header="Copy Image" Click="CopyChipPicture_Click" />
-                                                <MenuItem Header="Open Image" Click="OpenChipPicture_Click" />
-                                            </ContextMenu>
-                                        </Border.ContextMenu>
-                                        <!-- Still being read (OCR): the spinner shows over the picture, as it does in place of a glyph. -->
-                                        <Border CornerRadius="4" Background="#80000000"
-                                                Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}">
-                                            <infra:Spinner Width="13" Height="13" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
-                                    </Border>
-                                    <Grid Width="14" Margin="0,0,6,0" VerticalAlignment="Center"
-                                          Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}">
-                                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{Binding Glyph}"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
-                                        <infra:Spinner Width="11" Height="11" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                                                       Visibility="{Binding IsReading, Converter={StaticResource BoolToVisibility}}" />
-                                    </Grid>
-                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" MaxWidth="200"
-                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"
-                                               Visibility="{Binding ShowsName, Converter={StaticResource BoolToVisibility}}" />
-                                    <TextBlock Text="{Binding Label}" FontSize="11.5" MaxWidth="380" TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Edit}" FontSize="10"
-                                            MinWidth="20" MinHeight="20" Padding="3" Margin="6,0,0,0" Click="EditPasted_Click"
-                                            ToolTip="View or edit the pasted text" AutomationProperties.Name="View or edit the pasted text"
-                                            Visibility="{Binding IsPasted, Converter={StaticResource BoolToVisibility}}" />
-                                    <Button Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
-                                            MinWidth="20" MinHeight="20" Padding="3" Margin="2,0,0,0" Click="RemoveAttachment_Click"
-                                            ToolTip="Remove attachment" AutomationProperties.Name="Remove attachment" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <!-- What waits to go out, as cards in one row that scrolls sideways (ChatView.Composer.cs): attached pictures, pictures
+                     the text names by "Attached image:" lines (dashed), linked folders and files (sent as their full paths after what
+                     is typed), attached files, then files the text names by "@path" lines (dashed). × on hover takes one off. -->
+                <chat:ComposerTray x:Name="Tray" Margin="0,0,0,6" Visibility="Collapsed" />
 
                 <!-- Where a walk through the earlier prompts is (Ctrl+Up / Ctrl+Down). -->
                 <TextBlock x:Name="RecallLabel" Style="{StaticResource MetaText}" Visibility="Collapsed" Margin="2,0,0,4" />
@@ -948,6 +811,11 @@
                             </Button>
                             <Popup x:Name="SkillsPopup" PlacementTarget="{Binding ElementName=SkillsButton}" Placement="Top" StaysOpen="False"
                                    AllowsTransparency="True" VerticalOffset="-6" />
+                            <!-- A draft brought back from disk (unsent prompts are saved a moment after typing stops): cleared in one click
+                                 (ChatView.Drafts.cs). -->
+                            <Button x:Name="ClearDraftButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Erase}" FontSize="12"
+                                    MinWidth="24" MinHeight="24" Padding="4" Margin="2,0,0,0" Visibility="Collapsed" Click="ClearDraft_Click"
+                                    ToolTip="{x:Static chat:ChatView.ClearDraftTooltip}" AutomationProperties.Name="Clear draft" />
                             <StackPanel x:Name="ProjectInfo" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                 <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Folder}" Margin="0,0,5,0"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

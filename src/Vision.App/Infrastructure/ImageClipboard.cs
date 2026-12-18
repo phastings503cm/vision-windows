@@ -42,6 +42,53 @@ public static class ImageClipboard
         return false;
     }
 
+    /// <summary>Save Image…: a Save dialog suggesting the picture's own name, then the picture written there off the UI thread —
+    /// a file on disk copied as it is (the same bytes) when its type is kept, <paramref name="data"/> (a picture waiting in the
+    /// composer) written as it is, anything else re-encoded as PNG. A picture that can't be written says why.</summary>
+    public static async Task SaveAsync(Window? owner, string suggestedName, string? path = null, byte[]? data = null, BitmapSource? image = null)
+    {
+        var kind = PictureExtension(path ?? suggestedName);
+        var name = Path.GetFileName(suggestedName.Trim());
+        if (name.Length == 0) name = "image" + kind;
+        if (!string.Equals(Path.GetExtension(name), kind, StringComparison.OrdinalIgnoreCase)) name = Path.ChangeExtension(name, kind);
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = (kind == ".png" ? "PNG image|*.png" : $"{kind.TrimStart('.').ToUpperInvariant()} image|*{kind}") + "|All files|*.*",
+            FileName = name,
+            DefaultExt = kind,
+        };
+        if (dialog.ShowDialog(owner) != true) return;
+        var target = dialog.FileName;
+        var asItIs = string.Equals(Path.GetExtension(target), kind, StringComparison.OrdinalIgnoreCase);
+        var problem = await Task.Run(() =>
+        {
+            try
+            {
+                if (asItIs && path is not null && File.Exists(path)) File.Copy(path, target, overwrite: true);
+                else if (asItIs && data is not null) File.WriteAllBytes(target, data);
+                else
+                {
+                    var picture = image ?? (path is not null ? ImageTools.Load(File.ReadAllBytes(path)) : data is not null ? ImageTools.Load(data) : null);
+                    if (picture is null || ImageTools.ToPng(picture) is not { } png) return "The picture couldn't be read.";
+                    File.WriteAllBytes(target, png);
+                }
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return ex.Message;
+            }
+        });
+        if (problem is not null) Views.Dialogs.Dialog.Info("Couldn't save the picture", problem);
+    }
+
+    /// <summary>The extension a picture keeps when saved: its own when it is a picture type, else ".png".</summary>
+    internal static string PictureExtension(string name)
+    {
+        var ext = Path.GetExtension(name).ToLowerInvariant();
+        return ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".webp" ? ext : ".png";
+    }
+
     /// <summary>Copy a picture saved on disk (read whole, not its thumbnail).</summary>
     public static bool CopyFile(string path)
     {
