@@ -178,8 +178,8 @@ public sealed class PhaseCardView : UserControl
     private UIElement Chip(TurnPhase phase, TurnPhaseState state)
     {
         var live = phase == state.Phase && state.EndedReason is null;
-        var done = state.Phase == TurnPhase.Results ? phase != TurnPhase.Results || state.EndedReason is null
-            : (int)phase < (int)state.Phase;
+        // (A turn that ended at its results before reaching them leaves Results itself undone.)
+        var done = TurnPhases.IsDone(phase, state.Phase) && !(phase == TurnPhase.Results && state.EndedReason is not null);
         var panel = new StackPanel { Orientation = Orientation.Horizontal };
         FrameworkElement mark;
         if (live && phase != TurnPhase.Results && phase != TurnPhase.Planning)
@@ -366,10 +366,15 @@ public sealed class PhaseCardView : UserControl
         return dock;
     }
 
-    /// <summary>Timestamped steps, newest first — what drilling into the badge shows.</summary>
+    /// <summary>The most a list of steps takes before it scrolls in its own box.</summary>
+    public const double StepsMaxHeight = 180;
+
+    /// <summary>Timestamped steps, newest first — what drilling into the badge shows. The last 40, in a box of at most
+    /// <see cref="StepsMaxHeight"/> px that scrolls (then hands the wheel to the transcript), so a long run doesn't push a wall of
+    /// lines into the middle of the transcript.</summary>
     private static UIElement Steps(TurnPhaseState state)
     {
-        var panel = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var panel = new StackPanel();
         foreach (var step in state.Steps.TakeLast(40).Reverse())
         {
             var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
@@ -381,7 +386,17 @@ public sealed class PhaseCardView : UserControl
             row.Children.Add(Ui.Text(step.Text, 11, brushKey: "TextFillColorSecondaryBrush"));
             panel.Children.Add(row);
         }
-        return panel;
+        var box = new ScrollViewer
+        {
+            Content = panel,
+            MaxHeight = StepsMaxHeight,
+            Margin = new Thickness(0, 6, 0, 0),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
+        };
+        WheelChaining.SetIsEnabled(box, true);
+        return box;
     }
 
     private static UIElement Line(string glyph, string text, string brush, bool bold = false)
