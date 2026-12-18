@@ -42,5 +42,14 @@ public partial class App
         {
             Trace.TraceError($"chats couldn't be written as the session ended: {error.Message}");
         }
+        try
+        {
+            // The task list's and the Prompts timelines' changes are gathered for a moment too (AgentHost.SaveFailures.cs).
+            Model?.Host.FlushGatheredWrites();
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError($"the task list and Prompts timelines couldn't be written as the session ended: {error.Message}");
+        }
     }
 }
