@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using Vision.Core;
 
@@ -88,7 +87,7 @@ public sealed partial class AgentHost
         {
             // Whatever went wrong here, the read still lands: the ordinary way (on the UI thread) sorts the chat out, rather than
             // leaving it "Loading…" for good with every turn in it waiting on a read that never ends.
-            Trace.TraceWarning($"chat {id} couldn't be read in the background: {error.Message}");
+            DiagnosticLog.Error(DiagnosticCategory.Persistence, $"chat {id} couldn't be read in the background: {error.Message}");
             read = null;
         }
         try
@@ -216,7 +215,7 @@ public sealed partial class AgentHost
         // Only a fully loaded timeline may replace what's on disk.
         if (persistTimeline && vm.Loaded) Log.Resync(chatId, LogRows(vm.Entries, chatId));
         DropModelState(chatId);
-        Trace.TraceInformation($"chat {chatId}: idle, transcript and engine let go");
+        DiagnosticLog.Info(DiagnosticCategory.Session, $"chat {chatId}: idle, transcript and engine let go");
         if (SelectedId != chatId && vm.Loaded && ReleaseTimeline(vm)) vm.ContextUsed = null;
         return true;
     }
@@ -233,7 +232,6 @@ public sealed partial class AgentHost
             if (!vm.Loaded && !_transcripts.ContainsKey(vm.Id) && !_engines.ContainsKey(vm.Id)) continue;
             if (EvictIdle(vm.Id, persistTimeline: false)) evicted++;
         }
-        Trace.TraceInformation($"memory pressure: let go of {evicted} idle chat(s)");
         return evicted;
     }
 

@@ -16,6 +16,9 @@ namespace Vision.App.Model;
 
 public sealed partial class AgentHost
 {
+    /// <summary>What a chat that couldn't be written is, as the banner says it.</summary>
+    public const string ConversationWhat = "this conversation";
+
     /// <summary>A repeat of the same kind of save failure within this long raises no banner.</summary>
     public static readonly TimeSpan SaveFailureRepeat = TimeSpan.FromSeconds(120);
 
@@ -102,6 +105,9 @@ public sealed partial class AgentHost
         Queue.WriteRecovered += ClearSaveFailure;
         PromptStore.WriteFailed += reason => ReportSaveFailure(PromptTimelineStore.What, reason);
         PromptStore.WriteRecovered += () => ClearSaveFailure(PromptTimelineStore.What);
+        // The chat log says so itself at most once every two minutes, from a pool thread (ConversationLog.Writer.cs).
+        Log.WriteFailed += reason => ReportSaveFailure(ConversationWhat, reason);
+        Log.WriteRecovered += () => ClearSaveFailure(ConversationWhat);
         foreach (var file in Log.UnreadableFiles)
             DiagnosticLog.Error(DiagnosticCategory.Persistence, $"chat file couldn't be read, left as it is: {Path.GetFileName(file)}");
         if (Banner is null && UnreadableChatsText(Log.UnreadableFiles, Log.StorageDirectory) is { } unreadable) Banner = unreadable;

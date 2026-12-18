@@ -100,6 +100,8 @@ public sealed partial class AgentHost
         // It is no longer one of the chats opened lately that keep their timelines (AgentHost.ChatLog.cs).
         ForgetOpened(id);
         ForgetPowerState(id);
+        // The rest of what the host keeps per chat, as deleting it does (AgentHost.ForgetChat.cs).
+        ForgetLeftoverChatState(id);
         // Its worktree's record went with its file.
         lock (_chatWorktrees) _chatWorktrees.Remove(id);
         ForgetWaitingSend(id);

@@ -304,6 +304,31 @@ public sealed class ConversationLogDiskTests : IDisposable
         Assert.Equal("{ damaged", File.ReadAllText(log.StoredPath("f")));
     }
 
+    /// <summary>A write that lands after one failed says so, so a banner about the failure can come down (the health package's
+    /// save-failure banner listens).</summary>
+    [Fact]
+    public async Task AWriteThatLandsAfterAFailureSaysSo()
+    {
+        var log = MakeLog();
+        log.Upsert("r", null, "R", null);
+        log.RecordItem("r", "user", "kept");
+        log.Flush(wait: true);
+        log.Release("r");
+        log.WaitForQueuedWrites();
+        File.WriteAllText(log.StoredPath("r"), "{ damaged");
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.WriteFailed += _ => failed.TrySetResult();
+        log.WriteRecovered += () => recovered.TrySetResult();
+        log.Touch("r", "Renamed");
+        log.Flush(wait: true);
+        await failed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(recovered.Task.IsCompleted);
+        log.Upsert("s", null, "S", null);
+        log.Flush(wait: true);
+        await recovered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
     // MARK: Gathering
 
     [Fact]

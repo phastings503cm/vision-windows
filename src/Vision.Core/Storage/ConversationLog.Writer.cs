@@ -36,6 +36,14 @@ public sealed partial class ConversationLog
     /// a handler marshals to the UI thread itself (BeginInvoke), and can't hold the writer up.</summary>
     public event Action<string>? WriteFailed;
 
+    /// <summary>A chat was written again after a write failed: the disk has room again (or the file came free), so the next
+    /// failure is said at once and a banner about the last one can come down. Raised on a thread-pool thread, like
+    /// <see cref="WriteFailed"/>.</summary>
+    public event Action? WriteRecovered;
+
+    /// <summary>A write failed and none has landed since (guarded by <see cref="_state"/>).</summary>
+    private bool _writeFailing;
+
     /// <summary>How long after a reported write failure the next one goes unsaid (Vision for macOS: two minutes).</summary>
     public static readonly TimeSpan WriteFailureQuietPeriod = TimeSpan.FromSeconds(120);
 
@@ -223,6 +231,7 @@ public sealed partial class ConversationLog
     private void Finished(string id, WriteResult result)
     {
         var report = false;
+        var recovered = false;
         lock (_state)
         {
             if (result.Error is null)
@@ -230,9 +239,17 @@ public sealed partial class ConversationLog
                 if (result.ItemsGeneration is { } generation && _unwritten.TryGetValue(id, out var pending) && pending.Generation == generation)
                     _unwritten.Remove(id);
                 if (result.Bytes is { } bytes && _rows.ContainsKey(id)) _lastWrittenBytes[id] = bytes;
+                // Landing again after a failure: the next failure is news again.
+                if (_writeFailing && result.Bytes is not null)
+                {
+                    _writeFailing = false;
+                    _lastWriteFailureAt = null;
+                    recovered = true;
+                }
             }
             else
             {
+                _writeFailing = true;
                 // Not saved: the rows stay in memory (and readable). A disk that refused (full, a file held by a scanner) is tried
                 // again a little later; a file that can't be read, or a folder that is gone, isn't worth trying every 30 s.
                 if (_rows.ContainsKey(id) && !_due.ContainsKey(id) && result.Error is IOException or UnauthorizedAccessException
@@ -248,19 +265,27 @@ public sealed partial class ConversationLog
                 }
             }
         }
-        if (result.Error is not { } error) return;
-        Trace.TraceWarning($"chat {id} couldn't be written: {error.Message}");
+        if (result.Error is not { } error)
+        {
+            if (recovered && WriteRecovered is { } recoveredHandlers) ThreadPool.QueueUserWorkItem(_ => Report(recoveredHandlers));
+            return;
+        }
+        DiagnosticLog.Error(DiagnosticCategory.Persistence, $"chat {id} couldn't be written: {error.Message}");
         // Off the writer: a handler that waits on the UI thread while the UI thread waits on the writer (a quit's flush) would
         // otherwise hold both.
         if (report && WriteFailed is { } handlers) ThreadPool.QueueUserWorkItem(_ => Report(handlers, error.Message));
     }
 
     /// <summary>Tell the handlers a write failed. One that throws is noted, never allowed to take the app down from a pool thread.</summary>
-    private static void Report(Action<string> handlers, string reason)
+    private static void Report(Action<string> handlers, string reason) => Report(() => handlers(reason));
+
+    /// <summary>Tell the handlers (a write failed, or landed again). One that throws is noted, never allowed to take the app
+    /// down from a pool thread.</summary>
+    private static void Report(Action handlers)
     {
         try
         {
-            handlers(reason);
+            handlers();
         }
         catch (Exception error)
         {

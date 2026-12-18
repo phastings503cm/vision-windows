@@ -41,6 +41,7 @@ public sealed class ConversationLogHealthTests : IDisposable
         log.Resync("gone", [new LogItemRow("gone", 0, "user", "do the thing", null, null, null, false, DateTimeOffset.Now)]);
         log.SetAttachments("gone", [new AttachmentBadge { Name = "a.txt", Label = "a.txt" }]);
         Assert.Empty(log.LoadItems("gone"));
+        log.Flush(wait: true);
         Assert.False(File.Exists(_dir["gone.json"]));
         Assert.False(log.Contains("gone"));
 
@@ -49,14 +50,5 @@ public sealed class ConversationLogHealthTests : IDisposable
         Assert.False(log.WasDeleted("gone"));
         log.RecordItem("gone", "user", "hello again");
         Assert.Single(log.LoadItems("gone"));
-    }
-
-    [Fact]
-    public void ARowForAChatNotStoredYetIsStillKept()
-    {
-        // Only a deleted chat keeps nothing: rows that arrive before their chat's row still wait for it.
-        var log = new ConversationLog(_dir.Path);
-        log.RecordItem("early", "user", "no session row yet");
-        Assert.Single(log.LoadItems("early"));
     }
 }

@@ -85,6 +85,8 @@ public sealed class SessionHealthTests : IDisposable
         var found = new List<string>();
         foreach (var field in typeof(AgentHost).GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
         {
+            // Kept on purpose: a deleted chat's draft is never written back by a late save (AgentHost.Composer.cs).
+            if (field.Name == "_deletedDrafts") continue;
             var mentions = field.GetValue(host) switch
             {
                 IDictionary map => map.Contains(id),
@@ -123,6 +125,7 @@ public sealed class SessionHealthTests : IDisposable
             host.DeleteSession(vm.Id);
             Assert.Empty(FieldsMentioning(host, vm.Id));
             Assert.Empty(host.Log.LoadItems(vm.Id));
+            host.Log.Flush(wait: true); // (the chat log deletes on its writer, after what was queued)
             Assert.False(File.Exists(Path.Combine(LogFolder, vm.Id + ".json")));
             host.FlushGatheredWrites();
             Assert.False(File.Exists(host.PromptStore.FilePath(vm.Id)));
@@ -150,6 +153,7 @@ public sealed class SessionHealthTests : IDisposable
             await Task.Delay(1_000);
             Assert.Empty(FieldsMentioning(host, vm.Id));
             Assert.Empty(host.Log.LoadItems(vm.Id));
+            host.Log.Flush(wait: true); // (the chat log deletes on its writer, after what was queued)
             Assert.False(File.Exists(Path.Combine(LogFolder, vm.Id + ".json")));
             Assert.DoesNotContain(host.Sessions, s => s.Id == vm.Id);
         }
@@ -178,6 +182,8 @@ public sealed class SessionHealthTests : IDisposable
             Assert.True(Holds(host, "_transcripts", background.Id));
             Assert.True(Holds(host, "_engines", background.Id));
             var file = Path.Combine(LogFolder, background.Id + ".json");
+            // (Chats are written a moment after they change: what was gathered is on disk first.)
+            host.Log.Flush(wait: true);
             var before = File.ReadAllBytes(file);
 
             Assert.Equal(1, host.RelieveMemoryPressure());

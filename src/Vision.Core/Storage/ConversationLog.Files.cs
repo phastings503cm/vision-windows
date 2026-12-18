@@ -136,6 +136,7 @@ public sealed partial class ConversationLog
         lock (_state)
         {
             _rows[session.Id] = session;
+            _deleted.Remove(session.Id);
             _items.Remove(session.Id);
             if (!string.Equals(Path.GetFileNameWithoutExtension(path), session.Id, StringComparison.Ordinal)) _paths[session.Id] = path;
             else _paths.Remove(session.Id);
