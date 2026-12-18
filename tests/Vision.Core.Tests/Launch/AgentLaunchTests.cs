@@ -92,28 +92,104 @@ public sealed class AgentLaunchTests
     [Fact]
     public void RepliesSayWhatHappened()
     {
-        Assert.Equal("Started ‘fix it’ on web.", LaunchReplies.Started(Request(), "web"));
-        Assert.Equal("Started the goal ‘fix it’.", LaunchReplies.Started(Request(goal: true), null));
+        Assert.Equal("Started ‘fix it’ on web in Vision.", LaunchReplies.Started(Request(), "web"));
+        Assert.Equal("Started the goal ‘fix it’ in Vision.", LaunchReplies.Started(Request(goal: true), null));
         Assert.Equal("Stopped all 3 agents.", LaunchReplies.Stopped(3));
+        Assert.Equal("Stopped the agent that was working.", LaunchReplies.Stopped(1));
         Assert.Equal("Nothing was working in Vision.", LaunchReplies.Stopped(0));
-        Assert.Equal("Stop the agent that is working in Vision, the task lists included? Work in progress is lost.", LaunchReplies.StopQuestion(1));
         Assert.Equal("fix the failing tests in the web…", AgentLaunchRequest.Shorten("fix the failing tests in the web project\nand more", 33));
+        // Vision for macOS's cases: a long line is cut with an ellipsis, and only the first line counts.
+        Assert.Equal("word word w…", AgentLaunchRequest.Shorten(string.Concat(Enumerable.Repeat("word ", 20)), 12));
+        Assert.Equal("first line", AgentLaunchRequest.Shorten("first line\nsecond"));
+    }
+
+    /// <summary>Stop All from outside the window asks first, saying how much stops (Vision for macOS's StopAllAgentsIntent).</summary>
+    [Fact]
+    public void StopAllSaysWhatItStops()
+    {
+        Assert.Equal("Stop the agent that is working in Vision, the task lists included? Work in progress is lost.", LaunchReplies.StopQuestion(1));
+        Assert.Equal("Stop all 3 agents in Vision, the task lists included? Work in progress is lost.", LaunchReplies.StopQuestion(3));
+        // Nothing listed, but a task list or a background agent still going.
+        Assert.Contains("everything that is working", LaunchReplies.StopQuestion(0));
     }
 
     [Fact]
-    public void WhatIsWorkingNamesEachChatOnce()
+    public void WhatIsWorkingNamesEachAgent()
     {
         Assert.Equal("Nothing is working in Vision right now.", LaunchReplies.Active([]));
-        Assert.Equal("Vision", LaunchReplies.Tooltip([]));
-        List<ActivityItem> items =
+        List<ActiveAgent> agents =
         [
-            new("main-1", ActivityKind.MainAgent, "1", "Fix tests", "Main agent") { Status = "Planning" },
-            new("agent-1-a", ActivityKind.Subagent, "1", "Fix tests", "Explore (explore)"),
-            new("list-2", ActivityKind.QueueRunner, "2", "Docs", "Task list"),
-            new("tasks-3", ActivityKind.ChatTasks, "3", "Later", "2 tasks up next") { Running = false },
+            new("1", ActiveAgentGroup.Chats, "Fix tests", "1") { Phase = "Execution" },
+            new("2", ActiveAgentGroup.Code, "Docs", "2") { Phase = "Waiting for your permission", NeedsAttention = true },
+            new("3", ActiveAgentGroup.Code, "Lint", "3"),
         ];
-        Assert.Equal("2 agents are working: ‘Fix tests’ (Planning), ‘Docs’.", LaunchReplies.Active(items));
-        Assert.Equal("Vision — 2 agents working", LaunchReplies.Tooltip(items));
-        Assert.Equal("2 agents are working: ‘Fix tests’ (Planning), and 1 more.", LaunchReplies.Active(items, limit: 1));
+        Assert.Equal("3 agents are working: ‘Fix tests’ (Execution), ‘Docs’ (waiting for you), and 1 more.", LaunchReplies.Active(agents, limit: 2));
+        Assert.Equal("3 agents are working: ‘Fix tests’ (Execution), ‘Docs’ (waiting for you), ‘Lint’.", LaunchReplies.Active(agents));
+        Assert.Equal("1 agent is working: ‘Lint’.", LaunchReplies.Active([agents[2]]));
+        // A long title is shortened to 40 characters.
+        Assert.Equal($"1 agent is working: ‘{new string('a', 39)}…’.", LaunchReplies.Active([new ActiveAgent("4", ActiveAgentGroup.Chats, new string('a', 60), "4")]));
+    }
+
+    [Fact]
+    public void TheTrayTooltipSaysWhatWorksAndWhatNeedsYou()
+    {
+        Assert.Equal("Vision", LaunchReplies.Tooltip(0));
+        Assert.Equal("Vision — 1 agent working", LaunchReplies.Tooltip(1));
+        Assert.Equal("Vision — 2 agents working · 1 needs you", LaunchReplies.Tooltip(2, 1));
+        Assert.Equal("Vision — 3 need you", LaunchReplies.Tooltip(0, 3));
+    }
+
+    // MARK: Vision for macOS's AgentLaunchTests cases not covered above
+
+    [Fact]
+    public void LooseModeNames()
+    {
+        Assert.Equal(AgentLaunchMode.Code, AgentLaunchModes.Parse(" Coding "));
+        Assert.Equal(AgentLaunchMode.Chat, AgentLaunchModes.Parse("conversation"));
+        Assert.Equal(AgentLaunchMode.Agent, AgentLaunchModes.Parse("thread"));
+        Assert.Equal(AgentLaunchMode.Code, AgentLaunchModes.Parse("project"));
+        Assert.Null(AgentLaunchModes.Parse("automations"));
+        Assert.Null(AgentLaunchModes.Parse(null));
+    }
+
+    [Fact]
+    public void ProjectsMatchByPathOrFolderNameOnly()
+    {
+        IReadOnlyList<string> recent = [Web, Open];
+        Assert.Equal(Web, AgentLaunchRequest.MatchProject("WEB", recent));
+        // A path that goes up and back down is the same folder.
+        Assert.Equal(Web, AgentLaunchRequest.MatchProject(Path.Combine(Root, "..", Path.GetFileName(Root), "web"), recent));
+        // The folder they are in is not one of them, and nothing names nothing.
+        Assert.Null(AgentLaunchRequest.MatchProject(Path.GetFileName(Root), recent));
+        Assert.Null(AgentLaunchRequest.MatchProject(Root, recent));
+        Assert.Null(AgentLaunchRequest.MatchProject("  ", recent));
+        // ~ is the user's own folder.
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var proj = Path.Combine(home, "proj");
+        Assert.Equal(proj, AgentLaunchRequest.MatchProject($"~{Path.DirectorySeparatorChar}proj", [proj]));
+    }
+
+    [Fact]
+    public void PromptsAreCleanedOfControlCharacters()
+    {
+        var request = AgentLaunchRequest.Validated("  line one\u0007\nline\ttwo\u001B  ", null, null, false, []);
+        Assert.Equal("line one\nline\ttwo", request.Prompt);
+        Assert.False(request.AsGoal);
+        // "/goal" on its own line, then the task.
+        var goal = AgentLaunchRequest.Validated("/goal\nship it", null, null, false, []);
+        Assert.Equal("ship it", goal.Prompt);
+        Assert.True(goal.AsGoal);
+    }
+
+    [Fact]
+    public void TheLauncherStartsWhereTheWindowIs()
+    {
+        // A worktree that isn't in the recents comes first, and the open project moves to the top.
+        Assert.Equal(["/wt", "/a"], LauncherChoices.Projects("/wt", ["/a"]));
+        Assert.Equal(["/b", "/a", "/c"], LauncherChoices.Projects("/b", ["/a", "/b", "/c"]));
+        // An Agent thread never takes the project; Code with "No project" is a chat without one.
+        IReadOnlyList<string> projects = [Web];
+        Assert.Equal(new AgentLaunchRequest("x", null, AgentLaunchMode.Agent, true), LauncherChoices.Request("x", Web, AgentLaunchMode.Agent, true, projects));
+        Assert.Equal(new AgentLaunchRequest("x", Web, AgentLaunchMode.Code, false), LauncherChoices.Request("x", Web, AgentLaunchMode.Code, false, projects));
     }
 }

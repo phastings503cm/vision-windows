@@ -364,19 +364,6 @@ public partial class MainWindow : Window
         if (ActivityPopup.IsOpen) _activityMenu.Refresh();
     }
 
-    /// <summary>"What is Vision working on" (the tray icon, a vision://status link): the window forward with the activity menu
-    /// open.</summary>
-    public void ShowActivity()
-    {
-        BringToFront();
-        // Once the window has the focus: a popup opened while it is still coming forward closes again.
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
-        {
-            ActivityPopup.IsOpen = true;
-            _activityMenu.Refresh();
-        });
-    }
-
     /// <summary>The self-test renders the menu as it would show.</summary>
     public ActivityMenu SelfTestActivityMenu()
     {
@@ -1227,7 +1214,7 @@ public partial class MainWindow : Window
     private void SaveAll_Click(object sender, RoutedEventArgs e) => Model.Code.SaveAll();
     private void CloseEditor_Click(object sender, RoutedEventArgs e) => CloseEditor();
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettings();
-    private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+    private void Exit_Click(object sender, RoutedEventArgs e) => QuitVision();
     private void ChatMode_Click(object sender, RoutedEventArgs e)
     {
         if (Model.IsAgentMode) Model.Host.LeaveAgentMode();

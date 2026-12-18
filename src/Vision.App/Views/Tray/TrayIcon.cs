@@ -1,5 +1,9 @@
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Vision.App.Infrastructure;
 
 namespace Vision.App.Views.Tray;
 
@@ -12,7 +16,14 @@ public sealed record TrayMenuItem(string? Text, Action? Run = null, bool Enabled
 /// <summary>The app's icon in the notification area: Shell_NotifyIcon over a hidden window of its own, which also hears the
 /// global hotkey. A left click (or Enter on the icon) raises <see cref="Selected"/>; a right click (or the menu key) raises
 /// <see cref="MenuRequested"/>, which shows a native menu with <see cref="ShowMenu"/>. The icon comes back when Explorer
-/// restarts, at the new size when the display scaling changes.</summary>
+/// restarts, at the new size when the display scaling changes. While anything works it carries a dot in the accent colour
+/// (<see cref="SetWorking"/>), as Vision for macOS's menu-bar brain fills in.
+///
+/// Shell_NotifyIcon itself rather than Windows Forms' NotifyIcon: the app stays WPF only (UseWindowsForms would bring a second
+/// Application, Button and the like into every file's namespaces), and it gets what NotifyIcon doesn't offer — version 4's
+/// keyboard selection and anchor, the icon added again on TaskbarCreated at the new size, notifications that keep quiet in focus
+/// time, and the hotkey on the same window. <see cref="Dispose"/> takes the icon out; <see cref="RemoveFromShell"/> does so from
+/// any thread, so a crash leaves no ghost icon.</summary>
 public sealed class TrayIcon : IDisposable
 {
     private const int IconId = 1;
@@ -29,9 +40,14 @@ public sealed class TrayIcon : IDisposable
     private const int NiifInfo = 0x1, NiifRespectQuietTime = 0x80;
 
     private readonly HwndSource _window;
+    /// <summary>The window's handle, kept for <see cref="RemoveFromShell"/> (which may run off the UI thread).</summary>
+    private readonly IntPtr _handle;
     private readonly int _taskbarCreated;
     private IntPtr _icon;
     private bool _ownsIcon;
+    /// <summary>The app's icon with the working dot, made the first time it is needed (and again at a new size).</summary>
+    private IntPtr _workingIcon;
+    private bool _working;
     private string _tip;
     private bool _added;
     private DateTime _lastSelect = DateTime.MinValue;
@@ -54,6 +70,7 @@ public sealed class TrayIcon : IDisposable
             Height = 0,
         });
         _window.AddHook(WndProc);
+        _handle = _window.Handle;
         _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
         (_icon, _ownsIcon) = LoadAppIcon();
         Add();
@@ -73,6 +90,97 @@ public sealed class TrayIcon : IDisposable
         if (!_added) return;
         var data = Data(NifTip | NifShowTip);
         Shell_NotifyIcon(NimModify, ref data);
+    }
+
+    /// <summary>Whether anything works: the icon then carries a dot in the accent colour (Vision for macOS's filled brain).</summary>
+    public void SetWorking(bool working)
+    {
+        if (working == _working) return;
+        _working = working;
+        if (!_added) return;
+        var data = Data(NifIcon);
+        Shell_NotifyIcon(NimModify, ref data);
+    }
+
+    /// <summary>The icon shown now: the working one while anything works (when it could be made).</summary>
+    private IntPtr ShownIcon
+    {
+        get
+        {
+            if (!_working) return _icon;
+            if (_workingIcon == IntPtr.Zero) _workingIcon = WorkingIcon(_icon);
+            return _workingIcon != IntPtr.Zero ? _workingIcon : _icon;
+        }
+    }
+
+    /// <summary>The app's icon with a dot in the accent colour in its bottom-right corner, at the notification area's size; zero when
+    /// it can't be made (the plain icon is shown then).</summary>
+    private static IntPtr WorkingIcon(IntPtr appIcon)
+    {
+        if (appIcon == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr color = IntPtr.Zero, mask = IntPtr.Zero;
+        try
+        {
+            var size = Math.Max(16, GetSystemMetrics(SmCxSmIcon));
+            var source = Imaging.CreateBitmapSourceFromHIcon(appIcon, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(size, size));
+            var accent = ThemeService.Brush("AccentFillColorDefaultBrush", Color.FromRgb(0x00, 0x78, 0xD4)) is SolidColorBrush brush
+                ? brush.Color
+                : Color.FromRgb(0x00, 0x78, 0xD4);
+            var visual = new DrawingVisual();
+            using (var context = visual.RenderOpen())
+            {
+                context.DrawImage(source, new Rect(0, 0, size, size));
+                var radius = size * 0.22;
+                var centre = new Point(size - radius - 0.5, size - radius - 0.5);
+                // A light ring keeps the dot apart from the icon under it, on a dark taskbar or a light one.
+                context.DrawEllipse(new SolidColorBrush(accent), new Pen(Brushes.White, Math.Max(1, size / 16.0)), centre, radius, radius);
+            }
+            var rendered = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
+            rendered.Render(visual);
+            // An icon's colour bitmap has straight alpha.
+            var straight = new FormatConvertedBitmap(rendered, PixelFormats.Bgra32, null, 0);
+            var stride = size * 4;
+            var pixels = new byte[stride * size];
+            straight.CopyPixels(pixels, stride, 0);
+            color = CreateBitmap(size, size, 1, 32, pixels);
+            mask = CreateBitmap(size, size, 1, 1, new byte[((size + 15) / 16) * 2 * size]);
+            if (color == IntPtr.Zero || mask == IntPtr.Zero) return IntPtr.Zero;
+            var info = new IconInfo { IsIcon = true, Mask = mask, Color = color };
+            return CreateIconIndirect(ref info);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or COMException or ExternalException
+                                       or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return IntPtr.Zero;
+        }
+        finally
+        {
+            // The icon keeps copies of both.
+            if (color != IntPtr.Zero) DeleteObject(color);
+            if (mask != IntPtr.Zero) DeleteObject(mask);
+        }
+    }
+
+    /// <summary>Take the icon out of the notification area now, from any thread (a crash, a process exit that skips the rest).</summary>
+    public void RemoveFromShell()
+    {
+        try
+        {
+            var data = new NotifyIconData
+            {
+                cbSize = Marshal.SizeOf<NotifyIconData>(),
+                hWnd = _handle,
+                uID = IconId,
+                szTip = "",
+                szInfo = "",
+                szInfoTitle = "",
+            };
+            Shell_NotifyIcon(NimDelete, ref data);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // Nothing to take out.
+        }
     }
 
     /// <summary>A notification from the icon (Windows shows it as a toast, and keeps it quiet in focus time).</summary>
@@ -144,6 +252,9 @@ public sealed class TrayIcon : IDisposable
         var (icon, owned) = LoadAppIcon();
         if (_ownsIcon && _icon != IntPtr.Zero) DestroyIcon(_icon);
         (_icon, _ownsIcon) = (icon, owned);
+        // The working icon is made again at the new size when it is next needed.
+        if (_workingIcon != IntPtr.Zero) DestroyIcon(_workingIcon);
+        _workingIcon = IntPtr.Zero;
         Add();
     }
 
@@ -154,7 +265,7 @@ public sealed class TrayIcon : IDisposable
         uID = IconId,
         uFlags = flags,
         uCallbackMessage = CallbackMessage,
-        hIcon = _icon,
+        hIcon = ShownIcon,
         szTip = _tip,
         szInfo = "",
         szInfoTitle = "",
@@ -224,6 +335,8 @@ public sealed class TrayIcon : IDisposable
         }
         if (_ownsIcon && _icon != IntPtr.Zero) DestroyIcon(_icon);
         _icon = IntPtr.Zero;
+        if (_workingIcon != IntPtr.Zero) DestroyIcon(_workingIcon);
+        _workingIcon = IntPtr.Zero;
         _window.RemoveHook(WndProc);
         _window.Dispose();
     }
@@ -251,6 +364,16 @@ public sealed class TrayIcon : IDisposable
         public IntPtr hBalloonIcon;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IconInfo
+    {
+        [MarshalAs(UnmanagedType.Bool)] public bool IsIcon;
+        public int HotspotX;
+        public int HotspotY;
+        public IntPtr Mask;
+        public IntPtr Color;
+    }
+
     private const int SmCxSmIcon = 49;
     private const uint MfString = 0x0, MfGrayed = 0x1, MfSeparator = 0x800;
     private const uint TpmRightButton = 0x2, TpmNoNotify = 0x80, TpmReturnCmd = 0x100;
@@ -272,6 +395,15 @@ public sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr icon);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateIconIndirect(ref IconInfo info);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, byte[] bits);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr gdiObject);
 
     [DllImport("user32.dll")]
     private static extern IntPtr CreatePopupMenu();

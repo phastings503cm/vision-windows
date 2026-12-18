@@ -267,11 +267,12 @@ public static class LaunchReplies
 {
     private static string App => AppPaths.FolderName;
 
+    /// <summary>"Started ‘fix tests’ on vision in Vision." / "Started the goal ‘ship’ in Vision."</summary>
     public static string Started(AgentLaunchRequest request, string? projectName)
     {
         var kind = request.AsGoal ? "the goal " : "";
         var place = projectName is null ? "" : $" on {projectName}";
-        return $"Started {kind}‘{request.ShortPrompt}’{place}.";
+        return $"Started {kind}‘{request.ShortPrompt}’{place} in {App}.";
     }
 
     /// <summary>How long a task is, beside a confirmation's box that may not show it all at once: "1 line, 12 characters",
@@ -283,39 +284,30 @@ public static class LaunchReplies
         return $"{lines:N0} {(lines == 1 ? "line" : "lines")}, {characters:N0} {(characters == 1 ? "character" : "characters")}";
     }
 
-    /// <summary>The chats with something working now (a turn, a goal, a subagent, a task list), newest first, with what
-    /// each is doing.</summary>
-    public static IReadOnlyList<(string Title, string? Status)> WorkingChats(IEnumerable<ActivityItem> items) =>
-        items.Where(i => i.Running && i.Kind is not ActivityKind.ChatTasks)
-            .GroupBy(i => i.ChatId ?? i.Id)
-            .Select(g => (g.First().ChatTitle, g.FirstOrDefault(i => i.Kind == ActivityKind.MainAgent)?.Status))
-            .ToList();
-
-    /// <summary>"Nothing is working in Vision right now." / "2 agents are working: ‘fix tests’ (Planning), ‘docs’."</summary>
-    public static string Active(IEnumerable<ActivityItem> items, int limit = 5)
+    /// <summary>"Nothing is working in Vision right now." / "3 agents are working: ‘Fix tests’ (Execution), ‘Docs’ (waiting for
+    /// you), and 1 more." — the rows of the sidebar's Active Agents, in its order.</summary>
+    public static string Active(IReadOnlyList<ActiveAgent> agents, int limit = 5)
     {
-        var chats = WorkingChats(items);
-        if (chats.Count == 0) return $"Nothing is working in {App} right now.";
-        var head = chats.Count == 1 ? "1 agent is working" : $"{chats.Count} agents are working";
-        var names = chats.Take(limit).Select(c =>
+        if (agents.Count == 0) return $"Nothing is working in {App} right now.";
+        var head = agents.Count == 1 ? "1 agent is working" : $"{agents.Count} agents are working";
+        var names = agents.Take(limit).Select(agent =>
         {
-            var title = $"‘{AgentLaunchRequest.Shorten(c.Title, 40)}’";
-            return c.Status is { Length: > 0 } status ? $"{title} ({status})" : title;
+            var title = $"‘{AgentLaunchRequest.Shorten(agent.Title, 40)}’";
+            if (agent.NeedsAttention) return title + " (waiting for you)";
+            return agent.Phase is { Length: > 0 } phase ? $"{title} ({phase})" : title;
         }).ToList();
-        if (chats.Count > limit) names.Add($"and {chats.Count - limit} more");
+        if (agents.Count > limit) names.Add($"and {agents.Count - limit} more");
         return head + ": " + string.Join(", ", names) + ".";
     }
 
-    /// <summary>The tray icon's tooltip: "Vision" or "Vision — 2 agents working" (Windows keeps 127 characters).</summary>
-    public static string Tooltip(IEnumerable<ActivityItem> items)
+    /// <summary>The tray icon's tooltip: "Vision", "Vision — 2 agents working", "Vision — 2 agents working · 1 needs you"
+    /// (Windows keeps 127 characters).</summary>
+    public static string Tooltip(int working, int needYou = 0)
     {
-        var count = WorkingChats(items).Count;
-        return count switch
-        {
-            0 => App,
-            1 => $"{App} — 1 agent working",
-            _ => $"{App} — {count} agents working",
-        };
+        var parts = new List<string>();
+        if (working > 0) parts.Add(working == 1 ? "1 agent working" : $"{working} agents working");
+        if (needYou > 0) parts.Add($"{needYou} need{(needYou == 1 ? "s" : "")} you");
+        return parts.Count == 0 ? App : $"{App} — {string.Join(" · ", parts)}";
     }
 
     /// <summary>The question Stop All asks first: everything stops at once and work in progress is lost.</summary>

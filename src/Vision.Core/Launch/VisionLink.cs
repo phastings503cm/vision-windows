@@ -11,8 +11,11 @@ public abstract record VisionLinkCommand
     /// <summary>A link with no prompt: open the launcher with these choices made, and nothing started.</summary>
     public sealed record OpenLauncher(string? ProjectPath, AgentLaunchMode? Mode, bool AsGoal) : VisionLinkCommand;
 
-    /// <summary>Show what is working.</summary>
+    /// <summary>Show what is working (the activity menu).</summary>
     public sealed record Status : VisionLinkCommand;
+
+    /// <summary>Bring the window forward with the sidebar's Active Agents list unfolded.</summary>
+    public sealed record ShowAgents : VisionLinkCommand;
 
     /// <summary>Stop everything (after asking).</summary>
     public sealed record StopAll : VisionLinkCommand;
@@ -27,7 +30,8 @@ public abstract record VisionLinkCommand
 /// <item><c>vision://agent?prompt=…&amp;project=…&amp;mode=chat|code|agent&amp;goal=1</c> starts an agent (<c>new</c> and
 /// <c>start</c> work too; <c>text</c> or <c>q</c> instead of <c>prompt</c>). Without a prompt it opens the launcher.</item>
 /// <item><c>vision://goal?prompt=…&amp;project=…</c> starts one as /goal (the launcher, set for a goal, without a prompt).</item>
-/// <item><c>vision://status</c> shows what is working; <c>vision://stop-all</c> stops it, after asking.</item>
+/// <item><c>vision://agents</c> (or <c>vision://active</c>) opens the window with the sidebar's Active Agents list unfolded;
+/// <c>vision://status</c> shows what is working in the activity menu; <c>vision://stop-all</c> stops it, after asking.</item>
 /// <item><c>vision://</c> or <c>vision://open</c> opens the window.</item>
 /// </list>
 /// Windows doesn't say which app opened a link, and a web page, another app, or a reply the model wrote can all open one — so a
@@ -91,7 +95,9 @@ public static class VisionLink
         {
             case "" or "open":
                 return new VisionLinkCommand.Open();
-            case "status" or "agents" or "active":
+            case "agents" or "active":
+                return new VisionLinkCommand.ShowAgents();
+            case "status":
                 return new VisionLinkCommand.Status();
             case "stop-all" or "stopall" or "stop_all":
                 return new VisionLinkCommand.StopAll();

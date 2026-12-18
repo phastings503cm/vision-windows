@@ -1,4 +1,3 @@
-using System.Windows;
 using System.Windows.Threading;
 using Vision.App.Model;
 using Vision.App.Views.Dialogs;
@@ -8,14 +7,15 @@ namespace Vision.App.Views.Tray;
 
 /// <summary>Everything that reaches Vision from outside its window: the tray icon (a left click opens the launcher; a right click
 /// the menu), the launcher's global hotkey, and <c>vision://</c> links (the Jump List's tasks are links too). They all start
-/// agents through <see cref="AppModel.LaunchAgent"/>, in the background.</summary>
-public sealed class TrayController : IDisposable
+/// agents through <see cref="AppModel.LaunchAgent"/>, in the background. The notification-area icon is Vision for macOS's
+/// menu-bar brain: it shows a dot while anything works, and its tooltip says how much works and how many chats need you.</summary>
+public sealed class TrayController : IDisposable, ILauncherHost
 {
     private const int LauncherHotkeyId = 0x564C; // "VL"
     private const uint ModAlt = 0x1, ModControl = 0x2, ModNoRepeat = 0x4000, VkSpace = 0x20;
 
     private readonly AppModel _model;
-    private readonly MainWindow _window;
+    private readonly ITrayWindow _window;
     private readonly TrayIcon? _icon;
     private readonly DispatcherTimer _tipTimer;
     private TrayLauncherWindow? _launcher;
@@ -31,40 +31,75 @@ public sealed class TrayController : IDisposable
     /// <summary>Why Ctrl+Alt+Space doesn't open the launcher though the setting is on; null when it works or is off.</summary>
     public string? HotkeyProblem { get; private set; }
 
-    /// <summary>Show the tray icon and listen for the hotkey (once, at startup).</summary>
-    public static TrayController Install(AppModel model, MainWindow window) => Current ??= new TrayController(model, window);
+    /// <summary>The icon is in the notification area: closing the window may leave Vision running there.</summary>
+    public bool IconShown => _icon?.IsShown == true;
 
-    private TrayController(AppModel model, MainWindow window)
+    // The questions and notices it shows, which the app tests answer instead.
+    internal Func<int, bool> ConfirmStopAll { get; set; } =
+        count => Dialog.ConfirmOnTop("Stop all agents?", LaunchReplies.StopQuestion(count), "Stop All", destructive: true);
+    internal Func<int, bool> ConfirmLinkStopAll { get; set; } = LinkConfirmation.AskToStopAll;
+    internal Func<AgentLaunchRequest, AgentLaunchPlan, PermissionPreset, bool> ConfirmLinkStart { get; set; } = LinkConfirmation.AskToStart;
+    internal Action<string, string> Inform { get; set; } = Dialog.InfoOnTop;
+
+    /// <summary>The launcher, once it has been opened (the self-test reads it).</summary>
+    internal TrayLauncherWindow? Launcher => _launcher;
+
+    /// <summary>The last notification the icon showed (or would have, with no icon).</summary>
+    internal string? LastNotice { get; private set; }
+
+    /// <summary>Show the tray icon and listen for the hotkey (once, at startup). The icon goes with the window: closing it (rather
+    /// than hiding it in the notification area) quits Vision.</summary>
+    public static TrayController Install(AppModel model, MainWindow window)
+    {
+        if (Current is { } existing) return existing;
+        var controller = new TrayController(model, window, withIcon: true);
+        Current = controller;
+        window.Closed += (_, _) => controller.Dispose();
+        return controller;
+    }
+
+    /// <param name="withIcon">False: no icon in the notification area (the app tests).</param>
+    internal TrayController(AppModel model, ITrayWindow window, bool withIcon)
     {
         _model = model;
         _window = window;
-        try
+        if (withIcon)
         {
-            _icon = new TrayIcon(AppPaths.FolderName);
-            _icon.Selected += (_, _) => ToggleLauncher();
-            _icon.MenuRequested += ShowMenu;
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or DllNotFoundException or EntryPointNotFoundException)
-        {
-            // No notification area (Windows Server Core): links and the Jump List still work.
-            _icon = null;
+            try
+            {
+                _icon = new TrayIcon(AppPaths.FolderName);
+                _icon.Selected += (_, _) => ToggleLauncher();
+                _icon.MenuRequested += ShowMenu;
+                // A crash or an exit that skips OnExit mustn't leave a ghost icon behind until the pointer passes over it.
+                AppDomain.CurrentDomain.ProcessExit += RemoveIcon;
+                AppDomain.CurrentDomain.UnhandledException += RemoveIcon;
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or DllNotFoundException or EntryPointNotFoundException)
+            {
+                // No notification area (Windows Server Core): links and the Jump List still work.
+                _icon = null;
+            }
         }
         _tipTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => RefreshTip(), window.Dispatcher);
         _tipTimer.Start();
+        RefreshTip();
         // The setting is on but the key didn't register (another app took it since): say so once, rather than a key that does nothing.
         if (ApplyHotkey() is { } problem) _model.Host.Banner = "Ctrl+Alt+Space doesn't open the launcher this time. " + problem;
-        // The icon goes with the window: closing it quits Vision.
-        window.Closed += (_, _) => Dispose();
     }
+
+    private void RemoveIcon(object? sender, EventArgs e) => _icon?.RemoveFromShell();
 
     // MARK: The tray icon
 
+    /// <summary>The tooltip ("Vision — 2 agents working · 1 needs you") and the icon's working dot, every two seconds.</summary>
     private void RefreshTip()
     {
         if (_icon is null) return;
         try
         {
-            _icon.SetTip(LaunchReplies.Tooltip(_model.ActivityNow()));
+            var working = _model.Host.ActiveAgentList().Count;
+            _icon.SetTip(LaunchReplies.Tooltip(working, _model.Host.AttentionCount));
+            _icon.SetWorking(working > 0 || _model.AnythingRunning || _model.Host.QueueRunning);
         }
         catch (InvalidOperationException)
         {
@@ -82,7 +117,7 @@ public sealed class TrayController : IDisposable
     private void ShowMenu(int x, int y)
     {
         if (_icon is null) return;
-        var running = _model.AnythingRunning;
+        var running = AnythingToStop;
         _icon.ShowMenu(
         [
             new TrayMenuItem("New agent…", () => ShowLauncher(), IsDefault: true),
@@ -94,6 +129,8 @@ public sealed class TrayController : IDisposable
             new TrayMenuItem($"Quit {AppPaths.FolderName}", Quit),
         ], x, y);
     }
+
+    private bool AnythingToStop => _model.AnythingRunning || _model.Host.QueueRunning;
 
     // MARK: What the icon, the launcher and links do
 
@@ -109,29 +146,58 @@ public sealed class TrayController : IDisposable
 
     public void OpenMain() => _window.BringToFront();
 
+    /// <summary>Settings, over the window (it owns the Settings window, so it comes forward first).</summary>
+    public void OpenSettings()
+    {
+        _window.BringToFront();
+        _model.ShowSettings();
+    }
+
+    /// <summary>The window, with the sidebar's Active Agents list unfolded (vision://agents; Vision for macOS's
+    /// showActiveAgentsInSidebar). The list remembers being unfolded.</summary>
+    public void ShowAgents()
+    {
+        _model.Config.SidebarActiveAgentsCollapsed = false;
+        _window.ShowActiveAgents();
+    }
+
     /// <summary>Stop everything, after asking: it all stops at once and work in progress is lost. Asked from the tray menu or
     /// the launcher (the user's own click), so Enter may answer it; a link asks the careful way (<see cref="LinkQuestion"/>).</summary>
-    public void StopAllAsking() => StopAll(count => Dialog.ConfirmOnTop("Stop all agents?", LaunchReplies.StopQuestion(count), "Stop All", destructive: true));
+    public void StopAllAsking() => StopAll(ConfirmStopAll);
 
+    /// <summary>With nothing working it says so; otherwise it asks how <paramref name="ask"/> does, stops everything (the task
+    /// lists included) and says how much stopped. Vision for macOS's StopAllAgentsIntent.</summary>
     private void StopAll(Func<int, bool> ask)
     {
-        var count = LaunchReplies.WorkingChats(_model.ActivityNow()).Count;
-        if (count == 0 && !_model.AnythingRunning)
+        var count = _model.Host.ActiveAgentList().Count;
+        if (count == 0 && !AnythingToStop)
         {
-            Dialog.InfoOnTop("Nothing is working", LaunchReplies.Stopped(0));
+            Inform("Nothing is working", LaunchReplies.Stopped(0));
             return;
         }
         if (!ask(count)) return;
         _model.StopAll();
-        _icon?.ShowBalloon(AppPaths.FolderName, LaunchReplies.Stopped(count));
+        Notify(LaunchReplies.Stopped(count));
+        RefreshTip();
     }
 
-    /// <summary>Quit as the window's close button does (it asks first when agents are working, in the window).</summary>
-    private void Quit()
+    /// <summary>Quit as File › Exit does (it asks first when agents are working, in the window).</summary>
+    public void Quit()
     {
-        _window.BringToFront();
-        _window.Close();
+        _launcher?.Dismiss();
+        _window.QuitVision();
     }
+
+    /// <summary>A notification from the icon (Windows shows it as a toast, quiet in focus time).</summary>
+    private void Notify(string text)
+    {
+        LastNotice = text;
+        _icon?.ShowBalloon(AppPaths.FolderName, text);
+    }
+
+    /// <summary>The first time closing the window leaves Vision running in the notification area, it says so.</summary>
+    public void SayStillRunning() =>
+        _icon?.ShowBalloon($"{AppPaths.FolderName} is still running", "It keeps working here. Right-click the icon to quit.");
 
     // MARK: Links
 
@@ -161,11 +227,14 @@ public sealed class TrayController : IDisposable
             case VisionLinkCommand.Open:
                 _window.BringToFront();
                 break;
+            case VisionLinkCommand.ShowAgents:
+                ShowAgents();
+                break;
             case VisionLinkCommand.Status:
                 ShowStatus();
                 break;
             case VisionLinkCommand.StopAll:
-                WhileAsking(() => StopAll(LinkConfirmation.AskToStopAll));
+                WhileAsking(() => StopAll(ConfirmLinkStopAll));
                 break;
             case VisionLinkCommand.OpenLauncher prefill:
                 ShowLauncher(prefill);
@@ -203,13 +272,14 @@ public sealed class TrayController : IDisposable
         var plan = AgentLaunchPlan.Make(request, _model.Project, PlainChat.AgentRoot);
         request = request.PinnedTo(plan);
         var yes = false;
-        WhileAsking(() => yes = LinkConfirmation.AskToStart(request, plan, _model.Host.LaunchPreset(plan.Mode)));
+        WhileAsking(() => yes = ConfirmLinkStart(request, plan, _model.Host.LaunchPreset(plan.Mode)));
         if (!yes) return;
         var outcome = _model.LaunchAgent(request, "Started from a vision:// link.");
         if (outcome is { Started: true, Session: { } session })
         {
             var projectName = session.IsAgent || session.WorkspacePath is null ? null : AgentLaunchRequest.FolderName(session.WorkspacePath);
-            _icon?.ShowBalloon(AppPaths.FolderName, LaunchReplies.Started(request, projectName));
+            Notify(LaunchReplies.Started(request, projectName));
+            RefreshTip();
             return;
         }
         // Someone said yes to it: show them why nothing started (in its chat, when one was made).
@@ -251,7 +321,12 @@ public sealed class TrayController : IDisposable
         _disposed = true;
         _tipTimer.Stop();
         _launcher?.CloseForGood();
-        _icon?.Dispose();
+        if (_icon is not null)
+        {
+            AppDomain.CurrentDomain.ProcessExit -= RemoveIcon;
+            AppDomain.CurrentDomain.UnhandledException -= RemoveIcon;
+            _icon.Dispose();
+        }
         if (Current == this) Current = null;
     }
 }

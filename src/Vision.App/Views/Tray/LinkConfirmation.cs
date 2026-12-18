@@ -25,7 +25,7 @@ public static class LinkConfirmation
         if (SelfTest.Current is not null) return false;
         var question = new LinkQuestion("Stop all agents?",
             $"A vision:// link — from a browser, another app, or a link clicked in {AppPaths.FolderName} — asks to stop everything. " +
-            LaunchReplies.StopQuestion(count), "Stop all", destructive: true);
+            LaunchReplies.StopQuestion(count), "Stop All", destructive: true);
         question.ShowDialog();
         return question.Accepted;
     }
@@ -57,7 +57,7 @@ public static class LinkConfirmation
             $"A vision:// link — from a browser, another app, or a link clicked in {AppPaths.FolderName} — asks to start {kind} " +
             $"{plan.Place} with the task below. It runs with the permissions new {plan.Mode.Label().ToLowerInvariant()} chats start with " +
             $"({preset.Label().ToLowerInvariant()}). Start it only if you expected this.",
-            request.AsGoal ? "Run goal" : "Start agent", detail: detail, focus: task);
+            request.AsGoal ? "Run Goal" : "Start Agent", detail: detail, focus: task);
         // A task taller than its box says so, so nothing is started unread below the fold.
         question.ContentRendered += (_, _) =>
         {

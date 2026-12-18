@@ -14,6 +14,7 @@ public sealed class LaunchHostTests : IDisposable
     private readonly FakeModelServer _server = new();
     private readonly string _project;
     private readonly string _other;
+    private readonly string? _previousHome = Environment.GetEnvironmentVariable("VISION_HOME");
 
     private static readonly ProviderProfile Main = new(ProviderKind.OpenAICompat, "main", "http://main.test/v1", "main-model");
 
@@ -24,11 +25,15 @@ public sealed class LaunchHostTests : IDisposable
         _other = Path.Combine(_dir, "other");
         Directory.CreateDirectory(_project);
         Directory.CreateDirectory(_other);
+        // An Agent thread works in the agent's folder under AppPaths.Root, which is the real %APPDATA%\Vision unless VISION_HOME
+        // points elsewhere. A test must not write there.
+        Environment.SetEnvironmentVariable("VISION_HOME", Path.Combine(_dir, "home"));
         _server.Reset((_, _) => new FakeReply.Text("On it."));
     }
 
     public void Dispose()
     {
+        Environment.SetEnvironmentVariable("VISION_HOME", _previousHome);
         try
         {
             Directory.Delete(_dir, recursive: true);
@@ -180,6 +185,22 @@ public sealed class LaunchHostTests : IDisposable
         Assert.Equal(PermissionPreset.WorkspaceWrite, host.LaunchPreset(AgentLaunchMode.Chat));
         Assert.Equal(AgentLaunchMode.Code, AppModel.LaunchMode(WorkspaceMode.Automations));
         Assert.Equal(AgentLaunchMode.Agent, AppModel.LaunchMode(WorkspaceMode.Agent));
+        Assert.Equal(AgentLaunchMode.Chat, AppModel.LaunchMode(WorkspaceMode.Chat));
+        Assert.Equal(AgentLaunchMode.Code, AppModel.LaunchMode(WorkspaceMode.Code));
         return Task.CompletedTask;
+    });
+
+    /// <summary>A chat about a project, started in chat mode, is listed with the conversations; in code mode, with the code chats
+    /// (Vision for macOS's history bucket).</summary>
+    [Fact]
+    public void AChatAboutAProjectStaysAConversation() => Run(async (host, _) =>
+    {
+        var chat = host.LaunchAgent(new AgentLaunchRequest("explain it", _project, AgentLaunchMode.Chat, false), null, "Started from the tray launcher.");
+        Assert.True(chat.Started, chat.Problem);
+        Assert.Equal(_project, chat.Session!.WorkspacePath);
+        Assert.False(chat.Session.IsCodeChat);
+        var code = host.LaunchAgent(new AgentLaunchRequest("fix it", _project, AgentLaunchMode.Code, false), null, "Started from the tray launcher.");
+        Assert.True(code.Session!.IsCodeChat);
+        await WaitUntil("both replied", () => Replies(chat.Session).Count > 0 && Replies(code.Session).Count > 0 && !chat.Session.Running && !code.Session.Running);
     });
 }

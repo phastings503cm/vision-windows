@@ -41,6 +41,9 @@ public sealed partial class AgentHost
             AgentLaunchMode.Code => NewSession(plan.Folder, LaunchPreset(AgentLaunchMode.Code), select: false),
             _ => NewSession(plan.Folder, LaunchPreset(AgentLaunchMode.Chat), select: false),
         };
+        // A chat with a project is listed with the code chats only when it was asked for in code mode (Vision for macOS's history
+        // bucket): a chat about a project stays a conversation.
+        if (plan.Mode != AgentLaunchMode.Agent) SetBucket(vm, code: plan.Mode == AgentLaunchMode.Code);
         vm.Note(source);
         Log.RecordItem(vm.Id, "notice", source);
         // Refused (the model server is switching models, …): the new chat has a note saying why, and is handed back so it can be

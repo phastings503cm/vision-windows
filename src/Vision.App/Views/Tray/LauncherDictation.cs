@@ -15,6 +15,9 @@ public interface ILauncherDictation
     void Start(Action<string> heard);
 
     void Stop();
+
+    /// <summary>Raised (on the UI thread) with why listening couldn't start, or stopped early.</summary>
+    event Action<string>? Failed;
 }
 
 public static class LauncherDictation

@@ -163,9 +163,10 @@ public partial class App : Application
         var folder = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         if (folder is not null && Directory.Exists(folder)) Model.OpenProject(folder);
 
-        // The tray icon and its launcher, vision:// links, and the taskbar's Jump List.
+        // The tray icon and its launcher (whose mic is voice input), vision:// links, and the taskbar's Jump List.
         TrayController.Install(Model, window);
-        ShellIntegration.ApplyJumpList(this);
+        LauncherDictation.Provider = new VoiceLauncherDictation();
+        ShellIntegration.FollowJumpList(this, Model.Config);
         _ = Task.Run(ShellIntegration.RegisterLinkProtocol);
         if (link is not null) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => TrayController.Current?.HandleLink(link));
         // What other launches handed over while this one started, in order, after this launch's own link.

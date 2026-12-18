@@ -81,7 +81,10 @@ public sealed class VisionLinkTests
     public void StatusStopAllAndOpen()
     {
         Assert.IsType<VisionLinkCommand.Status>(Parse("vision://status"));
-        Assert.IsType<VisionLinkCommand.Status>(Parse("vision://agents"));
+        // The window, with the sidebar's Active Agents unfolded (Vision for macOS's vision://agents).
+        Assert.IsType<VisionLinkCommand.ShowAgents>(Parse("vision://agents"));
+        Assert.IsType<VisionLinkCommand.ShowAgents>(Parse("vision://active"));
+        Assert.IsType<VisionLinkCommand.ShowAgents>(Parse("VISION://Agents/"));
         Assert.IsType<VisionLinkCommand.StopAll>(Parse("vision://stop-all"));
         Assert.IsType<VisionLinkCommand.Open>(Parse("vision://"));
         Assert.IsType<VisionLinkCommand.Open>(Parse("vision://open"));
@@ -147,5 +150,56 @@ public sealed class VisionLinkTests
         Assert.Equal("fix & ship: 100% done?", request.Prompt);
         Assert.Equal(Web, request.ProjectPath);
         Assert.True(request.AsGoal);
+    }
+
+    // MARK: Vision for macOS's AgentLaunchTests cases not covered above
+
+    private static readonly string Vision = Path.Combine(Root, "vision");
+    private static readonly string Website = Path.Combine(Root, "Website");
+
+    [Fact]
+    public void AnAgentLinkWithAProjectByNameAndAMode()
+    {
+        IReadOnlyList<string> recent = [Vision, Website];
+        Assert.Equal(new VisionLinkCommand.StartAgent(new AgentLaunchRequest("fix the tests", Website, AgentLaunchMode.Code, false)),
+            VisionLink.Parse("vision://agent?prompt=fix%20the%20tests&project=website&mode=Code", recent));
+        // A goal on a project named by its path, the trailing separator ignored.
+        Assert.Equal(new VisionLinkCommand.StartAgent(new AgentLaunchRequest("ship it", Vision, null, true)),
+            VisionLink.Parse($"vision://goal?text=ship%20it&project={Uri.EscapeDataString(Vision + Path.DirectorySeparatorChar)}", recent));
+    }
+
+    [Fact]
+    public void AliasesAndAPlusKeptLiteral()
+    {
+        Assert.Equal(new VisionLinkCommand.StartAgent(new AgentLaunchRequest("hello", null, null, false)), Parse("vision://new?text=hello"));
+        Assert.Equal(new VisionLinkCommand.StartAgent(new AgentLaunchRequest("a+b", null, null, false)), Parse("vision://start?q=a%2Bb"));
+        Assert.Equal(new VisionLinkCommand.StartAgent(new AgentLaunchRequest("x", null, null, false)), Parse("VISION://Agent?prompt=x"));
+        Assert.Equal(new VisionLinkCommand.StartAgent(new AgentLaunchRequest("first", null, null, false)), Parse("vision://agent?prompt=first&prompt=second"));
+        Assert.Equal(new VisionLinkCommand.StartAgent(new AgentLaunchRequest("ship", null, null, true)), Parse("vision://agent?prompt=%2Fgoal%20ship"));
+    }
+
+    [Fact]
+    public void RefusedLinksSayWhy()
+    {
+        Assert.Equal(LaunchInputError.NotVisionLink, Refused("https://agent?prompt=x"));
+        Assert.Equal(LaunchInputError.UnknownCommand, Refused("vision://delete?prompt=x"));
+        Assert.Equal(LaunchInputError.EmptyPrompt, Refused("vision://goal?text=%2Fgoal"));
+        Assert.Equal(LaunchInputError.UnknownProject, Refused("vision://agent?prompt=x&project=secret"));
+        Assert.Equal("“secret” isn't one of your recent projects in Vision.", Assert.Throws<LaunchInputException>(() => Parse("vision://agent?prompt=x&project=secret")).Message);
+        Assert.Equal("“root” isn't a mode — use chat, code or agent.", Assert.Throws<LaunchInputException>(() => Parse("vision://agent?prompt=x&mode=root")).Message);
+        Assert.Equal("Vision doesn't know the link command “delete”.", Assert.Throws<LaunchInputException>(() => Parse("vision://delete")).Message);
+        Assert.Equal("Only a plain task or /goal can be started from outside Vision.", Assert.Throws<LaunchInputException>(() => Parse("vision://agent?prompt=%2Fclear")).Message);
+        Assert.Equal("That isn't a vision:// link.", Assert.Throws<LaunchInputException>(() => Parse("https://example.com")).Message);
+    }
+
+    /// <summary>The Jump List's "Start an agent on" tasks (the counterpart of Siri learning the recent projects): each opens the
+    /// launcher set on its project, and starts nothing.</summary>
+    [Fact]
+    public void AJumpListProjectTaskOpensTheLauncherOnItsProject()
+    {
+        Assert.Equal(new VisionLinkCommand.OpenLauncher(Web, null, false), Parse(VisionLink.Build("agent", ("project", Web))));
+        Assert.Equal(new VisionLinkCommand.OpenLauncher(Api, null, true), Parse(VisionLink.Build("goal", ("project", Api))));
+        // A project that is no longer recent is refused rather than opened.
+        Assert.Equal(LaunchInputError.UnknownProject, Refused(VisionLink.Build("agent", ("project", Path.Combine(Root, "gone")))));
     }
 }

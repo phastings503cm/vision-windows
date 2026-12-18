@@ -27,9 +27,9 @@ public sealed class LinkQuestionTests
         {
             LinkConfirmation.StartQuestion(request, plan, PermissionPreset.WorkspaceWrite),
             LinkConfirmation.StartQuestion(request with { AsGoal = true }, plan, PermissionPreset.WorkspaceWrite),
-            new LinkQuestion("Stop all agents?", "A vision:// link asks to stop everything.", "Stop all", destructive: true),
+            new LinkQuestion("Stop all agents?", "A vision:// link asks to stop everything.", "Stop All", destructive: true),
         };
-        Assert.Equal(new[] { "Start agent", "Run goal", "Stop all" }, questions.Select(q => q.Accept.Content as string ?? "").ToArray());
+        Assert.Equal(new[] { "Start Agent", "Run Goal", "Stop All" }, questions.Select(q => q.Accept.Content as string ?? "").ToArray());
         foreach (var question in questions)
         {
             // No access keys: WPF presses one for the bare letter typed into a window whose focus doesn't take text.

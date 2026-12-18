@@ -147,19 +147,26 @@ public static class ShellIntegration
     }
 
     /// <summary>The taskbar icon's Jump List: New agent and Run a goal, each a <c>vision://</c> link that opens the launcher (the
-    /// Windows counterpart of the Mac's Shortcuts actions).</summary>
-    public static void ApplyJumpList(System.Windows.Application app)
+    /// Windows counterpart of the Mac's Shortcuts actions), and under "Start an agent on" up to five of
+    /// <paramref name="recentProjects"/>, each opening the launcher set on that project (as Siri learns the recent projects on the
+    /// Mac). None of them starts anything without a task typed. UI thread.</summary>
+    public static void ApplyJumpList(System.Windows.Application app, IReadOnlyList<string> recentProjects)
     {
         try
         {
             if (Environment.ProcessPath is not { } exe) return;
-            var list = new System.Windows.Shell.JumpList();
-            list.JumpItems.Add(Item("New agent", "Type a task for an agent that works in the background", Vision.Core.VisionLink.NewAgent));
-            list.JumpItems.Add(Item("Run a goal", "Type a goal: the agent keeps working until it's done", Vision.Core.VisionLink.RunGoal));
+            var list = new System.Windows.Shell.JumpList { ShowRecentCategory = false, ShowFrequentCategory = false };
+            foreach (var project in recentProjects.Take(MaxJumpListProjects))
+            {
+                list.JumpItems.Add(Item(Vision.Core.AgentLaunchRequest.FolderName(project), project,
+                    Vision.Core.VisionLink.Build("agent", ("project", project)), "Start an agent on"));
+            }
+            list.JumpItems.Add(Item("New agent", "Type a task for an agent that works in the background", Vision.Core.VisionLink.NewAgent, null));
+            list.JumpItems.Add(Item("Run a goal", "Type a goal: the agent keeps working until it's done", Vision.Core.VisionLink.RunGoal, null));
             System.Windows.Shell.JumpList.SetJumpList(app, list);
             list.Apply();
 
-            System.Windows.Shell.JumpTask Item(string title, string description, string link) => new()
+            System.Windows.Shell.JumpTask Item(string title, string description, string link, string? category) => new()
             {
                 Title = title,
                 Description = description,
@@ -167,11 +174,47 @@ public static class ShellIntegration
                 Arguments = $"{Vision.Core.VisionLink.ArgumentFlag} {link}",
                 IconResourcePath = exe,
                 IconResourceIndex = 0,
+                CustomCategory = category,
             };
         }
         catch (Exception)
         {
             // The taskbar can do without it.
+        }
+    }
+
+    /// <summary>The most recent projects the Jump List offers.</summary>
+    public const int MaxJumpListProjects = 5;
+
+    /// <summary>Keep the Jump List's projects in step with the recent projects: applied now, and again a moment after they change
+    /// (opening a project moves it to the top, one change after another). Which still exist is read off the UI thread.</summary>
+    public static void FollowJumpList(System.Windows.Application app, Model.AppConfig config)
+    {
+        var dispatcher = app.Dispatcher;
+        var pending = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        pending.Tick += (_, _) =>
+        {
+            pending.Stop();
+            Apply();
+        };
+        config.RecentProjects.CollectionChanged += (_, _) =>
+        {
+            pending.Stop();
+            pending.Start();
+        };
+        Apply();
+
+        void Apply()
+        {
+            var recent = config.RecentProjects.Take(MaxJumpListProjects * 2).ToList();
+            _ = Task.Run(() =>
+            {
+                var live = recent.Where(System.IO.Directory.Exists).Take(MaxJumpListProjects).ToList();
+                dispatcher.BeginInvoke(() => ApplyJumpList(app, live));
+            });
         }
     }
 
