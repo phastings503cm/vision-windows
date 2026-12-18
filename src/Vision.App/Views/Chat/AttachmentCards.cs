@@ -215,6 +215,7 @@ public sealed class PictureCard : AttachmentCard
     private readonly Border _badge;
     private readonly Border _reading;
     private readonly bool _named;
+    private BitmapSource? _shown;
 
     public PictureCard(string name, double side, CardActions actions, bool namedByLine, string? path = null) : base(actions, namedByLine)
     {
@@ -262,13 +263,17 @@ public sealed class PictureCard : AttachmentCard
     /// <summary>Show the thumbnail, or that the picture can't be shown.</summary>
     public void Update(BitmapSource? thumbnail, bool missing)
     {
-        if (thumbnail is not null)
+        if (!ReferenceEquals(thumbnail, _shown))
         {
-            var brush = new ImageBrush(thumbnail) { Stretch = Stretch.UniformToFill };
-            brush.Freeze();
-            _picture.Background = brush;
+            _shown = thumbnail;
+            if (thumbnail is not null)
+            {
+                var brush = new ImageBrush(thumbnail) { Stretch = Stretch.UniformToFill };
+                brush.Freeze();
+                _picture.Background = brush;
+            }
+            else _picture.SetResourceReference(Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
         }
-        else _picture.SetResourceReference(Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
         _placeholder.Visibility = thumbnail is null && !missing ? Visibility.Visible : Visibility.Collapsed;
         _missing.Visibility = thumbnail is null && missing ? Visibility.Visible : Visibility.Collapsed;
         _missingText.Text = FilePath is null ? "Can't show" : "Missing";
@@ -293,6 +298,7 @@ public sealed class FileCard : AttachmentCard
     private readonly Spinner _spinner;
     private readonly double _nameSize;
     private string _tip = "";
+    private string? _fullName;
 
     public FileCard(string name, bool compact, CardActions actions, bool namedByLine) : base(actions, namedByLine)
     {
@@ -346,8 +352,13 @@ public sealed class FileCard : AttachmentCard
     /// <summary>The name, cut in the middle when it is wider than the card allows; the tile shows its type.</summary>
     public void SetName(string name, string? tileLabel = null)
     {
-        _name.Text = Middle(name, NameWidth, _nameSize);
-        _tile.Label = tileLabel ?? DocumentTile.LabelFor(name);
+        if (name != _fullName)
+        {
+            _fullName = name;
+            _name.Text = Middle(name, NameWidth, _nameSize);
+        }
+        var label = tileLabel ?? DocumentTile.LabelFor(name);
+        if (_tile.Label != label) _tile.Label = label;
     }
 
     /// <summary>The second line: the size, "Folder", "Not found" (in the error colour), or how it goes; with a spinner while
