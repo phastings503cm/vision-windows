@@ -15,6 +15,7 @@ public sealed class PromptRecordAttachmentTests
         record.Attachments.Add(new AttachmentBadge("shot.png", "Image · sent as image", image: true) { Preview = "images/0123456789abcdef/shot.png" });
         record.Attachments.Add(new AttachmentBadge("report.pdf", "PDF · 2 pages · sent as text", stored: "report.pdf") { Kept = "files/fedcba9876543210/report.pdf" });
         store.Save("chat-1", [record]);
+        store.Flush("chat-1");   // writes are gathered for a moment; Flush writes at once
 
         var stored = JsonNode.Parse(File.ReadAllText(store.FilePath("chat-1")))!["prompts"]![0]!["attachments"]!.AsArray();
         Assert.Equal(2, stored.Count);
