@@ -18,6 +18,12 @@ namespace Vision.App.Views.Chat;
 // the app's own scrolls) is never read as the reader scrolling away. A move with none of those behind it and nothing resized
 // in the same pass (UI Automation, a screen reader) is the reader's too.
 //
+// The virtualizing panel moves the offset on its own as well: it estimates the rows it hasn't laid out from the ones it has, and
+// when a row it measures changes that estimate (a short row arriving under tall ones, a row growing, rows laid out on the way) it
+// moves the offset by what the rows above the view were re-estimated by, so that what is on screen stays where it is. A move
+// counts only as far as what is on screen moved with it: the rest is layout, and a scroll of the reader's under way goes on from
+// the same rows.
+//
 // While following, it pins the end in view whenever the content or the visible area changes size; a message you sent and the
 // jump pill scroll there animated (0.2 s, ease-out). Nothing pins while a scroll of the reader's is under way.
 
@@ -52,6 +58,9 @@ internal sealed class TranscriptScrollDriver
     private bool _animating;
     private double _animationFrom;
     private DateTime _animationStarted;
+    // What was on screen when the last scroll change was handled: each row, and how far its top was below the top of the view.
+    private readonly Dictionary<object, double> _onScreen = new(ReferenceEqualityComparer.Instance);
+    private Panel? _itemsHost;
 
     public TranscriptScrollDriver()
     {
@@ -274,6 +283,9 @@ internal sealed class TranscriptScrollDriver
         // transcript's own scroll viewer counts.
         if (!ReferenceEquals(e.OriginalSource, _scroller)) return;
         var current = new TranscriptFollow.Position(e.VerticalOffset, e.ExtentHeight - e.ViewportHeight - e.VerticalOffset);
+        // How far the view moved by what is on screen (the offset alone also moves when the panel re-estimates rows above it).
+        var moved = ScreenMove() ?? e.VerticalChange;
+        NoteOnScreen();
         if (_programmatic > 0 || _programmaticSoon > 0 || _animating)
         {
             Apply(new TranscriptFollow.Event.ProgrammaticScroll());
@@ -290,15 +302,19 @@ internal sealed class TranscriptScrollDriver
         }
         if (State.IsUserScrolling)
         {
-            // The reader's scroll moving the transcript. Nothing pins until it ends.
+            // The reader's scroll moving the transcript. Nothing pins until it ends. What of the offset's change didn't move what
+            // is on screen is the panel's: their scroll goes on from the same rows.
             if (e.VerticalChange == 0) return;
+            var shift = e.VerticalChange - moved;
+            if (Math.Abs(shift) > 0.5) Apply(new TranscriptFollow.Event.EarlierRowsShifted(shift));
             Apply(new TranscriptFollow.Event.UserScrolled(current));
             ReaderScrolled?.Invoke();
             return;
         }
         var resized = e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0;
-        var movedUp = e.VerticalChange < -0.5;
-        var movedDown = e.VerticalChange > 0.5;
+        // (The offset and what is on screen moving the same way: the panel moving the offset under rows that stay put is layout.)
+        var movedUp = e.VerticalChange < -0.5 && moved < -0.5;
+        var movedDown = e.VerticalChange > 0.5 && moved > 0.5;
         // A move with no input behind it: with nothing resized in the same pass it's the reader's, made some other way (UI
         // Automation, a screen reader) — up and away breaks away, down near the end resumes. Up and away from the end in a pass
         // that also resized is theirs too (growth keeps the distance to the end, or moves the view down to it).
@@ -307,7 +323,7 @@ internal sealed class TranscriptScrollDriver
             : (movedUp && State.Following) || (movedDown && !State.Following);
         if (theirs)
         {
-            var previous = new TranscriptFollow.Position(e.VerticalOffset - e.VerticalChange,
+            var previous = new TranscriptFollow.Position(e.VerticalOffset - moved,
                 e.ExtentHeight - e.ExtentHeightChange - (e.ViewportHeight - e.ViewportHeightChange) - (e.VerticalOffset - e.VerticalChange));
             Apply(new TranscriptFollow.Event.UserScrollBegan(previous));
             var back = Apply(new TranscriptFollow.Event.UserScrollEnded(current));
@@ -321,6 +337,68 @@ internal sealed class TranscriptScrollDriver
         }
         // Layout (rows laid out, opened or folded, the window resized): while following, back to the end.
         if (Apply(new TranscriptFollow.Event.ContentChanged()) && current.DistanceFromBottom > 0.5) Pin();
+    }
+
+    // MARK: What is on screen
+
+    /// <summary>How far the view moved down the content since the last scroll change, by the rows that were on screen then: how
+    /// far most of them moved up (a row that changed size moves the ones below it); null when none of them is laid out now.</summary>
+    private double? ScreenMove()
+    {
+        if (_onScreen.Count == 0) return null;
+        var moves = new List<double>();
+        foreach (var (row, top, _) in LaidOutRows())
+        {
+            if (_onScreen.TryGetValue(row, out var was)) moves.Add(was - top);
+        }
+        if (moves.Count == 0) return null;
+        moves.Sort();
+        var lower = moves[(moves.Count - 1) / 2];
+        var upper = moves[moves.Count / 2];
+        return Math.Abs(lower) <= Math.Abs(upper) ? lower : upper;
+    }
+
+    private void NoteOnScreen()
+    {
+        _onScreen.Clear();
+        if (_scroller is not { } scroller) return;
+        foreach (var (row, top, height) in LaidOutRows())
+        {
+            if (top + height > 0 && top < scroller.ViewportHeight) _onScreen[row] = top;
+        }
+    }
+
+    /// <summary>The rows the panel has laid out, with how far each one's top is below the top of the view.</summary>
+    private IEnumerable<(object Row, double Top, double Height)> LaidOutRows()
+    {
+        if (_scroller is not { } scroller || ItemsHost() is not { } panel || ItemsControl.GetItemsOwner(panel) is not { } owner) yield break;
+        foreach (UIElement child in panel.Children)
+        {
+            if (child is not FrameworkElement { IsVisible: true } container) continue;
+            var row = owner.ItemContainerGenerator.ItemFromContainer(container);
+            if (row == DependencyProperty.UnsetValue) continue;
+            yield return (row, container.TranslatePoint(new Point(0, 0), scroller).Y, container.ActualHeight);
+        }
+    }
+
+    /// <summary>The panel laying out the transcript's rows.</summary>
+    private Panel? ItemsHost()
+    {
+        if (_scroller is not { } scroller) return null;
+        if (_itemsHost is { } known && scroller.IsAncestorOf(known)) return known;
+        return _itemsHost = FindItemsHost(scroller);
+    }
+
+    private static Panel? FindItemsHost(DependencyObject root)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Panel { IsItemsHost: true } panel) return panel;
+            if (FindItemsHost(child) is { } deeper) return deeper;
+        }
+        return null;
     }
 
     // MARK: Pinning

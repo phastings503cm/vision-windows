@@ -303,6 +303,27 @@ public sealed class TranscriptFollowDriverTests
     });
 
     [Fact]
+    public void ShortRowsArrivingUnderTallOnesKeepFollowing() => UiThread.Run(async () =>
+    {
+        // Tall rows, not all the same height: the panel estimates the ones it hasn't laid out from the ones it has.
+        var rows = new ObservableCollection<Row>(Enumerable.Range(0, 300).Select(i => new Row(i, 100 + i % 3)));
+        var host = Host.Of(rows);
+        await Spin();
+        AssertFollowingAtTheEnd(host, "start");
+        // A reply streaming in a short row at a time (the long chat's, after Jump to latest): each one lowers the estimate, and the
+        // panel moves the offset up by what the rows above were re-estimated by, keeping what is on screen where it is. Layout,
+        // not the reader scrolling away, though the new row puts the end past the threshold until it is pinned.
+        for (var i = 0; i < 12; i++)
+        {
+            rows.Add(new Row(300 + i, 40));
+            await Spin(40);
+            Assert.True(host.Driver.Following, $"short row {i}");
+        }
+        await Spin();
+        AssertFollowingAtTheEnd(host, "short rows streamed");
+    });
+
+    [Fact]
     public void JumpToEndFromFarUpReachesTheEndThroughRowsOfUnevenHeight() => UiThread.Run(async () =>
     {
         var rows = Rows(600, uneven: true);
