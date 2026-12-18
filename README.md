@@ -1596,7 +1596,7 @@ To produce the release files locally (installers need [Inno Setup](https://jrsof
 ./scripts/package.ps1 -Arch x64 -SkipInstaller # just a portable x64 build
 ```
 
-`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (4,916 on macOS, 37 of them skipped there: the
+`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (4,918 on macOS, 37 of them skipped there: the
 Windows-only ones and the live tests that need a real CLI). The app tests (671, three of them the soak test, skipped
 unless `VISION_SOAK=1`) and the computer-use tests (138) need Windows.
 
