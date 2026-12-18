@@ -44,16 +44,18 @@ public sealed class ImportExportPage : UserControl
         page.Children.Add(intro);
 
         page.Children.Add(Ui.Section("Backup"));
-        page.Children.Add(Ui.Row("Export everything",
+        page.Children.Add(Ui.Row("Full backup",
+            "Chats, skills, memory, vault, Credential Manager names, automations, settings and OpenClaw.",
+            Ui.Button("Export Everything…", ExportEverything, accent: true), Icons.Download).WithHelp(
             "One timestamped folder (and a zip beside it) with everything Vision holds: chats, skills, harness memory, the vault " +
             "(encrypted for this Windows account), automations, the task queue, attachments, checkpoints, the settings file, " +
             "the Credential Manager names it uses (never the values) and OpenClaw's durable state. A manifest.json says what " +
-            "is in it. OpenClaw's caches are left out — they are exhaust, not state.",
-            Ui.Button("Export Everything…", ExportEverything, accent: true), Icons.Download));
+            "is in it. OpenClaw's caches are left out — they are exhaust, not state."));
         page.Children.Add(Ui.Row("Import a backup",
+            "From another DSH or Vision — choose what to take.",
+            Ui.Button("Import…", ImportBackup), Icons.Import).WithHelp(
             "Take a folder or zip from another install, tick what to bring in, and restore it here. Files merge — a newer local " +
-            "file is kept — and the current data folder is copied aside first, so a bad import can be undone by hand.",
-            Ui.Button("Import…", ImportBackup), Icons.Import));
+            "file is kept — and the current data folder is copied aside first, so a bad import can be undone by hand."));
 
         page.Children.Add(Ui.Section("Chats"));
         page.Children.Add(Ui.Row("Import chats", "From Claude Code, Codex and OpenClaw on this PC, a Claude.ai or ChatGPT export, and your Guardian chats — as chats you can carry on with any model. Importing again brings only what's new.",
@@ -97,6 +99,7 @@ public sealed class ImportExportPage : UserControl
             _model.Host.Log.Flush(wait: true);
             // Changes gathered for a moment (the task list, the Prompts timelines) go in the backup too.
             _model.Host.FlushGatheredWrites();
+            _model.Config.SaveNow(); // settings.json is otherwise written off the UI thread a moment after a change
             var manifest = BackupExport.ExportEverything(dialog.FolderName);
             var folder = manifest.ZippedPath is { } zip ? Path.GetDirectoryName(zip)! : dialog.FolderName;
             var sections = string.Join("\n", manifest.Sections.Where(s => s.Files > 0)
@@ -189,6 +192,8 @@ public sealed class ImportExportPage : UserControl
             _model.Host.Log.Flush(wait: true);
             // What was gathered for a moment lands first, so it can't write over what the backup brings in a moment later.
             _model.Host.FlushGatheredWrites();
+            // So does a settings write still queued off the UI thread (AppConfig.Writes.cs).
+            _model.Config.Flush();
             var report = BackupImport.Restore(pick.FileName, wanted);
             _model.Host.ReloadAfterRestore();
             _model.RefreshAll();

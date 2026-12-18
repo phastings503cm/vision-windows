@@ -212,28 +212,6 @@ public sealed partial class OpenAiClient : IProviderClient
         return new ModelInfo(resolved, limit, maxOut, served);
     }
 
-    /// <summary>SGLang-specific metadata routes. They live at the server root, but the base URL
-    /// usually ends in /v1 (and behind a proxy the root may belong to something else entirely,
-    /// which answers HTML — ignored), so try both.</summary>
-    private async Task<int?> SglangContextLengthAsync(CancellationToken cancellationToken)
-    {
-        var root = StrippingV1(Profile.BaseUrl);
-        string[] candidates =
-        [
-            Profile.Endpoint("get_model_info"), root + "/get_model_info",
-            Profile.Endpoint("get_server_info"), root + "/get_server_info",
-        ];
-        foreach (var candidate in candidates)
-        {
-            if (!Uri.TryCreate(candidate, UriKind.Absolute, out var url)) continue;
-            var obj = await GetJsonAsync(url, TimeSpan.FromSeconds(6), cancellationToken).ConfigureAwait(false);
-            if (obj is null) continue;
-            if (JsonNumbers.Positive(obj, "context_len") is { } a) return a;
-            if (JsonNumbers.Positive(obj, "context_length") is { } b) return b;
-        }
-        return null;
-    }
-
     private async Task<JsonObject?> GetJsonAsync(Uri url, TimeSpan timeout, CancellationToken cancellationToken)
     {
         try

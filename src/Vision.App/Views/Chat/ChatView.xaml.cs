@@ -147,6 +147,8 @@ public partial class ChatView : UserControl
     private void Attach()
     {
         AttachWorktreeBar(_session);
+        // The other chat may be in another project, with other skills (ChatView.SkillLists.cs).
+        ForgetSlashSkills();
         _thinking.Session = _session;
         _phase.Session = _session;
         _files.Session = _session;
@@ -407,10 +409,10 @@ public partial class ChatView : UserControl
             new(Icons.Globe, "Summarise a web page"),
             new(Icons.CheckList, "Plan something with me"),
         };
-        // The skills come from the shared list, read off the UI thread: the general openers show at once, and the skills join them
-        // when the list is in (a folder that can't be read offers none).
+        // The skills come from the host's skill lists, read off the UI thread (ChatView.SkillLists.cs): the general openers show at
+        // once, and the skills join them when the list is in (a folder that can't be read offers none).
         var disabled = _model.Config.DisabledSkills;
-        foreach (var skill in CachedSkills(session, UpdateStarter)
+        foreach (var skill in StarterSkills(session)
                      .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
                      .Take(2))
             openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
@@ -968,11 +970,11 @@ public partial class ChatView : UserControl
             SlashPopup.IsOpen = false;
             return;
         }
-        // This chat's project's skills, shared and read off the UI thread (ChatView.ConversationLook.cs); the commands show at once.
-        var skills = CachedSkills(_session, () => UpdateSlashHints());
+        // Read off the UI thread, fresh after 30 s and on a bare "/"; these hints show again when it lands (ChatView.SkillLists.cs).
+        var slashSkills = SlashSkills(_session, text);
         var disabled = _model.Config.DisabledSkills;
         var matches = SlashCommand.Catalog.Where(c => c.Usage.StartsWith(text, StringComparison.Ordinal)).ToList();
-        matches.AddRange(skills
+        matches.AddRange(slashSkills
             .Where(s => s.UserInvocable && !s.Shadowed && !disabled.Contains(s.Id) && ("/" + s.Slug).StartsWith(text, StringComparison.Ordinal))
             .Take(8)
             .Select(s => new SlashCommand.Info("/" + s.Slug + (s.ArgumentHint is { } hint ? " " + hint : ""),

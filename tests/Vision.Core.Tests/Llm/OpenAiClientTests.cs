@@ -108,6 +108,9 @@ public sealed class OpenAiClientWireTests
 {
     private const string BaseUrl = "http://127.0.0.1:8000/v1";
 
+    /// <summary>A test whose server answers 404 everywhere leaves it remembered as not SGLang; each test starts afresh.</summary>
+    public OpenAiClientWireTests() => OpenAiClient.ForgetNotSglang(BaseUrl);
+
     private static ProviderProfile Profile(ProviderKind kind = ProviderKind.OpenAICompat) =>
         new(kind, "test", BaseUrl, "test-model");
 

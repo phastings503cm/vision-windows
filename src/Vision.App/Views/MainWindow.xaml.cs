@@ -342,10 +342,10 @@ public partial class MainWindow : Window
 
     private void UpdateRunning()
     {
-        var session = Model.Host.Selected;
-        StopButton.Visibility = session is { Running: true } ? Visibility.Visible : Visibility.Collapsed;
-        StopButton.IsEnabled = session is { Stopping: false };
-        StopLabel.Text = session is { Stopping: true } ? "Stopping…" : "Stop";
+        // The top bar's Stop button, which came and went with every turn, is gone (Vision for macOS 0.22): Ctrl+., the
+        // composer's Stop, the sidebar's row and Active Agents still stop a turn. The panel buttons show whether their panel
+        // is open instead (MainWindow.ToolbarTidy.cs).
+        UpdatePanelButtons();
     }
 
     /// <summary>The top bar's live count of what is working (main agents, subagents, task lists).</summary>

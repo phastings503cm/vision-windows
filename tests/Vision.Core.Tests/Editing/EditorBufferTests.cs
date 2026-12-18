@@ -61,6 +61,58 @@ public sealed class EditorBufferTests : IDisposable
         Assert.True(buffer.ReloadToken > token, "the text view must be told to reload");
     }
 
+    /// <summary>A disk read taken off the UI thread before a save must not land over the text just saved (829869a).</summary>
+    [Fact]
+    public void AReadTakenBeforeASaveIsIgnored()
+    {
+        var path = Write("before\n");
+        var buffer = Open(path);
+        var generation = buffer.DiskReadGeneration;
+        File.WriteAllText(path, "someone else's\n");
+        var stale = EditorBuffer.ReadForCheck(path);
+
+        buffer.Text = "mine\n";
+        buffer.Save();
+        buffer.ApplyDiskRead(stale, generation);
+
+        Assert.Equal("mine\n", buffer.Text);
+        Assert.False(buffer.IsDirty);
+        Assert.False(buffer.DiskConflict);
+
+        // A read taken after the save applies as before.
+        File.WriteAllText(path, "the agent's version\n");
+        buffer.ApplyDiskRead(EditorBuffer.ReadForCheck(path), buffer.DiskReadGeneration);
+        Assert.Equal("the agent's version\n", buffer.Text);
+    }
+
+    [Fact]
+    public void AReadTakenBeforeAReloadIsIgnored()
+    {
+        var path = Write("one\n");
+        var buffer = Open(path);
+        var generation = buffer.DiskReadGeneration;
+        var stale = EditorBuffer.ReadForCheck(path);
+        File.WriteAllText(path, "two\n");
+        buffer.ReloadFromDisk();
+
+        buffer.ApplyDiskRead(stale, generation);
+
+        Assert.Equal("two\n", buffer.Text);
+    }
+
+    [Fact]
+    public void AnUnchangedReadTouchesNothing()
+    {
+        var path = Write("same\n");
+        var buffer = Open(path);
+        var changed = new List<string?>();
+        buffer.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        buffer.ApplyDiskRead(EditorBuffer.ReadForCheck(path), buffer.DiskReadGeneration);
+
+        Assert.Empty(changed);
+    }
+
     /// <summary>Same write, but the user has unsaved edits: their work must survive and a conflict must
     /// be raised instead.</summary>
     [Fact]

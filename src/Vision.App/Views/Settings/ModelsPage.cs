@@ -33,7 +33,7 @@ public static class ProviderKinds
 /// <summary>Settings › AI Models: every configured model and its role — the primary that answers you, subagent
 /// servers, backups — whether it is on and whether it is private, plus testing, editing and adding models; and the
 /// sensitive-data shield that masks what goes to models that aren't private.</summary>
-public sealed class ModelsPage : UserControl
+public sealed partial class ModelsPage : UserControl
 {
     private readonly AppModel _model;
     private readonly StackPanel _list = new();
@@ -72,12 +72,12 @@ public sealed class ModelsPage : UserControl
             menu.Items.Add(Menus.Item("Amazon Bedrock…", () => model.ShowBedrockGuide(), Icons.Cloud));
             menu.Items.Add(Menus.Item("Other OpenAI-compatible server…",
                 () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, "New server", "http://127.0.0.1:8000/v1", "")), Icons.Add));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Menus.Item("Setup Wizard…", model.ShowWizard, Icons.Play));
             Menus.Open(menu, add);
         };
-        page.Children.Add(Ui.Buttons(
-            add,
-            Ui.Button("Test All", () => _ = TestAllAsync(), tooltip: "Check every model that's on answers, and show the result as a dot on each"),
-            Ui.Button("Setup Wizard…", model.ShowWizard)));
+        // Test All, with Test Primary Only beside it (ModelsPage.Responsiveness.cs).
+        page.Children.Add(Ui.Buttons(add, TestAllSplitButton()));
         _status.Margin = new Thickness(0, 8, 0, 4);
         page.Children.Add(_status);
         page.Children.Add(Ui.Section("Your models"));
@@ -89,8 +89,8 @@ public sealed class ModelsPage : UserControl
         roles.Margin = new Thickness(2, 6, 0, 10);
         page.Children.Add(roles);
         page.Children.Add(_fleet);
-        page.Children.Add(Ui.Section("Sensitive data"));
-        page.Children.Add(_privacy);
+        // Folded away under the roster until wanted, its heading saying whether masking is on.
+        page.Children.Add(SensitiveDataExpander());
         Content = Ui.Scroll(page);
         Rebuild();
         BuildPrivacy();
@@ -237,7 +237,6 @@ public sealed class ModelsPage : UserControl
             actions.Children.Add(change);
         }
         actions.Children.Add(Ui.Button("Edit…", () => Edit(provider)));
-        if (!ClaudeCodeRoutes.IsClaudeCode(provider)) actions.Children.Add(DuplicateButton(provider));
         var remove = new Button { Content = Icons.Delete, ToolTip = "Remove", Margin = new Thickness(6, 0, 0, 0) };
         remove.SetResourceReference(StyleProperty, "IconButton");
         remove.Click += (_, _) =>
@@ -258,7 +257,8 @@ public sealed class ModelsPage : UserControl
             _model.Host.ResetRouteCache();
             if (config.ActiveRoute is null) _model.ShowWizard();
         };
-        actions.Children.Add(remove);
+        // Duplicate and Remove… sit in a "⋯" menu beside Edit… (ModelsPage.Responsiveness.cs).
+        actions.Children.Add(MoreActionsButton(provider, remove));
 
         // The switches, on a line of their own under the name.
         var controls = new WrapPanel();
@@ -423,7 +423,8 @@ public sealed class ModelsPage : UserControl
         else
         {
             text.Children.Add(Ui.Text("Each chat's own model leads · subagents can run on:", 13, FontWeights.SemiBold));
-            var chips = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            // "name ×N", scrolling sideways rather than wrapping or cutting when there are many; the full words are the tooltip.
+            var chips = new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var route in enlisted)
             {
                 var facts = SubagentRouteFacts.From(route, enlisted: true);
@@ -431,16 +432,22 @@ public sealed class ModelsPage : UserControl
                 var words = $"{AgentHost.RouteLabel(route)} · {entry.Parallel} at a time · {(entry.IsPrivate ? "private" : "not private")} · {entry.Tier.Word()}";
                 var chip = new Border
                 {
-                    Child = Ui.Text(words, 12, wrap: false),
+                    Child = Ui.Text(FleetChipText(AgentHost.RouteLabel(route), entry.Parallel), 12, wrap: false),
                     Padding = new Thickness(8, 3, 8, 3),
                     Margin = new Thickness(0, 0, 6, 6),
                     CornerRadius = new CornerRadius(10),
-                    ToolTip = SubagentHelpFor(route),
+                    ToolTip = words + "\n" + SubagentHelpFor(route),
                 };
                 chip.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
                 chips.Children.Add(chip);
             }
-            text.Children.Add(chips);
+            text.Children.Add(new ScrollViewer
+            {
+                Content = chips,
+                Margin = new Thickness(0, 6, 0, 0),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            });
             var also = Ui.Check("When those are all busy, let subagents use the chat's own model too", config.SubagentsUsePrimary, on =>
             {
                 config.SubagentsUsePrimary = on;
@@ -494,12 +501,9 @@ public sealed class ModelsPage : UserControl
         terms.Height = 96;
         terms.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         terms.VerticalContentAlignment = VerticalAlignment.Top;
-        terms.TextChanged += (_, _) =>
-        {
-            config.Privacy = config.Privacy with { CustomTerms = terms.Text };
-            UpdateTermProblems();
-            UpdateTry();
-        };
+        // Committed 500 ms after typing stops, on leaving the box and when the page goes — not per keystroke
+        // (ModelsPage.Responsiveness.cs).
+        WatchTerms(terms);
         var termsHint = Ui.Secondary("One per line — client names, patient names, project code names. Matched without regard to case, as whole words. A line starting with re: is a regular expression.", 11.5);
         termsHint.Margin = new Thickness(0, 4, 0, 0);
         _termProblems.Margin = new Thickness(0, 4, 0, 0);
@@ -607,17 +611,6 @@ public sealed class ModelsPage : UserControl
     /// <summary>What Duplicate does (the copy button's tooltip).</summary>
     public const string DuplicateHelp = "Duplicate — a copy of this model's setup, key included, to change the model or anything else";
 
-    /// <summary>The copy button between Edit… and Remove. (Not for Claude Code: its Edit opens the Claude Code page, so a copy
-    /// couldn't be changed.)</summary>
-    private Button DuplicateButton(ProviderProfile provider)
-    {
-        var duplicate = new Button { Content = Icons.Copy, ToolTip = DuplicateHelp, Margin = new Thickness(6, 0, 0, 0) };
-        duplicate.SetResourceReference(StyleProperty, "IconButton");
-        System.Windows.Automation.AutomationProperties.SetName(duplicate, "Duplicate");
-        duplicate.Click += (_, _) => Duplicate(provider);
-        return duplicate;
-    }
-
     /// <summary>A route row's right-click menu: Edit…, Duplicate, and Remove… (which asks, as the button does).</summary>
     private ContextMenu RouteMenu(ProviderProfile provider, Button remove)
     {
@@ -662,13 +655,15 @@ public sealed class ModelsPage : UserControl
     }
 
     /// <summary>Ask every model that is on whether it answers; each row shows how it did.</summary>
-    private async Task TestAllAsync()
+    private async Task TestAllAsync(bool primaryOnly = false)
     {
         if (_testing) return;
         _testing = true;
         _status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
         _status.Text = "Testing…";
-        var routes = _model.Config.Providers.Where(p => p.IsEnabled || p.RouteId == _model.Config.ActiveRoute).ToList();
+        var routes = _model.Config.Providers.Where(p => primaryOnly
+            ? p.RouteId == _model.Config.ActiveRoute
+            : p.IsEnabled || p.RouteId == _model.Config.ActiveRoute).ToList();
         var results = await Task.WhenAll(routes.Select(async route =>
         {
             var profile = route.DeepCopy();
@@ -701,7 +696,9 @@ public sealed class ModelsPage : UserControl
         }));
         foreach (var (route, check) in results) _model.RouteChecks[route.RouteId] = check;
         var failed = results.Count(r => !r.Item2.Ok);
-        _status.Text = failed == 0 ? $"✔ All {results.Length} answered." : $"{failed} of {results.Length} didn't answer — hover a red dot for why.";
+        _status.Text = primaryOnly && results.Length == 1
+            ? failed == 0 ? $"✔ {results[0].route.Name} answered." : $"{results[0].route.Name} didn't answer — hover its red dot for why."
+            : failed == 0 ? $"✔ All {results.Length} answered." : $"{failed} of {results.Length} didn't answer — hover a red dot for why.";
         _status.SetResourceReference(TextBlock.ForegroundProperty, failed == 0 ? "SystemFillColorSuccessBrush" : "SystemFillColorCriticalBrush");
         _testing = false;
         Rebuild();

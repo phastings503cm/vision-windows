@@ -105,6 +105,8 @@ public sealed partial class AgentHost : ObservableObject
             OnPropertyChanged(nameof(AnyRunning));
             OnPropertyChanged(nameof(RunningCount));
         };
+        // The sidebar's steady order follows the list's own (AgentHost.Responsiveness.cs).
+        InitResponsiveness();
         InitChatRoutes();
         // Claude Code chats run the claude program Settings › Claude Code names (or the one found on PATH).
         ClaudeCodeClient.ConfiguredPath = config.ClaudeCodePath;
@@ -196,30 +198,15 @@ public sealed partial class AgentHost : ObservableObject
 
     // MARK: - Project
 
-    /// <summary>Adopt a project folder: reload its plugins, instructions, and skills.</summary>
-    public void AdoptProject(string? path)
-    {
-        if (path is null)
-        {
-            ProjectContext = null;
-            Plugins = [];
-            PluginErrors = [];
-            return;
-        }
-        ProjectContext = Vision.Core.ProjectContext.Load(path, SkillLocations, Config.SkillSources);
-        var loaded = PluginLoader.Load(path);
-        Plugins = loaded.Plugins;
-        PluginErrors = loaded.Errors;
-        // Sessions pick the new context up on their next turn.
-        _engines.Clear();
-        _systemPrompts.Clear();
-    }
+    /// <summary>Adopt a project folder: its plugins, instructions, and skills. One seen before comes back at once and is read
+    /// again in the background (AgentHost.Responsiveness.cs).</summary>
+    public void AdoptProject(string? path) => AdoptProject(path, fresh: false);
 
     /// <summary>Re-read instructions, skills, and plugins from disk.</summary>
     public void RefreshProjectContext()
     {
         _userPlugins = null;
-        if (ProjectContext?.Root is { } root) AdoptProject(root);
+        if (ProjectContext?.Root is { } root) AdoptProject(root, fresh: true);
         else
         {
             var loaded = PluginLoader.Load(null);
@@ -264,6 +251,7 @@ public sealed partial class AgentHost : ObservableObject
 
     public void DeleteSession(string id)
     {
+        var wasAgent = Session(id)?.IsAgent ?? false;
         ResolveAllGates(id, false);
         if (_runs.Remove(id, out var cts)) cts.Cancel();
         LetGoOfDeletedChat(id);
@@ -308,7 +296,8 @@ public sealed partial class AgentHost : ObservableObject
         ForgetScratch(id);
         // A worktree chat's record goes with it; its folder stays, so nothing in it is lost.
         ForgetWorktree(id);
-        if (SelectedId == id) SelectedId = Sessions.FirstOrDefault()?.Id;
+        // The next chat of the same kind opens the way a click opens it (AgentHost.Responsiveness.cs).
+        if (SelectedId == id) OpenNextAfterDeleting(id, wasAgent);
     }
 
     /// <summary>Move chat <paramref name="chatId"/>'s scratch folder to the Recycle Bin — never while another chat still works in
@@ -327,6 +316,7 @@ public sealed partial class AgentHost : ObservableObject
     public void ReloadAfterRestore()
     {
         Reload();
+        ForgetLoadedProjects(); // the projects read so far are read again (AgentHost.Responsiveness.cs)
         RefreshProjectContext();
         Memory.Reload();
         _automations = Vision.Core.AutomationFile.Load(AutomationPath) ?? new AutomationStore();
@@ -367,7 +357,7 @@ public sealed partial class AgentHost : ObservableObject
     }
 
     /// <summary>Newest first (the sidebar additionally floats running chats to the top).</summary>
-    private void SortSessions()
+    internal void SortSessions()
     {
         var ordered = Sessions.OrderByDescending(s => s.UpdatedAt).ToList();
         for (var i = 0; i < ordered.Count; i++)
@@ -1670,6 +1660,11 @@ public sealed partial class AgentHost : ObservableObject
                 PhasesPlanSettled(vm);
                 break;
 
+            case ToolThumbnails thumbnails:
+                // Decoded off the UI thread on their way here (AgentHost.ToolThumbnails.cs).
+                vm.AttachImages(thumbnails.Id, thumbnails.Images);
+                break;
+
             case EngineEvent.ToolImages images:
                 vm.AttachImages(images.Id, images.Images
                     .Select(i => (Thumbnail: ImageTools.Thumbnail(i.Data), Original: i.Data))
@@ -1727,8 +1722,13 @@ public sealed partial class AgentHost : ObservableObject
     /// <summary>Reload the approval queue (and tell open views to reload).</summary>
     public void RefreshDrafts()
     {
-        PendingDrafts.Clear();
-        foreach (var draft in SkillDrafts.List(SkillLocations)) PendingDrafts.Add(draft);
+        // Replaced only when the queue changed, so the views listing it don't rebuild for nothing (AgentHost.SkillLists.cs).
+        var drafts = SkillDrafts.List(SkillLocations);
+        if (!SameDrafts(PendingDrafts, drafts))
+        {
+            PendingDrafts.Clear();
+            foreach (var draft in drafts) PendingDrafts.Add(draft);
+        }
         SkillsRevision++;
     }
 

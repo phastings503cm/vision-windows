@@ -465,7 +465,8 @@ public sealed partial class SessionVM : ObservableObject
         {
             StreamingId = AppendMessage(MessageRole.Assistant, chunk);
         }
-        UpdatedAt = DateTimeOffset.Now;
+        // A few times a minute, not per chunk (SessionVM.Responsiveness.cs): a new bubble was stamped by AppendMessage.
+        TouchWhileStreaming();
     }
 
     /// <summary>Drop the live bubble: a failed attempt's partial reply is void, the retry streams the
@@ -538,7 +539,7 @@ public sealed partial class SessionVM : ObservableObject
         var entry = new ToolEntryVM(name, preview, id, at);
         Entries.Add(entry);
         RunningTool = entry;
-        UpdatedAt = DateTimeOffset.Now;
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 
@@ -568,7 +569,7 @@ public sealed partial class SessionVM : ObservableObject
         tool.Output = output;
         tool.IsOk = ok;
         if (ReferenceEquals(RunningTool, tool)) RunningTool = null;
-        UpdatedAt = DateTimeOffset.Now;
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 
@@ -597,6 +598,7 @@ public sealed partial class SessionVM : ObservableObject
             if (++kept > CardsWithOriginals) card.DropOriginals();
             if (kept > 30) card.Images.Clear();
         }
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 
@@ -621,7 +623,7 @@ public sealed partial class SessionVM : ObservableObject
         if (items.Count == 0) return;
         EndStreaming();
         Entries.Add(new TodosEntryVM(items) { IsExpanded = open });
-        UpdatedAt = DateTimeOffset.Now;
+        TouchWhileStreaming();
         ContentChanged?.Invoke();
     }
 

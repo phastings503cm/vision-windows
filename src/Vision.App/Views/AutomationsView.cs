@@ -403,7 +403,11 @@ public sealed class AutomationsView : UserControl
             buttons.Children.Add(Ui.Button(automation!.Enabled ? "Turn off" : "Turn on", () => { Host.ToggleAutomation(automation.Id); Refresh(); ShowDetail(); }));
             buttons.Children.Add(Ui.Button("Open its chat", () =>
             {
-                if (automation.SessionId is { } id && Host.Session(id) is not null) Host.SelectedId = id;
+                if (automation.SessionId is not { } id) return;
+                // A run that went to the Chat Archive comes back to the sidebar first.
+                if (Host.Session(id) is null && Host.Archive.Chats.Any(c => c.Id == id)) Host.RestoreArchived(id);
+                // Opened the way a click opens it, so its transcript loads.
+                if (Host.Session(id) is not null) _model.Select(id);
             }, tooltip: automation.SessionId is null ? "It hasn't run yet" : "The chat its last run worked in"));
             buttons.Children.Add(Ui.Button("Delete", () =>
             {

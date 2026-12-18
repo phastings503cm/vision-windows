@@ -42,11 +42,13 @@ public partial class SidebarView : UserControl
         _chats = new ListCollectionView(model.Host.Sessions);
         _chats.IsLiveFiltering = true;
         _chats.LiveFilteringProperties.Add(nameof(SessionVM.IsAgent));
+        // Working chats first, each part in the host's own newest-first order (re-sorted when a turn ends): a tool call or a
+        // token in a background chat no longer re-sorts the list, and running rows don't trade places under the pointer.
         _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.Running), ListSortDirection.Descending));
-        _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.UpdatedAt), ListSortDirection.Descending));
+        _chats.SortDescriptions.Add(new SortDescription(nameof(SessionVM.ListOrder), ListSortDirection.Ascending));
         _chats.IsLiveSorting = true;
         _chats.LiveSortingProperties.Add(nameof(SessionVM.Running));
-        _chats.LiveSortingProperties.Add(nameof(SessionVM.UpdatedAt));
+        _chats.LiveSortingProperties.Add(nameof(SessionVM.ListOrder));
         _chats.IsLiveFiltering = true;
         _chats.LiveFilteringProperties.Add(nameof(SessionVM.Title));
         ChatList.ItemsSource = _chats;

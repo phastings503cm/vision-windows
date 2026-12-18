@@ -154,12 +154,11 @@ public sealed partial class FileNode : ObservableObject
         }
     }
 
-    /// <summary>Re-read every directory that is currently open.</summary>
+    /// <summary>Re-read every directory that is currently open, each once (<see cref="Load"/> goes on into the open ones).</summary>
     public void RefreshExpanded()
     {
         if (!IsDirectory || !IsExpanded) return;
         Load(force: true);
-        foreach (var child in Children.ToList()) child.RefreshExpanded();
     }
 
     /// <summary><see cref="ExpandToward"/> with each folder on the way read off the UI thread: a project opened at a file deep

@@ -46,8 +46,11 @@ public sealed record PrivacySettings
         | (Ids ? SensitiveCategories.Ids : 0) | (Ips ? SensitiveCategories.Ips : 0) | (Terms ? SensitiveCategories.CustomTerms : 0);
 
     [JsonIgnore]
-    public IReadOnlyList<string> TermLines =>
-        CustomTerms.Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+    public IReadOnlyList<string> TermLines => LinesOf(CustomTerms);
+
+    /// <summary>The terms in <paramref name="text"/>: its lines, trimmed, without the empty ones.</summary>
+    public static IReadOnlyList<string> LinesOf(string text) =>
+        text.Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
 }
 
 /// <summary>Persisted app configuration: providers, active model, permission preset, recent
@@ -894,13 +897,19 @@ public sealed partial class AppConfig : ObservableObject
         if (privacy.CustomTerms.Length > 0)
         {
             _unreadableTerms = null; // new terms replace ones this account couldn't read
-            try
+            // Sealed once per change of the terms, not on every save (AppConfig.Writes.cs).
+            if (SealedAlready(privacy.CustomTerms) is { } kept) sealedTerms = kept;
+            else
             {
-                sealedTerms = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(privacy.CustomTerms), TermsEntropy, DataProtectionScope.CurrentUser));
-            }
-            catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
-            {
-                // Never in plain text: without encryption the terms last this session only.
+                try
+                {
+                    sealedTerms = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(privacy.CustomTerms), TermsEntropy, DataProtectionScope.CurrentUser));
+                    Sealed(privacy.CustomTerms, sealedTerms);
+                }
+                catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
+                {
+                    // Never in plain text: without encryption the terms last this session only.
+                }
             }
         }
         return new StoredPrivacy
@@ -925,11 +934,13 @@ public sealed partial class AppConfig : ObservableObject
         dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _saveScheduled = false;
-            SaveNow();
+            SaveInBackground(); // copied here, written off the UI thread (AppConfig.Writes.cs)
         });
     }
 
-    public void SaveNow()
+    /// <summary>Everything settings.json holds, copied as it is now: cheap, on the thread that changed it. Written by
+    /// <see cref="SaveNow"/> or, from the UI thread, in the background (AppConfig.Writes.cs).</summary>
+    private Stored Snapshot()
     {
         var stored = new Stored
         {
@@ -1003,16 +1014,6 @@ public sealed partial class AppConfig : ObservableObject
             SensitiveProjects = SensitiveProjects.Count == 0 ? null : SensitiveProjects.OrderBy(s => s, StringComparer.Ordinal).ToList(),
             LegacyAwsProfilePinned = true,
         };
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var temp = _path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(stored, Json), TextUtil.Utf8NoBom);
-            File.Move(temp, _path, overwrite: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Settings are best effort; the app keeps running with what it has in memory.
-        }
+        return stored;
     }
 }

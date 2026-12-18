@@ -521,17 +521,23 @@ public sealed partial class GuardianService : ObservableObject
         await Run(async () =>
         {
             var skills = await client.SkillsAsync().ConfigureAwait(true);
-            int added = 0, updated = 0, unchanged = 0, kept = 0;
-            foreach (var skill in skills)
+            // Every skill's files are written off the UI thread; the counts come back here.
+            var root = _host.SkillLocations.UserSkills;
+            var (added, updated, unchanged, kept) = await Task.Run(() =>
             {
-                switch (GuardianSkills.Take(skill, _host.SkillLocations.UserSkills, replace, out _))
+                int newOnes = 0, changed = 0, same = 0, own = 0;
+                foreach (var skill in skills)
                 {
-                    case GuardianSkills.TakeOutcome.Added: added++; break;
-                    case GuardianSkills.TakeOutcome.Updated: updated++; break;
-                    case GuardianSkills.TakeOutcome.Unchanged: unchanged++; break;
-                    default: kept++; break;
+                    switch (GuardianSkills.Take(skill, root, replace, out _))
+                    {
+                        case GuardianSkills.TakeOutcome.Added: newOnes++; break;
+                        case GuardianSkills.TakeOutcome.Updated: changed++; break;
+                        case GuardianSkills.TakeOutcome.Unchanged: same++; break;
+                        default: own++; break;
+                    }
                 }
-            }
+                return (newOnes, changed, same, own);
+            }).ConfigureAwait(true);
             _host.RefreshDrafts();
             _host.RefreshProjectContext();
             Status = skills.Count == 0 ? "Guardian has no skills for you yet."
@@ -574,9 +580,10 @@ public sealed partial class GuardianService : ObservableObject
         {
             int sent = 0;
             var taken = new List<string>();
-            foreach (var folder in folders)
+            // Every file of every skill is read off the UI thread.
+            var gathered = await Task.Run(() => folders.Select(GuardianSkills.Gather).OfType<GuardianSkill>().ToList()).ConfigureAwait(true);
+            foreach (var skill in gathered)
             {
-                if (GuardianSkills.Gather(folder) is not { } skill) continue;
                 try
                 {
                     await client.PutSkillAsync(skill).ConfigureAwait(true);
@@ -608,8 +615,9 @@ public sealed partial class GuardianService : ObservableObject
             int sent = 0, tooBig = 0;
             foreach (var chat in chats)
             {
-                // Read without keeping: exporting every chat doesn't load every timeline into memory.
-                var payload = GuardianChats.ToPayload(chat.Id, chat.Title, chat.Cwd, log.ReadRows(chat.Id) ?? [], chat.Imported);
+                // Read without keeping (exporting every chat doesn't load every timeline into memory), and off the UI thread.
+                var payload = await Task.Run(() => GuardianChats.ToPayload(chat.Id, chat.Title, chat.Cwd, log.ReadRows(chat.Id) ?? [], chat.Imported))
+                    .ConfigureAwait(true);
                 if (System.Text.Encoding.UTF8.GetByteCount(payload) > MaxChatBytes)
                 {
                     tooBig++;

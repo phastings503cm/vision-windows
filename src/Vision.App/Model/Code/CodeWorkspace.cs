@@ -53,7 +53,8 @@ public sealed partial class CodeWorkspace : ObservableObject
         _treeRefresh = new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (_, _) =>
         {
             _treeRefresh!.Stop();
-            RefreshTree();
+            // One refresh at a time; another asked for meanwhile runs once it is done (CodeWorkspace.Responsiveness.cs).
+            _ = RefreshTreeInTurnAsync();
         }, dispatcher);
         _treeRefresh.Stop();
         Buffers.CollectionChanged += (_, e) =>
@@ -123,9 +124,12 @@ public sealed partial class CodeWorkspace : ObservableObject
 
     // MARK: - Project lifecycle
 
-    public void Open(string root)
+    /// <summary>Show <paramref name="root"/>. Moving away from a project with unsaved edits asks first; false when the user kept
+    /// them (code mode stays where it was).</summary>
+    public bool Open(string root)
     {
-        if (string.Equals(root, Root, StringComparison.OrdinalIgnoreCase)) return;
+        if (string.Equals(root, Root, StringComparison.OrdinalIgnoreCase)) return true;
+        if (Root is not null && HasUnsavedChanges && !ConfirmCloseAll()) return false;
         Close();
         Root = root;
         // A project opens on the chat; its own last layout, if it has one, follows.
@@ -140,6 +144,7 @@ public sealed partial class CodeWorkspace : ObservableObject
         Tree = node;
         _watcher = new FsWatcher(root, _dispatcher, FilesChangedOnDisk);
         RestoreState(root);
+        return true;
     }
 
     public void Close()
@@ -316,21 +321,29 @@ public sealed partial class CodeWorkspace : ObservableObject
     private void FilesChangedOnDisk(IReadOnlyList<string> paths)
     {
         if (Root is null) return;
-        var everything = paths.Any(p => SamePath(p.TrimEnd('\\', '/'), Root.TrimEnd('\\', '/')));
-        var interesting = paths.Where(p => !FileFilter.IsNoise(p)).ToList();
+        // Only this project's paths: another project's chat writing files doesn't refresh this tree (CodeWorkspace.Responsiveness.cs).
+        var (everything, interesting) = ThisProjectsChanges(Root, paths);
         if (!everything && interesting.Count == 0) return;
-        foreach (var buffer in Buffers)
-        {
-            if (everything || interesting.Any(p => SamePath(p, buffer.Path))) buffer.ExternalChangeDetected();
-        }
+        // Open files are read again off the UI thread, once per burst.
+        CheckOnDisk(Buffers.Where(b => everything || interesting.Any(p => SamePath(p, b.Path))));
+        TreeRefreshRequests++;
         _treeRefresh.Stop();
         _treeRefresh.Start();
     }
 
+    /// <summary>Re-read the tree now (a file operation, the Refresh button), over any refresh in flight.</summary>
     public void RefreshTree() => _ = RefreshTreeAsync();
 
-    /// <summary>Re-read the tree's open folders off the UI thread, then put the unsaved-changes markers back.</summary>
+    /// <summary>Re-read the tree's open folders off the UI thread, now, then put the unsaved-changes markers back. Each open
+    /// folder is read once; a read in flight for a folder gives way to this one.</summary>
     public async Task RefreshTreeAsync()
+    {
+        // A refresh in flight read the disk before this: it runs again once it is done.
+        if (_treeRefreshInFlight) _treeRefreshAgain = true;
+        await ReadTreeAsync();
+    }
+
+    private async Task ReadTreeAsync()
     {
         if (Tree is not { } tree) return;
         // (Re-reads every open folder under it too.)
@@ -424,20 +437,25 @@ public sealed partial class CodeWorkspace : ObservableObject
     private void PersistState()
     {
         if (_restoring || Root is null) return;
-        _config.SetCodeState(Root, new CodeState(Buffers.Select(b => b.Path).ToList(), ActiveBuffer?.Path,
+        // (With the tabs of a reopened project still being read, at their saved places: CodeWorkspace.Responsiveness.cs.)
+        _config.SetCodeState(Root, new CodeState(TabsToSave(), ActiveBuffer?.Path,
                                                  TerminalVisible, ShowTree, ShowChat, ShowEditor));
     }
 
     private void RestoreState(string root)
     {
+        _tabsJoining = null;
         if (!_config.CodeStates.TryGetValue(root, out var state)) return;
+        // The active tab is read here; the others are read off the UI thread and join in their saved order
+        // (CodeWorkspace.Responsiveness.cs).
+        var first = state.Active is { } active && state.Files.Any(f => SamePath(f, active)) ? active : state.Files.FirstOrDefault();
         _restoring = true;
         try
         {
             ShowTree = state.Tree;
             ShowChat = state.Chat;
-            foreach (var path in state.Files.Where(File.Exists)) OpenFile(path);
-            if (state.Active is { } active && Buffers.FirstOrDefault(b => SamePath(b.Path, active)) is { } buffer)
+            if (first is not null && File.Exists(first)) OpenFile(first);
+            if (state.Active is { } wanted && Buffers.FirstOrDefault(b => SamePath(b.Path, wanted)) is { } buffer)
             {
                 ActiveBuffer = buffer;
                 // Each folder on the way is read off the UI thread too.
@@ -449,6 +467,12 @@ public sealed partial class CodeWorkspace : ObservableObject
         finally
         {
             _restoring = false;
+        }
+        var others = state.Files.Where(f => first is null || !SamePath(f, first)).ToList();
+        if (others.Count > 0)
+        {
+            _tabsJoining = new JoiningTabs(state.Files, others);
+            RestoreOthers = RestoreOthersAsync(state, others);
         }
         if (state.Terminal) NewTerminal();
     }

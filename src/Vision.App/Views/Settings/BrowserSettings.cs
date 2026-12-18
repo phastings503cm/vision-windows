@@ -17,13 +17,14 @@ internal static class BrowserSettings
         var state = Ui.Secondary("");
         page.Children.Add(Ui.Section("Your browser"));
         page.Children.Add(Ui.Row("Let the agent use my browser",
-            "The browser_* tools. The agent drives your own Ludworks Browser — its own tabs, your signed-in sites. Acting on a " +
-            $"page asks once per site (plan mode asks every time). Needs Ludworks Browser with AI agent access on: {LudworksBrowser.AccessHint}.",
+            "Drives your own Ludworks Browser; acting on a page asks once per site.",
             Ui.Toggle(config.BrowserToolsEnabled, on =>
             {
                 config.BrowserToolsEnabled = on;
                 ShowState();
-            }), Icons.Globe, below: state));
+            }), Icons.Globe, below: state).WithHelp(
+            "The browser_* tools. The agent drives your own Ludworks Browser — its own tabs, your signed-in sites. Acting on a " +
+            $"page asks once per site (plan mode asks every time). Needs Ludworks Browser with AI agent access on: {LudworksBrowser.AccessHint}."));
         ShowState();
 
         // Whether the browser is there and lets Vision in: asked off the UI thread (a file and a request to 127.0.0.1 that

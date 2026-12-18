@@ -93,6 +93,12 @@ public sealed class GeneralPage : UserControl
             perMode.Children.Add(Ui.Row(section.Label(), section.Detail(), picker,
                 section == PresetSection.Agent ? Icons.Robot : section == PresetSection.Code ? Icons.Code : Icons.History));
         }
+        // What used to be the one-switch Agent mode section.
+        perMode.Children.Add(Ui.Row("Let the agent save skills on its own (Agent mode)",
+            "Off: skills it writes wait in Settings › Skills as drafts for you to approve.",
+            Ui.Toggle(config.AgentSavesSkills, on => config.AgentSavesSkills = on), Icons.Robot).WithHelp(
+            "On: skills the agent writes in Agent mode (Ctrl+3) go live straight away, available from the next turn in every chat. " +
+            "Off: they wait in Settings › Skills as drafts for you to approve, like a skill any other chat writes."));
         page.Children.Add(Ui.Card(perMode));
 
         // Agent shell
@@ -142,15 +148,18 @@ public sealed class GeneralPage : UserControl
 
         // The prompt box
         page.Children.Add(Ui.Section("The prompt box"));
+        // One caption line each; the full explanation is the row's tooltip (UiHelp).
         page.Children.Add(Ui.Row("Fix spelling and grammar as I type",
+            "Fixes typos as you type; code, paths and anything in backticks are left alone.",
+            Ui.Toggle(config.AutoCorrectPrompts, on => config.AutoCorrectPrompts = on), Icons.Edit).WithHelp(
             "Corrects a misspelled word (teh → the), a missing apostrophe (dont → don't) and a doubled word (the the) in " +
             "the prompt box, and tidies spacing around punctuation. Code is never touched: anything in backticks, a path, " +
-            "a --flag, a URL or an ALL_CAPS name is left exactly as written. Ctrl+Z undoes any correction.",
-            Ui.Toggle(config.AutoCorrectPrompts, on => config.AutoCorrectPrompts = on), Icons.Edit));
+            "a --flag, a URL or an ALL_CAPS name is left exactly as written. Ctrl+Z undoes any correction."));
         page.Children.Add(Ui.Row("Paste pictures and long text into the prompt",
+            "Ctrl+V attaches pictures and files; very long text becomes a chip.",
+            Ui.Toggle(config.PasteAttachmentsEnabled, on => config.PasteAttachmentsEnabled = on), Icons.Picture).WithHelp(
             "Ctrl+V with a picture on the clipboard attaches it to the prompt; several files attach at once. A very large " +
-            "block of text becomes a “Pasted text” chip instead of a wall of text, so it can be read, edited or removed.",
-            Ui.Toggle(config.PasteAttachmentsEnabled, on => config.PasteAttachmentsEnabled = on), Icons.Picture));
+            "block of text becomes a “Pasted text” chip instead of a wall of text, so it can be read, edited or removed."));
 
         // Chats: how the model names them
         ChatNamingSection.AddTo(page, config);
@@ -161,25 +170,19 @@ public sealed class GeneralPage : UserControl
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
         page.Children.Add(Ui.Row("Let the agent see and use this PC",
+            "Screenshots, clicks and keystrokes; each chat asks before its first use.",
+            Ui.Toggle(config.ComputerToolsEnabled, on => config.ComputerToolsEnabled = on), Icons.Mouse).WithHelp(
             "Screenshots, the window list, UI trees, mouse clicks and keystrokes — for testing an app or game it built. " +
-            "Each chat asks before the first use (full-access chats don't). Typing into terminals, the Run box and Explorer is always refused.",
-            Ui.Toggle(config.ComputerToolsEnabled, on => config.ComputerToolsEnabled = on), Icons.Mouse));
+            "Each chat asks before the first use (full-access chats don't). Typing into terminals, the Run box and Explorer is always refused."));
         page.Children.Add(Ui.Row("Keep each chat to the apps it started",
+            "Clicks and keystrokes go only to programs the chat launched.",
+            Ui.Toggle(config.MachineOwnAppsOnly, on => config.MachineOwnAppsOnly = on), Icons.Shield).WithHelp(
             "A chat's clicks and keystrokes go only to windows of programs it launched itself (and what those launched), so chats " +
             "working side by side can't touch each other's apps — or yours. Clicks reach apps in the background where they can; " +
-            "when one needs the real mouse, chats take turns and wait while you use it. Ctrl+Alt+. stops them from any app.",
-            Ui.Toggle(config.MachineOwnAppsOnly, on => config.MachineOwnAppsOnly = on), Icons.Shield));
+            "when one needs the real mouse, chats take turns and wait while you use it. Ctrl+Alt+. stops them from any app."));
 
         // Your browser (Ludworks Browser's browser_* tools)
         BrowserSettings.AddTo(page, _model);
-
-        // Agent mode
-        page.Children.Add(Ui.Section("Agent mode"));
-        page.Children.Add(Ui.Row("Save skills without asking",
-            "In Agent mode (Ctrl+3) the agent keeps the procedures worth repeating as skills. On, they go live at once and are " +
-            "available from the next turn in every chat. Off, they wait as drafts in Settings › Skills for you to approve, like " +
-            "a skill any other chat writes.",
-            Ui.Toggle(config.AgentSavesSkills, on => config.AgentSavesSkills = on), Icons.Robot));
 
         // The local API server
         page.Children.Add(Ui.Section("Local API server"));
@@ -200,7 +203,7 @@ public sealed class GeneralPage : UserControl
         void ShowApiState()
         {
             apiState.Text = !config.ApiServerEnabled
-                ? "Off. Nothing is listening."
+                ? "Off. Lets other programs use the primary model."
                 : _model.Host.Api is { IsRunning: true, BoundPort: { } bound }
                     ? $"Listening on http://127.0.0.1:{bound}/v1 — POST /v1/chat/completions, GET /v1/models, GET /health. It serves whatever the primary model is."
                     : "Switched on but not listening" + (_model.Host.ApiError is { } why ? $": {why}" : ".");
@@ -212,11 +215,10 @@ public sealed class GeneralPage : UserControl
             ShowApiState();
         });
         var apiStack = Ui.Stack(
-            DockRow(Ui.Stack(Ui.Text("Serve the primary model to programs on this PC", 13.5),
-                             Ui.Secondary("An OpenAI-shaped endpoint on 127.0.0.1 only (nothing off this PC can reach it), for a script, " +
-                                          "an editor plugin or a scheduled job that wants your model without its own provider. It always serves " +
-                                          "whatever the model menu has as the primary: change it in the app and the next request follows.")),
-                    apiToggle),
+            DockRow(Ui.Stack(Ui.Text("Serve the primary model to programs on this PC", 13.5)), apiToggle).WithHelp(
+                "An OpenAI-shaped endpoint on 127.0.0.1 only (nothing off this PC can reach it), for a script, an editor plugin or a " +
+                "scheduled job that wants your model without its own provider. It always serves whatever the model menu has as the " +
+                "primary: change it in the app and the next request follows."),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0),
@@ -230,15 +232,17 @@ public sealed class GeneralPage : UserControl
         // Git
         page.Children.Add(Ui.Section("Git"));
         page.Children.Add(Ui.Row("Keep git in sync before turns",
+            "Fetch, fast-forward when clean, push when ahead — never force.",
+            Ui.Toggle(config.GitSyncEnabled, on => config.GitSyncEnabled = on), Icons.Refresh).WithHelp(
             "When the open project has a git remote, fetch and level the working branch with origin before the agent works: " +
             "fast-forward when the tree is clean, push when ahead, rebase a clean diverged branch and abort on the first conflict. " +
             "Never forces, never resets, never touches uncommitted work — anything it refuses to guess at is said in the chat. " +
-            "`/git-sync off` in a chat turns it off there; a prompt that says “don't sync” is honored by itself.",
-            Ui.Toggle(config.GitSyncEnabled, on => config.GitSyncEnabled = on), Icons.Refresh));
+            "`/git-sync off` in a chat turns it off there; a prompt that says “don't sync” is honored by itself."));
         page.Children.Add(Ui.Row("Clean up a worktree when its chat is archived",
+            "Only when everything is merged; otherwise Merge or Discard Worktree… opens.",
+            Ui.Toggle(config.CleanUpWorktreeWhenArchived, on => config.CleanUpWorktreeWhenArchived = on), Icons.Delete).WithHelp(
             "Worktree chats can be archived from the sidebar; the worktree and branch go with them only when they hold nothing that " +
-            "isn't merged. Unmerged work is never deleted — Merge or Discard Worktree… opens instead.",
-            Ui.Toggle(config.CleanUpWorktreeWhenArchived, on => config.CleanUpWorktreeWhenArchived = on), Icons.Delete));
+            "isn't merged. Unmerged work is never deleted — Merge or Discard Worktree… opens instead."));
 
         // What a request may carry
         page.Children.Add(Ui.Section("Pictures"));
@@ -258,11 +262,12 @@ public sealed class GeneralPage : UserControl
             }
         };
         page.Children.Add(Ui.Row("Pictures per request",
+            "The newest stay in view; older ones roll off and can be asked for again.",
+            pictures, Icons.Picture).WithHelp(
             "A vision model takes only so many pictures in one request (a Spark Swapper serves some with eight, and vLLM refuses " +
             "the whole request past its limit). Each request carries at most this many: what a tool captured last and the pictures " +
             "on your newest message travel, and older ones roll off — kept on disk, replaced by a line naming them, so the model " +
-            "can ask for one again with view_image.",
-            pictures, Icons.Picture));
+            "can ask for one again with view_image."));
 
         // Windows integration
         page.Children.Add(Ui.Section("Windows"));

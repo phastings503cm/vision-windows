@@ -72,6 +72,10 @@ public class EditorBuffer : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Bumped by every save and reload from disk: a disk read taken before one of them (in flight off the UI thread)
+    /// must not land over the text just saved or reloaded (see <see cref="ApplyDiskRead"/>).</summary>
+    public int DiskReadGeneration { get; private set; }
+
     public string Id => Path;
     public string Name => System.IO.Path.GetFileName(Path);
     public virtual bool IsDirty => Text != SavedText;
@@ -93,6 +97,10 @@ public class EditorBuffer : INotifyPropertyChanged
         return new EditorBuffer(path, read.Text, read.Format);
     }
 
+    /// <summary>Read <paramref name="path"/> as the buffer would (any thread): null when it is missing, too large, or not text.
+    /// Hand the result to <see cref="ApplyDiskRead"/> with the generation taken before the read.</summary>
+    public static (string Text, TextFileFormat Format)? ReadForCheck(string path) => ReadFile(path);
+
     protected static (string Text, TextFileFormat Format)? ReadFile(string path)
     {
         try
@@ -110,6 +118,8 @@ public class EditorBuffer : INotifyPropertyChanged
 
     public void Save()
     {
+        // A disk read already in flight may predate this write: it must not land over the text just saved.
+        DiskReadGeneration++;
         FileText.Write(Path, Text, Format);
         SavedText = Text;
         DiskConflict = false;
@@ -119,6 +129,7 @@ public class EditorBuffer : INotifyPropertyChanged
     public void ReloadFromDisk()
     {
         if (ReadFile(Path) is not { } read) return;
+        DiskReadGeneration++;
         Format = read.Format;
         Text = read.Text;
         SavedText = read.Text;
@@ -128,9 +139,14 @@ public class EditorBuffer : INotifyPropertyChanged
 
     /// <summary>Called when the watcher reports this file changed. A clean buffer silently follows the
     /// file; a dirty one raises a conflict so unsaved work is never thrown away without asking.</summary>
-    public void ExternalChangeDetected()
+    public void ExternalChangeDetected() => ApplyDiskRead(ReadFile(Path), DiskReadGeneration);
+
+    /// <summary><see cref="ExternalChangeDetected"/> with the file already read (off the UI thread, by <see cref="ReadForCheck"/>).
+    /// Ignored when the buffer was saved or reloaded since <paramref name="generation"/> was taken; nothing observed changes
+    /// when the contents are the same.</summary>
+    public void ApplyDiskRead((string Text, TextFileFormat Format)? disk, int generation)
     {
-        if (ReadFile(Path) is not { } read) return;
+        if (generation != DiskReadGeneration || disk is not { } read) return;
         if (read.Text == Text)
         {
             SavedText = read.Text;
