@@ -226,6 +226,9 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.Sensitive):
                 UpdateSensitiveStrip();
                 break;
+            case nameof(SessionVM.Loaded):
+                UpdateStarter();
+                break;
             case nameof(SessionVM.RouteId):
                 UpdateSensitiveStrip();
                 UpdateMeta();
@@ -421,7 +424,9 @@ public partial class ChatView : UserControl
 
     private void UpdateStarter()
     {
-        var empty = _session is { Entries.Count: 0 };
+        // The starter is for a chat with nothing in it, not one whose timeline is still being read (ChatView.ChatLog.cs).
+        UpdateLoading();
+        var empty = _session is { Entries.Count: 0, Loaded: true };
         Starter.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         Transcript.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         if (!empty || _session is not { } session) return;

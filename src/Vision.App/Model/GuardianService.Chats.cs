@@ -15,7 +15,7 @@ public sealed partial class GuardianService
         }
         var log = _host.Log;
         if (log.Session(chatId) is not { } chat) return false;
-        var payload = GuardianChats.ToPayload(chat.Id, chat.Title, chat.Cwd, log.LoadItems(chat.Id), chat.Imported);
+        var payload = GuardianChats.ToPayload(chat.Id, chat.Title, chat.Cwd, log.ReadRows(chat.Id) ?? [], chat.Imported);
         if (System.Text.Encoding.UTF8.GetByteCount(payload) > MaxChatBytes)
         {
             Status = "That chat is over 25 MB, the most Guardian keeps for one chat — export it as JSON instead.";

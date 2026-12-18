@@ -608,7 +608,8 @@ public sealed partial class GuardianService : ObservableObject
             int sent = 0, tooBig = 0;
             foreach (var chat in chats)
             {
-                var payload = GuardianChats.ToPayload(chat.Id, chat.Title, chat.Cwd, log.LoadItems(chat.Id), chat.Imported);
+                // Read without keeping: exporting every chat doesn't load every timeline into memory.
+                var payload = GuardianChats.ToPayload(chat.Id, chat.Title, chat.Cwd, log.ReadRows(chat.Id) ?? [], chat.Imported);
                 if (System.Text.Encoding.UTF8.GetByteCount(payload) > MaxChatBytes)
                 {
                     tooBig++;
@@ -660,6 +661,8 @@ public sealed partial class GuardianService : ObservableObject
                 log.Upsert(chat.Id, cwd, chat.Title, PermissionPreset.WorkspaceWrite.RawValue());
                 log.Resync(chat.Id, chat.Rows);
                 log.SetStartedAt(chat.Id, TranscriptStamp.Known(chat.Rows.FirstOrDefault()?.At)); // when it began, not when it came back
+                // Written, and not held in memory: it is read back when it is opened.
+                log.Release(chat.Id);
                 brought++;
             }
             _host.Reload();

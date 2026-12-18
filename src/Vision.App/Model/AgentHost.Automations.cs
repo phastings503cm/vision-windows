@@ -198,6 +198,8 @@ public sealed partial class AgentHost
         SaveAutomations();
         ReconcileKeepAwake();
         if ((live ?? automation) is { } finished) AutomationRunFinished?.Invoke(finished, status, detail);
+        // Every run is a new chat: it lets its memory go once its run has wound down (it reads back from disk when opened).
+        _dispatcher.BeginInvoke(() => EvictIdle(vm.Id), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     /// <summary>Set once the app is closing: no new automation starts.</summary>

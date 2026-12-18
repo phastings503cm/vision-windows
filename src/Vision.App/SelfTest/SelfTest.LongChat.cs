@@ -41,6 +41,10 @@ public sealed partial class SelfTest
             var watch = Stopwatch.StartNew();
             var rows = LongChatRows(chat.Id, out var longText);
             model.Host.Log.Resync(chat.Id, rows);
+            // As a chat from an earlier launch: on disk, its timeline not in memory (opening it reads it, off the UI thread).
+            model.Host.Log.Release(chat.Id);
+            model.Host.Log.WaitForQueuedWrites();
+            chat.Loaded = false;
             Note($"probe long chat: {LongChatMessages:N0} messages + {rows.Count - LongChatMessages:N0} tool cards ({rows.Count:N0} rows), one message " +
                  $"of {LongChatLongLines:N0} lines ({Encoding.UTF8.GetByteCount(longText) / 1024:N0} KB); stored in {watch.ElapsedMilliseconds:N0} ms");
 
@@ -48,6 +52,9 @@ public sealed partial class SelfTest
             // Open it the way a click in the sidebar does: the view attaches, then the rows are replayed into the chat.
             watch.Restart();
             model.Select(chat.Id);
+            // A chat this long is read and replayed in the background and lands in one change.
+            var deadline = Stopwatch.StartNew();
+            while (!chat.Loaded && deadline.Elapsed < TimeSpan.FromSeconds(30)) await Dispatcher.Yield(DispatcherPriority.Background);
             var selectMs = watch.ElapsedMilliseconds;
             window.UpdateLayout();
             var layoutMs = watch.ElapsedMilliseconds;

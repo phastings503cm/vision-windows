@@ -52,16 +52,19 @@ public sealed class ConversationLogTitleTests : IDisposable
     {
         var log = NewLog();
         log.Upsert("s1", null, "Typed", null);
+        log.Flush(wait: true);
         var text = File.ReadAllText(_dir["s1.json"]);
         Assert.DoesNotContain("titleSource", text, StringComparison.Ordinal);
         Assert.DoesNotContain("titleCheckedAt", text, StringComparison.Ordinal);
 
         log.SetTitleSource("s1", "user");
+        log.Flush(wait: true);
         Assert.Contains("\"titleSource\":\"user\"", File.ReadAllText(_dir["s1.json"]), StringComparison.Ordinal);
         // An unknown chat is left alone.
         log.SetTitleSource("nope", "user");
         log.SetTitle("nope", "x", "auto");
         log.SetTitleCheckedAt("nope", DateTimeOffset.Now);
+        log.Flush(wait: true);
         Assert.False(File.Exists(_dir["nope.json"]));
     }
 }

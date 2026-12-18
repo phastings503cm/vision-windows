@@ -285,6 +285,7 @@ public sealed partial class AgentHost : ObservableObject
         AttachmentStoreFor(id).RemoveAll();
         ForgetComposerDraft(id);
         _pendingShield.Remove(id);
+        ForgetOpened(id);
         ForgetPowerState(id);
         if (Session(id) is { } vm) Sessions.Remove(vm);
         // A chat without a project takes its scratch folder with it, to the Recycle Bin: its task list, which worked in the
@@ -337,6 +338,8 @@ public sealed partial class AgentHost : ObservableObject
                 IsAgent = string.Equals(row.Kind, "agent", StringComparison.OrdinalIgnoreCase),
                 PinnedRoute = row.PinnedRoute,
                 StartedAt = TranscriptStamp.Known(row.StartedAt),
+                // Its timeline is read when it is opened (AgentHost.ChatLog.cs).
+                Loaded = false,
             };
             FollowMovedRoute(vm); // its route moved off a retired model (AgentHost.RetiredModels.cs)
             RestoreWorktreeState(vm, row); // a code chat or not, and the worktree it works in (AgentHost.AutoWorktree.cs)
@@ -344,7 +347,8 @@ public sealed partial class AgentHost : ObservableObject
         }
         SortSessions();
         SelectedId ??= Sessions.FirstOrDefault()?.Id;
-        if (Selected is { } selected) Hydrate(selected);
+        // A long chat is read off the UI thread, so launch (often a relaunch after a crash) doesn't wait on it.
+        if (Selected is { } selected) HydrateAsync(selected);
     }
 
     /// <summary>Newest first (the sidebar additionally floats running chats to the top).</summary>
@@ -362,10 +366,21 @@ public sealed partial class AgentHost : ObservableObject
     /// session list stays cheap to open.</summary>
     public void Hydrate(SessionVM vm)
     {
-        if (vm.Entries.Count > 0) return;
-        // Replaying history isn't activity: an old (or imported) chat keeps its place in the list when it is opened.
-        var updated = vm.UpdatedAt;
-        foreach (var row in Log.LoadItems(vm.Id))
+        // Loaded already (a new chat, or opened before): only a missing model transcript is rebuilt (AgentHost.ChatLog.cs).
+        if (vm.Loaded)
+        {
+            KeepTranscript(vm);
+            return;
+        }
+        FinishLoading(vm, ReplayEntries(Log.LoadItems(vm.Id), vm.Id));
+    }
+
+    /// <summary>A stored timeline's rows as transcript entries. They are built on a scratch chat, so this may run off the UI
+    /// thread (a long chat is read and replayed in the background): nothing on screen is touched.</summary>
+    internal List<ChatEntryVM> ReplayEntries(IReadOnlyList<LogItemRow> rows, string chatId)
+    {
+        var vm = new SessionVM(chatId, "", null);
+        foreach (var row in rows)
         {
             switch (row.Kind)
             {
@@ -397,15 +412,7 @@ public sealed partial class AgentHost : ObservableObject
                     break;
             }
         }
-        vm.UpdatedAt = updated;
-        RebuildFileEdits(vm);
-        // A goal that paused for an answer before the app closed is still waiting for it.
-        if (vm.BlockedGoal is null && PausedGoalIn(vm.Entries) is { } paused) vm.BlockedGoal = paused;
-        // The Prompts timeline: read from its file, or backfilled from what was just replayed.
-        LoadPromptHistory(vm);
-        // A hydrated session has no live engine; rebuild the model transcript so a follow-up turn
-        // keeps the conversation rather than starting over.
-        if (!_transcripts.ContainsKey(vm.Id)) _transcripts[vm.Id] = ReplayMessages(vm.Entries);
+        return [.. vm.Entries];
     }
 
     /// <summary>Reconstruct a model-facing transcript from a rendered one. Tool calls are folded into
@@ -764,6 +771,8 @@ public sealed partial class AgentHost : ObservableObject
         var sessionId = vm.Id;
         if (attachments.Count == 0 && SlashCommand.Parse(text) is { } command)
         {
+            // A command may read the chat's timeline (/goal-resume, a bare /goal): one that was let go comes back first.
+            Hydrate(vm);
             return RunCommand(command, vm);
         }
         // "/deploy staging": a skill or command invoked by name.
@@ -1094,7 +1103,8 @@ public sealed partial class AgentHost : ObservableObject
         vm.Activity = "Compacting conversation…";
         try
         {
-            if (!_transcripts.ContainsKey(sessionId)) Hydrate(vm);
+            // Compaction rewrites the log from the timeline: it must be the whole timeline (a chat let go of comes back first).
+            if (!vm.Loaded || !_transcripts.ContainsKey(sessionId)) await HydrateAwaitedAsync(vm);
             var messages = _transcripts.GetValueOrDefault(sessionId) ?? [];
             if (!messages.Any(m => m.Role == Vision.Core.MessageRole.User))
             {
@@ -1281,8 +1291,13 @@ public sealed partial class AgentHost : ObservableObject
         // Let go of before it got here: its prompt doesn't go in the chat at all. (Everything from the run's start to the user's
         // row below happens at once, so Force Stop can't come in between: a prompt is never lost on the way in.)
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
-        // A chat whose timeline was never loaded (opened after a relaunch): bring it back first, so the
-        // model keeps its history.
+        // A chat whose timeline was never loaded (opened after a relaunch), or was let go: bring it back first, so the
+        // model keeps its history. A long one is read off the UI thread; a run let go of meanwhile doesn't go on.
+        if (!vm.Loaded)
+        {
+            await HydrateAwaitedAsync(vm);
+            if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
+        }
         Hydrate(vm);
         // Prime the model transcript from the timeline when it's missing (a chat from an earlier launch),
         // before this turn's entry is added so its text isn't sent twice.
@@ -1932,6 +1947,8 @@ public sealed partial class AgentHost : ObservableObject
         // The PC may sleep again, and what waits in a turn reaches the disk before the app goes.
         StopWatchingKeepAwake();
         WaitForSteerWrites();
+        // Every chat's last changes reach the disk before the app goes (they are otherwise gathered for a moment first).
+        Log.Flush(wait: true);
     }
 
     private bool _shuttingDown;
@@ -2071,8 +2088,8 @@ public sealed partial class AgentHost : ObservableObject
         // Earlier messages stay visible above the divider (replay starts from the divider, so they
         // are not sent to the model again). A cut inside one long turn goes at the end.
         vm.Entries.Insert(cut ?? vm.Entries.Count, new CompactionEntryVM(plan.ToSummarize.Count, summary));
-        // Re-sync the persisted log so a restart reloads the compacted conversation.
-        Log.Resync(sessionId, LogRows(vm.Entries, sessionId));
+        // Re-sync the persisted log so a restart reloads the compacted conversation. (Only a loaded timeline may replace it.)
+        if (vm.Loaded) Log.Resync(sessionId, LogRows(vm.Entries, sessionId));
         vm.NotifyContentChanged();
     }
 

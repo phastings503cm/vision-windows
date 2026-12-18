@@ -585,7 +585,7 @@ public sealed partial class AgentHost
                 output.AddRange(stored);
                 continue;
             }
-            var rows = Log.LoadItems(vm.Id).Select(r => new PromptTimeline.Row(r.Steered ? "steered" : r.Kind, r.Text ?? "", r.At));
+            var rows = (Log.ReadRows(vm.Id) ?? []).Select(r => new PromptTimeline.Row(r.Steered ? "steered" : r.Kind, r.Text ?? "", r.At));
             var records = PromptTimeline.Backfill(vm.Id, rows);
             if (records.Count > 0) PromptStore.Save(vm.Id, records);
             output.AddRange(records);

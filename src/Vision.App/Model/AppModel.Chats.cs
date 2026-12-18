@@ -37,7 +37,7 @@ public sealed partial class AppModel
         if (Directory.Exists(documents)) dialog.InitialDirectory = documents;
         owner ??= Application.Current?.MainWindow;
         if ((owner is null ? dialog.ShowDialog() : dialog.ShowDialog(owner)) != true) return;
-        var rows = log.LoadItems(chatId);
+        var rows = log.ReadRows(chatId) ?? [];
         try
         {
             File.WriteAllText(dialog.FileName, json ? ChatExport.Json(session, rows) : ChatExport.Markdown(session, rows), TextUtil.Utf8NoBom);

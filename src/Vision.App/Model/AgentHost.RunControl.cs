@@ -36,6 +36,8 @@ public sealed partial class AgentHost
         vm.StopRequestedAt = null;
         vm.RunGeneration++;
         if (turn) Log.SetTurnStarted(vm.Id, DateTimeOffset.Now);
+        // While it runs, a long chat's changes are gathered for longer (ConversationLog.BeginTurn).
+        Log.BeginTurn(vm.Id);
         ReconcileKeepAwake();
         return vm.RunGeneration;
     }
@@ -56,6 +58,8 @@ public sealed partial class AgentHost
         vm.ClearReasoning();
         vm.EndStreaming();
         if (Log.Session(vm.Id)?.TurnStartedAt is not null) Log.SetTurnStarted(vm.Id, null);
+        // What the run did is written now, not after the delay.
+        Log.EndTurn(vm.Id);
         ReconcileKeepAwake();
     }
 
