@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 using Vision.App.Model.Voice;
 
@@ -11,6 +12,16 @@ public sealed class DictationSinkTests
     {
         var box = new TextBox { Text = text, AcceptsReturn = true };
         box.Select(caret, 0);
+        return box;
+    }
+
+    /// <summary>The box on screen, as the prompt is: WPF keeps a text box's undo history only once its template has given it a
+    /// text view, and a box never shown clears the history at every change.</summary>
+    private static TextBox Shown(TextBox box)
+    {
+        var window = new Window { Content = box, Width = 400, Height = 200, ShowActivated = false, WindowStyle = WindowStyle.None, Left = -10_000 };
+        window.Show();
+        window.UpdateLayout();
         return box;
     }
 
@@ -68,7 +79,7 @@ public sealed class DictationSinkTests
     [Fact]
     public void UndoAfterFinishRemovesTheDictation() => UiThread.Run(() =>
     {
-        var box = Box("Fix the", 7);
+        var box = Shown(Box("Fix the", 7));
         var sink = new TextBoxSink(box);
         sink.Show("bug");
         sink.Show("bug in the");
