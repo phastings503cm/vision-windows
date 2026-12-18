@@ -110,6 +110,9 @@
                                     <MenuItem Header="Rename with AI" Click="RenameWithAI_Click" />
                                     <MenuItem Header="Stop Agent" Click="StopSession_Click"
                                               Visibility="{Binding Running, Converter={StaticResource BoolToVisibility}}" />
+                                    <!-- While it is stopping: chosen once Force Stop is offered (SidebarView.RunControl.cs). -->
+                                    <MenuItem Header="Force Stop" Tag="ForceStop" Click="ForceStopSession_Click" ToolTipService.ShowOnDisabled="True"
+                                              Visibility="{Binding Stopping, Converter={StaticResource BoolToVisibility}}" />
                                     <MenuItem Header="Reveal Project in Explorer" Click="RevealSessionProject_Click"
                                               Visibility="{Binding WorkspacePath, Converter={StaticResource NullToVisibility}}" />
                                     <MenuItem Header="Copy Transcript" Click="CopyTranscript_Click" />
@@ -133,6 +136,22 @@
                             <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Message}" VerticalAlignment="Top"
                                        Margin="0,3,0,0" HorizontalAlignment="Left" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                        Visibility="{Binding Running, Converter={StaticResource BoolToVisibility}, ConverterParameter=invert}" />
+                            <!-- Needs you: a permission question waiting, or an error you haven't seen (ChatAttention). -->
+                            <Ellipse Width="7" Height="7" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,1,0,0"
+                                     Fill="{DynamicResource SystemFillColorCautionBrush}">
+                                <Ellipse.Visibility>
+                                    <MultiBinding Converter="{x:Static model:ChatAttentionConverter.Instance}">
+                                        <Binding Path="PendingGates.Count" />
+                                        <Binding Path="UnseenError" />
+                                    </MultiBinding>
+                                </Ellipse.Visibility>
+                                <Ellipse.ToolTip>
+                                    <MultiBinding Converter="{x:Static model:ChatAttentionConverter.Instance}">
+                                        <Binding Path="PendingGates.Count" />
+                                        <Binding Path="UnseenError" />
+                                    </MultiBinding>
+                                </Ellipse.ToolTip>
+                            </Ellipse>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontSize="12.5" />
                                 <StackPanel Orientation="Horizontal" Margin="0,1,0,0">

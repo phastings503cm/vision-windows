@@ -100,4 +100,27 @@ public class SteeringTests
         inbox.Clear();
         Assert.False(inbox.HasWaiting);
     }
+
+    // Ported from StatusReplyTests.swift: a message a status reply answered is taken back; one it only acknowledged reaches the
+    // agent with a note of what the user was told.
+    [Fact]
+    public void AnAnsweredMessageIsTakenBackAndARelayedOneCarriesANote()
+    {
+        var inbox = new SteeringInbox();
+        var changes = 0;
+        inbox.Changed += () => changes++;
+        var asked = inbox.Post("how's it going?");
+        var change = inbox.Post("use the other table");
+        Assert.True(inbox.IsWaiting(asked.Id));
+        Assert.True(inbox.Withdraw(asked.Id));
+        Assert.False(inbox.Withdraw(asked.Id)); // gone once
+        Assert.False(inbox.IsWaiting(asked.Id));
+        Assert.Equal(3, changes); // two posts and the withdrawal: the copy kept on disk follows them
+        Assert.True(inbox.Annotate(change.Id, StatusReply.RelayNote("Got it.")));
+        var delivered = inbox.Deliver();
+        Assert.Equal([change.Id], delivered.Select(m => m.Id));
+        Assert.StartsWith("use the other table\n\n(While you were busy", delivered[0].Text);
+        Assert.Equal("use the other table", StatusReply.WithoutRelayNote(delivered[0].Text));
+        Assert.False(inbox.Annotate(change.Id, "late")); // already read by the agent
+    }
 }

@@ -25,7 +25,8 @@ public sealed partial class AgentHost
                 inbox.OnDelivered = message => _dispatcher.BeginInvoke(() =>
                 {
                     Session(id)?.MarkSteeringRead(message.Id);
-                    LogReadSteering(id, message);
+                    // The user's own words: a note a status reply added is for the agent only (AgentHost.StatusReply.cs).
+                    LogReadSteering(id, message with { Text = StatusReply.WithoutRelayNote(message.Text) });
                 });
                 // What waits is kept on disk until the agent reads it (AgentHost.SteeringKept.cs).
                 inbox.Changed += () => _dispatcher.BeginInvoke(() => KeepWaitingSteers(id));
@@ -51,6 +52,9 @@ public sealed partial class AgentHost
         vm.AppendSteering(message.Id, text, DateTimeOffset.Now);
         ShowSteeringAttachments(vm, message.Id, text, attachments);
         // (It reaches the chat's log once the agent reads it — LogReadSteering — as part of the turn.)
+        // Not read within a few seconds, it gets a status reply (AgentHost.StatusReply.cs). Not one carrying files or pictures:
+        // those are for the agent, and an answer must never take them back from it.
+        if (message.Attachments.Count == 0 && message.Text.Length > 0) _ = StatusReplyAsync(vm, message.Id, message.Text, canRelay: true);
         return message.Id;
     }
 }

@@ -66,7 +66,8 @@ public sealed partial class AgentHost
         // Their bubbles go: the words come back as the next prompt, or in the box.
         var ids = leftovers.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var bubble in vm.Entries.Where(e => ids.Contains(e.Id)).ToList()) vm.Entries.Remove(bubble);
-        var text = string.Join("\n\n", leftovers.Select(m => m.Text).Where(t => t.Length > 0));
+        // (The user's own words: a note a status reply added for the agent doesn't come back with them.)
+        var text = string.Join("\n\n", leftovers.Select(m => StatusReply.WithoutRelayNote(m.Text)).Where(t => t.Length > 0));
         var attachments = leftovers.SelectMany(m => m.Attachments).ToList();
         if (sendNow)
         {
@@ -152,7 +153,8 @@ public sealed partial class AgentHost
     private static string SteerText(string text, IReadOnlyList<MessageAttachment> attachments, AttachmentStore store)
     {
         var kept = attachments.Select(a => KeepForBubble(store, a)).ToList();
-        var lines = PromptPaths.RecallText(text, kept.Select(b => new PromptPaths.KeptAttachment(b, KeptPathOf(store, b))));
+        // (A status question's relay note isn't part of what the user wrote.)
+        var lines = PromptPaths.RecallText(StatusReply.WithoutRelayNote(text), kept.Select(b => new PromptPaths.KeptAttachment(b, KeptPathOf(store, b))));
         var unkept = kept.Where(b => b.Preview is null && b.Kept is null).Select(b => $"[attached: {b.Name}]");
         return string.Join("\n", new[] { lines }.Concat(unkept).Where(t => t.Length > 0));
     }

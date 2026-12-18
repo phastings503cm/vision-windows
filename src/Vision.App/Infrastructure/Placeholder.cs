@@ -22,8 +22,15 @@ public static class Placeholder
         box.TextChanged -= Refresh;
         box.Loaded += Refresh;
         box.TextChanged += Refresh;
-        box.IsVisibleChanged += (_, _) => Update(box);
+        // Once per box, however often its hint changes (the composer's follows what the agent is doing).
+        box.IsVisibleChanged -= OnVisibleChanged;
+        box.IsVisibleChanged += OnVisibleChanged;
         if (box.IsLoaded) Update(box);
+    }
+
+    private static void OnVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox box) Update(box);
     }
 
     private static void Refresh(object sender, RoutedEventArgs e)
