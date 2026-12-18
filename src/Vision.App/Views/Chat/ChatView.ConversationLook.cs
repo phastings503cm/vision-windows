@@ -1,4 +1,5 @@
 using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Vision.App.Model;
@@ -83,4 +84,40 @@ public partial class ChatView
     // MARK: Self-test
 
     internal ToolRunFolder? SelfTestFolder => _folder;
+}
+
+// MARK: - The working line (Vision for macOS 0.23)
+//
+// While the agent works between replies — a tool running, thinking, a retry — one steady row under the transcript says what it is
+// doing, instead of spinners that come and go with each call: "Stopping…", the retry line, what the app is doing ("Waiting for
+// the mouse…", a compaction), the call running ("Run dotnet test", and how long once it has run 5 seconds: "Run dotnet test · 2m
+// 10s"), "Thinking… 12s", else "Working…". The running call's card isn't drawn (the transcript folds it into its run's line once
+// it finishes), and the line above the composer that named it is gone; the jump pill names it while the reader is away.
+
+public sealed partial class ThinkingFooter
+{
+    /// <summary>A call runs this long before the line counts its time.</summary>
+    public const int ClockAfterSeconds = 5;
+    /// <summary>The most of a call's preview the line shows, cut in the middle (the end of a command or path is what tells it).</summary>
+    public const int PreviewLength = 100;
+
+    /// <summary>The headline wraps (a retry's countdown); every other one is a single line.</summary>
+    [ObservableProperty] private bool _wraps;
+
+    /// <summary>"Run dotnet test", "Run dotnet test · 2m 10s" (once it has run <see cref="ClockAfterSeconds"/> s); a skill reads as the
+    /// skill ("Using the pdf skill").</summary>
+    public static string ToolLine(ToolEntryVM tool, DateTimeOffset now)
+    {
+        var line = tool.IsSkill ? tool.Label : $"{tool.Label} {MiddleTrim(tool.Preview.Replace('\r', ' ').Replace('\n', ' ').Trim(), PreviewLength)}".TrimEnd();
+        var seconds = (int)(now - tool.At).TotalSeconds;
+        return seconds >= ClockAfterSeconds ? $"{line} · {ToolRunSummary.Elapsed(seconds)}" : line;
+    }
+
+    /// <summary><paramref name="text"/> cut to <paramref name="max"/> characters with "…" in the middle.</summary>
+    internal static string MiddleTrim(string text, int max)
+    {
+        if (text.Length <= max) return text;
+        var head = (max - 1) * 3 / 5;
+        return TextUtil.Prefix(text, head) + "…" + TextUtil.Suffix(text, max - 1 - head);
+    }
 }

@@ -24,6 +24,8 @@ public sealed partial class SessionVM
         _streamingId = id;
         if (was is not null && FindMessage(was) is { } closed) closed.IsStreaming = false;
         if (id is not null && FindMessage(id) is { } live) live.IsStreaming = true;
+        // The working line under the transcript shows only while no reply streams (ChatView's ThinkingFooter).
+        OnPropertyChanged(nameof(StreamingId));
     }
 
     /// <summary>The message with <paramref name="id"/>, looked for from the end (the live bubble is the last or near it).</summary>

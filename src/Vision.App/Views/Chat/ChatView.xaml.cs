@@ -197,7 +197,6 @@ public partial class ChatView : UserControl
         UpdateGoal();
         UpdateGoalResume();
         UpdateBackgroundBar();
-        UpdateRunningTool();
         UpdateGauge();
         UpdateSensitiveStrip();
         // Its newest page, followed at its end (ChatView.Follow.cs).
@@ -244,7 +243,6 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.RunningTool):
             // "Waiting for the mouse…" (see SessionVM.ShowMachineWait) rides on the activity line.
             case nameof(SessionVM.Activity):
-                UpdateRunningTool();
                 // A compaction takes no messages: the box says so.
                 UpdateComposerPlaceholder();
                 UpdateJumpPill();
@@ -576,17 +574,6 @@ public partial class ChatView : UserControl
         GoalTitle.Text = $"Goal · round {goal.Round}";
         GoalText.Text = goal.Text;
         GoalBanner.ToolTip = goal.Text;
-    }
-
-    private void UpdateRunningTool()
-    {
-        var tool = _session?.RunningTool;
-        RunningToolLine.Visibility = tool is null ? Visibility.Collapsed : Visibility.Visible;
-        if (tool is null) return;
-        RunningToolText.Text = $"{tool.Label.ToLowerInvariant()} {tool.Preview.Replace('\n', ' ')}";
-        // A click or keystroke waiting its turn at the real mouse says so here, where it can be read in full.
-        if (_session?.Activity is { } activity && activity.StartsWith("Waiting for", StringComparison.Ordinal))
-            RunningToolText.Text += " — " + activity;
     }
 
     // MARK: - Composer
@@ -1589,7 +1576,7 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(SessionVM.Running) or nameof(SessionVM.Stopping) or nameof(SessionVM.Activity)
-            or nameof(SessionVM.Reasoning) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Retry))
+            or nameof(SessionVM.Reasoning) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Retry) or nameof(SessionVM.StreamingId))
             Refresh();
     }
 
@@ -1598,8 +1585,8 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void Refresh()
     {
         var session = _session;
-        // A running tool card already shows its own spinner.
-        IsVisible = session is { Running: true } && session.RunningTool is null;
+        // One steady row while no reply streams: it names the call running (whose card isn't drawn) instead of coming and going.
+        IsVisible = session is { Running: true, StreamingId: null };
         if (IsVisible) _timer.Start(); else _timer.Stop();
         UpdateText();
     }
@@ -1614,6 +1601,8 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void UpdateText()
     {
         if (_session is not { } session) return;
+        // A retry's line wraps (cut short it lost the countdown and the attempt); every other headline is one line.
+        Wraps = session.Retry is not null && !session.Stopping;
         if (session.Stopping) Headline = "Stopping…";
         else if (session.Retry is { } retry)
         {
@@ -1622,6 +1611,7 @@ public sealed partial class ThinkingFooter : ObservableObject
             Headline = $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
         }
         else if (session.Activity is { } activity) Headline = activity;
+        else if (session.RunningTool is { } tool) Headline = ToolLine(tool, DateTimeOffset.Now);
         else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
             Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s" + session.QuietSuffix(DateTimeOffset.Now);
         else Headline = "Working…" + session.QuietSuffix(DateTimeOffset.Now);
