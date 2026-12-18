@@ -683,6 +683,8 @@ public sealed partial class SelfTest
             phase.AddStep("Agent Write tests for the report", start.AddSeconds(70));
             phase.AddStep("Run dotnet test", start.AddMinutes(2));
             chat.TurnPhase = phase;
+            // A /goal is planned work: its turn shows the phase card (Settings › General › Planning).
+            chat.TurnPlanned = true;
             chat.TurnModel = "qwen3-coder-30b-a3b";
             chat.TurnRoute = "DGX Spark / vLLM";
             chat.TurnPromptTokens = 24_310;
