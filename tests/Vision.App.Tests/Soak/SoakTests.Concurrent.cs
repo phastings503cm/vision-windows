@@ -306,14 +306,14 @@ public sealed partial class SoakTests
         {
             Directory.CreateDirectory(SoakKnobs.OutputFolder);
             await File.WriteAllTextAsync(csvPath, SoakReport.Csv(samples));
-            Say($"{tag}csv {csvPath}");
+            Say($"csv {csvPath}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Say($"{tag}csv not written ({error.Message})");
+            Say($"csv not written: {csvPath} ({error.Message})");
         }
 
-        await HoldAsync(tag);
+        await HoldAsync("");
 
         // Hard failures only for what must never happen; everything else is a number to read.
         Assert.True(stuckEvents.Count == 0, $"chats stopped making progress: {string.Join("; ", stuckEvents)}");
