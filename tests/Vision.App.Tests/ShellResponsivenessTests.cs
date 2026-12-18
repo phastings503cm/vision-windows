@@ -85,6 +85,8 @@ public sealed class ShellResponsivenessTests : RunControlHarness
 
         host.DeleteSession(c.Id);
         Assert.True(a.ListOrder < b.ListOrder); // the rest keep their order
+        // Numbered again from the deleted row on: a chat appended later can't share a number with the last one.
+        Assert.All(host.Sessions, s => Assert.Equal(host.Sessions.IndexOf(s), s.ListOrder));
         return Task.CompletedTask;
     });
 

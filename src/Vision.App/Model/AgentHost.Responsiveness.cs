@@ -25,7 +25,8 @@ public sealed partial class AgentHost
     private void InitResponsiveness() => Sessions.CollectionChanged += KeepListOrder;
 
     /// <summary>Number the chats from where the list changed: an append numbers one, an insert at the top all of them, a removal
-    /// none (the order of the rest is unchanged), a move the rows between its two places.</summary>
+    /// the rows after it (left as they were, the last row's number would come back with the next chat appended, and two rows
+    /// sharing a number may sort either way), a move the rows between its two places.</summary>
     private void KeepListOrder(object? sender, NotifyCollectionChangedEventArgs e)
     {
         var from = e.Action switch
@@ -33,7 +34,7 @@ public sealed partial class AgentHost
             NotifyCollectionChangedAction.Add => e.NewStartingIndex,
             NotifyCollectionChangedAction.Move => Math.Min(e.OldStartingIndex, e.NewStartingIndex),
             NotifyCollectionChangedAction.Replace => e.NewStartingIndex,
-            NotifyCollectionChangedAction.Remove => -1,
+            NotifyCollectionChangedAction.Remove => e.OldStartingIndex,
             _ => 0,
         };
         if (from < 0) return;
