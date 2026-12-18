@@ -56,9 +56,9 @@ public sealed partial class TaskQueue
     }
 
     /// <summary>Take a snapshot of the queue (moving old finished tasks to the history file first) and write it, unless
-    /// nothing is waiting. One writer at a time: a flush waits for a write already under way, so it returns with everything on
-    /// disk. A finished task leaves the queue only once it is in the history file: when the history can't be written, it
-    /// stays.</summary>
+    /// nothing is waiting and the last write landed. One writer at a time: a flush waits for a write already under way, so it
+    /// returns with everything on disk. A finished task leaves the queue only once it is in the history file: when the history
+    /// can't be written, it stays.</summary>
     private void WritePending()
     {
         var failures = new List<(string What, string Reason)>();
@@ -69,7 +69,8 @@ public sealed partial class TaskQueue
             List<QueueTask> candidates;
             lock (_lock)
             {
-                if (!_writeArmed) return;
+                // A write that failed is tried again by the next one asked for, a flush on quit included, even with nothing new.
+                if (!_writeArmed && !_queueFailing) return;
                 candidates = RetirementCandidatesLocked();
             }
             if (candidates.Count > 0 && HistoryPath is { } history)

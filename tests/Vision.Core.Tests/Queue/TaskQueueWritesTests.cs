@@ -150,6 +150,30 @@ public sealed class TaskQueueWritesTests : IDisposable
     }
 
     [Fact]
+    public void AWriteThatFailedIsTriedAgainByTheFlushOnQuit()
+    {
+        // The disk was full for the last change, and has room again by the time the app quits: nothing else changed, and the
+        // flush on quit still writes the queue.
+        var blocker = _dir.Write("blocked", "not a folder");
+        var file = Path.Combine(blocker, TaskQueue.FileName);
+        var q = new TaskQueue(file, _clock) { WriteDelay = TimeSpan.FromHours(1) };
+        var recovered = new List<string>();
+        q.WriteRecovered += recovered.Add;
+        q.Add("the last change");
+        q.Flush();
+        Assert.Empty(recovered);
+
+        File.Delete(blocker);
+        q.Flush();
+        Assert.Equal(["the last change"], TitlesOnDisk(file));
+        Assert.Equal([TaskQueue.QueueWhat], recovered);
+        // Once it has landed, a flush with nothing waiting writes nothing.
+        File.Delete(file);
+        q.Flush();
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
     public void AHistoryThatCantBeWrittenSaysSo()
     {
         var q = new TaskQueue(QueueFile, _clock) { WriteDelay = TimeSpan.FromHours(1) };

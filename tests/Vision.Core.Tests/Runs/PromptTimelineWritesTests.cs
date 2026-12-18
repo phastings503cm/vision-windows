@@ -131,6 +131,29 @@ public sealed class PromptTimelineWritesTests : IDisposable
     }
 
     [Fact]
+    public void AWriteThatFailedStaysWaitingForTheFlushOnQuit()
+    {
+        // The last change couldn't be written; nothing changes after it, and the disk is fine again when the app quits.
+        var blocker = _dir.Write("prompt-timeline", "not a folder");
+        var store = new PromptTimelineStore(blocker) { WriteDelay = TimeSpan.FromHours(1) };
+        store.Save("chat-1", [Record(1), Record(2)]);
+        store.FlushAll();
+        Assert.Equal(2, store.Load("chat-1")!.Count); // what reads back is the change, not what is on disk
+        Assert.Contains("chat-1", store.ChatIds());
+
+        // A chat deleted meanwhile isn't brought back by it.
+        store.Save("chat-2", [Record(3)]);
+        store.FlushAll();
+        store.Delete("chat-2");
+
+        File.Delete(blocker);
+        store.FlushAll();
+        Assert.Equal(2, JsonNode.Parse(File.ReadAllText(store.FilePath("chat-1")))!["prompts"]!.AsArray().Count);
+        Assert.False(File.Exists(store.FilePath("chat-2")));
+        Assert.Null(store.Load("chat-2"));
+    }
+
+    [Fact]
     public void ADeletedChatsWaitingChangesNeverLand()
     {
         var store = new PromptTimelineStore(_dir.Path) { WriteDelay = TimeSpan.FromHours(1) };

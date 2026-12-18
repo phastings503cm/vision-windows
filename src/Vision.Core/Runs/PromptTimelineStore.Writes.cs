@@ -150,6 +150,15 @@ public sealed partial class PromptTimelineStore
             {
                 lock (_lock) _lastWrittenBytes[key] = written;
             }
+            else if (failure is not null)
+            {
+                // Still waiting, so it is what reads back and what the next flush (quitting) tries again — unless a newer
+                // change, or a delete, came meanwhile.
+                lock (_lock)
+                {
+                    if (!_pending.ContainsKey(key) && _generation.GetValueOrDefault(key) == generation) _pending[key] = (chatId, records);
+                }
+            }
         }
         finally
         {
