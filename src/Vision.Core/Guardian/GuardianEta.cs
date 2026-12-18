@@ -113,30 +113,9 @@ public sealed class GuardianEtaClient
         Blend(runner, await SummaryAsync(cancellationToken).ConfigureAwait(false));
 
     /// <summary>The blend rule on its own (what <see cref="SyncIntoAsync"/> applies).</summary>
-    public static IReadOnlyList<TaskKind> Blend(TurnPhaseRunner runner, IReadOnlyDictionary<TaskKind, DurationSample> shared)
-    {
-        var changed = new List<TaskKind>();
-        foreach (var (kind, entry) in shared)
-        {
-            if (entry.Count <= 0) continue;
-            var local = runner.Sample(kind);
-            if (local.Count == 0)
-            {
-                runner.MergeSample(kind, entry);
-                changed.Add(kind);
-            }
-            else if (entry.Count > local.Count)
-            {
-                var total = (double)(local.Count + entry.Count);
-                runner.MergeSample(kind, new DurationSample(
-                    Math.Max(local.Count, 1) + entry.Count,
-                    (local.MeanSeconds * local.Count + entry.MeanSeconds * entry.Count) / total,
-                    (local.MeanScope * local.Count + entry.MeanScope * entry.Count) / total));
-                changed.Add(kind);
-            }
-        }
-        return changed;
-    }
+    public static IReadOnlyList<TaskKind> Blend(TurnPhaseRunner runner, IReadOnlyDictionary<TaskKind, DurationSample> shared) =>
+        // Compared and merged under the runner's lock: a turn recorded while the summary was on its way isn't overwritten.
+        runner.BlendShared(shared);
 
     // MARK: The Prompt Notebook (contract §Sync)
 

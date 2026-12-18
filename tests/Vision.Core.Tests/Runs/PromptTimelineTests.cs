@@ -228,6 +228,7 @@ public sealed class PromptTimelineTests
         record.Rounds = 2;
         record.Evidence.Add(new Evidence(EvidenceKind.RunOutput, "14 tests pass", "dotnet test", Now.AddSeconds(80)) { Id = "ev-1" });
         store.Save("chat/1", [record]);
+        store.Flush("chat/1");   // writes are gathered for a moment; Flush writes at once
 
         var path = store.FilePath("chat/1");
         Assert.EndsWith("chat_1.json", path);

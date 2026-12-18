@@ -109,6 +109,7 @@ public sealed partial class ConversationLog
             {
                 row = new LogSession { Id = id, Title = title, Cwd = cwd, Preset = preset, UpdatedAt = DateTimeOffset.Now, StartedAt = DateTimeOffset.Now };
                 _rows[id] = row;
+                _deleted.Remove(id);
                 // A new chat has no rows yet: none to read from disk.
                 _items.TryAdd(id, []);
             }
@@ -244,6 +245,7 @@ public sealed partial class ConversationLog
         {
             session.StartedAt ??= TranscriptStamp.Known(rows.FirstOrDefault()?.At);
             _rows[session.Id] = session;
+            _deleted.Remove(session.Id);
             _items[session.Id] = rows.Select((r, i) => r with { SessionId = session.Id, Seq = i }).ToList();
             _due.Remove(session.Id);
             Write(session.Id);
@@ -304,6 +306,7 @@ public sealed partial class ConversationLog
         {
             var path = FilePath(id);
             Forget(id);
+            _deleted.Add(id);
             _slots.Cancel(id);
             _io.Post(() =>
             {

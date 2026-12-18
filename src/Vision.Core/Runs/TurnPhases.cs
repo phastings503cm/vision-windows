@@ -427,6 +427,39 @@ public sealed class TurnPhaseRunner
         Save();
     }
 
+    /// <summary>Blend Guardian's shared durations in, each kind compared and merged in one step under the lock, so a turn that
+    /// finishes meanwhile (<see cref="RecordCompletion"/>) is never written over by a merge computed from the sample before it.
+    /// A kind this PC hasn't learned is adopted whole; one Guardian has more evidence for merges, weighted by count. Saved once.
+    /// The kinds that changed.</summary>
+    public IReadOnlyList<TaskKind> BlendShared(IReadOnlyDictionary<TaskKind, DurationSample> shared)
+    {
+        var changed = new List<TaskKind>();
+        lock (_lock)
+        {
+            foreach (var (kind, entry) in shared)
+            {
+                if (entry.Count <= 0) continue;
+                var local = _samples.GetValueOrDefault(kind) ?? new DurationSample();
+                if (local.Count == 0)
+                {
+                    _samples[kind] = entry;
+                    changed.Add(kind);
+                }
+                else if (entry.Count > local.Count)
+                {
+                    var total = (double)(local.Count + entry.Count);
+                    _samples[kind] = new DurationSample(
+                        Math.Max(local.Count, 1) + entry.Count,
+                        (local.MeanSeconds * local.Count + entry.MeanSeconds * entry.Count) / total,
+                        (local.MeanScope * local.Count + entry.MeanScope * entry.Count) / total);
+                    changed.Add(kind);
+                }
+            }
+        }
+        if (changed.Count > 0) Save();
+        return changed;
+    }
+
     /// <summary>A new turn: classify, scope, and open planning.</summary>
     public TurnPhaseState Begin(string prompt, DateTimeOffset at, int projectFiles = 0)
     {

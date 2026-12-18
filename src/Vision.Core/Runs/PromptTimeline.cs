@@ -399,14 +399,21 @@ public static class PromptTimeline
 
 /// <summary>The timeline files: <c>&lt;directory&gt;\&lt;chatId&gt;.json</c> = <c>{schema, chatID, prompts}</c>. Written
 /// atomically; a file that can't be read is set aside (renamed <c>.unreadable-&lt;time&gt;.json</c>), never overwritten.</summary>
-public sealed class PromptTimelineStore
+public sealed partial class PromptTimelineStore
 {
     public const string Schema = "vision.prompts/1";
     public const string FolderName = "prompt-timeline";
 
     private readonly Lock _lock = new();
 
-    public PromptTimelineStore(string directory) => Folder = directory;
+    public PromptTimelineStore(string directory)
+    {
+        Folder = directory;
+        // Another store on this folder in this process (a relaunched host) writes what it gathered first, so this one reads
+        // the timelines as they are (PromptTimelineStore.Writes.cs).
+        FlushOthersOn(directory);
+        Register();
+    }
 
     public string Folder { get; }
 
@@ -419,11 +426,15 @@ public sealed class PromptTimelineStore
         return cleaned.Length == 0 ? "_" : cleaned;
     }
 
-    /// <summary>The chat's records, oldest first; null when it has no timeline file yet (backfill it).</summary>
+    /// <summary>The chat's records, oldest first; null when it has no timeline file yet (backfill it). Changes still waiting to
+    /// be written are what it reads. A file that isn't a timeline is moved aside (never written over); one that can't be moved
+    /// keeps the chat's timeline from being saved at all this session.</summary>
     public List<PromptRecord>? Load(string chatId)
     {
         lock (_lock)
         {
+            var key = SafeName(chatId);
+            if (_pending.TryGetValue(key, out var waiting)) return waiting.Records.Select(r => r.Clone()).OrderBy(r => r.At).ToList();
             var path = FilePath(chatId);
             string text;
             try
@@ -435,44 +446,47 @@ public sealed class PromptTimelineStore
             {
                 return null;
             }
+            // What is there already counts as the last write: a big timeline gathers its changes longer from the start.
+            _lastWrittenBytes.TryAdd(key, Encoding.UTF8.GetByteCount(text));
             if (Decode(text) is { } records) return records.OrderBy(r => r.At).ToList();
-            try
-            {
-                var aside = Path.Combine(Folder, $"{SafeName(chatId)}.unreadable-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.json");
-                File.Move(path, aside);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // Left where it is; the next save would replace it, so keep that from happening by returning an empty list
-                // the caller backfills — the transcript still holds every prompt.
-            }
+            SetAside(key, path);
             return null;
         }
     }
 
+    /// <summary>Keep the chat's records: written <see cref="WriteDelay"/> later (longer for a big timeline), off this thread,
+    /// the newest snapshot replacing any older one still waiting. <see cref="Flush(string)"/> writes at once.</summary>
     public void Save(string chatId, IEnumerable<PromptRecord> records)
     {
+        TimeSpan? delay;
+        var key = SafeName(chatId);
         lock (_lock)
         {
-            try
-            {
-                System.IO.Directory.CreateDirectory(Folder);
-                var path = FilePath(chatId);
-                var temp = path + ".tmp";
-                File.WriteAllText(temp, Encode(chatId, PromptTimeline.Capped(records)));
-                File.Move(temp, path, overwrite: true);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // The records stay in memory; the next change tries again.
-            }
+            // An unreadable file that couldn't be moved aside is never written over.
+            if (_unwritable.Contains(key)) return;
+            _pending[key] = (chatId, PromptTimeline.Capped(records.Select(r => r.Clone())));
+            delay = _queued.Add(key) ? GatherDelayLocked(key) : null;
         }
+        if (delay is not { } wait) return;
+        if (wait <= TimeSpan.Zero) WritePending(key);
+        else _ = Task.Delay(wait).ContinueWith(_ => WritePending(key), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     public void Delete(string chatId)
     {
+        var key = SafeName(chatId);
+        long generation;
         lock (_lock)
         {
+            // What was waiting goes too, and a write already under way can't bring the file back.
+            _pending.Remove(key);
+            _queued.Remove(key);
+            _lastWrittenBytes.Remove(key);
+            generation = NextGenerationLocked(key);
+        }
+        lock (_writeLock)
+        {
+            _writtenGeneration[key] = generation;
             try
             {
                 File.Delete(FilePath(chatId));
@@ -514,16 +528,17 @@ public sealed class PromptTimelineStore
         return settled;
     }
 
-    /// <summary>Every chat that has a timeline file.</summary>
+    /// <summary>Every chat that has a timeline file (or one waiting to be written).</summary>
     public IReadOnlyList<string> ChatIds()
     {
         lock (_lock)
         {
-            if (!System.IO.Directory.Exists(Folder)) return [];
+            var waiting = _pending.Keys.ToList();
+            if (!System.IO.Directory.Exists(Folder)) return waiting;
             return System.IO.Directory.EnumerateFiles(Folder, "*.json")
                 .Select(Path.GetFileName).OfType<string>()
                 .Where(n => !n.Contains(".unreadable-", StringComparison.Ordinal))
-                .Select(n => n[..^5]).ToList();
+                .Select(n => n[..^5]).Concat(waiting).Distinct(StringComparer.Ordinal).ToList();
         }
     }
 

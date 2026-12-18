@@ -175,10 +175,12 @@ public sealed class ActiveAgentsPanel : UserControl
             if (changed)
             {
                 parts.Title.Text = agent.Title;
-                parts.Subtitle.Text = Subtitle(agent);
-                parts.Subtitle.Visibility = parts.Subtitle.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                 parts.Row.ToolTip = Tooltip(agent);
             }
+            // The subtitle too: "no activity for N min" counts up while a turn stays quiet.
+            parts.Subtitle.Text = Subtitle(agent, now);
+            parts.Subtitle.Visibility = parts.Subtitle.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            parts.Subtitle.SetResourceReference(TextBlock.ForegroundProperty, SubtitleBrush(agent));
             parts.Elapsed.Text = Elapsed(agent, now);
         }
     }
@@ -264,7 +266,7 @@ public sealed class ActiveAgentsPanel : UserControl
         var lines = new StackPanel();
         var title = Ui.Text(agent.Title, 12, wrap: false);
         lines.Children.Add(title);
-        var subtitle = Ui.Text(Subtitle(agent), 10.5, brushKey: agent.NeedsAttention ? "SystemFillColorCautionBrush" : "TextFillColorTertiaryBrush", wrap: false);
+        var subtitle = Ui.Text(Subtitle(agent, now), 10.5, brushKey: SubtitleBrush(agent), wrap: false);
         subtitle.Visibility = subtitle.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         lines.Children.Add(subtitle);
         Grid.SetColumn(lines, 1);
@@ -312,9 +314,13 @@ public sealed class ActiveAgentsPanel : UserControl
         return row;
     }
 
-    /// <summary>"glm-4.6 · Execution · Running edit_file".</summary>
-    private static string Subtitle(ActiveAgent agent) =>
-        string.Join(" · ", new[] { agent.Model, agent.Phase }.Where(p => !string.IsNullOrEmpty(p)));
+    /// <summary>"glm-4.6 · Execution · Running edit_file", and "no activity for 3 min" once the turn has gone quiet.</summary>
+    private static string Subtitle(ActiveAgent agent, DateTimeOffset now) =>
+        string.Join(" · ", new[] { agent.Model, agent.Phase, agent.Inactivity(now) }.Where(p => !string.IsNullOrEmpty(p)));
+
+    /// <summary>The caution colour while it waits for an answer or has gone quiet.</summary>
+    private static string SubtitleBrush(ActiveAgent agent) =>
+        agent.NeedsAttention || agent.QuietSince is not null ? "SystemFillColorCautionBrush" : "TextFillColorTertiaryBrush";
 
     private static string Tooltip(ActiveAgent agent) =>
         string.Join("\n", new[] { agent.Title, agent.Detail, "Click to open the chat" }.Where(l => l is not null));

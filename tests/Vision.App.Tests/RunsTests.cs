@@ -116,7 +116,8 @@ public sealed class RunsTests : IDisposable
         Assert.Equal("Completed with results", phase.Headline);
         Assert.Equal(record.TurnId, phase.TurnId);
 
-        // On disk, in the Mac's format, and the ETA cache beside it.
+        // On disk, in the Mac's format, and the ETA cache beside it (written a moment later, or at once on a flush).
+        host.PromptStore.Flush(chat.Id);
         var file = JsonNode.Parse(File.ReadAllText(host.PromptStore.FilePath(chat.Id)))!;
         Assert.Equal("vision.prompts/1", (string)file["schema"]!);
         Assert.Equal("completed", (string)file["prompts"]![0]!["outcome"]!);
@@ -227,6 +228,7 @@ public sealed class RunsTests : IDisposable
         var all = second.AllPromptRecords();
         Assert.Equal([("Ship 1.0", PromptSource.Goal, PromptOutcome.Completed), ("Thanks", PromptSource.Typed, PromptOutcome.Unknown)],
             all.Where(r => r.ChatId == id).Select(r => (r.Text, r.Source, r.Outcome)));
+        second.PromptStore.Flush(id); // written a moment later, or at once on a flush
         Assert.True(File.Exists(second.PromptStore.FilePath(id)));
         second.StopAll();
     });
@@ -328,6 +330,7 @@ public sealed class RunsTests : IDisposable
         var only = host.AddToTasks(chat.Id, "", attachments: [PastedText.Attachment("a\nb\nc")])!;
         Assert.Equal("📎 Pasted text", only.Title);
         // On disk with the task, so a relaunch keeps it.
+        host.Queue.Flush();
         Assert.Contains("\"kind\": \"pasted\"", File.ReadAllText(Path.Combine(_dir, "task-queue.json")));
 
         gate.SetResult();

@@ -896,7 +896,8 @@ public sealed partial class AgentHost
         {
             return null;
         }
-        if (profile is null) return null;
+        // The chat was deleted while the server was asked: nothing to move.
+        if (profile is null || !IsLive(sessionId)) return null;
         var current = _retryRoute.TryGetValue(sessionId, out var moved) ? ProfileKey(moved)
             : _engineKeys.TryGetValue(sessionId, out var key) ? key.Profile : null;
         if (ProfileKey(profile) == current) return null;

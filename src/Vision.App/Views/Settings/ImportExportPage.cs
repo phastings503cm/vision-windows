@@ -95,6 +95,8 @@ public sealed class ImportExportPage : UserControl
         {
             // Every chat's last changes are on disk first (the log gathers them for a moment before writing).
             _model.Host.Log.Flush(wait: true);
+            // Changes gathered for a moment (the task list, the Prompts timelines) go in the backup too.
+            _model.Host.FlushGatheredWrites();
             var manifest = BackupExport.ExportEverything(dialog.FolderName);
             var folder = manifest.ZippedPath is { } zip ? Path.GetDirectoryName(zip)! : dialog.FolderName;
             var sections = string.Join("\n", manifest.Sections.Where(s => s.Files > 0)
@@ -185,6 +187,8 @@ public sealed class ImportExportPage : UserControl
         {
             // What the log is still gathering is written before the restore compares files with the backup's.
             _model.Host.Log.Flush(wait: true);
+            // What was gathered for a moment lands first, so it can't write over what the backup brings in a moment later.
+            _model.Host.FlushGatheredWrites();
             var report = BackupImport.Restore(pick.FileName, wanted);
             _model.Host.ReloadAfterRestore();
             _model.RefreshAll();

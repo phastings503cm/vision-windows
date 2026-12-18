@@ -120,6 +120,8 @@ public sealed partial class AgentHost : ObservableObject
         }
         RefreshDrafts();
         InitQueue();
+        // Saves that don't land are said in the banner, and chats that couldn't be read are named (AgentHost.SaveFailures.cs).
+        WatchSaves();
         // Run control: follow every chat's runs, and settle what the last launch left (AgentHost.RunControl.cs).
         InitRunControl();
         // Use worktree's waiting first messages, the chat archive, and worktree chats' status (AgentHost.AutoWorktree.cs).
@@ -265,7 +267,7 @@ public sealed partial class AgentHost : ObservableObject
         _browserChats.Remove(id);
         ChatProcesses.Forget(id);
         // The servers and watchers it started go with it.
-        StopChatProcesses(id);
+        var stoppedProcesses = StopChatProcesses(id);
         _vaultGrants.Remove(id);
         _autoContinuations.Remove(id);
         _agentQueuedCount.Remove(id);
@@ -287,6 +289,9 @@ public sealed partial class AgentHost : ObservableObject
         _pendingShield.Remove(id);
         ForgetOpened(id);
         ForgetPowerState(id);
+        // The rest of what the host keeps per chat (AgentHost.ForgetChat.cs).
+        ForgetLeftoverChatState(id);
+        LogChatDeleted(id, stoppedProcesses);
         if (Session(id) is { } vm) Sessions.Remove(vm);
         // A chat without a project takes its scratch folder with it, to the Recycle Bin: its task list, which worked in the
         // chat (and so in that folder), has just gone too.
@@ -1269,6 +1274,7 @@ public sealed partial class AgentHost : ObservableObject
 
     private void ReportFailure(SessionVM vm, string message)
     {
+        DiagnosticLog.Error(DiagnosticCategory.Session, $"chat {vm.Id}: turn failed: {message}");
         _failedRuns.Add(vm.Id);
         vm.EndStreaming();
         vm.Note(message, MessageRole.Error);
@@ -1538,6 +1544,8 @@ public sealed partial class AgentHost : ObservableObject
     private void Apply(EngineEvent evt, string sessionId)
     {
         if (Session(sessionId) is not { } vm) return;
+        // Every event is a sign of life: the working row's "model quiet for…" counts from the last one (SessionVM.Health.cs).
+        vm.NoteProgress();
         switch (evt)
         {
             case EngineEvent.TextDelta d:
@@ -1560,6 +1568,8 @@ public sealed partial class AgentHost : ObservableObject
                 vm.DropStreaming();
                 vm.ClearReasoning();
                 vm.Retry = new RetryState(retrying.Attempt, retrying.Reason, DateTimeOffset.Now + retrying.Delay);
+                DiagnosticLog.Notice(DiagnosticCategory.Network,
+                    $"chat {sessionId}: model call retrying (attempt {retrying.Attempt}, in {(long)Math.Ceiling(retrying.Delay.TotalSeconds)}s): {retrying.Reason}");
                 if (retrying.Attempt == 1)
                 {
                     var text = $"⚠️ The model didn't answer ({retrying.Reason}). Retrying automatically until it's available — press Stop to give up.";
@@ -1949,6 +1959,8 @@ public sealed partial class AgentHost : ObservableObject
         WaitForSteerWrites();
         // Every chat's last changes reach the disk before the app goes (they are otherwise gathered for a moment first).
         Log.Flush(wait: true);
+        // The task list's and the Prompts timelines' last changes, gathered for a moment, reach the disk before the app goes.
+        FlushGatheredWrites();
     }
 
     private bool _shuttingDown;

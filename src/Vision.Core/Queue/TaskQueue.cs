@@ -11,7 +11,7 @@ namespace Vision.Core;
 // line to the task's log so the whole run can be read afterwards.
 
 /// <summary>A persistent, ordered, thread-safe queue of tasks.</summary>
-public sealed class TaskQueue
+public sealed partial class TaskQueue
 {
     /// <summary>The queue's file name under <see cref="AppPaths.Root"/>.</summary>
     public const string FileName = "task-queue.json";
@@ -40,7 +40,12 @@ public sealed class TaskQueue
     {
         FilePath = filePath;
         Clock = clock ?? TimeProvider.System;
-        if (filePath is not null) Load(filePath);
+        if (filePath is null) return;
+        // Another queue on this file in this process (a relaunched host, an upgrade's look at it) writes what it gathered
+        // first, so this one reads the queue as it is (TaskQueue.Writes.cs).
+        FlushOthersOn(filePath);
+        Load(filePath);
+        Register();
     }
 
     /// <summary>Where the queue is saved; null for an in-memory queue.</summary>
@@ -457,8 +462,7 @@ public sealed class TaskQueue
     private T Mutate<T>(Func<T> body)
     {
         var publish = false;
-        string? json = null;
-        long version = 0;
+        var schedule = false;
         try
         {
             lock (_lock)
@@ -474,8 +478,12 @@ public sealed class TaskQueue
                     {
                         _dirty = false;
                         publish = true;
-                        version = ++_version;
-                        if (FilePath is not null && !_readOnly) json = TaskQueueFile.Encode(_tasks);
+                        // Saved about half a second later, off this thread, with whatever else changed meanwhile.
+                        if (FilePath is not null && !_readOnly)
+                        {
+                            schedule = !_writeArmed;
+                            _writeArmed = true;
+                        }
                     }
                 }
             }
@@ -484,35 +492,13 @@ public sealed class TaskQueue
         {
             if (publish)
             {
-                if (json is not null) Write(json, version);
+                if (schedule) ScheduleWrite();
                 Changed?.Invoke();
             }
         }
     }
 
     // MARK: - Persistence
-
-    /// <summary>Write one serialized version, unless a newer one already landed (two threads can leave
-    /// the lock in either order).</summary>
-    private void Write(string json, long version)
-    {
-        lock (_writeLock)
-        {
-            if (version <= _writtenVersion || FilePath is null) return;
-            try
-            {
-                if (Path.GetDirectoryName(Path.GetFullPath(FilePath)) is { } dir) Directory.CreateDirectory(dir);
-                var temp = FilePath + ".tmp";
-                File.WriteAllText(temp, json, TextUtil.Utf8NoBom);
-                File.Move(temp, FilePath, overwrite: true);
-                _writtenVersion = version;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Non-fatal; the in-memory queue keeps working for this session.
-            }
-        }
-    }
 
     private void Load(string path)
     {
@@ -571,6 +557,7 @@ public sealed class TaskQueue
             return;
         }
         UnreadableFilePath = aside;
+        DiagnosticLog.Notice(DiagnosticCategory.Persistence, $"unreadable {Path.GetFileName(path)} set aside as {Path.GetFileName(aside)}");
         LoadProblem = $"The task queue file couldn't be read, so the queue starts empty. The old file was kept as {Path.GetFileName(aside)}.";
     }
 }

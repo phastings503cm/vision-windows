@@ -49,6 +49,7 @@ public sealed class RunActivityTests
         var plain = queue.Add("Write tests", "all of them", chatId: "c1");
         Assert.Equal("/goal Ship it\nsoon", prompt.PromptText);  // sent exactly as written
         Assert.Equal("Write tests\n\nall of them", plain.PromptText);
+        queue.Flush();
         Assert.Contains("\"asPrompt\": true", File.ReadAllText(path));
         var back = new TaskQueue(path);
         Assert.True(back.Find(prompt.Id)!.AsPrompt);

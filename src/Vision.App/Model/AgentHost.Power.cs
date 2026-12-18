@@ -27,7 +27,7 @@ public sealed partial class AgentHost
     private bool _checkpointsPruned;
 
     /// <summary>checkpoints\ in the data folder.</summary>
-    public CheckpointStore Checkpoints => _checkpointStore ??= new CheckpointStore(Path.Combine(DataFolder, CheckpointStore.FolderName));
+    public CheckpointStore Checkpoints => _checkpointStore ??= WatchCheckpointSaves(new CheckpointStore(Path.Combine(DataFolder, CheckpointStore.FolderName)));
 
     /// <summary>Raised when a chat's checkpoints change (one was added or rewound) — the Rewind window listens.</summary>
     public event Action<string>? CheckpointsChanged;

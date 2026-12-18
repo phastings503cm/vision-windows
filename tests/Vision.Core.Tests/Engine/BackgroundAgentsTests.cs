@@ -246,4 +246,79 @@ public sealed class BackgroundAgentsTests : IDisposable
         var sub = registry.Removing(AgentTool.ToolName, AgentStatusTool.ToolName, AgentStopTool.ToolName, QueueAddTool.ToolName);
         Assert.Equal(["echo"], sub.Names);
     }
+
+    // MARK: Bounded (Vision for macOS 0.23: testOnlyTheNewestFinishedJobsAreKeptButNoneTheAgentHasntSeen and the two after it)
+
+    [Fact]
+    public async Task OnlyTheNewestFinishedJobsAreKeptButNoneTheAgentHasntSeen()
+    {
+        var pool = new BackgroundAgents(maxConcurrent: 500);
+        var total = BackgroundAgents.MaxFinishedKept + 10;
+        var ids = new List<string>();
+        for (var i = 0; i < total; i++)
+        {
+            var n = i;
+            var (job, error) = pool.Launch($"job {n}", _ => Task.FromResult((true, $"report {n}")));
+            Assert.Null(error);
+            Assert.True(SpinWait.SpinUntil(() => pool.Job(job!.Id)?.Status != BackgroundAgentStatus.Running, TimeSpan.FromSeconds(5)));
+            ids.Add(job!.Id);
+        }
+        // Nothing handed to the main agent yet: every finished job is still waiting to be announced, so none goes.
+        Assert.Equal(total, pool.All.Count);
+        Assert.Equal(total, pool.TakeUnreported().Count);
+        // Once seen, the oldest go as the next one finishes.
+        var (last, _) = pool.Launch("last", _ => Task.FromResult((true, "done")));
+        await pool.WaitAsync(last!.Id, TimeSpan.FromSeconds(5));
+        Assert.Equal(BackgroundAgents.MaxFinishedKept, pool.All.Count);
+        Assert.Null(pool.Job(ids[0])); // the oldest seen job went
+        Assert.NotNull(pool.Job(last.Id)); // the newest stays, still waiting to be announced
+        Assert.Equal([last.Id], pool.TakeUnreported().Select(j => j.Id));
+    }
+
+    [Fact]
+    public async Task AVeryLongReportIsCutWithANote()
+    {
+        var pool = new BackgroundAgents();
+        var longReport = new string('x', BackgroundAgents.MaxReportLength + 5_000);
+        var (job, _) = pool.Launch("verbose", _ => Task.FromResult((true, longReport)));
+        var done = await pool.WaitAsync(job!.Id, TimeSpan.FromSeconds(5));
+        var report = done?.Report ?? "";
+        Assert.EndsWith("[… report truncated]", report);
+        Assert.True(report.Length < BackgroundAgents.MaxReportLength + 100);
+        Assert.Equal("short", BackgroundAgents.Capped("short"));
+        // Never between the halves of a surrogate pair.
+        var emoji = new string('x', BackgroundAgents.MaxReportLength - 1) + "😀" + "tail";
+        Assert.False(char.IsHighSurrogate(BackgroundAgents.Capped(emoji)[BackgroundAgents.MaxReportLength - 1]));
+    }
+
+    [Fact]
+    public void TheChatsListIsBoundedLikeThePool()
+    {
+        static BackgroundAgentJob Job(int n, BackgroundAgentStatus status) =>
+            new($"bg-{n}", "j", DateTimeOffset.Now) { Status = status };
+        var finished = Enumerable.Range(0, BackgroundAgents.MaxFinishedKept + 5).Select(n => Job(n, BackgroundAgentStatus.Done));
+        var list = new[] { Job(999, BackgroundAgentStatus.Running) }.Concat(finished).ToList();
+        var trimmed = BackgroundAgents.TrimmedForDisplay(list);
+        Assert.Equal(BackgroundAgents.MaxFinishedKept + 1, trimmed.Count);
+        Assert.Equal("bg-999", trimmed[0].Id); // a running job always stays
+        Assert.DoesNotContain(trimmed, j => j.Id == "bg-0"); // the oldest finished ones go
+        Assert.Contains(trimmed, j => j.Id == $"bg-{BackgroundAgents.MaxFinishedKept + 4}");
+        // A short list is left as it is.
+        var few = list.Take(3).ToList();
+        Assert.Same(few, BackgroundAgents.TrimmedForDisplay(few));
+    }
+
+    [Fact]
+    public void StoppedJobsAreNeverWaitingSoTheyGoFirst()
+    {
+        var pool = new BackgroundAgents(maxConcurrent: 500);
+        var gate = new TaskCompletionSource<(bool, string)>();
+        var started = Enumerable.Range(0, BackgroundAgents.MaxFinishedKept + 5)
+            .Select(n => pool.Launch($"job {n}", ct => gate.Task.WaitAsync(ct)).Job!).ToList();
+        pool.StopAll();
+        Assert.False(pool.HasUnreported);
+        Assert.Equal(BackgroundAgents.MaxFinishedKept, pool.All.Count);
+        Assert.Null(pool.Job(started[0].Id));
+        Assert.NotNull(pool.Job(started[^1].Id));
+    }
 }

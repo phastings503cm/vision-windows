@@ -590,6 +590,7 @@ public partial class MainWindow : Window
         var banner = Model.Host.Banner;
         BannerCard.Visibility = banner is null ? Visibility.Collapsed : Visibility.Visible;
         BannerText.Text = banner ?? "";
+        BannerText.ToolTip = banner; // a long one is cut at three lines
         BannerSetupButton.Visibility = !Model.Config.IsConfigured ? Visibility.Visible : Visibility.Collapsed;
         BannerAwsButton.Visibility = Model.Host.AwsSignInProfile is not null ? Visibility.Visible : Visibility.Collapsed;
         BannerAwsButton.IsEnabled = !_signingInToAws;

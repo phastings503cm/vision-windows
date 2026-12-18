@@ -23,6 +23,19 @@ public static class ImageThumbnails
     private static readonly Dictionary<(string Path, int Edge), LinkedListNode<((string Path, int Edge) Key, BitmapSource Image)>> Cache = new();
     private static readonly LinkedList<((string Path, int Edge) Key, BitmapSource Image)> Recent = new();
 
+    /// <summary>Forget every decoded preview (memory is tight; one on screen keeps its picture, and is decoded again when it is
+    /// next drawn). Returns how many went.</summary>
+    public static int Clear()
+    {
+        lock (CacheLock)
+        {
+            var count = Cache.Count;
+            Cache.Clear();
+            Recent.Clear();
+            return count;
+        }
+    }
+
     /// <summary>A frozen preview of an encoded picture, its longer side at most <paramref name="maxEdge"/>; null when it
     /// isn't a picture.</summary>
     public static BitmapSource? Decode(byte[] data, int maxEdge)

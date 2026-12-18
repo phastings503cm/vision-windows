@@ -19,12 +19,11 @@ public sealed partial class AgentHost
     {
         try
         {
-            var folder = PromptStore.Folder;
-            if (!Directory.Exists(folder)) return 0;
+            // Every timeline file, and the timelines still waiting to be written (a new chat's first prompt, a moment ago).
             var total = 0;
-            foreach (var file in Directory.GetFiles(folder, "*.json"))
+            foreach (var id in PromptStore.ChatIds())
             {
-                var records = PromptStore.Load(Path.GetFileNameWithoutExtension(file));
+                var records = PromptStore.Load(id);
                 total += records?.Count ?? 0;
             }
             return total;
@@ -61,16 +60,13 @@ public sealed partial class AgentHost
         }
         try
         {
-            var folder = PromptStore.Folder;
-            if (Directory.Exists(folder))
+            // Newest written first; a timeline still waiting to be written has no file yet and is the newest of all.
+            DateTime Written(string id) => File.Exists(PromptStore.FilePath(id)) ? File.GetLastWriteTimeUtc(PromptStore.FilePath(id)) : DateTime.MaxValue;
+            foreach (var id in PromptStore.ChatIds().OrderByDescending(Written))
             {
-                foreach (var file in Directory.GetFiles(folder, "*.json").OrderByDescending(f => File.GetLastWriteTimeUtc(f)))
-                {
-                    var id = Path.GetFileNameWithoutExtension(file);
-                    if (id == PromptTimelineStore.SafeName(sessionId)) continue;
-                    if (PromptStore.Load(id) is not { } records) continue;
-                    Take(records.AsEnumerable().Reverse());
-                }
+                if (id == PromptTimelineStore.SafeName(sessionId)) continue;
+                if (PromptStore.Load(id) is not { } records) continue;
+                Take(records.AsEnumerable().Reverse());
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)

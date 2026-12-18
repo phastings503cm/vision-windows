@@ -27,27 +27,35 @@ internal static class TaskQueueFile
 
     public static string Encode(IEnumerable<QueueTask> tasks) => JsonSerializer.Serialize(new StoredQueue
     {
-        Tasks = tasks.Select(t => new StoredTask
-        {
-            Id = t.Id,
-            Title = t.Title,
-            Details = t.Details,
-            Status = t.Status.RawValue(),
-            EnteredAt = t.EnteredAt,
-            StartedAt = t.StartedAt,
-            FinishedAt = t.FinishedAt,
-            Rounds = t.Rounds,
-            PromptTokens = t.PromptTokens,
-            CompletionTokens = t.CompletionTokens,
-            SessionId = t.SessionId,
-            Cwd = t.Cwd,
-            AsPrompt = t.AsPrompt ? true : null,
-            Attachments = t.Attachments.Count == 0 ? null
-                : t.Attachments.Select(a => new StoredAttachment { Kind = a.Kind, Name = a.Name, File = a.File }).ToList<StoredAttachment?>(),
-            Log = JsonSerializer.SerializeToElement(
-                t.Log.Select(l => new StoredLine { Id = l.Id, At = l.At, Kind = l.Kind.RawValue(), Text = l.Text }).ToList(), Json),
-        }).ToList<StoredTask?>(),
+        Tasks = tasks.Select(Stored).ToList<StoredTask?>(),
     }, Json);
+
+    /// <summary>One task as one line of JSON (the history file beside the queue: one finished task per line, in the same shape
+    /// as a task in the queue file).</summary>
+    public static string EncodeOne(QueueTask task) => JsonSerializer.Serialize(Stored(task), Line);
+
+    private static readonly JsonSerializerOptions Line = new(Json) { WriteIndented = false };
+
+    private static StoredTask Stored(QueueTask t) => new()
+    {
+        Id = t.Id,
+        Title = t.Title,
+        Details = t.Details,
+        Status = t.Status.RawValue(),
+        EnteredAt = t.EnteredAt,
+        StartedAt = t.StartedAt,
+        FinishedAt = t.FinishedAt,
+        Rounds = t.Rounds,
+        PromptTokens = t.PromptTokens,
+        CompletionTokens = t.CompletionTokens,
+        SessionId = t.SessionId,
+        Cwd = t.Cwd,
+        AsPrompt = t.AsPrompt ? true : null,
+        Attachments = t.Attachments.Count == 0 ? null
+            : t.Attachments.Select(a => new StoredAttachment { Kind = a.Kind, Name = a.Name, File = a.File }).ToList<StoredAttachment?>(),
+        Log = JsonSerializer.SerializeToElement(
+            t.Log.Select(l => new StoredLine { Id = l.Id, At = l.At, Kind = l.Kind.RawValue(), Text = l.Text }).ToList(), Json),
+    };
 
     /// <summary>The tasks in <paramref name="json"/>; <paramref name="now"/> stands in for a missing
     /// entry date. Throws <see cref="JsonException"/> when the file can't be used.</summary>

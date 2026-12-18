@@ -29,6 +29,15 @@ public sealed class BackgroundAgents
     /// <summary>How many may run at once — a local model server has finite throughput.</summary>
     public int MaxConcurrent { get; }
 
+    /// <summary>How many finished jobs a pool remembers. An orchestrating chat that runs for hours can start hundreds; past
+    /// this, the oldest ones the main agent has already been given go (their reports are in its transcript).</summary>
+    public const int MaxFinishedKept = 50;
+    /// <summary>The longest report a job keeps, in characters. The notice the main agent gets clips at 6,000 anyway; the rest
+    /// is kept for agent_status with an id, within reason.</summary>
+    public const int MaxReportLength = 20_000;
+    /// <summary>What a report cut to <see cref="MaxReportLength"/> ends with.</summary>
+    public const string TruncatedNote = "\n[… report truncated]";
+
     /// <summary>Raised (on any thread) whenever a job starts, finishes or is stopped.</summary>
     public event Action<BackgroundAgentJob>? Changed;
 
@@ -187,12 +196,53 @@ public sealed class BackgroundAgents
         lock (_lock)
         {
             if (_jobs.GetValueOrDefault(id) is not { Status: BackgroundAgentStatus.Running } current) return;
-            job = current with { Status = status, FinishedAt = DateTimeOffset.Now, Report = report };
+            job = current with { Status = status, FinishedAt = DateTimeOffset.Now, Report = Capped(report) };
             _jobs[id] = job;
             if (_cancellers.Remove(id, out var cts)) cts.Dispose();
             if (status != BackgroundAgentStatus.Stopped) _unreported.Add(id);
+            PruneFinishedLocked();
         }
         Listeners.Raise(Changed, job);
+    }
+
+    /// <summary>A report cut to <see cref="MaxReportLength"/> characters, saying so at the end (never between the two halves
+    /// of a surrogate pair).</summary>
+    public static string Capped(string report)
+    {
+        if (report.Length <= MaxReportLength) return report;
+        var length = MaxReportLength;
+        if (char.IsHighSurrogate(report[length - 1])) length--;
+        return report[..length] + TruncatedNote;
+    }
+
+    /// <summary>Forget the oldest finished jobs beyond <see cref="MaxFinishedKept"/>, but never one still waiting to be given
+    /// to the main agent. The caller holds the lock.</summary>
+    private void PruneFinishedLocked()
+    {
+        var finished = _order.Where(id => _jobs[id].Status != BackgroundAgentStatus.Running).ToList();
+        var excess = finished.Count - MaxFinishedKept;
+        if (excess <= 0) return;
+        var dropped = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in finished)
+        {
+            if (excess == 0) break;
+            if (_unreported.Contains(id)) continue;
+            dropped.Add(id);
+            excess--;
+        }
+        if (dropped.Count == 0) return;
+        _order.RemoveAll(dropped.Contains);
+        foreach (var id in dropped) _jobs.Remove(id);
+    }
+
+    /// <summary>The jobs a chat shows (its background agents bar), bounded like the pool: every running job, and the newest
+    /// <see cref="MaxFinishedKept"/> finished ones, in their order.</summary>
+    public static IReadOnlyList<BackgroundAgentJob> TrimmedForDisplay(IReadOnlyList<BackgroundAgentJob> jobs)
+    {
+        var finished = jobs.Where(j => j.Status != BackgroundAgentStatus.Running).ToList();
+        if (finished.Count <= MaxFinishedKept) return jobs;
+        var dropped = finished.Take(finished.Count - MaxFinishedKept).Select(j => j.Id).ToHashSet(StringComparer.Ordinal);
+        return jobs.Where(j => !dropped.Contains(j.Id)).ToList();
     }
 
     /// <summary>The automatic message the main agent gets when jobs finish.</summary>

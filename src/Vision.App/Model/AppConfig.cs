@@ -327,7 +327,11 @@ public sealed partial class AppConfig : ObservableObject
         if (key is not null) SetApiKey(key, copy);
         if (old is not null && old.RouteId != copy.RouteId)
         {
-            lock (_keyLock) _keyCache.Remove(old.RouteId);
+            lock (_keyLock)
+            {
+                _keyCache.Remove(old.RouteId);
+                ForgetSecretFailureLocked(SecretStore.ProviderTarget(old.RouteId));
+            }
             try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
         }
         if (wasPrimary) ActiveRoute = copy.RouteId;
@@ -352,6 +356,12 @@ public sealed partial class AppConfig : ObservableObject
     {
         var existing = Providers.FirstOrDefault(p => p.RouteId == provider.RouteId);
         if (existing is not null) Providers.Remove(existing);
+        // Its key goes with it (Settings › Models deletes the saved one), and so does a read of it that failed.
+        lock (_keyLock)
+        {
+            _keyCache.Remove(provider.RouteId);
+            ForgetSecretFailureLocked(SecretStore.ProviderTarget(provider.RouteId));
+        }
         if (ActiveRoute == provider.RouteId) ActiveRoute = Providers.FirstOrDefault(p => p.IsEnabled)?.RouteId;
         OnPropertyChanged(nameof(ActiveProvider));
     }
@@ -446,7 +456,11 @@ public sealed partial class AppConfig : ObservableObject
 
     public void SetApiKey(string key, ProviderProfile provider)
     {
-        lock (_keyLock) _keyCache[provider.RouteId] = key;
+        lock (_keyLock)
+        {
+            _keyCache[provider.RouteId] = key;
+            ForgetSecretFailureLocked(SecretStore.ProviderTarget(provider.RouteId));
+        }
         try
         {
             SecretStore.Write(SecretStore.ProviderTarget(provider.RouteId), key);
@@ -464,14 +478,10 @@ public sealed partial class AppConfig : ObservableObject
         {
             if (_keyCache.TryGetValue(provider.RouteId, out var cached)) return cached;
         }
-        string key;
-        try
+        // A read that failed is never kept for the session: it is remembered briefly, then asked again (AppConfig.Health.cs).
+        if (ReadSecretRemembered(SecretStore.ProviderTarget(provider.RouteId)) is not { } key)
         {
-            key = SecretStore.Read(SecretStore.ProviderTarget(provider.RouteId)) ?? "";
-        }
-        catch (Exception)
-        {
-            key = "";
+            lock (_keyLock) return _keyCache.GetValueOrDefault(provider.RouteId, "");
         }
         lock (_keyLock) return _keyCache.TryAdd(provider.RouteId, key) ? key : _keyCache[provider.RouteId];
     }
@@ -489,7 +499,11 @@ public sealed partial class AppConfig : ObservableObject
         if (index >= 0) SwapperConnections[index] = copy; else SwapperConnections.Add(copy);
         if (secret is not null)
         {
-            lock (_keyLock) _swapperSecrets[copy.Id] = secret;
+            lock (_keyLock)
+            {
+                _swapperSecrets[copy.Id] = secret;
+                ForgetSecretFailureLocked(copy.SecretTarget);
+            }
             try
             {
                 SecretStore.Write(copy.SecretTarget, secret, copy.Username);
@@ -506,7 +520,11 @@ public sealed partial class AppConfig : ObservableObject
     {
         if (SwapperConnections.FirstOrDefault(c => c.Id == id) is not { } existing) return;
         SwapperConnections.Remove(existing);
-        lock (_keyLock) _swapperSecrets.Remove(id);
+        lock (_keyLock)
+        {
+            _swapperSecrets.Remove(id);
+            ForgetSecretFailureLocked(existing.SecretTarget);
+        }
         try { SecretStore.Delete(existing.SecretTarget); } catch (Exception) { }
     }
 
@@ -517,14 +535,10 @@ public sealed partial class AppConfig : ObservableObject
         {
             if (_swapperSecrets.TryGetValue(connection.Id, out var cached)) return cached;
         }
-        string secret;
-        try
+        // A read that failed is never kept for the session (AppConfig.Health.cs).
+        if (ReadSecretRemembered(connection.SecretTarget) is not { } secret)
         {
-            secret = SecretStore.Read(connection.SecretTarget) ?? "";
-        }
-        catch (Exception)
-        {
-            secret = "";
+            lock (_keyLock) return _swapperSecrets.GetValueOrDefault(connection.Id, "");
         }
         lock (_keyLock) return _swapperSecrets.TryAdd(connection.Id, secret) ? secret : _swapperSecrets[connection.Id];
     }

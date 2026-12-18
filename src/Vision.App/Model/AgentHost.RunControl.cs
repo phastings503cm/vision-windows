@@ -429,7 +429,7 @@ public sealed partial class AgentHost
     /// chat works.</summary>
     internal static IReadOnlyList<ActiveAgentSource> ActiveAgentSources(IEnumerable<SessionVM> sessions, Func<SessionVM, string?> queueTask,
         Func<SessionVM, string?> model, Func<string, bool, DateTimeOffset?> runningSince, Func<string, bool> isAutomation,
-        DateTimeOffset watchingSince, TimeSpan slack)
+        DateTimeOffset watchingSince, TimeSpan slack, Func<DateTimeOffset>? now = null)
     {
         var sources = new List<ActiveAgentSource>();
         foreach (var vm in sessions)
@@ -458,6 +458,8 @@ public sealed partial class AgentHost
                     WaitingForPermission = waiting,
                     QueueTaskTitle = queueTask(vm),
                     IsAutomation = isAutomation(vm.Id),
+                    // Only once the quiet is long enough to mention, so the list changes when a chat crosses that line.
+                    QuietSince = vm.QuietFor(now?.Invoke() ?? DateTimeOffset.Now, SessionVM.InactiveAfter) is not null ? vm.LastProgressAt : null,
                 };
             }
             sources.Add(source);

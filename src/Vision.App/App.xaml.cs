@@ -74,6 +74,8 @@ public partial class App : Application
             return;
         }
         FontResolver.Apply(Resources);
+        // Failures, retries, sleep and wake and a window that stopped answering go to logs\vision-<date>.log in the data folder.
+        DiagnosticLog.Open(AppPaths.Logs);
         // Deleting a skill is recoverable, like everything else deleted from the app.
         SkillManager.RecycleBin = ShellIntegration.MoveToRecycleBin;
         PlainChat.RecycleBin = ShellIntegration.MoveToRecycleBin;
@@ -296,11 +298,15 @@ public partial class App : Application
             // Leaves each task list's "resume on launch" alone: quitting mid-list picks it back up. (It also writes every chat's
             // last changes, which the log otherwise gathers for a moment first.)
             Model?.Shutdown();
+            // Any other task list open in this process (an upgrade's look at it) writes what it gathered too.
+            TaskQueue.FlushAll();
             // Programs the agent started (game engines, dev servers) must not outlive the app that
             // owns their consoles.
             ProcessManager.Shared.StopAll();
             Model?.Config.SaveNow();
             Model?.Spark.Dispose();
+            // What the log was handed last reaches the disk.
+            DiagnosticLog.Close();
         }
         catch (Exception ex)
         {
@@ -347,6 +353,7 @@ public partial class App : Application
                 .AppendLine(exception.ToString())
                 .ToString();
             File.WriteAllText(path, text);
+            DiagnosticLog.Fault(DiagnosticCategory.Lifecycle, $"unexpected error ({source}): {exception.GetType().Name}; report saved as {Path.GetFileName(path)}");
             // Keep the folder from growing without bound.
             foreach (var old in new DirectoryInfo(directory).GetFiles("crash-*.txt").OrderByDescending(f => f.CreationTimeUtc).Skip(20))
                 old.Delete();

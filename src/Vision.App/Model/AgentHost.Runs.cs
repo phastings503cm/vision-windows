@@ -825,6 +825,8 @@ public sealed partial class AgentHost
                 QueuedTasks = waiting,
                 NextTaskTitle = Queue.NextTaskFor(vm.Id)?.Title,
                 PausedReason = ChatTasksPaused(vm.Id),
+                // Only once the quiet is long enough to mention ("no activity for N min").
+                QuietSince = vm.QuietFor(DateTimeOffset.Now, SessionVM.InactiveAfter) is not null ? vm.LastProgressAt : null,
             });
         }
         return RunActivity.Build(chats);

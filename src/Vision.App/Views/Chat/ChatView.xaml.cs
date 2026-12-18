@@ -1656,8 +1656,8 @@ public sealed partial class ThinkingFooter : ObservableObject
         }
         else if (session.Activity is { } activity) Headline = activity;
         else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
-            Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s";
-        else Headline = "Working…";
+            Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s" + session.QuietSuffix(DateTimeOffset.Now);
+        else Headline = "Working…" + session.QuietSuffix(DateTimeOffset.Now);
         var reasoning = session.Reasoning;
         Tail = reasoning.Length == 0 ? null : TextUtil.Suffix(reasoning, 400).Replace('\n', ' ').Trim();
     }
