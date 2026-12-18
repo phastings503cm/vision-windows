@@ -96,6 +96,8 @@ public sealed partial class AppModel : ObservableObject
         // The agent's file writes drive the editor's live reload.
         Host.OnFilesChanged = changes => Code.ApplyExternalChanges(changes);
         Code.ImageRequested += path => ImageRequested?.Invoke(path);
+        // The open project follows a chat into its first message's worktree; an archived chat's place goes to the next one.
+        InitWorktrees();
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
@@ -155,7 +157,8 @@ public sealed partial class AppModel : ObservableObject
 
     /// <summary>Adopt a folder as the project: it becomes the agent's working directory, the
     /// permission boundary, and the root of the file tree.</summary>
-    public void OpenProject(string path, bool activateSession = true)
+    /// <param name="remember">Put it in Open Recent (not a chat's worktree folder, which the project only follows).</param>
+    public void OpenProject(string path, bool activateSession = true, bool remember = true)
     {
         path = Path.GetFullPath(path);
         if (!Directory.Exists(path))
@@ -165,7 +168,7 @@ public sealed partial class AppModel : ObservableObject
             return;
         }
         Project = path;
-        Config.TouchProject(path);
+        if (remember) Config.TouchProject(path);
         Host.AdoptProject(path);
         Code.Open(path);
 
@@ -206,7 +209,8 @@ public sealed partial class AppModel : ObservableObject
         Host.EnsureContextProbe();
         // Following a chat into its project keeps both modes in step. (A chat without a project has none to follow; its
         // scratch folder is not a project.)
-        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd)) OpenProject(cwd, activateSession: false);
+        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd))
+            OpenProject(cwd, activateSession: false, remember: Host.WorktreeFor(session.Id) is null);
     }
 
     public SessionVM NewChat()
@@ -214,8 +218,10 @@ public sealed partial class AppModel : ObservableObject
         // A chat started in Code mode is a Code chat, so it takes that section's preset (which follows the default
         // unless Code mode has been given one of its own).
         var session = Mode == WorkspaceMode.Code
-            ? Host.NewSession(Project, Config.PresetFor(PresetSection.Code))
+            ? Host.NewSession(NewCodeChatFolder(), Config.PresetFor(PresetSection.Code))
             : Host.NewSession(Project);
+        // Only a Code mode chat is a code chat (one that Use worktree gives a worktree of its own).
+        Host.SetBucket(session, Mode == WorkspaceMode.Code && session.WorkspacePath is not null);
         Host.EnsureContextProbe();
         return session;
     }
@@ -243,7 +249,8 @@ public sealed partial class AppModel : ObservableObject
 
     public void StopSelected()
     {
-        if (SelectedSession is { Running: true } session) Host.StopSession(session.Id);
+        // A first message waiting on git for its worktree stops too (it comes back to the box once git is done).
+        if (SelectedSession is { } session && (session.Running || session.WorktreeSetup is WorktreeSetup.Creating)) Host.StopSession(session.Id);
     }
 
     public void StopAll() => Host.StopAll();

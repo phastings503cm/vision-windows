@@ -121,6 +121,7 @@ public partial class ChatView : UserControl
             if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) ScrollIfPinned();
         };
         InitRunControl();
+        InitWorktreeBar();
     }
 
     // MARK: - Session
@@ -151,6 +152,7 @@ public partial class ChatView : UserControl
 
     private void Attach()
     {
+        AttachWorktreeBar(_session);
         _thinking.Session = _session;
         _phase.Session = _session;
         _files.Session = _session;
@@ -825,6 +827,12 @@ public partial class ChatView : UserControl
     private void Send()
     {
         if (_session is not { } session) return;
+        // Its first message still waits on its worktree (being made, or failed): what was typed stays in the box, and the chat says why.
+        if (session.WorktreeSetup is not null && _model.Host.RefuseWhileWorktreeSetup(session))
+        {
+            ScrollIfPinned();
+            return;
+        }
         // A last correction on the way out, so a prompt typed fast enough to beat the pause is still corrected.
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();

@@ -1,0 +1,510 @@
+using System.IO;
+using System.Windows.Threading;
+using Vision.App.Model;
+using Vision.Core;
+using MessageRole = Vision.App.Model.MessageRole;
+
+namespace Vision.App.Tests;
+
+/// <summary>"Use worktree" end to end (Vision for macOS's AutoWorktreeHostTests): a code chat's first message makes its worktree,
+/// the chat moves into it and the turn runs there; when git can't, the message waits for the user's choice; the waiting message
+/// survives a quit; Stop and Delete while git works.</summary>
+public sealed class AutoWorktreeHostTests : RunControlHarness
+{
+    private static void NoGitSync(AppConfig config) => config.GitSyncEnabled = false;
+
+    private new void Run(Func<AgentHost, Task> body, Action<AppConfig>? configure = null) => base.Run(body, configure ?? NoGitSync);
+
+    private static SessionVM CodeChat(AgentHost host, string folder, bool select = true)
+    {
+        var vm = host.NewSession(folder, select: select);
+        host.SetBucket(vm, code: true);
+        return vm;
+    }
+
+    private static bool Replied(SessionVM vm, int answers = 1) =>
+        !vm.Running && vm.Entries.OfType<MessageEntryVM>().Count(m => m.IsAssistant) >= answers;
+
+    private string? Repo(string name = "app") => WorktreeGit.Repository(Path.Combine(Dir, name));
+
+    private string WaitingFile(string chatId) => Path.Combine(Dir, "drafts", chatId + ".waiting.json");
+
+    // MARK: The worktree a first message makes
+
+    [Fact]
+    public void TheFirstMessageMakesAWorktreeAndRunsThere() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        await host.ResolveRepoAsync(repo);
+        host.SetUsesWorktrees(repo, true);
+        var vm = CodeChat(host, repo);
+        Assert.True(host.NeedsNewWorktree(vm));
+        host.Send("Fix the login bug", vm.Id);
+        Assert.IsType<WorktreeSetup.Creating>(vm.WorktreeSetup); // at once; git runs in the background
+        await WaitUntil("the reply", () => Replied(vm));
+
+        var worktree = vm.Worktree!;
+        Assert.Equal("vision/fix-login-bug", worktree.Branch);
+        Assert.Equal(repo, worktree.RepoPath, ignoreCase: true);
+        Assert.Equal(worktree.WorktreePath, vm.Cwd);
+        Assert.Equal("app", vm.ProjectName); // it still files under its repository
+        Assert.Equal(worktree, host.Log.Session(vm.Id)!.Worktree); // stored, so it reopens in the worktree
+        Assert.Equal(worktree.WorktreePath, host.Log.Session(vm.Id)!.Cwd);
+        Assert.Equal(worktree, host.WorktreeFor(vm.Id));
+        Assert.Contains(worktree.WorktreePath, Server.Seen.First(s => s.Fresh).System); // the turn ran in the worktree
+        Assert.Null(vm.WorktreeSetup);
+        Assert.Contains("vision/fix-login-bug", WorktreeGit.Run(repo, "branch", "--list", "vision/*").Output);
+        Assert.Contains("Fix the login bug", Texts(vm, MessageRole.User));
+    });
+
+    [Fact]
+    public void ParallelChatsGetTheirOwnWorktrees() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        await host.ResolveRepoAsync(repo);
+        host.SetUsesWorktrees(repo, true);
+        var one = CodeChat(host, repo);
+        var two = CodeChat(host, repo);
+        host.Send("Fix the login bug", one.Id);
+        host.Send("Fix the login bug", two.Id);
+        await WaitUntil("both replies", () => Replied(one) && Replied(two));
+        Assert.NotEqual(one.Worktree!.WorktreePath, two.Worktree!.WorktreePath);
+        Assert.Equal(["vision/fix-login-bug", "vision/fix-login-bug-2"],
+            new[] { one.Worktree.Branch, two.Worktree.Branch }.Order(StringComparer.Ordinal));
+    });
+
+    [Fact]
+    public void LaterMessagesStayInTheSameWorktree() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        await host.ResolveRepoAsync(repo);
+        host.SetUsesWorktrees(repo, true);
+        var vm = CodeChat(host, repo);
+        host.Send("First", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        var first = vm.Worktree;
+        Assert.False(host.NeedsNewWorktree(vm));
+        host.Send("Second", vm.Id);
+        await WaitUntil("the second reply", () => Replied(vm, 2));
+        Assert.Equal(first, vm.Worktree);
+        Assert.Single(host.AllWorktrees);
+    });
+
+    [Fact]
+    public void OffOrInChatModeNothingChanges() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        await host.ResolveRepoAsync(repo);
+        Assert.False(host.NeedsNewWorktree(CodeChat(host, repo))); // off by default
+        host.SetUsesWorktrees(repo, true);
+        var conversation = host.NewSession(repo);
+        host.SetBucket(conversation, code: false);
+        Assert.False(host.NeedsNewWorktree(conversation)); // only code chats
+        var begun = CodeChat(host, repo);
+        begun.WorktreeOptOut = true;
+        Assert.False(host.NeedsNewWorktree(begun));
+        var agent = CodeChat(host, repo);
+        agent.IsAgent = true;
+        Assert.False(host.NeedsNewWorktree(agent));
+        var plain = host.NewSession(null);
+        Assert.False(host.NeedsNewWorktree(plain));
+        Assert.True(host.NeedsNewWorktree(CodeChat(host, repo)));
+
+        // A chat with a conversation began in the checkout: it stays there.
+        var spoken = CodeChat(host, repo);
+        spoken.AppendMessage(MessageRole.User, "hello");
+        Assert.False(host.NeedsNewWorktree(spoken));
+    });
+
+    [Fact]
+    public void AGoalGetsOneToo() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        await host.ResolveRepoAsync(repo);
+        host.SetUsesWorktrees(repo, true);
+        var vm = CodeChat(host, repo);
+        host.Send("/goal Add dark mode", vm.Id);
+        await WaitUntil("the goal's reply", () => Replied(vm));
+        Assert.Equal("vision/add-dark-mode", vm.Worktree?.Branch);
+        Assert.Contains(vm.Worktree!.WorktreePath, Server.Seen.First(s => s.Fresh).System);
+    });
+
+    [Fact]
+    public void ASkillByNameGetsOneToo() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        await host.ResolveRepoAsync(repo);
+        host.SetUsesWorktrees(repo, true);
+        var vm = CodeChat(host, repo);
+        host.Send("/deploy staging", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.Equal("vision/deploy-staging", vm.Worktree?.Branch);
+        Assert.Contains("/deploy staging", Texts(vm, MessageRole.User));
+        Assert.Contains("Ship it to the named environment.", Server.Seen.First(s => s.Fresh).LastUser);
+    }, config =>
+    {
+        NoGitSync(config);
+        var skill = Path.Combine(Dir, "support", "skills", "deploy");
+        Directory.CreateDirectory(skill);
+        File.WriteAllText(Path.Combine(skill, "SKILL.md"),
+            "---\nname: deploy\ndescription: Use when asked to deploy.\n---\n\nShip it to the named environment.\n");
+    });
+
+    [Fact]
+    public void AMessageOfOnlyALinkedFolderGetsTheDefaultName() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app"));
+        host.Worktrees = git.Make();
+        await host.ResolveRepoAsync(git.Repo);
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        var linked = PromptPaths.Compose("", [@"C:\Users\pat\src\app\"]);
+        host.Send(linked, vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.Equal("vision/chat", vm.Worktree?.Branch); // never a name made of a local path
+    });
+
+    // MARK: The choice
+
+    [Fact]
+    public void TheChoiceIsKeptForTheRepositoryNotTheFolder() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        await host.ResolveRepoAsync(repo);
+        Assert.Equal(RepoState.Repository, host.RepoStateOf(repo).State);
+        host.SetUsesWorktrees(repo, true);
+        var elsewhere = await new GitWorktrees().Create(repo, "elsewhere");
+        await host.ResolveRepoAsync(elsewhere.WorktreePath);
+        Assert.True(host.UsesWorktrees(elsewhere.WorktreePath)); // a project opened at one of its worktrees shares the choice
+        host.Config.SaveNow();
+        var again = new AppConfig(Path.Combine(Dir, "settings.json"));
+        Assert.True(again.UsesWorktrees(repo)); // remembered
+        Assert.True(again.CleanUpWorktreeWhenArchived); // clean-up is on by default
+    });
+
+    [Fact]
+    public void OffByDefaultAndNothingIsWrittenUntilOn() => Run(host =>
+    {
+        var settings = Path.Combine(Dir, "settings.json");
+        Assert.False(host.UsesWorktrees(Project()));
+        host.Config.SaveNow();
+        var json = File.ReadAllText(settings);
+        Assert.DoesNotContain("worktreeProjects", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("cleanUpWorktreeWhenArchived", json, StringComparison.Ordinal);
+        host.Config.CleanUpWorktreeWhenArchived = false;
+        host.Config.SaveNow();
+        Assert.False(new AppConfig(settings).CleanUpWorktreeWhenArchived);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void NotARepositoryHasNoChoice() => Run(async host =>
+    {
+        var plain = Project();
+        Assert.Equal(RepoState.NotARepository, await host.ResolveRepoAsync(plain));
+        host.SetUsesWorktrees(plain, true);
+        Assert.False(host.UsesWorktrees(plain));
+        Assert.Empty(host.Config.WorktreeProjects);
+    });
+
+    // MARK: When git can't
+
+    [Fact]
+    public void WhenGitCantTheMessageWaitsThenRunsInTheCheckoutIfAsked() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        // A repository on a detached HEAD has no branch to merge back into.
+        WorktreeGit.Run(repo, "checkout", "-q", "--detach");
+        await host.ResolveRepoAsync(repo);
+        host.SetUsesWorktrees(repo, true);
+        var vm = CodeChat(host, repo);
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        var failed = (WorktreeSetup.Failed)vm.WorktreeSetup!;
+        Assert.Contains("detached HEAD", failed.Reason);
+        Assert.Empty(Server.Seen); // nothing ran anywhere unasked
+        host.Send("another", vm.Id);
+        Assert.Equal("Your first message is still waiting above the box: send it in your checkout, try the worktree again, or edit it.",
+            Texts(vm, MessageRole.Notice).Last());
+
+        host.SendInMainCheckout(vm);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.Null(vm.Worktree);
+        Assert.Equal(repo, vm.Cwd);
+        Assert.Contains("Fix the login bug", Texts(vm, MessageRole.User));
+        Assert.DoesNotContain("another", Texts(vm, MessageRole.User));
+        Assert.False(host.NeedsNewWorktree(vm));
+    });
+
+    [Fact]
+    public void EditMessageGivesItBack() => Run(async host =>
+    {
+        // Turned on before git answered (the choice is kept under the folder until then); the folder isn't a repository.
+        var plain = Project();
+        host.SetUsesWorktrees(plain, true);
+        var vm = CodeChat(host, plain);
+        host.Send("Add search", vm.Id);
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        host.CancelWorktreeSend(vm);
+        Assert.Null(vm.WorktreeSetup);
+        Assert.Equal("Add search", host.TakeReturnedDraft(vm.Id)?.Text);
+        Assert.Empty(Server.Seen);
+    });
+
+    [Fact]
+    public void EditMessageReturnsLinksAndAttachments() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { Detached = true };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        var text = PromptPaths.Compose("Add search", [@"C:\code\notes.md"]);
+        host.Send(text, vm.Id, [new MessageAttachment(AttachmentKind.File, "spec.txt", "the spec"u8.ToArray())]);
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        host.CancelWorktreeSend(vm);
+        var back = host.TakeReturnedDraft(vm.Id)!;
+        Assert.Equal(text, back.Text); // the composer splits the linked path back into a chip
+        Assert.Equal(["spec.txt"], back.Attachments.Select(a => a.Name));
+        Assert.Null(host.TakeReturnedDraft(vm.Id)); // once
+    });
+
+    [Fact]
+    public void TryAgainRunsOnceGitCan() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        WorktreeGit.Run(repo, "checkout", "-q", "--detach");
+        await host.ResolveRepoAsync(repo);
+        host.SetUsesWorktrees(repo, true);
+        var vm = CodeChat(host, repo);
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        WorktreeGit.Run(repo, "checkout", "-q", "main");
+        host.RetryWorktreeSend(vm);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.Equal("vision/fix-login-bug", vm.Worktree?.Branch);
+        Assert.Single(Server.Seen, s => s.Fresh);
+    });
+
+    [Fact]
+    public void AChatNotOnScreenSaysSoInTheBanner() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { Detached = true };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        host.NewSession(null); // the chat on screen
+        var vm = CodeChat(host, git.Repo, select: false);
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        Assert.StartsWith($"“{vm.Title}” hasn't started: couldn't create its worktree. The project is on a detached HEAD.", host.Banner);
+        Assert.EndsWith("Open the chat to send it in your checkout, try again, or edit it.", host.Banner);
+    });
+
+    // MARK: Kept across a quit
+
+    [Fact]
+    public void AWaitingFirstMessageSurvivesARestart() => UiThread.Run(async () =>
+    {
+        var host = MakeHost(NoGitSync);
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { AddGate = new TaskCompletionSource() };
+        try
+        {
+            host.Worktrees = git.Make();
+            host.SetUsesWorktrees(git.Repo, true);
+            var vm = CodeChat(host, git.Repo);
+            host.Send("Fix the login bug", vm.Id, [new MessageAttachment(AttachmentKind.File, "notes.txt", "remember this"u8.ToArray())]);
+            Assert.IsType<WorktreeSetup.Creating>(vm.WorktreeSetup);
+            host.WaitForWaitingSendWrites();
+            Assert.True(File.Exists(WaitingFile(vm.Id)));
+
+            // The app quits with git still working; the next launch puts the message back in the chat's box.
+            var next = MakeHost(NoGitSync);
+            var back = next.TakeReturnedDraft(vm.Id)!;
+            Assert.Equal("Fix the login bug", back.Text);
+            Assert.Equal("notes.txt", Assert.Single(back.Attachments).Name);
+            Assert.Equal("remember this"u8.ToArray(), back.Attachments[0].Data);
+            Assert.False(File.Exists(WaitingFile(vm.Id)));
+        }
+        finally
+        {
+            git.AddGate.TrySetResult();
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
+    [Fact]
+    public void AFailedOneSurvivesToo() => UiThread.Run(async () =>
+    {
+        var host = MakeHost(NoGitSync);
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { Detached = true };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        host.Send("/goal Add search", vm.Id);
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        host.WaitForWaitingSendWrites();
+        Assert.Equal("/goal Add search", MakeHost(NoGitSync).TakeReturnedDraft(vm.Id)?.Text);
+    });
+
+    [Fact]
+    public void NothingIsLeftOnceItRuns() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app"));
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        host.Send("Fix the login bug", vm.Id, [new MessageAttachment(AttachmentKind.File, "notes.txt", "x"u8.ToArray())]);
+        await WaitUntil("the reply", () => Replied(vm));
+        host.WaitForWaitingSendWrites();
+        var drafts = Path.Combine(Dir, "drafts");
+        Assert.Empty(Directory.Exists(drafts) ? Directory.GetFiles(drafts, "*.waiting.json") : []);
+        Assert.Null(MakeHost(NoGitSync).TakeReturnedDraft(vm.Id));
+    });
+
+    // MARK: Races
+
+    [Fact]
+    public void StopWhileCreatingGivesTheMessageBack() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { AddGate = new TaskCompletionSource() };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        host.Send("Fix the login bug", vm.Id);
+        Assert.IsType<WorktreeSetup.Creating>(vm.WorktreeSetup);
+        host.StopSession(vm.Id);
+        // Git still finishes, and the chat still moves into the new worktree.
+        git.AddGate.SetResult();
+        ReturnedDraft? back = null;
+        await WaitUntil("the message back", () => (back ??= host.TakeReturnedDraft(vm.Id)) is not null);
+        Assert.Equal("Fix the login bug", back!.Text);
+        Assert.NotNull(vm.Worktree);
+        Assert.Null(vm.WorktreeSetup);
+        await Task.Delay(100);
+        Assert.Empty(Server.Seen);
+    });
+
+    [Fact]
+    public void DeleteWhileCreatingRemovesTheFreshWorktree() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { AddGate = new TaskCompletionSource() };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        host.Send("Fix the login bug", vm.Id);
+        host.DeleteSession(vm.Id);
+        git.AddGate.SetResult();
+        await WaitUntil("the clean-up", () => git.Calls.Contains("branch -d vision/fix-login-bug"));
+        Assert.Contains(git.Calls, c => c.StartsWith("worktree remove", StringComparison.Ordinal));
+        Assert.Empty(Server.Seen);
+        Assert.Empty(host.AllWorktrees);
+    });
+
+    [Fact]
+    public void ASendWhileCreatingIsRefusedAndStaysInTheBox() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { AddGate = new TaskCompletionSource() };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        host.Send("Fix the login bug", vm.Id);
+        host.Send("and the tests", vm.Id);
+        Assert.Equal("This chat's worktree is still being made; your message is still in the box — send it once the first one is running.",
+            Texts(vm, MessageRole.Notice).Last());
+        git.AddGate.SetResult();
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.DoesNotContain("and the tests", Texts(vm, MessageRole.User));
+    });
+
+    // MARK: Stored with the chat
+
+    [Fact]
+    public void AWorktreeChatReopensAsOne() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app"));
+        host.Worktrees = git.Make();
+        var vm = (await host.NewWorktreeChatAsync(git.Repo, "Fix it"))!;
+        var reference = host.WorktreeFor(vm.Id)!;
+        Assert.Equal("dsh/fix-it", reference.Branch);
+
+        var next = MakeHost(NoGitSync);
+        var reopened = next.Session(vm.Id)!;
+        Assert.Equal(reference, next.WorktreeFor(vm.Id));
+        Assert.Equal(reference, reopened.Worktree);
+        Assert.Equal("app", reopened.ProjectName);
+        Assert.True(reopened.IsCodeChat);
+    });
+
+    [Fact]
+    public void ANewWorktreeChatsAutoMergeStartsAsItsRepositorysSwitch() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app"));
+        host.Worktrees = git.Make();
+        Assert.Null((await host.NewWorktreeChatAsync(git.Repo, "Off"))!.Worktree!.AutoMerge);
+        host.Config.SetAutoMerge(git.Repo, true);
+        var on = (await host.NewWorktreeChatAsync(git.Repo, "On"))!;
+        Assert.True(on.Worktree!.AutoMerge);
+        Assert.False(host.AutoMergeOn(on)); // its own switch, not the project's prompt section
+    });
+
+    [Fact]
+    public void ChatsAreCodeChatsInCodeModeOnly() => Run(host =>
+    {
+        var project = Project();
+        var model = new AppModel(host.Config, host.Log, Dispatcher.CurrentDispatcher, host);
+        model.OpenProject(project, activateSession: false);
+        model.Mode = WorkspaceMode.Code;
+        var code = model.NewChat();
+        Assert.True(code.IsCodeChat);
+        Assert.Equal(ConversationLog.CodeBucket, host.Log.Session(code.Id)!.Bucket);
+        model.Mode = WorkspaceMode.Chat;
+        var chat = model.NewChat();
+        Assert.False(chat.IsCodeChat);
+        Assert.Equal(ConversationLog.ChatBucket, host.Log.Session(chat.Id)!.Bucket);
+
+        // An older chat with a project and no bucket counts as code.
+        host.Log.Upsert("older", project, "Older", null);
+        Assert.True(MakeHost(NoGitSync).Session("older")!.IsCodeChat);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void TheProjectFollowsTheChatIntoItsWorktreeAndANewCodeChatStartsInTheRepository() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app"));
+        host.Worktrees = git.Make();
+        var model = new AppModel(host.Config, host.Log, Dispatcher.CurrentDispatcher, host);
+        model.OpenProject(git.Repo, activateSession: false);
+        model.Mode = WorkspaceMode.Code;
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = model.NewChat();
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.Equal(vm.Worktree!.WorktreePath, model.Project);
+        Assert.DoesNotContain(model.Config.RecentProjects, p => string.Equals(p, vm.Worktree.WorktreePath, StringComparison.OrdinalIgnoreCase));
+
+        var next = model.NewChat();
+        Assert.Equal(git.Repo, next.WorkspacePath, ignoreCase: true);
+        Assert.True(host.NeedsNewWorktree(next));
+    });
+
+    // MARK: Git sync
+
+    [Fact]
+    public void GitSyncSkipsWorktreeChats() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        // A remote that answers nothing: a sync would say it couldn't fetch.
+        WorktreeGit.Run(repo, "remote", "add", "origin", Path.Combine(Dir, "nowhere.git"));
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        host.Send("go", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.DoesNotContain(Texts(vm, MessageRole.Notice), t => t.Contains("Git sync", StringComparison.Ordinal));
+
+        // The same repository's own checkout does sync.
+        var checkout = host.NewSession(repo);
+        host.Send("go", checkout.Id);
+        await WaitUntil("the checkout's reply", () => Replied(checkout));
+        Assert.Contains(Texts(checkout, MessageRole.Notice), t => t.Contains("Git sync", StringComparison.Ordinal));
+    }, config => config.GitSyncEnabled = true);
+}

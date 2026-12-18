@@ -668,6 +668,10 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
         public Dictionary<string, string>? MovedRoutes { get; set; }
         public List<string>? AutoMergeProjects { get; set; }
+        /// <summary>Main checkouts whose new code chats each get a worktree (Use worktree); absent while none is on.</summary>
+        public List<string>? WorktreeProjects { get; set; }
+        /// <summary>Settings › General › Git › Clean up a worktree when its chat is archived; only a "no" is written.</summary>
+        public bool? CleanUpWorktreeWhenArchived { get; set; }
         public Dictionary<string, int>? GuardianSubagents { get; set; }
         public string? SparkUrl { get; set; }
         public string? SparkUser { get; set; }
@@ -751,6 +755,8 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
             foreach (var (k, v) in stored?.MovedRoutes ?? []) if (!string.IsNullOrEmpty(v)) MovedRoutes[k] = v;
             foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
+            LoadWorktreeProjects(stored?.WorktreeProjects);
+            CleanUpWorktreeWhenArchived = stored?.CleanUpWorktreeWhenArchived ?? true;
             foreach (var (k, v) in stored?.GuardianSubagents ?? []) GuardianSubagents[k] = Math.Clamp(v, 0, 16);
             SparkUrl = stored?.SparkUrl ?? "";
             SparkUser = stored?.SparkUser ?? "";
@@ -935,6 +941,8 @@ public sealed partial class AppConfig : ObservableObject
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
             MovedRoutes = MovedRoutes.Count == 0 ? null : new Dictionary<string, string>(MovedRoutes),
             AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            WorktreeProjects = WorktreeProjectsToStore,
+            CleanUpWorktreeWhenArchived = CleanUpWorktreeWhenArchived ? null : false,
             GuardianSubagents = GuardianSubagents.Count == 0 ? null : new Dictionary<string, int>(GuardianSubagents),
             SparkUrl = SparkUrl,
             SparkUser = SparkUser,

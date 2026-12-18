@@ -390,7 +390,8 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Where the agent works — in this chat's turns and its task list alike: the project folder, or (a regular chat)
     /// the chat's own scratch folder (legacy: one recorded under the data folder of DSH, the app's former name, is where it lives now).</summary>
     public string WorkingFolder => WorkspacePath ?? (PlainChat.IsScratch(Cwd) ? PlainChat.InCurrentRoot(Cwd!) : PlainChat.Folder(Id));
-    public string? ProjectName => WorkspacePath is { } p ? System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) : null;
+    /// <summary>The project's folder name — a worktree chat's is its repository's (it still files under the repository).</summary>
+    public string? ProjectName => (Worktree?.RepoPath ?? WorkspacePath) is { } p ? System.IO.Path.GetFileName(p.TrimEnd('\\', '/')) : null;
     public string UpdatedLabel => Formatting.Relative(UpdatedAt);
 
     partial void OnUpdatedAtChanged(DateTimeOffset value) => OnPropertyChanged(nameof(UpdatedLabel));

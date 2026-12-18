@@ -19,7 +19,7 @@ public sealed record LogItemRow(string SessionId, int Seq, string Kind, string? 
 }
 
 /// <summary>Stored session metadata.</summary>
-public sealed record LogSession
+public sealed partial record LogSession
 {
     public required string Id { get; init; }
     public string Title { get; set; } = "New chat";

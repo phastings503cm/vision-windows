@@ -253,6 +253,9 @@ public sealed partial class SelfTest
             // A turn's checkpoint and its rewind, the Rewind window, the MCP import and a Sensitive chat (10-19 #20).
             await CapturePower(window, model);
 
+            // A worktree chat's bar, "Creating worktree…", a worktree that couldn't be made, and the Chat Archive.
+            await CaptureWorktrees(window, model);
+
             // What the composer says it will send for a PDF, a Markdown file, a Word file, a scan and a large paste.
             await CaptureAttachments(window, model);
 

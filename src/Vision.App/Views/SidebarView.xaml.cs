@@ -148,8 +148,8 @@ public partial class SidebarView : UserControl
         if (session.IsPlain && PlainChat.FileCount(session.Id) is var files and > 0)
             message += $" The {(files == 1 ? "file" : $"{(files >= 1000 ? "1,000+" : files.ToString(System.Globalization.CultureInfo.CurrentCulture))} files")} it made in its scratch folder " +
                        $"({PlainChat.Folder(session.Id)}) {(files == 1 ? "goes" : "go")} to the Recycle Bin.";
-        if (Dialog.Confirm($"Delete “{session.Title}”?", message, "Delete", destructive: true))
-            _model.Host.DeleteSession(session.Id);
+        // Archive keeps it out of the sidebar and lets it come back (SidebarView.Archive.cs).
+        ConfirmDelete(session, message);
     }
 
     private void Rename_Click(object sender, RoutedEventArgs e)
