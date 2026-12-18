@@ -88,10 +88,14 @@ public sealed partial class SoakTests
         var clockMessages = Stopwatch.StartNew();
         var messages = AgentHost.ReplayMessages(replayed);
         var replayMessages = clockMessages.Elapsed.TotalSeconds;
-        // The whole host path: a second host over the same folder, hydrating the chat on the UI thread.
+        // The whole host path: a second host over the same folder, hydrating the chat on the UI thread. A newer, empty chat is
+        // the one a relaunch opens, so the long one is still unread when it is hydrated here.
+        host.NewSession(ws, select: false);
         host.StopAll();
+        host.Log.Flush(wait: true);
         var second = MakeHost(2_000_000);
         var again = second.Session(vm.Id);
+        if (again is { Loaded: true }) Say("long note: the chat was already loaded when the second host opened; hydrate(main) is only the rest");
         var clockHydrate = Stopwatch.StartNew();
         if (again is not null) second.Hydrate(again);
         var hydrate = clockHydrate.Elapsed.TotalSeconds;
