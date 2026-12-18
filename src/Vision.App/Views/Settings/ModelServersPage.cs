@@ -66,15 +66,21 @@ public sealed class ModelServersPage : UserControl
     /// <summary>Each switching box's progress line, to tick in place.</summary>
     private readonly Dictionary<SwapperBox, TextBlock> _progress = [];
 
+    /// <summary>Each installing box's install line, which ticks with it (the box's tick is raised as its progress).</summary>
+    private readonly Dictionary<SwapperBox, TextBlock> _installs = [];
+
     private void TickProgress()
     {
         foreach (var (box, line) in _progress)
             if (box.ProgressLine is { } text) line.Text = text;
+        foreach (var (box, line) in _installs)
+            if (box.InstallLine is { } text) line.Text = text;
     }
 
     private void Refresh()
     {
         _progress.Clear();
+        _installs.Clear();
         _boxes.Children.Clear();
         var spark = _model.Spark;
         if (spark.Boxes.Count == 0)
@@ -150,7 +156,12 @@ public sealed class ModelServersPage : UserControl
             _progress[box] = progress;
             card.Children.Add(Spaced(progress));
         }
-        if (box.InstallLine is { } installing) card.Children.Add(Spaced(Ui.Status(installing, "SystemFillColorCautionBrush")));
+        if (box.InstallLine is { } installing)
+        {
+            var install = Ui.Status(installing, "SystemFillColorCautionBrush");
+            _installs[box] = install;
+            card.Children.Add(Spaced(install));
+        }
         if (box.InstallError is { } installError) card.Children.Add(Spaced(Ui.Status(installError, "SystemFillColorCriticalBrush")));
         if (box.UntrustedFingerprint is { } fingerprint)
         {
