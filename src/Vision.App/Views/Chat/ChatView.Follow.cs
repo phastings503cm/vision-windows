@@ -125,6 +125,8 @@ public partial class ChatView
     internal static string JumpPillTitle(bool running, ToolEntryVM? tool) =>
         !running ? "Jump to end"
         : tool is null ? "Jump to latest"
+        // (A skill's label already names it: "Using the pdf skill".)
+        : tool.IsSkill ? $"Jump to latest · {tool.Label}"
         : $"Jump to latest · {tool.Label} {tool.Preview.Replace('\r', ' ').Replace('\n', ' ')}".TrimEnd();
 
     private void UpdateJumpPill()

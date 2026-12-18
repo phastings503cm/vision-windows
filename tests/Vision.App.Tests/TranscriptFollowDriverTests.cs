@@ -435,6 +435,8 @@ public sealed class TranscriptFollowDriverTests
         Assert.Equal("Jump to latest · Run dotnet test", ChatView.JumpPillTitle(running: true, new ToolEntryVM("run_shell_command", "dotnet test")));
         Assert.Equal("Jump to latest · Run dotnet build && dotnet test",
             ChatView.JumpPillTitle(running: true, new ToolEntryVM("run_shell_command", "dotnet build &&\ndotnet test")).Replace("  ", " "));
+        // A skill's label names the skill already.
+        Assert.Equal("Jump to latest · Using the pdf skill", ChatView.JumpPillTitle(running: true, new ToolEntryVM("use_skill", "pdf")));
         // Not running: where it goes, whatever card says it ran.
         Assert.Equal("Jump to end", ChatView.JumpPillTitle(running: false, new ToolEntryVM("read_file", "a.cs")));
     }
