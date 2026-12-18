@@ -27,14 +27,17 @@ public sealed partial class AgentHost
         _refusedWhileSwitching.Remove(id);
         _dispatchingTask.Remove(id);
         // Its task list's run: told to stop (DeleteSession), and forgotten now, so the chat no longer shows as working its list.
-        _chatQueues.Remove(id);
+        // The run's own ending no longer finds itself in charge, so the toolbar's count and the PC's keep-awake are settled here.
+        if (_chatQueues.Remove(id)) QueueStateChanged();
         _runningSince.Remove(id);
     }
 
     /// <summary>A chat that still exists (not deleted meanwhile).</summary>
     private bool IsLive(string id) => Session(id) is not null;
 
-    /// <summary>For the diagnostic log: how many processes a deleted chat had running.</summary>
-    private static void LogChatDeleted(string id, int stopped) =>
-        DiagnosticLog.Info(DiagnosticCategory.Session, $"chat {id} went: stopped {stopped} of its background process(es)");
+    /// <summary>For the diagnostic log: how many processes a deleted chat had running (when it had any, as the Mac logs it).</summary>
+    private static void LogChatDeleted(string id, int stopped)
+    {
+        if (stopped > 0) DiagnosticLog.Info(DiagnosticCategory.Process, $"chat {id} went: stopped {stopped} of its background process(es)");
+    }
 }
