@@ -44,9 +44,7 @@ public sealed class ActiveAgentsPanel : UserControl
     /// <summary>What decides the list's layout — the agents, their groups, their stops and whether they need the user — so a row is
     /// rebuilt only when that changes (a click must not lose its button to a redraw); the rest is rewritten in place.</summary>
     private string _drawn = "\u0000";
-    private readonly Dictionary<string, RowParts> _rows = new(StringComparer.Ordinal);
-
-    private sealed record RowParts(TextBlock Title, TextBlock Subtitle, TextBlock Elapsed, Border Row);
+    private readonly Dictionary<string, ActiveAgentRow> _rows = new(StringComparer.Ordinal);
 
     /// <summary>"Details…": the background-activity popup (Ctrl+Shift+A), with the models, assignments and logs.</summary>
     public event Action? DetailsRequested;
@@ -161,7 +159,7 @@ public sealed class ActiveAgentsPanel : UserControl
             }
             return;
         }
-        var shape = string.Join("|", agents.Select(a => $"{a.Id}:{a.Group}:{a.NeedsAttention}:{a.Stop?.GetType().Name}"));
+        var shape = ActiveAgentRow.Shape(agents);
         if (shape != _drawn)
         {
             _drawn = shape;
@@ -171,17 +169,7 @@ public sealed class ActiveAgentsPanel : UserControl
         // The same rows: their words (when the list changed) and their clocks (every second) are rewritten in place.
         foreach (var agent in agents)
         {
-            if (!_rows.TryGetValue(agent.Id, out var parts)) continue;
-            if (changed)
-            {
-                parts.Title.Text = agent.Title;
-                parts.Row.ToolTip = Tooltip(agent);
-            }
-            // The subtitle too: "no activity for N min" counts up while a turn stays quiet.
-            parts.Subtitle.Text = Subtitle(agent, now);
-            parts.Subtitle.Visibility = parts.Subtitle.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            parts.Subtitle.SetResourceReference(TextBlock.ForegroundProperty, SubtitleBrush(agent));
-            parts.Elapsed.Text = Elapsed(agent, now);
+            if (_rows.TryGetValue(agent.Id, out var row)) row.Update(agent, now, changed);
         }
     }
 
@@ -235,98 +223,14 @@ public sealed class ActiveAgentsPanel : UserControl
         _body.Children.Add(footer);
     }
 
-    /// <summary>One working agent: what it is, on which model, what it is doing, for how long; a click opens its chat.</summary>
-    private Border Row(ActiveAgent agent, DateTimeOffset now)
+    /// <summary>One working agent: what it is, on which model, what it is doing, for how long; a click opens its chat (in the mode
+    /// that lists it).</summary>
+    private ActiveAgentRow Row(ActiveAgent agent, DateTimeOffset now)
     {
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        FrameworkElement icon;
-        if (agent.NeedsAttention)
-        {
-            var shield = Ui.Glyph(Icons.Shield, 11, "SystemFillColorCautionBrush");
-            AutomationProperties.SetName(shield, "Waiting for your permission");
-            shield.ToolTip = "Waiting for your permission";
-            icon = shield;
-        }
-        else
-        {
-            var spinner = new Spinner { Width = 11, Height = 11 };
-            spinner.SetResourceReference(Spinner.ForegroundProperty, "AccentTextFillColorPrimaryBrush");
-            icon = spinner;
-        }
-        icon.VerticalAlignment = VerticalAlignment.Top;
-        icon.HorizontalAlignment = HorizontalAlignment.Left;
-        icon.Margin = new Thickness(0, 3, 0, 0);
-        grid.Children.Add(icon);
-
-        var lines = new StackPanel();
-        var title = Ui.Text(agent.Title, 12, wrap: false);
-        lines.Children.Add(title);
-        var subtitle = Ui.Text(Subtitle(agent, now), 10.5, brushKey: SubtitleBrush(agent), wrap: false);
-        subtitle.Visibility = subtitle.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        lines.Children.Add(subtitle);
-        Grid.SetColumn(lines, 1);
-        grid.Children.Add(lines);
-
-        var elapsed = Ui.Text(Elapsed(agent, now), 10.5, brushKey: "TextFillColorSecondaryBrush", wrap: false);
-        System.Windows.Documents.Typography.SetNumeralAlignment(elapsed, FontNumeralAlignment.Tabular);
-        elapsed.VerticalAlignment = VerticalAlignment.Top;
-        elapsed.Margin = new Thickness(4, 2, 0, 0);
-        Grid.SetColumn(elapsed, 2);
-        grid.Children.Add(elapsed);
-
-        if (agent.Stop is { } stop)
-        {
-            var button = new Button { Content = Icons.Stop, FontSize = 11, MinWidth = 22, MinHeight = 22, Padding = new Thickness(3), Margin = new Thickness(2, 0, 0, 0) };
-            button.SetResourceReference(StyleProperty, "IconButton");
-            button.SetResourceReference(ForegroundProperty, "SystemFillColorCriticalBrush");
-            button.VerticalAlignment = VerticalAlignment.Top;
-            button.ToolTip = stop switch
-            {
-                ActiveAgentStop.Queue => "Stop this chat's task list (this task goes back in line)",
-                ActiveAgentStop.BackgroundJob => "Stop this background agent",
-                _ => "Stop this agent",
-            };
-            AutomationProperties.SetName(button, (string)button.ToolTip);
-            button.Click += (_, _) => Host.StopActiveAgent(agent);
-            Grid.SetColumn(button, 3);
-            grid.Children.Add(button);
-        }
-
-        var row = new Border
-        {
-            Child = grid, Padding = new Thickness(8, 3, 4, 3), Margin = new Thickness(6, 0, 6, 1), CornerRadius = new CornerRadius(6),
-            Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = Tooltip(agent),
-        };
-        AutomationProperties.SetName(row, agent.Title);
-        row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-        row.MouseLeftButtonUp += (_, e) =>
-        {
-            e.Handled = true;
-            _model.Reveal(agent.SessionId);
-        };
-        _rows[agent.Id] = new RowParts(title, subtitle, elapsed, row);
+        var row = new ActiveAgentRow(agent, now, Host.StopActiveAgent, a => _model.Reveal(a.SessionId));
+        _rows[agent.Id] = row;
         return row;
     }
-
-    /// <summary>"glm-4.6 · Execution · Running edit_file", and "no activity for 3 min" once the turn has gone quiet.</summary>
-    private static string Subtitle(ActiveAgent agent, DateTimeOffset now) =>
-        string.Join(" · ", new[] { agent.Model, agent.Phase, agent.Inactivity(now) }.Where(p => !string.IsNullOrEmpty(p)));
-
-    /// <summary>The caution colour while it waits for an answer or has gone quiet.</summary>
-    private static string SubtitleBrush(ActiveAgent agent) =>
-        agent.NeedsAttention || agent.QuietSince is not null ? "SystemFillColorCautionBrush" : "TextFillColorTertiaryBrush";
-
-    private static string Tooltip(ActiveAgent agent) =>
-        string.Join("\n", new[] { agent.Title, agent.Detail, "Click to open the chat" }.Where(l => l is not null));
-
-    private static string Elapsed(ActiveAgent agent, DateTimeOffset now) =>
-        agent.StartedAt is { } started ? (now - started < TimeSpan.Zero ? TimeSpan.Zero : now - started).FormattedDuration() : "";
 
     // MARK: The self-test
 
@@ -335,7 +239,7 @@ public sealed class ActiveAgentsPanel : UserControl
         Descendants(_body).OfType<TextBlock>().Select(t => t.Text).Where(t => t.Length > 0).ToList();
 
     /// <summary>How many stop buttons the rows show (the self-test counts them).</summary>
-    internal int StopButtonCount => _rows.Values.Count(r => r.Row.Child is Grid g && g.Children.OfType<Button>().Any());
+    internal int StopButtonCount => _rows.Values.Count(r => r.HasStop);
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {

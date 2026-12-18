@@ -130,6 +130,13 @@ Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Vision"; ValueTy
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Vision"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\{#AppExe}"",0"; Tasks: contextmenu
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Vision\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%V"""; Tasks: contextmenu
 
+; vision:// links (vision://agent?prompt=…) start agents in the running Vision, which asks first. Everything after --link is the
+; link, never another option. The app registers this per user too, for the portable zip (ShellIntegration.RegisterLinkProtocol).
+Root: HKA; Subkey: "Software\Classes\vision"; ValueType: string; ValueName: ""; ValueData: "URL:Vision link"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\vision"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\vision\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKA; Subkey: "Software\Classes\vision\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" --link ""%1"""
+
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
@@ -288,5 +295,22 @@ begin
       Log('Removed the former install: ' + Dir)
     else
       Log('Could not remove all of the former install: ' + Dir);
+  end;
+end;
+
+// vision:// links this user's Vision registered itself (ShellIntegration.RegisterLinkProtocol writes HKCU\Software\Classes\vision
+// when links don't already open the copy that runs). [Registry] above removes the installer's own; this removes a per-user one
+// that opens this install too, so no link is left pointing at a program that is gone. One that opens another copy (a portable
+// one) is left alone.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command: String;
+begin
+  if CurUninstallStep <> usPostUninstall then Exit;
+  if RegQueryStringValue(HKCU, 'Software\Classes\vision\shell\open\command', '', Command) and
+     (Pos(Lowercase(AddBackslash(ExpandConstant('{app}')) + '{#AppExe}'), Lowercase(Command)) > 0) then
+  begin
+    if RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\vision') then
+      Log('Removed this user''s vision:// links, which opened this install');
   end;
 end;

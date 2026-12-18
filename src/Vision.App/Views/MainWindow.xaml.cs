@@ -968,6 +968,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
         "Ctrl+,\tSettings",
+        "Ctrl+Alt+Space\tFrom any app: the tray's New agent launcher (turn it on in Settings › General)",
         "",
         "In the chat: Ctrl+F finds text anywhere in it (Enter: older match, Shift+Enter: newer); Ctrl+C in a message with nothing selected copies the whole message.",
         "In the terminal: Ctrl+Shift+C / Ctrl+Shift+V copy and paste; Ctrl+C copies when text is selected.",
@@ -1215,7 +1216,7 @@ public partial class MainWindow : Window
     private void SaveAll_Click(object sender, RoutedEventArgs e) => Model.Code.SaveAll();
     private void CloseEditor_Click(object sender, RoutedEventArgs e) => CloseEditor();
     private void Settings_Click(object sender, RoutedEventArgs e) => ShowSettings();
-    private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+    private void Exit_Click(object sender, RoutedEventArgs e) => QuitVision();
     private void ChatMode_Click(object sender, RoutedEventArgs e)
     {
         if (Model.IsAgentMode) Model.Host.LeaveAgentMode();
@@ -1396,6 +1397,12 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_closingConfirmed) return;
+        // Keep running in the notification area: the window's X only hides it (MainWindow.Tray.cs).
+        if (HideInsteadOfClosing())
+        {
+            e.Cancel = true;
+            return;
+        }
         if (!Model.Code.ConfirmCloseAll())
         {
             e.Cancel = true;

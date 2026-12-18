@@ -272,6 +272,8 @@ public sealed class GeneralPage : UserControl
             {
                 if (!ShellIntegration.SetFolderMenu(on)) Dialog.Info("Couldn't change the Explorer menu", "Windows refused the registry change.");
             }), Icons.Folder));
+        // The notification-area icon: closing the window can leave Vision running there, and Ctrl+Alt+Space opens its launcher.
+        foreach (var row in TrayRows.Make(config)) page.Children.Add(row);
         page.Children.Add(Ui.Row("Check for updates", "Look for a newer release on startup. Nothing downloads without you clicking through.",
             Ui.Toggle(config.CheckForUpdates, on => config.CheckForUpdates = on), Icons.Download));
 
