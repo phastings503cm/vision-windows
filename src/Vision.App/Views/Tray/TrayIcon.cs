@@ -12,7 +12,7 @@ public sealed record TrayMenuItem(string? Text, Action? Run = null, bool Enabled
 /// <summary>The app's icon in the notification area: Shell_NotifyIcon over a hidden window of its own, which also hears the
 /// global hotkey. A left click (or Enter on the icon) raises <see cref="Selected"/>; a right click (or the menu key) raises
 /// <see cref="MenuRequested"/>, which shows a native menu with <see cref="ShowMenu"/>. The icon comes back when Explorer
-/// restarts.</summary>
+/// restarts, at the new size when the display scaling changes.</summary>
 public sealed class TrayIcon : IDisposable
 {
     private const int IconId = 1;
@@ -136,6 +136,17 @@ public sealed class TrayIcon : IDisposable
         Shell_NotifyIcon(NimSetVersion, ref data);
     }
 
+    private void Readd()
+    {
+        var gone = Data(0);
+        Shell_NotifyIcon(NimDelete, ref gone);
+        _added = false;
+        var (icon, owned) = LoadAppIcon();
+        if (_ownsIcon && _icon != IntPtr.Zero) DestroyIcon(_icon);
+        (_icon, _ownsIcon) = (icon, owned);
+        Add();
+    }
+
     private NotifyIconData Data(int flags) => new()
     {
         cbSize = Marshal.SizeOf<NotifyIconData>(),
@@ -177,8 +188,9 @@ public sealed class TrayIcon : IDisposable
         }
         else if (message == _taskbarCreated && _taskbarCreated != 0)
         {
-            // Explorer restarted: its notification area starts empty.
-            Add();
+            // Explorer restarted (its notification area starts empty), or the display scaling changed (the icon is still there,
+            // at the old size): take it out, if it is there, and add it again at the new size.
+            Readd();
         }
         return IntPtr.Zero;
     }

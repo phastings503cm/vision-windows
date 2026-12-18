@@ -43,6 +43,35 @@ public sealed class AgentLaunchTests
         Assert.Null(Request(mode: AgentLaunchMode.Chat).PinnedTo(AgentLaunchPlan.Make(Request(mode: AgentLaunchMode.Chat), Open, AgentFolder)).ProjectPath);
     }
 
+    /// <summary>The kind of chat is pinned too, not only a code chat's folder: a confirmation that said "without a project"
+    /// doesn't start a code chat in a project opened while it waited.</summary>
+    [Fact]
+    public void WhatTheConfirmationShowedStartsWhateverOpensMeanwhile()
+    {
+        foreach (var request in new[] { Request(), Request(mode: AgentLaunchMode.Code), Request(mode: AgentLaunchMode.Chat) })
+        {
+            var plan = AgentLaunchPlan.Make(request, null, AgentFolder);
+            Assert.Equal(new AgentLaunchPlan(null, AgentLaunchMode.Chat, "fix it"), plan);
+            Assert.Equal(plan, AgentLaunchPlan.Make(request.PinnedTo(plan), Open, AgentFolder));
+        }
+        var agent = AgentLaunchPlan.Make(Request(Web, AgentLaunchMode.Agent), Open, AgentFolder);
+        var pinned = Request(Web, AgentLaunchMode.Agent).PinnedTo(agent);
+        Assert.Equal(AgentLaunchMode.Agent, pinned.Mode);
+        Assert.Null(pinned.ProjectPath);
+        Assert.Equal(agent, AgentLaunchPlan.Make(pinned, Web, AgentFolder));
+        var chatInWeb = AgentLaunchPlan.Make(Request(Web, AgentLaunchMode.Chat), Open, AgentFolder);
+        Assert.Equal(chatInWeb, AgentLaunchPlan.Make(Request(Web, AgentLaunchMode.Chat).PinnedTo(chatInWeb), null, AgentFolder));
+    }
+
+    [Fact]
+    public void TheConfirmationSaysHowLongTheTaskIs()
+    {
+        Assert.Equal("1 line, 6 characters", LaunchReplies.TaskSize("fix it"));
+        Assert.Equal("3 lines, 5 characters", LaunchReplies.TaskSize("a\nb\nc"));
+        // An emoji is one character.
+        Assert.Equal("1 line, 1 character", LaunchReplies.TaskSize("👍"));
+    }
+
     [Fact]
     public void TheLauncherOffersTheOpenProjectFirst()
     {

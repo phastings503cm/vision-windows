@@ -15,6 +15,9 @@ public partial class App : Application
 {
     private SingleInstance? _instance;
 
+    /// <summary>Arguments other launches handed over before the window was up (null once it is).</summary>
+    private List<string[]>? _waitingArgs = [];
+
     /// <summary>The app's root state, for views that are not handed it directly.</summary>
     public static AppModel Model { get; private set; } = null!;
 
@@ -58,15 +61,37 @@ public partial class App : Application
 
         var selfTest = SelfTest.Parse(args);
 
-        // One Vision per user: a second launch ("Open with Vision" on a folder) hands its folder over.
+        // One Vision per user: a second launch ("Open with Vision" on a folder, a link, the Jump List) hands its arguments over and
+        // exits. It never carries on as a second Vision on the same chats and settings: the running one may still be starting (it
+        // listens from its first moment, so that is short), or quitting (then this launch takes its place).
         if (selfTest is null)
         {
             _instance = new SingleInstance(SingleInstance.AppId);
-            if (!_instance.IsFirst && _instance.Forward(link is not null ? [VisionLink.ArgumentFlag, link] : args.Length == 0 ? ["--activate"] : args.Select(a => a.StartsWith("--", StringComparison.Ordinal) ? a : Path.GetFullPath(a)).ToArray()))
+            if (!_instance.IsFirst)
             {
-                Shutdown();
-                return;
+                string[] handOver = link is not null ? [VisionLink.ArgumentFlag, link] : args.Length == 0 ? ["--activate"] : args.Select(a => a.StartsWith("--", StringComparison.Ordinal) ? a : Path.GetFullPath(a)).ToArray();
+                if (_instance.Forward(handOver, TimeSpan.FromSeconds(10)))
+                {
+                    Shutdown();
+                    return;
+                }
+                if (!_instance.TakeOver(TimeSpan.FromSeconds(5)))
+                {
+                    // Stuck rather than starting: a link (clicked again, it tries again) and another app's --background say nothing.
+                    if (link is null && !args.Contains(BackgroundArgument, StringComparer.OrdinalIgnoreCase))
+                        WithDialogBeforeTheWindow(() => Dialog.Info($"{AppPaths.FolderName} is already running",
+                            $"{AppPaths.FolderName} is open already but didn't answer. Try again in a moment; if it stays stuck, end " +
+                            $"{AppPaths.FolderName} in Task Manager and start it again."));
+                    Shutdown();
+                    return;
+                }
             }
+            // Arguments handed over before the window is up wait for it.
+            _instance.Listen(forwarded => Dispatcher.BeginInvoke(() =>
+            {
+                if (_waitingArgs is { } waiting) waiting.Add(forwarded);
+                else HandleForwarded(forwarded);
+            }));
         }
 
         if (selfTest is not null)
@@ -138,13 +163,15 @@ public partial class App : Application
         var folder = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
         if (folder is not null && Directory.Exists(folder)) Model.OpenProject(folder);
 
-        _instance?.Listen(forwarded => Dispatcher.BeginInvoke(() => HandleForwarded(forwarded)));
-
         // The tray icon and its launcher, vision:// links, and the taskbar's Jump List.
         TrayController.Install(Model, window);
         ShellIntegration.ApplyJumpList(this);
         _ = Task.Run(ShellIntegration.RegisterLinkProtocol);
         if (link is not null) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => TrayController.Current?.HandleLink(link));
+        // What other launches handed over while this one started, in order, after this launch's own link.
+        var handedOver = _waitingArgs ?? [];
+        _waitingArgs = null;
+        foreach (var forwarded in handedOver) Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => HandleForwarded(forwarded));
 
         if (background)
         {
