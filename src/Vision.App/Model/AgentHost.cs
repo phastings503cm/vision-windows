@@ -83,15 +83,18 @@ public sealed partial class AgentHost : ObservableObject
     /// <param name="skillLocations">Where skills live (tests point it at a temp folder).</param>
     /// <param name="vault">The credentials vault (default: DPAPI-encrypted, under the data folder).</param>
     /// <param name="memory">The long-term memory (default: under the data folder).</param>
+    /// <param name="attachmentsRoot">Tests: where chats' attachments are kept instead of the data folder — from the start, so what
+    /// the constructor reads back (a first message that waited on its worktree) is looked for there too.</param>
     /// <summary>The Spark Swapper boxes (set by the app once the controller exists): what model_server drives.</summary>
     public SparkController? Spark { get; set; }
 
     public AgentHost(AppConfig config, ConversationLog log, Dispatcher dispatcher, string? systemPrompt = null,
                      string? queueFile = null, SkillLocations? skillLocations = null, CredentialVault? vault = null,
-                     MemoryStore? memory = null)
+                     MemoryStore? memory = null, string? attachmentsRoot = null)
     {
         Config = config;
         Log = log;
+        AttachmentsRootForTesting = attachmentsRoot;
         _dispatcher = dispatcher;
         _basePrompt = systemPrompt ?? DefaultSystemPrompt;
         _customPrompt = systemPrompt is not null;
