@@ -2020,6 +2020,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return;
         _transcripts[sessionId] = newMessages;
+        // What the summary lists as key facts is kept in memory, attributed to this chat (AgentHost.CompactionMemory.cs).
+        RememberKeyFacts(vm, summary);
         // What was recalled may have been summarised away: it may be recalled again. So may what was read ("that text
         // is still above" must not be said of text that is now only in the summary).
         if (_recalls.TryGetValue(sessionId, out var recalled)) recalled.Reset();

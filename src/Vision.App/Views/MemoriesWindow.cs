@@ -327,6 +327,8 @@ public sealed class MemoriesWindow : Window
         var scope = item.Project is null ? "everywhere" : Path.GetFileName(item.Project.TrimEnd('\\', '/'));
         var what = entry.Kind == MemoryEventKind.Learned ? $"Learned · {item.Kind}" : "Changed";
         var origin = ChatTitle(item) is { } named ? $"in “{named}”" : item.ChatId is not null ? "in an earlier chat" : SourceLabel(item.Source);
+        // A compaction's key facts say where they came from: "from a compaction in “Fix the deploy”".
+        if (item.Source == MemorySources.Compaction && item.ChatId is not null) origin = "from a compaction " + origin;
         var meta = Ui.Text($"{what} · {scope} · {origin}", 11, brushKey: "TextFillColorTertiaryBrush", wrap: false);
         meta.TextTrimming = TextTrimming.CharacterEllipsis;
         meta.Margin = new Thickness(64, 0, 0, 0);
@@ -393,7 +395,7 @@ public sealed class MemoriesWindow : Window
 
     private static string SourceLabel(string source) =>
         source.StartsWith("import:", StringComparison.Ordinal) ? "imported"
-        : source == "user" ? "you" : source == "agent" ? "the agent" : source;
+        : source == "user" ? "you" : source == "agent" ? "the agent" : source == MemorySources.Compaction ? "a compaction" : source;
 
     // MARK: - Selecting and editing
 

@@ -8,8 +8,8 @@ namespace Vision.App.Tests;
 
 /// <summary>An unfinished goal end to end through AgentHost against the fake model server: what the Resume Goal bar and the
 /// plan panel offer (SessionVM.ResumableGoal), a bare /goal resuming with its progress, a goal that failed saying why, the ✕
-/// forgetting it for good, a goal cut off by a restart coming back.
-/// (The Mac's GoalResumeHostTests.)</summary>
+/// forgetting it for good, a goal cut off by a restart coming back — and a compaction's key facts kept as notes of the chat.
+/// (The Mac's GoalResumeHostTests and the key-facts hook in AppTransport.applyCompaction.)</summary>
 public sealed class GoalResumeHostTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vision-goal-resume-{Guid.NewGuid():N}");
@@ -229,5 +229,29 @@ public sealed class GoalResumeHostTests : IDisposable
         Assert.Contains("Starting on the UI tests.", kickoff);
         Assert.Contains(Notes(reopened), n => n.StartsWith("✅ Goal complete after 4 rounds")); // the count carries on
         again.StopAll();
+    });
+
+    // MARK: - A compaction's key facts
+
+    [Fact]
+    public void ACompactionKeepsItsKeyFactsAsNotesOfTheChat() => Run(async host =>
+    {
+        _server.Reset((request, _) => request.System.StartsWith("You write concise", StringComparison.Ordinal)
+            ? new FakeReply.Text("- Task: answer questions about deploying\n- State: answered\n\nKey facts:\n- The user deploys from main.\n")
+            : new FakeReply.Text("Ok."));
+        var vm = host.NewSession(Project("main"));
+        host.Send("hello", vm.Id);
+        await WaitUntil("the first answer", () => !vm.Running && _server.Seen.Count == 1);
+        host.Send("how do we deploy?", vm.Id);
+        await WaitUntil("the second answer", () => !vm.Running && _server.Seen.Count == 2);
+
+        host.Send("/compact", vm.Id);
+        await WaitUntil("compacted", () => !vm.Running && vm.Entries.OfType<CompactionEntryVM>().Any());
+        await WaitUntil("the fact kept", () => host.Memory.All().Any(n => n.Source == CompactionFacts.Source));
+
+        var note = host.Memory.All().Single(n => n.Source == CompactionFacts.Source);
+        Assert.Equal(("The user deploys from main.", vm.Id, MemoryKinds.Fact), (note.Body, note.ChatId, note.Kind));
+        Assert.Equal(MemoryStore.NormalizeProject(Project("main")), note.Project);
+        Assert.Contains(note, host.Memory.Timeline().Select(e => e.Item));
     });
 }

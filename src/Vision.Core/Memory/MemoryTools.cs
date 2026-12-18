@@ -105,7 +105,7 @@ public sealed class MemoryForgetTool(MemoryStore store) : IToolExecutor
         if (item is null) return $"Error: there is no note {id}. memory_search lists ids.";
         // A note the agent wrote it may take back. One the user wrote, pinned, or that came from a file or an import, is theirs to
         // delete — and text the agent read on the web must not be able to talk it into wiping them.
-        if ((item.Source != "agent" || item.Pinned)
+        if ((!MemorySources.ModelWritten(item.Source) || item.Pinned)
             && !await context.RequestPermission($"forget-{item.Id}", ToolName, $"Forget the note “{TextUtil.Prefix(item.Title, 80)}”?").ConfigureAwait(false))
             return $"Not forgotten: [{item.Id}] “{item.Title}” was not written by the agent and the user did not agree.";
         // (An "Allow" that arrives after the call was given up on — the tool timeout — must not delete anything now.)
@@ -205,11 +205,14 @@ public sealed class MemoryTimelineTool(MemoryStore store, string? chatId = null,
     /// <summary>Where a note came from, in a few words: "in this chat", "in the chat “Fix the deploy”", "added by the user".</summary>
     internal static string Origin(MemoryItem item, string? currentChat)
     {
-        if (item.ChatId is not null && string.Equals(item.ChatId, currentChat, StringComparison.Ordinal)) return "in this chat";
+        // A compaction's key facts say so: "from a compaction in the chat “Fix the deploy”".
+        var compaction = item.Source == MemorySources.Compaction ? "from a compaction" : "";
+        var by = compaction.Length > 0 ? compaction + " " : "";
+        if (item.ChatId is not null && string.Equals(item.ChatId, currentChat, StringComparison.Ordinal)) return by + "in this chat";
         if (item.ChatId is not null)
-            return item.ChatTitle is { Length: > 0 } title ? $"in the chat “{MemoryRecall.Neutralize(title)}”" : "in an earlier chat";
+            return by + (item.ChatTitle is { Length: > 0 } title ? $"in the chat “{MemoryRecall.Neutralize(title)}”" : "in an earlier chat");
         if (item.Source.StartsWith("import:", StringComparison.Ordinal)) return "imported";
-        return item.Source == "user" ? "added by the user" : "";
+        return item.Source == "user" ? "added by the user" : compaction;
     }
 }
 
