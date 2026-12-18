@@ -252,7 +252,20 @@ public sealed partial class ConversationLog
         Trace.TraceWarning($"chat {id} couldn't be written: {error.Message}");
         // Off the writer: a handler that waits on the UI thread while the UI thread waits on the writer (a quit's flush) would
         // otherwise hold both.
-        if (report && WriteFailed is { } handlers) ThreadPool.QueueUserWorkItem(_ => handlers(error.Message));
+        if (report && WriteFailed is { } handlers) ThreadPool.QueueUserWorkItem(_ => Report(handlers, error.Message));
+    }
+
+    /// <summary>Tell the handlers a write failed. One that throws is noted, never allowed to take the app down from a pool thread.</summary>
+    private static void Report(Action<string> handlers, string reason)
+    {
+        try
+        {
+            handlers(reason);
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError($"conversation log: a write-failure handler failed: {error}");
+        }
     }
 
     /// <summary>Write the newest snapshot waiting for a chat (on the writer). Null when there was none: it was deleted, or an
