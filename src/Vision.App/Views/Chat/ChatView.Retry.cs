@@ -44,7 +44,8 @@ public partial class ChatView
         // What the composer sent, for when the failed turn kept no copy of its pictures (it failed before they were prepared).
         var remembered = _lastSent.TryGetValue(session.Id, out var last) && last.Text == retry.Text ? last.Attachments : null;
         if (_retryEntry is not null) _retryEntry.CanRetry = false;
-        _pinned = true;
+        // The prompt goes again: the newest page, its end in view, following (ChatView.Follow.cs).
+        JumpToLatest(sent: true);
         if (!await _model.Host.TryAgainAsync(session.Id, remembered)) UpdateRetry();
         ScrollIfPinned();
     }

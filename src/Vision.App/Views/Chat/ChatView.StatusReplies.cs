@@ -58,8 +58,8 @@ public partial class ChatView
             Composer.Clear();
             SlashPopup.IsOpen = false;
             EndRecall();
-            _pinned = true;
-            ScrollIfPinned();
+            // The question is the reader's own message: the newest page, its end in view, following (ChatView.Follow.cs).
+            JumpToLatest(sent: true);
             return true;
         }
         session.Note(session.Activity == "Compacting conversation…"
