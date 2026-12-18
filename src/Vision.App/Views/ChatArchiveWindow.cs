@@ -138,6 +138,8 @@ public sealed class ChatArchiveWindow : Window
         {
             Reload();
             _search.Focus();
+            // Read the folder again (a backup restored since launch brings its archive along); the list follows when it is read.
+            _ = _model.Host.Archive.LoadAsync();
         };
         PreviewKeyDown += (_, e) =>
         {

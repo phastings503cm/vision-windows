@@ -300,7 +300,7 @@ public sealed partial class AgentHost
     // Nothing of a waiting first message is in the chat's log yet and the composer has let it go, so a quit (or crash) while
     // "Creating worktree…" shows, or while it waits after a failure, would lose it. It is kept beside the chat's drafts
     // (drafts\<chat id>.waiting.json: the words, and its pictures and files saved as a queued prompt's are), and the next launch puts
-    // it back in the chat's box. Written off the UI thread, one after another, so a forget always lands after the write it follows.
+    // it back in the chat's box.
 
     private const string WaitingSendSuffix = ".waiting.json";
 
@@ -312,40 +312,13 @@ public sealed partial class AgentHost
 
     /// <summary>Chat id → the pictures and files its waiting message keeps on disk (touched on the write chain only).</summary>
     private readonly Dictionary<string, IReadOnlyList<QueuedAttachment>> _waitingAttachments = new(StringComparer.Ordinal);
-    private Task _waitingWrites = Task.CompletedTask;
-    private readonly Lock _waitingWriteLock = new();
 
-    private void QueueWaitingWrite(Action write)
-    {
-        lock (_waitingWriteLock)
-        {
-            _waitingWrites = _waitingWrites.ContinueWith(_ =>
-            {
-                try
-                {
-                    write();
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-                {
-                    // Best effort: the message is still in memory, above the composer.
-                }
-            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
-        }
-    }
+    // The writes go on the same chain as the steering copies (AgentHost.SteeringKept.cs), off the UI thread and one after
+    // another — so a forget always lands after the write it follows — and the app waits for that chain before it quits.
+    private void QueueWaitingWrite(Action write) => QueueSteerWrite(write);
 
-    /// <summary>Wait (a bounded while) for the waiting messages on their way to disk: at quit, and in tests.</summary>
-    internal void WaitForWaitingSendWrites(TimeSpan? timeout = null)
-    {
-        Task pending;
-        lock (_waitingWriteLock) pending = _waitingWrites;
-        try
-        {
-            pending.Wait(timeout ?? TimeSpan.FromSeconds(2));
-        }
-        catch (AggregateException)
-        {
-        }
-    }
+    /// <summary>Wait (a bounded while) for the waiting messages on their way to disk (tests).</summary>
+    internal void WaitForWaitingSendWrites(TimeSpan? timeout = null) => WaitForSteerWrites(timeout);
 
     private void KeepWaitingSend(SessionVM vm, PendingWorktreeSend pending)
     {
