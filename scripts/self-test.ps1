@@ -13,7 +13,8 @@ param(
     [Parameter(Mandatory)] [string] $Exe,
     [Parameter(Mandatory)] [string] $Output,
     [string[]] $Theme = @('light', 'dark'),
-    [int] $TimeoutSeconds = 300
+    # A theme takes about 4 minutes on a fast runner and can be slower on a busy CI machine; 300 s timed out.
+    [int] $TimeoutSeconds = 600
 )
 
 $ErrorActionPreference = 'Stop'
