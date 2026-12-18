@@ -195,6 +195,43 @@
                     <Setter TargetName="Marker" Property="Margin" Value="0,9,0,0" />
                     <Setter TargetName="Body" Property="FontSize" Value="13" />
                 </DataTrigger>
+                <!-- A reply's time shows under the turn's last answer (the one with its stats); the replies along the way show it only
+                     under the pointer, so the work reads as one flow (Vision for macOS 0.23). Hidden, not collapsed: the row keeps
+                     its place as the pointer comes and goes. Not while it streams. -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Hidden" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding HasStats}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding IsMouseOver, ElementName=Row}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=Row}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
