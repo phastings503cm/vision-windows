@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Windows.Threading;
 using Vision.Core;
@@ -22,6 +23,9 @@ public sealed partial class AgentHost
     private readonly Dictionary<string, DateTimeOffset> _saveFailureReported = new(StringComparer.Ordinal);
     /// <summary>The banner each kind of save failure put up, so a save that lands again can take it down.</summary>
     private readonly Dictionary<string, string> _saveFailureBanners = new(StringComparer.Ordinal);
+    /// <summary>The kinds of save that failed and haven't landed since, readable from any thread: a store that reports every
+    /// write that lands (the chat log does) costs nothing on the UI thread until one of its writes has failed.</summary>
+    private readonly ConcurrentDictionary<string, byte> _saveFailuresOpen = new(StringComparer.Ordinal);
 
     /// <summary>The clock the repeat window is measured on (tests move it).</summary>
     internal Func<DateTimeOffset> SaveFailureClock { get; set; } = () => DateTimeOffset.UtcNow;
@@ -40,6 +44,7 @@ public sealed partial class AgentHost
     /// <param name="what">What it was, as the banner says it: "this conversation", "the task queue", "the prompt history"…</param>
     public void ReportSaveFailure(string what, string reason)
     {
+        _saveFailuresOpen[what] = 0;
         if (!_dispatcher.CheckAccess())
         {
             _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => ReportSaveFailure(what, reason));
@@ -62,11 +67,14 @@ public sealed partial class AgentHost
     /// still up, comes down. Safe from any thread.</summary>
     public void ClearSaveFailure(string what)
     {
+        // Nothing of this kind has failed: nothing to clear (and no trip to the UI thread for it).
+        if (!_saveFailuresOpen.ContainsKey(what)) return;
         if (!_dispatcher.CheckAccess())
         {
             _dispatcher.BeginInvoke(DispatcherPriority.Normal, () => ClearSaveFailure(what));
             return;
         }
+        _saveFailuresOpen.TryRemove(what, out _);
         _saveFailureReported.Remove(what);
         if (_saveFailureBanners.Remove(what, out var text))
         {
