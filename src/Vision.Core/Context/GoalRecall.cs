@@ -58,7 +58,7 @@ public static class GoalRecall
     public const string UndeliveredPrefix = "Not delivered to the model: ";
 
     /// <summary>How much of the agent's last reply goes back to it on resume.</summary>
-    public const int LastReplyChars = 800;
+    public const int LastReplyChars = 1200;
 
     public const string NothingToResume =
         "There's no unfinished goal in this chat to resume. Start one with `/goal <what you want done>`.";
@@ -135,6 +135,10 @@ public static class GoalRecall
             if (end == GoalEnd.Failed && inRun && row.Kind == "tool") (end, reason) = (GoalEnd.Interrupted, null);
             switch (row.Kind)
             {
+                // A message the agent read mid-run, or a "how's it going?" question answered while it worked, belongs to
+                // that run: it neither starts a round nor ends the run.
+                case "user" when row.Steered:
+                    break;
                 case "user" when KickoffGoal(text) == goal:
                 case "user" when !closed && (text.StartsWith("↻ round ", StringComparison.Ordinal)
                                              || text.StartsWith("↻ validation", StringComparison.Ordinal)):
