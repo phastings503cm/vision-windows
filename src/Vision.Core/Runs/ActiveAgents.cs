@@ -68,6 +68,13 @@ public sealed record ActiveAgent(string Id, ActiveAgentGroup Group, string Title
     public ActiveAgentStop? Stop { get; init; }
     /// <summary>It is waiting for a yes or no.</summary>
     public bool NeedsAttention { get; init; }
+    /// <summary>Set when its turn has shown no sign of life for a while (nothing streamed, no tool, no retry): when the last
+    /// one came. The row says "no activity for N min" from it.</summary>
+    public DateTimeOffset? QuietSince { get; init; }
+
+    /// <summary>"no activity for 3 min", once the turn has been quiet for at least a minute at <paramref name="now"/>; null
+    /// otherwise.</summary>
+    public string? Inactivity(DateTimeOffset now) => RunActivity.Inactivity(QuietSince, now);
 }
 
 /// <summary>Which of the app's lists a chat belongs to.</summary>
@@ -93,6 +100,8 @@ public sealed record ActiveAgentSource(string Id, string Title)
     /// <summary>The chat is an automation's run.</summary>
     public bool IsAutomation { get; init; }
     public bool WaitingForPermission { get; init; }
+    /// <summary>When the turn last showed a sign of life, once it has been quiet for a while (see <see cref="ActiveAgent.QuietSince"/>).</summary>
+    public DateTimeOffset? QuietSince { get; init; }
     /// <summary>The chat's subagents (running and finished; only the running ones are listed).</summary>
     public IReadOnlyList<AgentRunInfo> Runs { get; init; } = [];
     /// <summary>The chat's background agents (running and finished).</summary>
@@ -193,6 +202,7 @@ public static class ActiveAgents
             Phase = source.Phase,
             Stop = stop,
             NeedsAttention = source.WaitingForPermission,
+            QuietSince = source.QuietSince,
         };
     }
 

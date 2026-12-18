@@ -1237,6 +1237,7 @@ public sealed partial class AgentHost : ObservableObject
 
     private void ReportFailure(SessionVM vm, string message)
     {
+        DiagnosticLog.Error(DiagnosticCategory.Session, $"chat {vm.Id}: turn failed: {message}");
         _failedRuns.Add(vm.Id);
         vm.EndStreaming();
         vm.Note(message, MessageRole.Error);
@@ -1500,6 +1501,8 @@ public sealed partial class AgentHost : ObservableObject
     private void Apply(EngineEvent evt, string sessionId)
     {
         if (Session(sessionId) is not { } vm) return;
+        // Every event is a sign of life: the working row's "model quiet for…" counts from the last one (SessionVM.Health.cs).
+        vm.NoteProgress();
         switch (evt)
         {
             case EngineEvent.TextDelta d:
@@ -1522,6 +1525,8 @@ public sealed partial class AgentHost : ObservableObject
                 vm.DropStreaming();
                 vm.ClearReasoning();
                 vm.Retry = new RetryState(retrying.Attempt, retrying.Reason, DateTimeOffset.Now + retrying.Delay);
+                DiagnosticLog.Notice(DiagnosticCategory.Network,
+                    $"chat {sessionId}: model call retrying (attempt {retrying.Attempt}, in {(long)Math.Ceiling(retrying.Delay.TotalSeconds)}s): {retrying.Reason}");
                 if (retrying.Attempt == 1)
                 {
                     var text = $"⚠️ The model didn't answer ({retrying.Reason}). Retrying automatically until it's available — press Stop to give up.";
