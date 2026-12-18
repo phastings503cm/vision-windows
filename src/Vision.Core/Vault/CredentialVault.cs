@@ -96,8 +96,8 @@ public sealed record VaultEntry
     [JsonIgnore]
     public string Placeholder => "{{vault:" + Name + "}}";
 
-    /// <summary>Every word a search can match.</summary>
-    internal string Haystack =>
+    /// <summary>Every word a search can match, lower-cased (a list that filters as the user types builds it once per entry).</summary>
+    public string Haystack =>
         string.Join(" ", new[] { Name, Kind.Label(), Description, Username ?? "", Url ?? "", Fingerprint }.Concat(Tags))
             .ToLowerInvariant();
 
@@ -288,9 +288,29 @@ public sealed class CredentialVault
     /// username, URL, fingerprint). An empty query matches everything.</summary>
     public IReadOnlyList<VaultEntry> Search(string query)
     {
-        var words = Words(query.ToLowerInvariant());
+        var words = SearchWords(query);
+        if (words.Count == 0) return All;
         return All.Where(entry => words.All(w => entry.Haystack.Contains(w, StringComparison.Ordinal))).ToList();
     }
+
+    /// <summary>The entries of <paramref name="sorted"/> matching every word of <paramref name="query"/>, in their order, given each
+    /// one's <see cref="VaultEntry.Haystack"/> (same index) worked out beforehand: a list that filters as the user types sorts
+    /// and builds the search text once per change of the vault, not once per keystroke.</summary>
+    public static IReadOnlyList<VaultEntry> Filter(IReadOnlyList<VaultEntry> sorted, IReadOnlyList<string> haystacks, string query)
+    {
+        var words = SearchWords(query);
+        if (words.Count == 0) return sorted;
+        var matches = new List<VaultEntry>();
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            var haystack = i < haystacks.Count ? haystacks[i] : sorted[i].Haystack;
+            if (words.All(w => haystack.Contains(w, StringComparison.Ordinal))) matches.Add(sorted[i]);
+        }
+        return matches;
+    }
+
+    /// <summary>A query's words, lower-cased: split on whitespace and commas, empty pieces dropped.</summary>
+    public static IReadOnlyList<string> SearchWords(string query) => Words(query.ToLowerInvariant());
 
     /// <summary>A query's words: split on whitespace and commas, empty pieces dropped.</summary>
     private static List<string> Words(string query)

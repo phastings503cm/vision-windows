@@ -28,6 +28,13 @@ public sealed class VaultWindow : Window
 
     private string? _selectedId;
     private bool _adding;
+    /// <summary>The vault's entries sorted once per change of the vault (<see cref="_sortedRevision"/>), with each one's search
+    /// text, so typing in the search box only filters.</summary>
+    private IReadOnlyList<VaultEntry> _sorted = [];
+    private IReadOnlyList<string> _haystacks = [];
+    private int _sortedRevision = -1;
+    /// <summary>The list filters 120 ms after typing pauses, not on every keystroke.</summary>
+    private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     /// <summary>Values may be shown for as long as this window stays open, once the owner checked in.</summary>
     private bool _unlocked;
 
@@ -65,7 +72,18 @@ public sealed class VaultWindow : Window
         DockPanel.SetDock(_lock, Dock.Right);
         header.Children.Add(_lock);
         _search.Margin = new Thickness(0, 0, 8, 0);
-        _search.TextChanged += (_, _) => RefreshList();
+        _searchTimer.Tick += (_, _) =>
+        {
+            _searchTimer.Stop();
+            RefreshList();
+        };
+        _search.TextChanged += (_, _) =>
+        {
+            _searchTimer.Stop();
+            // Clearing the box shows everything at once; a word being typed waits for the pause.
+            if (_search.Text.Trim().Length == 0) RefreshList();
+            else _searchTimer.Start();
+        };
         DockPanel.SetDock(_search, Dock.Right);
         header.Children.Add(_search);
         var key = Ui.Glyph(Icons.Key, 18, "AccentTextFillColorPrimaryBrush");
@@ -132,7 +150,11 @@ public sealed class VaultWindow : Window
 
         InputBindings.Add(new KeyBinding(new CommunityToolkit.Mvvm.Input.RelayCommand(() => _search.Focus()), Key.F, ModifierKeys.Control));
         _host.PropertyChanged += OnHostChanged;
-        Closed += (_, _) => _host.PropertyChanged -= OnHostChanged;
+        Closed += (_, _) =>
+        {
+            _host.PropertyChanged -= OnHostChanged;
+            _searchTimer.Stop();
+        };
         Refresh();
     }
 
@@ -158,12 +180,23 @@ public sealed class VaultWindow : Window
         _detail.Content = DetailView();
     }
 
+    /// <summary>Sort the vault's entries and build their search text again — only when the vault changed since the last time.</summary>
+    private void LoadEntries()
+    {
+        var revision = Vault.Revision;
+        if (revision == _sortedRevision) return;
+        _sorted = Vault.All;
+        _haystacks = _sorted.Select(e => e.Haystack).ToList();
+        _sortedRevision = revision;
+    }
+
     private void RefreshList()
     {
-        var all = Vault.All;
+        LoadEntries();
+        var all = _sorted;
         _count.Text = $"{all.Count} credential{(all.Count == 1 ? "" : "s")}";
         var query = _search.Text.Trim();
-        var entries = Vault.Search(query);
+        var entries = CredentialVault.Filter(_sorted, _haystacks, query);
         _list.Children.Clear();
         if (entries.Count == 0)
         {
@@ -241,13 +274,14 @@ public sealed class VaultWindow : Window
     private UIElement DetailView()
     {
         if (_adding) return new VaultEditor(this, null);
-        if (_selectedId is not null && Vault.All.FirstOrDefault(e => e.Id == _selectedId) is { } entry) return new VaultEditor(this, entry);
+        LoadEntries();
+        if (_selectedId is not null && _sorted.FirstOrDefault(e => e.Id == _selectedId) is { } entry) return new VaultEditor(this, entry);
         return EmptyDetail();
     }
 
     private UIElement EmptyDetail()
     {
-        var empty = Vault.All.Count == 0;
+        var empty = Vault.IsEmpty;
         var panel = new StackPanel { Margin = new Thickness(30, 60, 30, 20), HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 440 };
         var glyph = Ui.Glyph(Icons.Key, 32, "TextFillColorTertiaryBrush");
         glyph.HorizontalAlignment = HorizontalAlignment.Center;
