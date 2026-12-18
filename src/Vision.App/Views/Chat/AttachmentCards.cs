@@ -87,6 +87,17 @@ public abstract class AttachmentCard : Grid
         };
     }
 
+    /// <summary>Run when the card leaves for good (its item left the tray): what it listens to lets go of it.</summary>
+    public Action? Released { get; set; }
+
+    /// <summary>The card is gone for good: <see cref="Released"/>, once.</summary>
+    public void Release()
+    {
+        var released = Released;
+        Released = null;
+        released?.Invoke();
+    }
+
     /// <summary>Put the outline and × over the content (call once the content is in).</summary>
     protected void FinishChrome()
     {

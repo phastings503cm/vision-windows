@@ -58,7 +58,10 @@ public sealed class ComposerTray : Grid
     {
         Items = items;
         var keep = new HashSet<object>(items, ReferenceEqualityComparer.Instance);
-        foreach (var gone in _cards.Keys.Where(k => !keep.Contains(k)).ToList()) _cards.Remove(gone);
+        foreach (var gone in _cards.Keys.Where(k => !keep.Contains(k)).ToList())
+        {
+            if (_cards.Remove(gone, out var card)) (card as AttachmentCard)?.Release();
+        }
         var focused = _row.IsKeyboardFocusWithin;
         _row.Children.Clear();
         for (var i = 0; i < items.Count; i++)

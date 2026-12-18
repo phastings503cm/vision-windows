@@ -153,8 +153,7 @@ public partial class ChatView
             card.Update(chip.Thumbnail, missing: false);
             card.SetReading(chip.IsReading);
         }
-        chip.PropertyChanged += (_, _) => Refresh();
-        Refresh();
+        Follow(card, chip, Refresh);
         return card;
     }
 
@@ -181,8 +180,7 @@ public partial class ChatView
                 : $"{chip.Name} — sent with your message\n{chip.Label}" + (chip.Attachment.Digest?.Problem is { } problem ? "\n" + problem : "") + "\nClick to open";
             card.Describe(tip, $"File {name}, {secondary}");
         }
-        chip.PropertyChanged += (_, _) => Refresh();
-        Refresh();
+        Follow(card, chip, Refresh);
         return card;
     }
 
@@ -201,8 +199,7 @@ public partial class ChatView
             card.Update(link.Thumbnail, link.IsMissing);
             card.ContextMenu = AttachmentCard.Menu(link.IsMissing ? [("Copy Path", () => Copy(path)), ("-", null), ("Remove", Remove)] : PictureFileMenu(path, link.Name, Remove));
         }
-        link.PropertyChanged += (_, _) => Refresh();
-        Refresh();
+        Follow(card, link, Refresh);
         return card;
     }
 
@@ -229,9 +226,18 @@ public partial class ChatView
             card.Describe(missing ? $"Not found: {link.Link.Path}" : $"{link.Link.Path} — {note}\nClick to open",
                 $"{(link.IsFolder ? "Folder" : "File")} {link.Name}, {link.Secondary}");
         }
-        link.PropertyChanged += (_, _) => Refresh();
-        Refresh();
+        Follow(card, link, Refresh);
         return card;
+    }
+
+    /// <summary>A tray card shows what its item says now, and stops listening once it leaves the tray (a chip stashed with its
+    /// chat while another is open outlives its card).</summary>
+    private static void Follow(AttachmentCard card, System.ComponentModel.INotifyPropertyChanged item, Action refresh)
+    {
+        System.ComponentModel.PropertyChangedEventHandler changed = (_, _) => refresh();
+        item.PropertyChanged += changed;
+        card.Released = () => item.PropertyChanged -= changed;
+        refresh();
     }
 
     /// <summary>A picture on disk's right-click menu (Remove only on a card that can be taken off).</summary>
