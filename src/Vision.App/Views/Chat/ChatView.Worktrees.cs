@@ -54,12 +54,11 @@ public partial class ChatView
     {
         var border = new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 5, 10, 5),
             Margin = new Thickness(0, 0, 0, 6),
             Visibility = Visibility.Collapsed,
         };
-        border.SetResourceReference(Border.BackgroundProperty, brushKey);
+        // The look every bar above the composer shares; the plain one for the usual fill.
+        StatusStrip.Apply(border, brushKey == "SubtleFillColorSecondaryBrush" ? StatusStrip.Surface : brushKey);
         return border;
     }
 
@@ -119,6 +118,8 @@ public partial class ChatView
         var border = Strip("SubtleFillColorSecondaryBrush");
         border.Background = System.Windows.Media.Brushes.Transparent;
         border.Padding = new Thickness(2, 0, 2, 0);
+        // (A checkbox line, not a bar: no hairline.)
+        border.BorderThickness = new Thickness(0);
         border.ToolTip = UseWorktreeHelp;
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         _useWorktreeBox = new CheckBox { Content = "Use worktree", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
@@ -148,10 +149,11 @@ public partial class ChatView
         stop.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(stop, Dock.Right);
         dock.Children.Add(stop);
-        var spinner = new Spinner { Width = 12, Height = 12, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var spinner = new Spinner { Width = 12, Height = 12 };
         spinner.SetResourceReference(Spinner.ForegroundProperty, "AccentTextFillColorPrimaryBrush");
-        DockPanel.SetDock(spinner, Dock.Left);
-        dock.Children.Add(spinner);
+        var slot = StatusStrip.Slot(spinner);
+        DockPanel.SetDock(slot, Dock.Left);
+        dock.Children.Add(slot);
         var title = Line("Creating worktree…", semiBold: true);
         title.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(title, Dock.Left);
@@ -274,7 +276,7 @@ public partial class ChatView
             _worktreeMergeButton.ToolTip = $"Merge into {reference.BaseBranch} and remove the worktree";
             if (ready) _worktreeMergeButton.SetResourceReference(StyleProperty, "AccentButtonStyle");
             else _worktreeMergeButton.ClearValue(StyleProperty);
-            _worktreeStrip.SetResourceReference(Border.BackgroundProperty, ready ? "SystemFillColorSuccessBackgroundBrush" : "SubtleFillColorSecondaryBrush");
+            StatusStrip.Tint(_worktreeStrip, ready ? "SystemFillColorSuccessBackgroundBrush" : StatusStrip.Surface);
         }
         else
         {

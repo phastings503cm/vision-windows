@@ -57,7 +57,8 @@ public sealed class DictationBar : UserControl
 
     private void BuildListening()
     {
-        _listening.SetResourceReference(Border.BackgroundProperty, "SystemFillColorCriticalBackgroundBrush");
+        // The look every bar above the composer shares, tinted: it is listening.
+        StatusStrip.Apply(_listening, "SystemFillColorCriticalBackgroundBrush");
         AutomationProperties.SetName(_listening, "Listening");
         var dock = new DockPanel { LastChildFill = true };
 
@@ -111,7 +112,7 @@ public sealed class DictationBar : UserControl
 
     private void BuildProblem()
     {
-        _problem.SetResourceReference(Border.BackgroundProperty, "SystemFillColorCautionBackgroundBrush");
+        StatusStrip.Apply(_problem, StatusStrip.Surface);
         var dock = new DockPanel { LastChildFill = true };
         var dismiss = new Button { Content = Icons.Close, FontSize = 8, MinWidth = 20, MinHeight = 20, Padding = new Thickness(3), Margin = new Thickness(6, 0, 0, 0),
                                    VerticalAlignment = VerticalAlignment.Center, ToolTip = "Dismiss" };
