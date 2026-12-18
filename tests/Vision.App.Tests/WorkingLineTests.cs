@@ -51,14 +51,14 @@ public sealed class WorkingLineTests : RunControlHarness
     {
         var vm = new SessionVM("r", "T", null) { Running = true };
         var footer = new ThinkingFooter { Session = vm };
-        Assert.False(footer.IsRetry);
+        Assert.False(footer.Wraps);
 
         vm.Retry = new RetryState(2, new string('x', 120), DateTimeOffset.Now.AddSeconds(12));
-        Assert.True(footer.IsRetry);
+        Assert.True(footer.Wraps);
         Assert.Contains("attempt 3", footer.Headline);
 
         vm.Retry = null;
-        Assert.False(footer.IsRetry);
+        Assert.False(footer.Wraps);
         return Task.CompletedTask;
     });
 }

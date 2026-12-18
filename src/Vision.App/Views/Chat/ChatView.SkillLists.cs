@@ -13,6 +13,10 @@ namespace Vision.App.Views.Chat;
 
 public partial class ChatView
 {
+    /// <summary>The "/" list's skills as last read for the chat on screen, and the skills revision they were read at.</summary>
+    private IReadOnlyList<Skill> _slashSkills = [];
+    private int _slashSkillsRevision = -1;
+
     /// <summary>The "/" list's skills for <paramref name="session"/>, as they are now: what was read for this chat (empty until
     /// the first read lands, which shows the hints again).</summary>
     private IReadOnlyList<Skill> SlashSkills(SessionVM session, string text)

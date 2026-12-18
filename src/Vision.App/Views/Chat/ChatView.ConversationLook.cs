@@ -137,28 +137,6 @@ public partial class ChatView
     internal static string LastTurnLine(LlmUsage? usage) =>
         usage is { } u ? $"\nLast turn: {u.PromptTokens:N0} tokens in · {u.CompletionTokens:N0} out." : "";
 
-    // MARK: Skill lists for "/" and the empty chat's openers (Vision for macOS 0.23 SlashSkillCache)
-
-    /// <summary>The skills <paramref name="session"/>'s project offers, from the shared list (<see cref="SkillListCache"/>): what is
-    /// cached for its project, revision and sources, or nothing yet — the list is then read off the UI thread and
-    /// <paramref name="whenLoaded"/> runs (on the UI thread) if the same chat is still shown.</summary>
-    private IReadOnlyList<Skill> CachedSkills(SessionVM session, Action whenLoaded)
-    {
-        var project = session.WorkspacePath;
-        var revision = _model.Host.SkillsRevision;
-        var sources = _model.Config.SkillSources;
-        if (SkillListCache.Shared.Cached(project, revision, sources) is { } skills) return skills;
-        _ = LoadSkillsAsync(session, project, revision, sources, whenLoaded);
-        return [];
-    }
-
-    private async Task LoadSkillsAsync(SessionVM session, string? project, int revision, SkillSources sources, Action whenLoaded)
-    {
-        await SkillListCache.Shared.LoadAsync(project, revision, sources, _model.Host.SkillLocations);
-        // Back on the UI thread: still this chat, and the list it asked for is the one now in the cache.
-        if (ReferenceEquals(_session, session) && SkillListCache.Shared.Cached(project, revision, sources) is not null) whenLoaded();
-    }
-
     // MARK: Self-test
 
     internal ToolRunFolder? SelfTestFolder => _folder;
