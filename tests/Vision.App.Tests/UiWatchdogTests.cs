@@ -7,6 +7,20 @@ namespace Vision.App.Tests;
 /// that stops answering is reported once, and how long it lasted when it answers again.</summary>
 public sealed class UiWatchdogTests
 {
+    /// <summary>Hand an action to the watched worker; a tick already under way when the test winds the worker down posts into
+    /// nothing (the app's dispatcher never refuses one).</summary>
+    private static void Post(BlockingCollection<Action> work, Action action)
+    {
+        try
+        {
+            work.Add(action);
+        }
+        catch (InvalidOperationException)
+        {
+            // Completed or disposed: the test is over.
+        }
+    }
+
     [Fact]
     public void AStuckThreadIsReportedOnceAndHowLongItLasted()
     {
@@ -19,7 +33,7 @@ public sealed class UiWatchdogTests
         worker.Start();
         var events = new ConcurrentQueue<(string Kind, TimeSpan Length)>();
         using var recovered = new ManualResetEventSlim();
-        using var watchdog = new UiWatchdog(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(50), work.Add,
+        using var watchdog = new UiWatchdog(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(50), a => Post(work, a),
             onHang: blocked => events.Enqueue(("hang", blocked)),
             onRecover: total =>
             {
@@ -49,7 +63,7 @@ public sealed class UiWatchdogTests
         }) { IsBackground = true };
         worker.Start();
         var reports = 0;
-        using var watchdog = new UiWatchdog(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(20), work.Add,
+        using var watchdog = new UiWatchdog(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(20), a => Post(work, a),
             onHang: _ => Interlocked.Increment(ref reports), onRecover: _ => Interlocked.Increment(ref reports));
         watchdog.Start();
         Thread.Sleep(500);
