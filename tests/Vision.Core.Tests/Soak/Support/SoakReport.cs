@@ -12,7 +12,7 @@ namespace Vision.Core.Tests.Soak;
 // report can be read side by side; Windows-only numbers come at the end of a line or on lines of their own.
 
 /// <summary>soak-live.log: one file per test process, created (emptied) when the first line is written.</summary>
-public sealed class SoakLiveLog
+public sealed class SoakLiveLog : IDisposable
 {
     private static readonly Lazy<SoakLiveLog> SharedLog = new(() => new SoakLiveLog(System.IO.Path.Combine(SoakKnobs.OutputFolder, "soak-live.log")));
 
@@ -50,11 +50,17 @@ public sealed class SoakLiveLog
             {
                 _writer.Write(line + "\n");
             }
-            catch (IOException)
+            catch (Exception error) when (error is IOException or ObjectDisposedException)
             {
-                // A full disk: the line is still in the test's output.
+                // A full disk (the line is still in the test's output), or the log was closed.
             }
         }
+    }
+
+    /// <summary>Close the file (the shared log stays open for the life of the process).</summary>
+    public void Dispose()
+    {
+        lock (_lock) _writer?.Dispose();
     }
 }
 
@@ -147,13 +153,15 @@ public static class SoakReport
         return text.Contains('.') || text.Contains('E') || text.Contains("Infinity") || text.Contains("NaN") ? text : text + ".0";
     }
 
-    /// <summary>Strings as Swift prints an array of them: ["a", "b \"c\""].</summary>
+    /// <summary>Strings as Swift prints an array of them: ["a", "b \"c\"", "it\'s"].</summary>
     public static string SwiftList(IEnumerable<string> items) => "[" + string.Join(", ", items.Select(Quoted)) + "]";
 
     /// <summary>Integers as Swift prints an array of them: [25, 31].</summary>
     public static string SwiftList(IEnumerable<int> items) =>
         "[" + string.Join(", ", items.Select(i => i.ToString(CultureInfo.InvariantCulture))) + "]";
 
+    /// <summary>A string as Swift's debugDescription writes it: quotes, backslashes, apostrophes and control characters escaped
+    /// (\0 \t \n \r, the rest as \u{1B}).</summary>
     private static string Quoted(string text)
     {
         var output = new StringBuilder("\"");
@@ -162,10 +170,13 @@ public static class SoakReport
             output.Append(c switch
             {
                 '"' => "\\\"",
+                '\'' => "\\'",
                 '\\' => "\\\\",
+                '\0' => "\\0",
                 '\n' => "\\n",
                 '\r' => "\\r",
                 '\t' => "\\t",
+                < ' ' or '\u007f' => "\\u{" + ((int)c).ToString("X2", CultureInfo.InvariantCulture) + "}",
                 _ => c.ToString(),
             });
         }

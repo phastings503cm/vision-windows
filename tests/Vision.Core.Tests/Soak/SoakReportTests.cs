@@ -163,6 +163,8 @@ public sealed class SoakReportTests
         Assert.Equal("[]", SoakReport.SwiftList(Array.Empty<string>()));
         Assert.Equal("[25, 31]", SoakReport.SwiftList([25, 31]));
         Assert.Equal("""["a", "say \"hi\"\nnow"]""", SoakReport.SwiftList(["a", "say \"hi\"\nnow"]));
+        // What Swift 6 prints for ["it's", "a\tb\0c", "\u{1b}[0m\u{7f}é—x"].
+        Assert.Equal("""["it\'s", "a\tb\0c", "\u{1B}[0m\u{7F}é—x"]""", SoakReport.SwiftList(["it's", "a\tb\0c", "\u001b[0m\u007fé—x"]));
     }
 
     [Fact]
@@ -255,17 +257,22 @@ public sealed class SoakReportTests
         using var folder = new TempDirectory("vision-soak-log");
         var path = Path.Combine(folder.Path, "out", "soak-live.log");
         File.WriteAllText(Path.Combine(folder.Path, "stale.txt"), "");
-        var first = new SoakLiveLog(path);
+        using var first = new SoakLiveLog(path);
         first.Append("SOAK one");
         first.Append("SOAK two");
         using (var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
             Assert.Equal("SOAK one\nSOAK two\n", reader.ReadToEnd());
 
         // A new run starts a new file (the first writer still open, as in a test process that opened it).
-        var second = new SoakLiveLog(path);
-        second.Append("SOAK three");
-        using var again = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-        Assert.Equal("SOAK three\n", again.ReadToEnd());
+        using (var second = new SoakLiveLog(path))
+        {
+            second.Append("SOAK three");
+            using var again = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            Assert.Equal("SOAK three\n", again.ReadToEnd());
+        }
+        // Closed, a log takes no more lines (and doesn't fail for them).
+        first.Dispose();
+        first.Append("SOAK four");
     }
 
     [Fact]

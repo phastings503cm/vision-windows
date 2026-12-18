@@ -46,6 +46,10 @@ public sealed partial class SoakTests : IDisposable
     /// <summary>Every host a test made, shut down at its end (on its UI thread).</summary>
     private readonly List<AgentHost> _hosts = [];
     private SoakModelServer? _server;
+    /// <summary>The test's UI thread, once it made a host.</summary>
+    private Dispatcher? _ui;
+    /// <summary>Set when the test's UI thread has cleaned up; still false in Dispose when the test ran out of time.</summary>
+    private volatile bool _cleanedUp;
 
     public SoakTests(ITestOutputHelper output)
     {
@@ -62,6 +66,15 @@ public sealed partial class SoakTests : IDisposable
         // A soak that failed part-way leaves no program behind.
         ProcessManager.Shared.StopAll();
         _server?.Stop();
+        if (_ui is { } ui && !_cleanedUp)
+        {
+            // The test ran out of time and its hosts are still at work on its UI thread: that thread is shut down, and the data
+            // folder and the secrets stay where the soak put them (its throwaway folder, memory). Put back now, what a host still
+            // writes would land in the real %APPDATA%\Vision and Credential Manager.
+            ui.BeginInvokeShutdown(DispatcherPriority.Send);
+            SoakLiveLog.Shared.Append($"{SoakReport.Prefix}note: the test ran out of time; its folder {_dir} is left in place");
+            return;
+        }
         Environment.SetEnvironmentVariable("VISION_HOME", _previousHome);
         SecretStore.UseMemoryOnly = _previousMemoryOnly;
         for (var attempt = 0; attempt < 5; attempt++)
@@ -93,6 +106,7 @@ public sealed partial class SoakTests : IDisposable
         config.Preset = PermissionPreset.WorkspaceWrite.RawValue();
         config.ComputerToolsEnabled = false;
         config.BrowserToolsEnabled = false;
+        _ui ??= Dispatcher.CurrentDispatcher;
         var host = new AgentHost(config, new ConversationLog(LogDir), Dispatcher.CurrentDispatcher,
             queueFile: Path.Combine(_dir, "task-queue.json"),
             skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),
@@ -191,10 +205,17 @@ public sealed partial class SoakTests : IDisposable
     /// chat's last changes, the Prompts timelines, the task list). On the test's UI thread, at the end of every test.</summary>
     private async Task CleanUpAsync()
     {
-        foreach (var host in _hosts) host.StopAll();
-        await Pause(500);
-        _server?.Stop();
-        foreach (var host in _hosts) host.Shutdown();
+        try
+        {
+            foreach (var host in _hosts) host.StopAll();
+            await Pause(500);
+            _server?.Stop();
+            foreach (var host in _hosts) host.Shutdown();
+        }
+        finally
+        {
+            _cleanedUp = true;
+        }
     }
 
     /// <summary>VISION_SOAK_HOLD: keep everything alive so the process can be looked at.</summary>
