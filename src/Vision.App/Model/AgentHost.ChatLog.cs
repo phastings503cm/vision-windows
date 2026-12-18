@@ -132,7 +132,8 @@ public sealed partial class AgentHost
     /// both shown and recorded after <paramref name="since"/> is in the replay once.</summary>
     private static IEnumerable<ChatEntryVM> NotReplayed(List<ChatEntryVM> added, List<ChatEntryVM> replayed, DateTimeOffset since)
     {
-        var late = replayed.OfType<MessageEntryVM>().Where(e => e.At >= since.AddSeconds(-1)).ToList();
+        var from = since > DateTimeOffset.MinValue.AddSeconds(1) ? since.AddSeconds(-1) : since;
+        var late = replayed.OfType<MessageEntryVM>().Where(e => e.At >= from).ToList();
         foreach (var entry in added)
         {
             if (entry is MessageEntryVM message && late.FirstOrDefault(l => l.Role == message.Role && l.Text == message.Text) is { } same)

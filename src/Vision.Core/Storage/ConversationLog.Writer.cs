@@ -290,10 +290,19 @@ public sealed partial class ConversationLog
                     item.OutputBlob = missing;
                     continue;
                 }
-                if (!ChatBlobs.BelongsInBlob(output)) continue;
                 string reference;
                 byte[]? bytes = null;
-                if (cache.TryGetValue(item.Seq, out var hit) && (ReferenceEquals(hit.Output, output) || string.Equals(hit.Output, output, StringComparison.Ordinal)))
+                cache.TryGetValue(item.Seq, out var hit);
+                if (hit is not null && ReferenceEquals(hit.Output, output))
+                {
+                    // The very same string as the last write (the usual case): its name, without measuring or hashing it again.
+                    reference = hit.Ref;
+                }
+                else if (!ChatBlobs.BelongsInBlob(output))
+                {
+                    continue;
+                }
+                else if (hit is not null && string.Equals(hit.Output, output, StringComparison.Ordinal))
                 {
                     reference = hit.Ref;
                 }
