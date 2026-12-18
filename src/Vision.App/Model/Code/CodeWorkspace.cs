@@ -134,7 +134,8 @@ public sealed partial class CodeWorkspace : ObservableObject
         _beforeChatOnly = null;
         _restoring = false;
         var node = new FileNode(root, isDirectory: true);
-        node.Load();
+        // Expanding it reads it off the UI thread (FileNode.LoadAsync): a root with thousands of entries, or one on a slow
+        // share, doesn't hold the window on every project switch.
         node.IsExpanded = true;
         Tree = node;
         _watcher = new FsWatcher(root, _dispatcher, FilesChangedOnDisk);
@@ -285,10 +286,17 @@ public sealed partial class CodeWorkspace : ObservableObject
     /// <summary>Reveal a file in the tree and open it — "jump to file" from the chat's file chips.</summary>
     public void Reveal(string path)
     {
-        var node = Tree?.ExpandToward(path);
-        if (node is not null) node.IsSelected = true;
+        _ = SelectInTreeAsync(path);
         Selection = path;
         if (File.Exists(path)) OpenFile(path);
+    }
+
+    /// <summary>Open the folders down to <paramref name="path"/>, each read off the UI thread, and select it in the tree.</summary>
+    private async Task SelectInTreeAsync(string path)
+    {
+        if (Tree is not { } tree) return;
+        var node = await tree.ExpandTowardAsync(path);
+        if (node is not null && ReferenceEquals(Tree, tree)) node.IsSelected = true;
     }
 
     public void MentionInChat(string path) => MentionRequested?.Invoke(path);
@@ -319,13 +327,24 @@ public sealed partial class CodeWorkspace : ObservableObject
         _treeRefresh.Start();
     }
 
-    public void RefreshTree()
+    public void RefreshTree() => _ = RefreshTreeAsync();
+
+    /// <summary>Re-read the tree's open folders off the UI thread, then put the unsaved-changes markers back.</summary>
+    public async Task RefreshTreeAsync()
     {
         if (Tree is not { } tree) return;
-        tree.Load(force: true);
-        foreach (var child in tree.Children.ToList()) child.RefreshExpanded();
+        // (Re-reads every open folder under it too.)
+        await tree.LoadAsync(force: true);
+        if (!ReferenceEquals(Tree, tree)) return;
         foreach (var buffer in Buffers)
             if (FindNode(buffer.Path) is { } node) node.IsDirty = buffer.IsDirty;
+    }
+
+    /// <summary>After a file or folder was made: the tree re-read, and the folders down to it opened.</summary>
+    private async Task RefreshAndExpandTowardAsync(string path)
+    {
+        await RefreshTreeAsync();
+        if (Tree is { } tree) await tree.ExpandTowardAsync(path);
     }
 
     /// <summary>File names under the project that contain <paramref name="query"/>, for the tree's
@@ -421,7 +440,8 @@ public sealed partial class CodeWorkspace : ObservableObject
             if (state.Active is { } active && Buffers.FirstOrDefault(b => SamePath(b.Path, active)) is { } buffer)
             {
                 ActiveBuffer = buffer;
-                Tree?.ExpandToward(buffer.Path);
+                // Each folder on the way is read off the UI thread too.
+                if (Tree is { } tree) _ = tree.ExpandTowardAsync(buffer.Path);
             }
             // Layouts saved before the editor had a switch showed it whenever files were open.
             ShowEditor = (state.Editor ?? true) && Buffers.Count > 0;
@@ -449,8 +469,7 @@ public sealed partial class CodeWorkspace : ObservableObject
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, []);
-            RefreshTree();
-            Tree?.ExpandToward(path);
+            _ = RefreshAndExpandTowardAsync(path);
             OpenFile(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
