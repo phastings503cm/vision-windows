@@ -181,6 +181,24 @@ public sealed class StatusReplyHostTests : RunControlHarness
     });
 
     [Fact]
+    public void AnAcknowledgedChangeTheAgentNeverReadComesBackToTheBoxAsTheUserWroteIt() => Run(async host =>
+    {
+        Quick(host);
+        Server.Reset((_, n) => n == 1 ? new FakeReply.Slow(TimeSpan.FromSeconds(10), "late") : new FakeReply.Text("Done."));
+        Server.StatusScript = _ => new FakeReply.Text("RELAY\nI'll do that at my next step.");
+        var vm = Chat(host);
+        host.Send("Add a totals row", vm.Id);
+        await WaitUntil("request in flight", () => Server.Seen.Count == 1 && vm.Running);
+        var id = host.Steer(vm.Id, "and update the README")!;
+        await WaitUntil("acknowledged", () => ReplyUnder(vm, id) is not null);
+
+        host.StopSession(vm.Id);
+        await WaitUntil("stopped", () => !vm.Running);
+        // The note for the agent stays behind: the box gets the user's own words.
+        Assert.Equal("and update the README", host.TakeReturnedDraft(vm.Id)?.Text);
+    });
+
+    [Fact]
     public void AStatusReplyThatFailsLeavesTheMessageForTheAgent() => Run(async host =>
     {
         Quick(host);
