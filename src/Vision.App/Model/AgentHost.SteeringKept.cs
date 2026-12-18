@@ -66,7 +66,8 @@ public sealed partial class AgentHost
         // Their bubbles go: the words come back as the next prompt, or in the box.
         var ids = leftovers.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var bubble in vm.Entries.Where(e => ids.Contains(e.Id)).ToList()) vm.Entries.Remove(bubble);
-        var text = string.Join("\n\n", leftovers.Select(m => m.Text).Where(t => t.Length > 0));
+        // (The user's own words: a note a status reply added for the agent doesn't come back with them.)
+        var text = string.Join("\n\n", leftovers.Select(m => StatusReply.WithoutRelayNote(m.Text)).Where(t => t.Length > 0));
         var attachments = leftovers.SelectMany(m => m.Attachments).ToList();
         if (sendNow)
         {
@@ -175,7 +176,7 @@ public sealed partial class AgentHost
 
     /// <summary>Words as the box gets them back after a quit: the words, and the name of each file or picture that went with them.</summary>
     private static string SteerText(string text, IReadOnlyList<MessageAttachment> attachments) =>
-        string.Join("\n", new[] { text }.Concat(attachments.Select(a => $"[attached: {a.Name}]")).Where(t => t.Length > 0));
+        string.Join("\n", new[] { StatusReply.WithoutRelayNote(text) }.Concat(attachments.Select(a => $"[attached: {a.Name}]")).Where(t => t.Length > 0));
 
     /// <summary>Nothing is waiting in this chat's turn any more (read, sent, back in the box, the chat deleted).</summary>
     private void ForgetWaitingSteers(string chatId)

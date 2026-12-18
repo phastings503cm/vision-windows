@@ -364,6 +364,8 @@ public sealed partial class AgentHost : ObservableObject
         {
             switch (row.Kind)
             {
+                // A question a status reply answered is part of the turn it was asked in, with no label.
+                case "user" when row.Steered && row.ArgSummary == StatusQuestionMark: vm.AppendAnsweredSteering(row.Text ?? "", row.At); break;
                 // A message sent into a running turn stays part of that turn, and says the agent read it.
                 case "user" when row.Steered: vm.AppendReadSteering(row.Text ?? "", row.At, row.Attachments); break;
                 case "user": vm.AppendMessage(MessageRole.User, row.Text ?? "", row.At, row.Attachments); break;
@@ -2070,11 +2072,11 @@ public sealed partial class AgentHost : ObservableObject
                     MessageRole.Assistant => "assistant",
                     MessageRole.Notice => "notice",
                     _ => "error",
-                }, m.Text, null, m.Role == MessageRole.Assistant ? m.Shield : null, null, m.Role == MessageRole.Error, entry.At)
+                }, m.Text, null, m.Role == MessageRole.Assistant ? m.Shield : m.Steering == "answered" ? StatusQuestionMark : null, null, m.Role == MessageRole.Error, entry.At)
                 {
                     Attachments = m.Attachments.Count > 0 ? m.Attachments : null,
                     Stats = m.Role == MessageRole.Assistant ? m.Stats : null,
-                    Steered = m.Role == MessageRole.User && m.Steering == "read",
+                    Steered = m.Role == MessageRole.User && m.Steering is "read" or "answered",
                 },
                 ToolEntryVM t => new LogItemRow(sessionId, seq, "tool", t.Summary, t.Name, t.Preview, t.Output, t.IsOk == false, entry.At)
                 {

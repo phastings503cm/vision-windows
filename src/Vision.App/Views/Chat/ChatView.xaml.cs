@@ -241,6 +241,8 @@ public partial class ChatView : UserControl
             // "Waiting for the mouse…" (see SessionVM.ShowMachineWait) rides on the activity line.
             case nameof(SessionVM.Activity):
                 UpdateRunningTool();
+                // A compaction takes no messages: the box says so.
+                UpdateComposerPlaceholder();
                 break;
         }
     }
@@ -480,6 +482,7 @@ public partial class ChatView : UserControl
         StopGlyph.Text = _session?.Stopping == true ? Icons.Stopwatch : Icons.Stop;
         StopButton.ToolTip = _session?.Stopping == true ? "Stopping…" : "Stop the agent (Ctrl+.)";
         UpdateForceStop();
+        UpdateComposerPlaceholder();
         AttachButton.IsEnabled = !running;
         ModelMenuButton.IsEnabled = !running;
         ThinkingButton.IsEnabled = !running;
@@ -833,12 +836,8 @@ public partial class ChatView : UserControl
         // 0.21). One that lands after the run ended goes as the next prompt.
         if (session.Running && (text.Length > 0 || _attachments.Count > 0))
         {
-            if (!_model.Host.AcceptsSteering(session.Id))
-            {
-                session.Note("The agent is working on a task from its list, which doesn't take messages — press Ctrl+Enter to queue this after it.");
-                AddToTasks();
-                return;
-            }
+            // Stopping, a command, or a run that takes no messages (ChatView.StatusReplies.cs).
+            if (SendWhileWorking(session, text)) return;
             var steering = _attachments.Select(c => c.Attachment).ToList();
             if (_model.Host.Steer(session.Id, text, steering) is null)
             {

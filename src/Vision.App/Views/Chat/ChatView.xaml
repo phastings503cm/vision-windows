@@ -77,6 +77,15 @@
                             </ItemsControl>
                         </StackPanel>
                     </Border>
+                    <!-- A message sent while the agent worked: whether it has read it yet. One a status reply answered says nothing. -->
+                    <StackPanel x:Name="SteerNote" Orientation="Horizontal" Margin="0,4,0,0" HorizontalAlignment="Left" Background="Transparent"
+                                Visibility="{Binding SteeringNote, Converter={StaticResource NullToVisibility}}"
+                                ToolTip="The agent is in the middle of a step. It reads this before its next one; if it stops first, the message comes back to the box.">
+                        <TextBlock x:Name="SteerGlyph" Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Stopwatch}" Margin="0,0,5,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        <TextBlock Text="{Binding SteeringNote}" Style="{StaticResource MetaText}" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
                     <!-- Beside the body's own Show more: the whole of a long prompt also opens in a window of its own. -->
                     <Button Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Padding="4,2" Margin="0,4,0,0"
                             Click="ShowAllText_Click" Visibility="{Binding IsLong, Converter={StaticResource BoolToVisibility}}"
@@ -185,6 +194,18 @@
                     <Setter TargetName="MarkerGlyph" Property="Text" Value="{x:Static infra:Icons.Contact}" />
                     <Setter TargetName="MarkerGlyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <Setter TargetName="Marker" Property="Margin" Value="0,9,0,0" />
+                </DataTrigger>
+                <!-- Waiting for the agent's next step: the bubble is a little faint until it is read. -->
+                <DataTrigger Binding="{Binding Steering}" Value="sent">
+                    <Setter TargetName="Bubble" Property="Opacity" Value="0.7" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Steering}" Value="read">
+                    <Setter TargetName="SteerGlyph" Property="Text" Value="{x:Static infra:Icons.CheckMark}" />
+                    <Setter TargetName="SteerNote" Property="ToolTip" Value="The agent read this mid-task, after the step it was on." />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Steering}" Value="returned">
+                    <Setter TargetName="SteerGlyph" Property="Text" Value="{x:Static infra:Icons.Undo}" />
+                    <Setter TargetName="SteerNote" Property="ToolTip" Value="The run ended before the agent read this; the words went back to the box." />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Role}" Value="{x:Static model:MessageRole.Notice}">
                     <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource SystemFillColorCautionBackgroundBrush}" />
