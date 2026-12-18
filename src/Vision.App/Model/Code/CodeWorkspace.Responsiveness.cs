@@ -123,7 +123,11 @@ public sealed partial class CodeWorkspace
         var reads = await Task.Run(() => others
             .Select(path => (Path: path, Read: File.Exists(path) && FileFilter.IsTextFile(path) ? EditorBuffer.ReadForCheck(path) : null))
             .ToList());
-        if (tree is null || !ReferenceEquals(Tree, tree)) return;
+        if (tree is null || !ReferenceEquals(Tree, tree))
+        {
+            if (ReferenceEquals(_tabsJoining?.Paths, others)) _tabsJoining = null;
+            return;
+        }
         var hadNone = Buffers.Count == 0;
         _restoring = true;
         try
@@ -131,7 +135,7 @@ public sealed partial class CodeWorkspace
             foreach (var (path, read) in reads)
             {
                 if (Buffers.Any(b => SamePath(b.Path, path)) || CodeDocument.FromRead(path, read) is not { } buffer) continue;
-                Buffers.Insert(InsertionIndex(state.Files, path), buffer);
+                Buffers.Insert(InsertionIndex(state.Files, Buffers.Select(b => b.Path).ToList(), path), buffer);
             }
             if (hadNone && Buffers.Count > 0)
             {
@@ -143,13 +147,35 @@ public sealed partial class CodeWorkspace
         finally
         {
             _restoring = false;
+            // Joined (or gone from disk, which drops them from the saved tabs, as before).
+            if (ReferenceEquals(_tabsJoining?.Paths, others)) _tabsJoining = null;
         }
         PersistState();
     }
 
-    /// <summary>Where <paramref name="path"/> goes among the open tabs so they keep the saved order: after every open tab saved
-    /// before it.</summary>
-    private int InsertionIndex(IReadOnlyList<string> order, string path)
+    /// <summary>A reopened project's tabs still being read in the background, and the order they were saved in.</summary>
+    private sealed record JoiningTabs(IReadOnlyList<string> Order, List<string> Paths);
+
+    private JoiningTabs? _tabsJoining;
+
+    /// <summary>The tabs to save: the open ones, and those of a reopened project still being read, each at its saved place — so
+    /// a layout change meanwhile (the terminal opening with the project) or a quick move to another project doesn't save the
+    /// project with its active tab alone.</summary>
+    private List<string> TabsToSave()
+    {
+        var tabs = Buffers.Select(b => b.Path).ToList();
+        if (_tabsJoining is not { } joining) return tabs;
+        foreach (var path in joining.Paths)
+        {
+            if (tabs.Any(p => SamePath(p, path))) continue;
+            tabs.Insert(InsertionIndex(joining.Order, tabs, path), path);
+        }
+        return tabs;
+    }
+
+    /// <summary>Where <paramref name="path"/> goes among the <paramref name="open"/> tabs so they keep the saved order: after every
+    /// open tab saved before it.</summary>
+    private static int InsertionIndex(IReadOnlyList<string> order, IReadOnlyList<string> open, string path)
     {
         int Position(string p)
         {
@@ -159,8 +185,8 @@ public sealed partial class CodeWorkspace
         }
         var mine = Position(path);
         var index = 0;
-        for (var i = 0; i < Buffers.Count; i++)
-            if (Position(Buffers[i].Path) < mine) index = i + 1;
+        for (var i = 0; i < open.Count; i++)
+            if (Position(open[i]) < mine) index = i + 1;
         return index;
     }
 }

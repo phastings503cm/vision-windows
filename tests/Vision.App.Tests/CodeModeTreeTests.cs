@@ -35,6 +35,21 @@ public sealed class CodeModeTreeTests : IDisposable
         new(config ?? new AppConfig(Path.Combine(_dir, "settings.json")), Dispatcher.CurrentDispatcher);
 
     [Fact]
+    public void ListingIsFilteredAndInExplorerOrder()
+    {
+        var path = Project();
+        Directory.CreateDirectory(Path.Combine(path, "node_modules", "react"));
+        Directory.CreateDirectory(Path.Combine(path, ".git"));
+        File.WriteAllText(Path.Combine(path, "Thumbs.db"), "");
+        File.WriteAllText(Path.Combine(path, "file1.txt"), "one");
+
+        var names = FileNode.ReadEntries(path).Select(e => e.Name).ToList();
+
+        // Folders first, then the files in natural order (file2 before file10); clutter and ignored folders left out.
+        Assert.Equal(["src", "file1.txt", "file2.txt", "file10.txt"], names);
+    }
+
+    [Fact]
     public void AnUnchangedListingKeepsTheSameChildren() => UiThread.Run(async () =>
     {
         var root = new FileNode(Project(), isDirectory: true);
@@ -146,6 +161,9 @@ public sealed class CodeModeTreeTests : IDisposable
         code.Open(path);
         Assert.Equal([files[1]], code.Buffers.Select(b => b.Path)); // only the active tab, read at once
         Assert.Equal(files[1], code.ActiveBuffer?.Path);
+        // A layout change before the others join (the terminal opening with the project) saves them too, in their places.
+        code.ShowTree = false;
+        Assert.Equal(files, config.CodeStates[path].Files);
 
         await code.RestoreOthers;
         Assert.Equal(files, code.Buffers.Select(b => b.Path)); // the rest in their saved order

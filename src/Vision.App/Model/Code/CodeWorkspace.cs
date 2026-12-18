@@ -437,12 +437,14 @@ public sealed partial class CodeWorkspace : ObservableObject
     private void PersistState()
     {
         if (_restoring || Root is null) return;
-        _config.SetCodeState(Root, new CodeState(Buffers.Select(b => b.Path).ToList(), ActiveBuffer?.Path,
+        // (With the tabs of a reopened project still being read, at their saved places: CodeWorkspace.Responsiveness.cs.)
+        _config.SetCodeState(Root, new CodeState(TabsToSave(), ActiveBuffer?.Path,
                                                  TerminalVisible, ShowTree, ShowChat, ShowEditor));
     }
 
     private void RestoreState(string root)
     {
+        _tabsJoining = null;
         if (!_config.CodeStates.TryGetValue(root, out var state)) return;
         // The active tab is read here; the others are read off the UI thread and join in their saved order
         // (CodeWorkspace.Responsiveness.cs).
@@ -467,7 +469,11 @@ public sealed partial class CodeWorkspace : ObservableObject
             _restoring = false;
         }
         var others = state.Files.Where(f => first is null || !SamePath(f, first)).ToList();
-        if (others.Count > 0) RestoreOthers = RestoreOthersAsync(state, others);
+        if (others.Count > 0)
+        {
+            _tabsJoining = new JoiningTabs(state.Files, others);
+            RestoreOthers = RestoreOthersAsync(state, others);
+        }
         if (state.Terminal) NewTerminal();
     }
 
