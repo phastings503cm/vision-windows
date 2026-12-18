@@ -253,9 +253,12 @@ public sealed class TranscriptFollowDriverTests
         host.Scroller.UpdateLayout();
         await Spin();
         AssertFollowingAtTheEnd(host, "moved, then resized");
-        // A row near the end growing with the view moving down in the same pass.
+        // A row near the end growing with the view moving down in the same pass. (Down from where the view is once the row has
+        // grown: one 300 px row among 20 px ones changes the panel's estimate of every row above, and it moves the offset to keep
+        // what is on screen in place, so an offset worked out before the pass would be far up the chat. A line scroll is
+        // worked out when it runs, after the row has been laid out.)
         rows[^4].Height = 300;
-        host.Scroller.ScrollToVerticalOffset(host.Scroller.VerticalOffset + 150);
+        for (var i = 0; i < 9; i++) host.Scroller.LineDown();
         host.Scroller.UpdateLayout();
         await Spin();
         AssertFollowingAtTheEnd(host, "resized, then moved");
@@ -268,11 +271,13 @@ public sealed class TranscriptFollowDriverTests
         var host = Host.Of(rows);
         await Spin();
         AssertFollowingAtTheEnd(host, "start");
-        // The button goes down in a reply (a selection starting): while it is held, growth doesn't yank the transcript.
+        // The button goes down in a reply (a selection starting): while it is held, growth doesn't yank the transcript. (A line
+        // of it: growth past the threshold within a second of a press is something the press opened, read where it is —
+        // AClickThatOpensLittleKeepsFollowingAndOneThatOpensMoreIsRead.)
         host.Press();
         Assert.True(host.Driver.IsUserScrolling);
         var held = host.Scroller.VerticalOffset;
-        for (var i = 300; i < 310; i++) rows.Add(new Row(i, 20));
+        rows.Add(new Row(300, 20));
         await Spin(100);
         Assert.Equal(held, host.Scroller.VerticalOffset, 1);
         Assert.True(host.Driver.Following);
@@ -300,6 +305,27 @@ public sealed class TranscriptFollowDriverTests
         await Spin((int)TranscriptScrollDriver.WheelQuiet.TotalMilliseconds + 300);
         Assert.False(host.Driver.Following);
         Assert.True(host.Distance > TranscriptFollow.Threshold, "left where they scrolled, not snapped back");
+    });
+
+    [Fact]
+    public void ShortRowsArrivingUnderTallOnesKeepFollowing() => UiThread.Run(async () =>
+    {
+        // Tall rows, not all the same height: the panel estimates the ones it hasn't laid out from the ones it has.
+        var rows = new ObservableCollection<Row>(Enumerable.Range(0, 300).Select(i => new Row(i, 100 + i % 3)));
+        var host = Host.Of(rows);
+        await Spin();
+        AssertFollowingAtTheEnd(host, "start");
+        // A reply streaming in a short row at a time (the long chat's, after Jump to latest): each one lowers the estimate, and the
+        // panel moves the offset up by what the rows above were re-estimated by, keeping what is on screen where it is. Layout,
+        // not the reader scrolling away, though the new row puts the end past the threshold until it is pinned.
+        for (var i = 0; i < 12; i++)
+        {
+            rows.Add(new Row(300 + i, 40));
+            await Spin(40);
+            Assert.True(host.Driver.Following, $"short row {i}");
+        }
+        await Spin();
+        AssertFollowingAtTheEnd(host, "short rows streamed");
     });
 
     [Fact]
