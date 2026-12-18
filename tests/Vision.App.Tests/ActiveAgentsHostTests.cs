@@ -52,6 +52,8 @@ public sealed class ActiveAgentsHostTests : RunControlHarness
             var state = new TurnPhaseState();
             state.BeginPlanning(TaskKind.OpenEnded, 1, phaseStart);
             vm.TurnPhase = state;
+            // A turn that shows its plan card (Settings › General › Planning): its phase is named.
+            vm.TurnPlanned = true;
             return AgentHost.ActiveAgentSources([vm], _ => null, _ => null, (_, _) => since, _ => false, watching, TimeSpan.FromSeconds(3))[0];
         }
         var stale = RunWith(DateTimeOffset.FromUnixTimeSeconds(100), seen);

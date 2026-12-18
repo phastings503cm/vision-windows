@@ -38,7 +38,8 @@ public partial class ChatView
 
     private void InitPaging()
     {
-        _rowHold = new TranscriptRowHold(Transcript, _follow, item => item is ChatEntryVM);
+        // (A run of tool calls folded into one line is a row too: ChatView.ConversationLook.cs.)
+        _rowHold = new TranscriptRowHold(Transcript, _follow, item => item is ChatEntryVM or ToolRunRow);
         Transcript.PreviewMouseWheel += OnTranscriptWheel;
         // Show more / Show less, a tool card opened: one rule for every click-driven growth (TranscriptScrollDriver).
         InitFollow();
@@ -64,9 +65,10 @@ public partial class ChatView
     private void BuildWindow(SessionVM session)
     {
         DetachWindow();
-        _window = new TranscriptWindow<ChatEntryVM>(session.Entries);
+        // Pages count runs of tool calls as one line and start where a run starts; the rows are shown folded.
+        _window = new TranscriptWindow<ChatEntryVM>(session.Entries, inRun: ToolRunFolder.InRun, fixedStart: ToolRunFolder.FixedStart);
+        AttachFolder(_window);
         _window.Changed += UpdatePagerRows;
-        _rows.Collection = _window.Items;
         UpdatePagerRows();
     }
 
@@ -82,6 +84,7 @@ public partial class ChatView
     {
         if (_window is null) return;
         _window.Changed -= UpdatePagerRows;
+        DetachFolder(_window);
         _window.Dispose();
         _window = null;
     }
@@ -98,7 +101,7 @@ public partial class ChatView
     private void PageOnEntriesChanged()
     {
         if (_trimQueued) return;
-        if (!_windowPending && (_window is null || _window.Items.Count <= _window.MaxRows + _window.PageSize)) return;
+        if (!_windowPending && (_window is null || _window.Lines <= _window.MaxRows + _window.PageSize)) return;
         _trimQueued = true;
         // Before the next layout pass (Render priority), so a chat whose rows were just replayed lays out one page.
         Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
@@ -173,11 +176,16 @@ public partial class ChatView
                      && (_window is not { Later: > 0 } || scroller.ScrollableHeight - scroller.VerticalOffset >= scroller.ViewportHeight);
 
     /// <summary>The first row whose bottom is in view, and how far its top is from the top of the transcript's viewport.</summary>
-    private (ChatEntryVM Row, double Top)? Anchor() =>
-        _rowHold.Anchor() is { Row: ChatEntryVM row } anchor ? (row, anchor.Top) : null;
+    private (ChatEntryVM Row, double Top)? Anchor() => _rowHold.Anchor() switch
+    {
+        { Row: ChatEntryVM row } anchor => (row, anchor.Top),
+        { Row: ToolRunRow line } anchor => (line.First, anchor.Top),
+        _ => null,
+    };
 
-    /// <summary>The row's container, laid out first if it is outside what the panel has realized.</summary>
-    private FrameworkElement? Container(object row) => _rowHold.Container(row);
+    /// <summary>The row's container, laid out first if it is outside what the panel has realized (a call folded into a line: the
+    /// line's).</summary>
+    private FrameworkElement? Container(object row) => _rowHold.Container(row is ChatEntryVM entry ? ShownRowFor(entry) ?? row : row);
 
     private void EndHold() => _rowHold.End();
 
@@ -282,22 +290,30 @@ public partial class ChatView
         try
         {
             var shown = false;
+            // The row the transcript shows it in: itself, or the line of tool calls it is folded into (opened to show it).
+            object held = row;
+            var heldAt = below;
             _follow.Programmatic(() =>
             {
                 _window.ShowAround(index);
                 Transcript.UpdateLayout();
-                if (Container(row) is not { } container) return;
+                held = OpenedRowFor(row) ?? row;
+                if (Container(held) is not { } container) return;
+                // A folded call: its own line inside the opened run is what lands `below` the top; the run's row is held.
+                var inside = CallContainer(container, row) is { } call ? call.TranslatePoint(new Point(0, 0), container).Y : 0;
+                heldAt = below - inside;
                 var top = container.TranslatePoint(new Point(0, 0), _scroller).Y;
-                _scroller.ScrollToVerticalOffset(_scroller.VerticalOffset + top - below);
-                _rowHold.Hold(row, below);
+                _scroller.ScrollToVerticalOffset(_scroller.VerticalOffset + top - heldAt);
+                _rowHold.Hold(held, heldAt);
                 shown = true;
             });
             if (!shown) return false;
             // Kept there until it has settled (the rows around it measured, pictures decoded).
-            _rowHold.Start(row, below);
+            _rowHold.Start(held, heldAt);
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
             {
-                if (Transcript.ItemContainerGenerator.ContainerFromItem(row) is FrameworkElement container) FlashRow(container);
+                if (Transcript.ItemContainerGenerator.ContainerFromItem(held) is FrameworkElement container)
+                    FlashRow(CallContainer(container, row) ?? container);
             });
             return true;
         }

@@ -7,6 +7,7 @@
              xmlns:core="clr-namespace:Vision.Core;assembly=Vision.Core"
              AllowDrop="True" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
     <UserControl.Resources>
+        <chat:BottomGapConverter x:Key="BottomGap" />
         <!-- A message: its date and time on this PC's clock, then the role marker in the gutter and the text. -->
         <DataTemplate DataType="{x:Type model:MessageEntryVM}">
             <Grid x:Name="Row" Margin="0,0,0,16" Background="Transparent">
@@ -194,13 +195,51 @@
                     <Setter TargetName="Marker" Property="Margin" Value="0,9,0,0" />
                     <Setter TargetName="Body" Property="FontSize" Value="13" />
                 </DataTrigger>
+                <!-- A reply's time shows under the turn's last answer (the one with its stats); the replies along the way show it only
+                     under the pointer, so the work reads as one flow (Vision for macOS 0.23). Hidden, not collapsed: the row keeps
+                     its place as the pointer comes and goes. Not while it streams. -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Hidden" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding HasStats}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding IsMouseOver, ElementName=Row}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Role}" Value="{x:Static model:MessageRole.Assistant}" />
+                        <Condition Binding="{Binding HasTime}" Value="True" />
+                        <Condition Binding="{Binding IsStreaming}" Value="False" />
+                        <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=Row}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Stamp" Property="Visibility" Value="Visible" />
+                </MultiDataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- A tool call: one compact line, expandable to the full result. -->
-        <DataTemplate DataType="{x:Type model:ToolEntryVM}">
-            <Border x:Name="Card" Margin="28,0,0,12" CornerRadius="8" BorderThickness="1" Padding="8,6"
-                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+        <!-- A tool call as one quiet line (Vision for macOS 0.23): its glyph (red only when it failed), what it did and what on, the
+             result's headline, and the spinner or the chevron in one fixed 14 px slot, so the line keeps its height when the call
+             ends. Opened, the result sits in a box of its own under it. Used on its own row and inside a folded run's line. -->
+        <DataTemplate x:Key="ToolCallLine" DataType="{x:Type model:ToolEntryVM}">
+            <Border x:Name="Card" CornerRadius="8" Padding="0,3" Background="Transparent">
                 <Border.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Copy Output" Click="CopyToolOutput_Click" />
@@ -218,19 +257,21 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="Glyph" Style="{StaticResource Glyph}" FontSize="12" Text="{Binding Glyph}" HorizontalAlignment="Left"
+                        <TextBlock x:Name="Glyph" Style="{StaticResource Glyph}" FontSize="11" Text="{Binding Glyph}" HorizontalAlignment="Left"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    ToolTip="{Binding At, Converter={StaticResource Stamp}}" />
-                        <TextBlock x:Name="LabelText" Grid.Column="1" Text="{Binding Label}" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0"
+                        <TextBlock x:Name="LabelText" Grid.Column="1" Text="{Binding Label}" FontSize="12" FontWeight="Medium" Margin="0,0,7,0"
                                    VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock x:Name="PreviewText" Grid.Column="2" Text="{Binding Preview, Converter={StaticResource HeadTruncate}, ConverterParameter=90}"
-                                   Style="{StaticResource MonoText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   ToolTip="{Binding Preview}" />
+                                   Style="{StaticResource MonoText}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" ToolTip="{Binding Preview}" />
                         <TextBlock Grid.Column="3" Text="{Binding Summary, Converter={StaticResource OneLine}}" Style="{StaticResource MetaText}"
-                                   MaxWidth="220" TextTrimming="CharacterEllipsis" Margin="10,0,0,0" VerticalAlignment="Center"
+                                   MaxWidth="180" TextTrimming="CharacterEllipsis" Margin="10,0,0,0" VerticalAlignment="Center"
                                    ToolTip="{Binding Summary}" />
-                        <Grid Grid.Column="4" Margin="8,0,2,0" VerticalAlignment="Center">
-                            <infra:Spinner Width="12" Height="12" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                        <!-- The spinner and the chevron share one fixed square. -->
+                        <Grid Grid.Column="4" Width="14" Height="14" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <infra:Spinner Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
                                            Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisibility}}" />
                             <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" FontSize="9" Text="{x:Static infra:Icons.ChevronRight}"
                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}" Visibility="Collapsed" />
@@ -259,27 +300,27 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <StackPanel x:Name="Details" Visibility="Collapsed">
-                        <Separator Margin="0,6" />
-                        <!-- In a box of its own height; a very long output shows its first lines (10-19 #14). -->
+                    <!-- The result, in a quiet box of its own height; a very long output shows its first lines (10-19 #14). -->
+                    <Border x:Name="Details" Visibility="Collapsed" CornerRadius="8" Padding="8" Margin="0,2,0,4"
+                            Background="{DynamicResource SubtleFillColorSecondaryBrush}">
                         <chat:MessageBody Text="{Binding Output, Mode=OneWay}" Kind="Output" FontFamily="{StaticResource MonoFont}" FontSize="12" />
-                    </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
             <DataTemplate.Triggers>
-                <!-- A skill the model loaded reads as the skill ("Using the pdf skill"), not as a tool call. -->
+                <!-- A skill the model loaded reads as the skill ("Using the pdf skill"), not as a tool call, on a faint card. -->
                 <DataTrigger Binding="{Binding IsSkill}" Value="True">
                     <Setter TargetName="PreviewText" Property="Visibility" Value="Collapsed" />
                     <Setter TargetName="LabelText" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                     <Setter TargetName="Card" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                    <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+                    <Setter TargetName="Card" Property="BorderThickness" Value="1" />
+                    <Setter TargetName="Card" Property="Padding" Value="8,6" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding IsOk}" Value="True">
-                    <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
-                </DataTrigger>
+                <!-- Quiet unless something went wrong. -->
                 <DataTrigger Binding="{Binding IsOk}" Value="False">
                     <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
-                    <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}" />
                 </DataTrigger>
                 <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
@@ -295,36 +336,63 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- The agent's plan (one line while the plan panel shows it). -->
-        <DataTemplate DataType="{x:Type model:TodosEntryVM}">
-            <Grid>
-            <DockPanel x:Name="CompactPlan" Margin="28,0,0,12" LastChildFill="False" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.CheckList}" Margin="0,0,8,0"
-                           VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           ToolTip="{Binding At, Converter={StaticResource Stamp}}" />
-                <TextBlock Text="{Binding Summary}" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
-                <TextBlock Text=" · " Style="{StaticResource MetaText}" VerticalAlignment="Center" />
-                <Button Style="{StaticResource SubtleButton}" Padding="3,0" VerticalAlignment="Center" Click="ShowTodoCard_Click"
-                        ToolTip="Show the plan here too">
-                    <TextBlock Text="Show" FontSize="11.5" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                </Button>
-            </DockPanel>
-            <Border x:Name="FullPlan" Margin="28,0,0,12" Style="{StaticResource Card}">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,6">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding Progress}" Style="{StaticResource MetaText}" />
-                        <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.CheckList}" Margin="0,0,8,0"
+        <!-- A tool call on a row of its own (a skill, a call that captured pictures), at the message text's gutter. -->
+        <DataTemplate DataType="{x:Type model:ToolEntryVM}">
+            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ToolCallLine}"
+                              Margin="{Binding GapBelow, Converter={StaticResource BottomGap}, ConverterParameter=28}" />
+        </DataTemplate>
+
+        <!-- A run of finished tool calls as one quiet grey line, "Ran 2 commands, edited a file ›", that opens to each call
+             (ToolRunFolder.cs). No box: a long agent run reads as its prose. -->
+        <DataTemplate DataType="{x:Type chat:ToolRunRow}">
+            <StackPanel Margin="{Binding GapBelow, Converter={StaticResource BottomGap}, ConverterParameter=28}">
+                <Button Style="{StaticResource SubtleButton}" Padding="4,1" Margin="-4,0,0,0" HorizontalAlignment="Left" Click="ToolRun_Click"
+                        ToolTip="{Binding ToolTip}" AutomationProperties.Name="{Binding Summary}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding Summary}" FontSize="13" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <TextBlock Text="Plan" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    </DockPanel>
-                    <ItemsControl ItemsSource="{Binding Items}">
+                        <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" FontSize="9" Text="{x:Static infra:Icons.ChevronRight}" Margin="5,1,0,0"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <!-- Opened: each call on its own line, indented, with a hairline on the left. -->
+                <Border x:Name="CallsBox" Visibility="Collapsed" Margin="2,2,0,0" Padding="12,0,0,0" BorderThickness="1,0,0,0"
+                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                    <ItemsControl x:Name="Calls" ItemsSource="{Binding ShownCalls}" ItemTemplate="{StaticResource ToolCallLine}" Focusable="False" />
+                </Border>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                    <Setter TargetName="CallsBox" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="Chevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- The agent's to-do list as one quiet line, "To-do list · 3 of 7 done ›", that opens to the items (the plan panel has
+             them in full). -->
+        <DataTemplate DataType="{x:Type model:TodosEntryVM}">
+            <StackPanel Margin="28,0,0,14">
+                <Button Style="{StaticResource SubtleButton}" Padding="4,1" Margin="-4,0,0,0" HorizontalAlignment="Left" Click="TodoLine_Click"
+                        AutomationProperties.Name="{Binding Summary}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding Summary}" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   ToolTip="{Binding At, Converter={StaticResource Stamp}}" />
+                        <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" FontSize="9" Text="{x:Static infra:Icons.ChevronRight}" Margin="5,1,0,0"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </Button>
+                <!-- Opened: the items, indented, with a hairline on the left. -->
+                <Border x:Name="Items" Visibility="Collapsed" Margin="2,4,0,0" Padding="12,0,0,0" BorderThickness="1,0,0,0"
+                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+                    <ItemsControl ItemsSource="{Binding Items}" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type core:TodoItem}">
                                 <DockPanel Margin="0,2">
-                                    <TextBlock x:Name="State" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="12" Margin="0,2,8,0"
+                                    <TextBlock x:Name="State" DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="11" Margin="0,2,8,0"
                                                VerticalAlignment="Top" Text="{x:Static infra:Icons.CircleRing}"
                                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                                    <TextBlock x:Name="Text" Text="{Binding Content}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="Text" Text="{Binding Content}" FontSize="13" TextWrapping="Wrap" />
                                 </DockPanel>
                                 <DataTemplate.Triggers>
                                     <DataTrigger Binding="{Binding Status}" Value="{x:Static core:TodoStatus.InProgress}">
@@ -342,13 +410,12 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                </StackPanel>
-            </Border>
-            </Grid>
+                </Border>
+            </StackPanel>
             <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding ShowCompact}" Value="True">
-                    <Setter TargetName="FullPlan" Property="Visibility" Value="Collapsed" />
-                    <Setter TargetName="CompactPlan" Property="Visibility" Value="Visible" />
+                <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                    <Setter TargetName="Items" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="Chevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -509,7 +576,8 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- While the agent works: what it is doing, and a live tail of its reasoning. -->
+        <!-- While the agent works between replies: one steady line saying what it is doing (the call running and its time, thinking,
+             a retry), and a live tail of its reasoning. -->
         <DataTemplate DataType="{x:Type chat:ThinkingFooter}">
             <Grid Margin="0,0,0,14" Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
                 <Grid.ColumnDefinitions>
@@ -520,20 +588,62 @@
                       HorizontalAlignment="Left" Margin="0,3,0,0" Fill="{DynamicResource AccentTextFillColorPrimaryBrush}"
                       Opacity="{Binding Pulse}" />
                 <StackPanel Grid.Column="1">
-                    <TextBlock Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                               TextWrapping="Wrap" MaxHeight="48" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"
-                               Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}" />
+                    <TextBlock x:Name="Headline" Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Headline}" />
+                    <!-- The reasoning's newest lines: three at most, cut at the top (the end is what it is thinking now). -->
+                    <Border MaxHeight="48" ClipToBounds="True" Margin="0,3,0,0" Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}">
+                        <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                   TextWrapping="Wrap" VerticalAlignment="Bottom" />
+                    </Border>
                 </StackPanel>
             </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Wraps}" Value="True">
+                    <Setter TargetName="Headline" Property="TextWrapping" Value="Wrap" />
+                    <Setter TargetName="Headline" Property="TextTrimming" Value="None" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- Files this session's tools touched. -->
-        <DataTemplate DataType="{x:Type chat:FilesFooter}">
+        <!-- Under a finished turn, one quiet line (TurnFooter): "4 files changed › · Review · 12 prompts ›". The files open as
+             chips under it; Review opens the Changed Files panel; the prompts open the Prompts panel. -->
+        <DataTemplate DataType="{x:Type chat:TurnFooter}">
             <StackPanel Margin="28,0,0,14" Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
-                <TextBlock Text="Files changed" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Margin="0,0,0,6" />
-                <ItemsControl ItemsSource="{Binding Files}">
+                <StackPanel Orientation="Horizontal">
+                    <Button Style="{StaticResource SubtleButton}" Padding="4,1" Margin="-4,0,0,0" Click="TurnFiles_Click"
+                            ToolTip="{Binding FilesToolTip}" AutomationProperties.Name="{Binding FilesLabel}"
+                            Visibility="{Binding HasFiles, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Page}" Margin="0,0,5,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{Binding FilesLabel}" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FilesChevron" Style="{StaticResource Glyph}" FontSize="8" Text="{x:Static infra:Icons.ChevronRight}"
+                                       Margin="5,1,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="·" Style="{StaticResource MetaText}" Margin="2,0" VerticalAlignment="Center"
+                               Visibility="{Binding ShowsReview, Converter={StaticResource BoolToVisibility}}" />
+                    <Button Style="{StaticResource SubtleButton}" Padding="4,1" Click="TurnReview_Click" ToolTip="{x:Static chat:TurnFooter.ReviewToolTip}"
+                            AutomationProperties.Name="Review the changed files"
+                            Visibility="{Binding ShowsReview, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="Review" FontSize="{StaticResource MetaFontSize}" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                    </Button>
+                    <TextBlock Text="·" Style="{StaticResource MetaText}" Margin="2,0" VerticalAlignment="Center"
+                               Visibility="{Binding ShowsPromptsSeparator, Converter={StaticResource BoolToVisibility}}" />
+                    <Button Style="{StaticResource SubtleButton}" Padding="4,1" Click="TurnPrompts_Click" ToolTip="{x:Static chat:TurnFooter.PromptsToolTip}"
+                            AutomationProperties.Name="{Binding PromptsLabel}"
+                            Visibility="{Binding HasPrompts, Converter={StaticResource BoolToVisibility}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.History}" Margin="0,0,5,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="{Binding PromptsLabel}" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="8" Text="{x:Static infra:Icons.ChevronRight}" Margin="5,1,0,0"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <!-- The files this chat's tools touched, as chips (each opens in the editor; right-click for more). -->
+                <ItemsControl ItemsSource="{Binding Files}" Margin="0,6,0,0" Visibility="{Binding ShowsChips, Converter={StaticResource BoolToVisibility}}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <WrapPanel />
@@ -554,7 +664,7 @@
                                 <Border Style="{StaticResource Chip}">
                                     <StackPanel Orientation="Horizontal">
                                         <Ellipse Width="7" Height="7" Fill="{Binding Tint}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11.5" />
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource MonoText}" FontSize="11" />
                                     </StackPanel>
                                 </Border>
                             </Button>
@@ -562,6 +672,11 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding FilesOpen}" Value="True">
+                    <Setter TargetName="FilesChevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </UserControl.Resources>
 
@@ -710,17 +825,20 @@
             <StackPanel MaxWidth="{StaticResource TranscriptMaxWidth}" Margin="24,10,24,10">
                 <!-- A worktree chat's branch and Auto-merge; Use worktree / "Creating worktree…" / why git couldn't (ChatView.Worktrees.cs) -->
                 <ContentControl x:Name="WorktreeBarHost" Focusable="False" />
+                <!-- The bars above the composer share one look (infra:StatusStrip): one fill, corner, hairline and padding, a faint tint
+                     for a bar that wants attention, and spinners in a fixed 14 px square. -->
                 <!-- Spark swap progress -->
-                <Border x:Name="SparkBanner" CornerRadius="8" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed"
-                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
+                <Border x:Name="SparkBanner" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="SystemFillColorCautionBackgroundBrush">
                     <StackPanel Orientation="Horizontal">
-                        <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
-                        <TextBlock x:Name="SparkText" FontSize="12" />
+                        <Grid Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <infra:Spinner Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                        </Grid>
+                        <TextBlock x:Name="SparkText" FontSize="12" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
                 <!-- Active goal -->
-                <Border x:Name="GoalBanner" CornerRadius="8" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed"
-                        Background="{DynamicResource SystemFillColorAttentionBackgroundBrush}">
+                <Border x:Name="GoalBanner" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="SystemFillColorAttentionBackgroundBrush">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Right" Text="Ctrl+. to stop" Style="{StaticResource MetaText}" Margin="8,0,0,0" />
                         <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Flag}" Margin="0,0,8,0"
@@ -731,8 +849,7 @@
                     </DockPanel>
                 </Border>
                 <!-- The chat's last /goal didn't finish (stopped, paused, failed, or cut off by a restart): pick it back up, or forget it. -->
-                <Border x:Name="GoalResumeBanner" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
-                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
+                <Border x:Name="GoalResumeBanner" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="SystemFillColorCautionBackgroundBrush">
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Close}" FontSize="8"
                                 MinWidth="20" MinHeight="20" Padding="3" Margin="4,0,0,0" VerticalAlignment="Center" Click="ForgetGoal_Click"
@@ -749,34 +866,37 @@
                     </DockPanel>
                 </Border>
                 <!-- Background subagents still working in this chat -->
-                <Border x:Name="BackgroundBar" CornerRadius="8" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed"
-                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                <Border x:Name="BackgroundBar" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="Surface">
                     <DockPanel>
                         <Button x:Name="BackgroundStop" DockPanel.Dock="Right" Style="{StaticResource IconButton}" FontSize="12"
                                 Content="{x:Static infra:Icons.Stop}" ToolTip="Stop background agents" Click="BackgroundStop_Click"
                                 AutomationProperties.Name="Stop background agents" />
-                        <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <Grid Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <infra:Spinner Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        </Grid>
                         <TextBlock x:Name="BackgroundTitle" FontSize="12" FontWeight="SemiBold" Margin="0,0,8,0" VerticalAlignment="Center" />
                         <TextBlock x:Name="BackgroundText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </DockPanel>
                 </Border>
-                <!-- What is running right now -->
-                <StackPanel x:Name="RunningToolLine" Orientation="Horizontal" Margin="2,0,0,6" Visibility="Collapsed">
-                    <infra:Spinner Width="12" Height="12" Margin="0,0,8,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                    <TextBlock x:Name="RunningToolText" Style="{StaticResource MetaText}" TextTrimming="CharacterEllipsis" MaxWidth="700" />
-                </StackPanel>
                 <!-- What waits to go out, as cards in one row that scrolls sideways (ChatView.Composer.cs): attached pictures, pictures
                      the text names by "Attached image:" lines (dashed), linked folders and files (sent as their full paths after what
                      is typed), attached files, then files the text names by "@path" lines (dashed). × on hover takes one off. -->
                 <chat:ComposerTray x:Name="Tray" Margin="0,0,0,6" Visibility="Collapsed" />
 
-                <!-- Where a walk through the earlier prompts is (Ctrl+Up / Ctrl+Down). -->
-                <TextBlock x:Name="RecallLabel" Style="{StaticResource MetaText}" Visibility="Collapsed" Margin="2,0,0,4" />
+                <!-- Where a walk through the earlier prompts is (Ctrl+Up / Ctrl+Down), as a strip while it is on. -->
+                <Border Margin="0,0,0,6" infra:StatusStrip.Look="Surface" Visibility="{Binding Visibility, ElementName=RecallLabel}">
+                    <DockPanel>
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.History}" Margin="0,0,7,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="RecallLabel" Style="{StaticResource MetaText}" Visibility="Collapsed" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
 
                 <!-- What auto-correct just fixed, with Undo (Settings › General › "Fix spelling and grammar as I type"). -->
-                <Border x:Name="CorrectionCard" CornerRadius="6" Padding="8,4" Margin="0,0,0,6" Visibility="Collapsed"
-                        Background="{DynamicResource SystemFillColorSuccessBackgroundBrush}">
+                <Border x:Name="CorrectionCard" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="SystemFillColorSuccessBackgroundBrush">
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Style="{StaticResource SubtleButton}" Content="Undo" Padding="8,1" FontSize="11.5"
                                 Margin="8,0,0,0" Click="UndoCorrection_Click"
@@ -878,13 +998,12 @@
                                     Background="{DynamicResource TextFillColorSecondaryBrush}" />
                         </Grid>
                         <TextBlock x:Name="GaugeText" Style="{StaticResource MetaText}" />
-                        <TextBlock x:Name="UsageText" Style="{StaticResource MetaText}" Margin="12,0,0,0" />
                     </StackPanel>
                     <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Focusable="False">
                         <StackPanel Orientation="Horizontal">
-                            <StackPanel x:Name="PresetInfo" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,10,0">
-                                <TextBlock x:Name="PresetGlyph" Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,5,0" />
-                                <TextBlock x:Name="PresetText" Style="{StaticResource MetaText}" />
+                            <!-- How the agent may act, as a glyph: tinted only when it isn't the usual Workspace write. -->
+                            <StackPanel x:Name="PresetInfo" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,10,0" Background="Transparent">
+                                <TextBlock x:Name="PresetGlyph" Style="{StaticResource Glyph}" FontSize="12" />
                             </StackPanel>
                             <Button x:Name="ModelMenuButton" Style="{StaticResource SubtleButton}" Padding="6,3" Click="ModelMenu_Click">
                                 <StackPanel Orientation="Horizontal">

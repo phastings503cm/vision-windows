@@ -80,7 +80,12 @@ public sealed partial class AgentHost
         {
             // The text the run streamed before it set the plan shows first.
             DeliverRunEvents(sessionId);
-            if (Session(sessionId) is { } vm && (token is null || IsCurrentRun(vm, token.Value))) vm.SetTodos(todos);
+            if (Session(sessionId) is { } vm && (token is null || IsCurrentRun(vm, token.Value)))
+            {
+                vm.SetTodos(todos);
+                // A step list is planned work: the plan card, and the plan panel once per chat (AgentHost.ConversationLook.cs).
+                TodosArrived(vm, todos);
+            }
         });
     }
 
@@ -460,7 +465,7 @@ public sealed partial class AgentHost
                 source = source with
                 {
                     StartedAt = vm.Goal?.Started ?? phase?.StartedAt ?? since,
-                    Phase = ActiveAgents.Phase(waiting, vm.Stopping, vm.Retry?.Attempt, vm.Activity, vm.Goal?.Round, phase?.Phase,
+                    Phase = ActiveAgents.Phase(waiting, vm.Stopping, vm.Retry?.Attempt, vm.Activity, vm.Goal?.Round, vm.TurnPlanned ? phase?.Phase : null,
                         vm.RunningTool?.Name, vm.ReasoningStarted is not null),
                     Model = model(vm),
                     WaitingForPermission = waiting,

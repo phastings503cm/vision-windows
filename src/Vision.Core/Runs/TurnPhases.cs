@@ -43,6 +43,19 @@ public static class TurnPhases
     };
 
     public static IReadOnlyList<TurnPhase> All { get; } = [TurnPhase.Planning, TurnPhase.Execution, TurnPhase.Validation, TurnPhase.Results];
+
+    /// <summary>Whether <paramref name="phase"/> is behind a turn now in <paramref name="current"/>: every phase is once results are
+    /// in, otherwise the ones before the current one (validation sending the work back to execution makes validation not done
+    /// again).</summary>
+    public static bool IsDone(TurnPhase phase, TurnPhase current) =>
+        current == TurnPhase.Results || All.IndexOf(phase) < All.IndexOf(current);
+
+    private static int IndexOf(this IReadOnlyList<TurnPhase> phases, TurnPhase phase)
+    {
+        for (var i = 0; i < phases.Count; i++)
+            if (phases[i] == phase) return i;
+        return -1;
+    }
 }
 
 /// <summary>What the ask is <i>like</i> — the axis an ETA is learned along. Stored (eta-cache.json, Guardian's /harness/eta)

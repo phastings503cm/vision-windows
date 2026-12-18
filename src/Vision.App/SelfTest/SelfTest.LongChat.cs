@@ -172,7 +172,7 @@ public sealed partial class SelfTest
             await Settle(300);
             Note($"probe paging: 400 more rows while following the end — the window holds {pager.Items.Count} ({pager.Earlier:N0} earlier); " +
                  $"at the end: {scroller.VerticalOffset >= scroller.ScrollableHeight - 2}");
-            if (pager.Items.Count > pager.MaxRows + pager.PageSize) Fail("probe-long-chat", new InvalidOperationException("the live window kept growing"));
+            if (pager.Lines > pager.MaxRows + pager.PageSize) Fail("probe-long-chat", new InvalidOperationException("the live window kept growing"));
 
             // A scroll up that no input marked as the reader's (UI Automation, a screen reader) also stays away from the end. Where
             // exactly it lands is the virtualizing panel's (it re-estimates rows it hasn't laid out), so the check is that it

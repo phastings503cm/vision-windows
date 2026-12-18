@@ -22,6 +22,12 @@ public static class TranscriptPaging
     public const int MaxRows = 250;
     /// <summary>Rows kept above a row jumped to, so it is seen in its context.</summary>
     public const int JumpContext = 12;
+    /// <summary>With runs of tool calls folded into one line (TranscriptFolding), a page counts lines, not rows: 50 lines can
+    /// be thousands of calls, so a page also stops at this many rows however few lines they make.</summary>
+    public const int MaxPageEntries = 600;
+    /// <summary>How much further back a full page may reach to start where a run of tool calls starts, rather than cut one in
+    /// two. A run longer than this is cut.</summary>
+    public const int BoundarySlack = 150;
 
     /// <summary>"Load earlier messages" row's count: "1,950 earlier".</summary>
     public static string EarlierLabel(int count) => $"{count:N0} earlier";
@@ -32,19 +38,27 @@ public static class TranscriptPaging
 
 /// <summary>A contiguous slice [<see cref="Start"/>, <see cref="End"/>) of an observable list, kept in step with it: what a
 /// view renders instead of the whole list. UI-thread only, like the list it watches.</summary>
-public sealed class TranscriptWindow<T> : IDisposable where T : class
+public sealed partial class TranscriptWindow<T> : IDisposable where T : class
 {
     private readonly ObservableCollection<T> _source;
     private readonly int _pageSize;
     private readonly int _maxRows;
     private bool _disposed;
 
-    public TranscriptWindow(ObservableCollection<T> source, int pageSize = TranscriptPaging.PageSize, int maxRows = TranscriptPaging.MaxRows)
+    /// <param name="inRun">Rows that fold into one line with their neighbours (finished tool calls, and calls still running among
+    /// them): a page counts each run as one line and never starts inside one (TranscriptWindow.Folding.cs). Null: every row is
+    /// a line.</param>
+    /// <param name="fixedStart">Rows a window never starts at (they move: a to-do list goes to the end when it changes, a message
+    /// waiting for the agent can be merged).</param>
+    public TranscriptWindow(ObservableCollection<T> source, int pageSize = TranscriptPaging.PageSize, int maxRows = TranscriptPaging.MaxRows,
+                            Func<T, bool>? inRun = null, Func<T, bool>? fixedStart = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         _source = source;
         _pageSize = pageSize;
         _maxRows = Math.Max(maxRows, pageSize);
+        _inRun = inRun;
+        _fixedStart = fixedStart;
         _source.CollectionChanged += OnSourceChanged;
         ShowLatest();
     }
@@ -74,17 +88,19 @@ public sealed class TranscriptWindow<T> : IDisposable where T : class
     public event Action? Changed;
 
     /// <summary>The newest page: what a chat shows when it opens.</summary>
-    public void ShowLatest() => Show(Math.Max(0, _source.Count - _pageSize), _source.Count);
+    public void ShowLatest() => Show(PageStart(_source.Count), _source.Count);
 
     /// <summary>Bring up to a page of the rows before the window into it, at its top; returns how many came. Past
     /// <see cref="MaxRows"/>, the newest rows leave the window (it no longer reaches the end).</summary>
     public int LoadEarlier(int? count = null)
     {
-        var take = Math.Min(count ?? _pageSize, Start);
+        var take = count is { } n ? Math.Min(n, Start) : Start - PageStart(Start);
         if (take <= 0) return 0;
         for (var i = 0; i < take; i++) Items.Insert(0, _source[Start - 1 - i]);
         Start -= take;
-        while (Items.Count > _maxRows) Items.RemoveAt(Items.Count - 1);
+        // (Past the cap in lines: with runs folded, a line can be many rows.)
+        var keepTo = LinesEnd(Start, _maxRows);
+        while (End > keepTo) Items.RemoveAt(Items.Count - 1);
         Changed?.Invoke();
         return take;
     }
@@ -93,11 +109,12 @@ public sealed class TranscriptWindow<T> : IDisposable where T : class
     /// <see cref="MaxRows"/>, the oldest rows leave the window.</summary>
     public int LoadLater(int? count = null)
     {
-        var take = Math.Min(count ?? _pageSize, Later);
+        var take = Math.Min(count ?? PageEnd(End) - End, Later);
         if (take <= 0) return 0;
         var from = End;
         for (var i = 0; i < take; i++) Items.Add(_source[from + i]);
-        var drop = Items.Count - _maxRows;
+        // The oldest go past the cap (in lines), from where a window can start.
+        var drop = LinesStart(End, _maxRows, floor: Start) - Start;
         for (var i = 0; i < drop; i++) Items.RemoveAt(0);
         if (drop > 0) Start += drop;
         Changed?.Invoke();
@@ -109,12 +126,13 @@ public sealed class TranscriptWindow<T> : IDisposable where T : class
     public int TrimTop(int keep)
     {
         keep = Math.Max(keep, 1);
-        var drop = Items.Count - keep;
+        // (In lines, cut where a window can start.)
+        var drop = LinesStart(End, keep, floor: Start) - Start;
         if (drop <= 0) return 0;
-        if (drop > keep)
+        if (drop > Items.Count - drop)
         {
             // Mostly going (a whole chat replayed into an open view): one reset is far cheaper than thousands of removals.
-            Show(End - keep, End);
+            Show(Start + drop, End);
             return drop;
         }
         for (var i = 0; i < drop; i++) Items.RemoveAt(0);
@@ -129,8 +147,9 @@ public sealed class TranscriptWindow<T> : IDisposable where T : class
     {
         if (index < 0 || index >= _source.Count) return false;
         if (index >= Start && index < End) return true;
-        var start = Math.Max(0, index - TranscriptPaging.JumpContext);
-        var end = Math.Min(_source.Count, Math.Max(start + _pageSize, index + 1));
+        // (Where a window can start: not inside a run of tool calls.)
+        var start = StartAtOrBefore(Math.Max(0, index - TranscriptPaging.JumpContext));
+        var end = Math.Min(_source.Count, Math.Max(PageEnd(start), index + 1));
         // Near the end, take a whole page that reaches it, so the window is live again.
         if (_source.Count - end < _pageSize / 2) end = _source.Count;
         Show(start, end);
@@ -175,7 +194,12 @@ public sealed class TranscriptWindow<T> : IDisposable where T : class
         }
         // A window emptied from under it (its rows removed) shows the newest page again rather than nothing.
         if (Items.Count == 0 && _source.Count > 0) ShowLatest();
-        else Changed?.Invoke();
+        else
+        {
+            // A row going above it can leave it starting inside a run of tool calls (two runs met): back to where the run starts.
+            RepairStart();
+            Changed?.Invoke();
+        }
     }
 
     private void Inserted(int index, System.Collections.IList added)

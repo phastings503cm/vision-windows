@@ -35,9 +35,7 @@ public partial class ChatView : UserControl
     private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
-    private readonly FilesFooter _files = new();
-    private IReadOnlyList<Skill> _slashSkills = [];
-    private int _slashSkillsRevision = -1;
+    private readonly TurnFooter _files = new();
     private readonly DispatcherTimer _gaugeTimer;
     /// <summary>The walk through the prompts sent before (Ctrl+Up / Ctrl+Down), while it is on.</summary>
     private PromptRecall? _recall;
@@ -106,11 +104,6 @@ public partial class ChatView : UserControl
         {
             if (e.PropertyName is nameof(SparkController.ProgressLine) or nameof(SparkController.Revision)) UpdateSpark();
         };
-        // While the plan panel shows the plan, the transcript's plan card is a single line.
-        _model.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(AppModel.PlanPanelVisible)) UpdateTodoCards();
-        };
         _model.Code.MentionRequested += MentionInChat;
         _thinking.PropertyChanged += (_, e) =>
         {
@@ -120,6 +113,7 @@ public partial class ChatView : UserControl
         InitWorktreeBar();
         InitVoice();
         InitComposer();
+        InitConversationLook();
     }
 
     // MARK: - Session
@@ -188,7 +182,6 @@ public partial class ChatView : UserControl
         AttachComposer(session);
 
         UpdateStarter();
-        UpdateTodoCards();
         UpdateGate();
         UpdateComposerState();
         UpdateMeta();
@@ -197,7 +190,6 @@ public partial class ChatView : UserControl
         UpdateGoal();
         UpdateGoalResume();
         UpdateBackgroundBar();
-        UpdateRunningTool();
         UpdateGauge();
         UpdateSensitiveStrip();
         // Its newest page, followed at its end (ChatView.Follow.cs).
@@ -244,7 +236,6 @@ public partial class ChatView : UserControl
             case nameof(SessionVM.RunningTool):
             // "Waiting for the mouse…" (see SessionVM.ShowMachineWait) rides on the activity line.
             case nameof(SessionVM.Activity):
-                UpdateRunningTool();
                 // A compaction takes no messages: the box says so.
                 UpdateComposerPlaceholder();
                 UpdateJumpPill();
@@ -255,24 +246,10 @@ public partial class ChatView : UserControl
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UpdateStarter();
-        if (e.NewItems is { } added && added.OfType<TodosEntryVM>().Any()) UpdateTodoCards();
         if (e.Action == NotifyCollectionChangedAction.Reset) RowsReplaced();
         PageOnEntriesChanged();
         ScrollIfPinned();
         UpdateJumpPill();
-    }
-
-    /// <summary>The plan card in the transcript shrinks to "Plan updated — 3 of 7 done · Show" while the plan panel is open,
-    /// so the plan isn't shown twice.</summary>
-    private void UpdateTodoCards()
-    {
-        if (_session is null) return;
-        foreach (var card in _session.Entries.OfType<TodosEntryVM>()) card.Compact = _model.PlanPanelVisible;
-    }
-
-    private void ShowTodoCard_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.DataContext is TodosEntryVM card) card.Expanded = true;
     }
 
     private void OnGatesChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateGate();
@@ -430,18 +407,13 @@ public partial class ChatView : UserControl
             new(Icons.Globe, "Summarise a web page"),
             new(Icons.CheckList, "Plan something with me"),
         };
-        try
-        {
-            var disabled = _model.Config.DisabledSkills;
-            foreach (var skill in _model.Host.Skills(session)
-                         .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
-                         .Take(2))
-                openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // No skills to offer; the general openers stand.
-        }
+        // The skills come from the shared list, read off the UI thread: the general openers show at once, and the skills join them
+        // when the list is in (a folder that can't be read offers none).
+        var disabled = _model.Config.DisabledSkills;
+        foreach (var skill in CachedSkills(session, UpdateStarter)
+                     .Where(s => !s.Shadowed && s.ModelInvocable && !s.AlwaysApply && !disabled.Contains(s.Id))
+                     .Take(2))
+            openers.Add(new Suggestion(Icons.Education, $"Use the {skill.Name} skill"));
         return openers;
     }
 
@@ -483,12 +455,8 @@ public partial class ChatView : UserControl
     private void UpdateMeta()
     {
         if (_session is not { } session) return;
-        PresetGlyph.Text = Icons.ForPreset(session.Preset);
-        PresetText.Text = session.Preset.Label();
-        var fullAccess = session.Preset == PermissionPreset.FullAccess;
-        PresetGlyph.SetResourceReference(TextBlock.ForegroundProperty, fullAccess ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        PresetText.SetResourceReference(TextBlock.ForegroundProperty, fullAccess ? "SystemFillColorCriticalBrush" : "TextFillColorSecondaryBrush");
-        PresetInfo.ToolTip = session.Preset.Detail();
+        // The preset as an icon (ChatView.ConversationLook.cs): its name and what it means are on hover.
+        UpdatePresetIcon(session.Preset);
 
         // This chat's own model: another chat (another project) may be on another one at the same time.
         var route = _model.Host.ChatRoute(session);
@@ -519,9 +487,6 @@ public partial class ChatView : UserControl
         ProjectInfo.Visibility = session.ProjectName is null ? Visibility.Collapsed : Visibility.Visible;
         ProjectText.Text = session.ProjectName ?? "";
         ProjectInfo.ToolTip = session.WorkspacePath;
-
-        UsageText.Text = session.LastUsage is { } usage ? $"{usage.PromptTokens:N0} in · {usage.CompletionTokens:N0} out" : "";
-        UsageText.Visibility = session.LastUsage is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateGauge()
@@ -542,7 +507,8 @@ public partial class ChatView : UserControl
         var free = Math.Max(0, limit - used);
         Gauge.ToolTip = GaugeText.ToolTip =
             $"{model}: {used:N0} of {limit:N0} tokens used — {free:N0} left. The window comes from {_model.Host.ContextSource(session)}.\n" +
-            $"Auto-compaction starts near {(int)(Vision.Core.Compaction.TriggerFraction * 100)}%; /compact compacts now.";
+            $"Auto-compaction starts near {(int)(Vision.Core.Compaction.TriggerFraction * 100)}%; /compact compacts now." +
+            LastTurnLine(session.LastUsage);
     }
 
     private void UpdateSkillsButton()
@@ -576,17 +542,6 @@ public partial class ChatView : UserControl
         GoalTitle.Text = $"Goal · round {goal.Round}";
         GoalText.Text = goal.Text;
         GoalBanner.ToolTip = goal.Text;
-    }
-
-    private void UpdateRunningTool()
-    {
-        var tool = _session?.RunningTool;
-        RunningToolLine.Visibility = tool is null ? Visibility.Collapsed : Visibility.Visible;
-        if (tool is null) return;
-        RunningToolText.Text = $"{tool.Label.ToLowerInvariant()} {tool.Preview.Replace('\n', ' ')}";
-        // A click or keystroke waiting its turn at the real mouse says so here, where it can be read in full.
-        if (_session?.Activity is { } activity && activity.StartsWith("Waiting for", StringComparison.Ordinal))
-            RunningToolText.Text += " — " + activity;
     }
 
     // MARK: - Composer
@@ -1013,14 +968,11 @@ public partial class ChatView : UserControl
             SlashPopup.IsOpen = false;
             return;
         }
-        if (_slashSkillsRevision != _model.Host.SkillsRevision || _slashSkills.Count == 0)
-        {
-            _slashSkillsRevision = _model.Host.SkillsRevision;
-            _slashSkills = _model.Host.Skills(_session);
-        }
+        // This chat's project's skills, shared and read off the UI thread (ChatView.ConversationLook.cs); the commands show at once.
+        var skills = CachedSkills(_session, () => UpdateSlashHints());
         var disabled = _model.Config.DisabledSkills;
         var matches = SlashCommand.Catalog.Where(c => c.Usage.StartsWith(text, StringComparison.Ordinal)).ToList();
-        matches.AddRange(_slashSkills
+        matches.AddRange(skills
             .Where(s => s.UserInvocable && !s.Shadowed && !disabled.Contains(s.Id) && ("/" + s.Slug).StartsWith(text, StringComparison.Ordinal))
             .Take(8)
             .Select(s => new SlashCommand.Info("/" + s.Slug + (s.ArgumentHint is { } hint ? " " + hint : ""),
@@ -1589,7 +1541,7 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(SessionVM.Running) or nameof(SessionVM.Stopping) or nameof(SessionVM.Activity)
-            or nameof(SessionVM.Reasoning) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Retry))
+            or nameof(SessionVM.Reasoning) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Retry) or nameof(SessionVM.StreamingId))
             Refresh();
     }
 
@@ -1598,8 +1550,8 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void Refresh()
     {
         var session = _session;
-        // A running tool card already shows its own spinner.
-        IsVisible = session is { Running: true } && session.RunningTool is null;
+        // One steady row while no reply streams: it names the call running (whose card isn't drawn) instead of coming and going.
+        IsVisible = session is { Running: true, StreamingId: null };
         if (IsVisible) _timer.Start(); else _timer.Stop();
         UpdateText();
     }
@@ -1614,6 +1566,8 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void UpdateText()
     {
         if (_session is not { } session) return;
+        // A retry's line wraps (cut short it lost the countdown and the attempt); every other headline is one line.
+        Wraps = session.Retry is not null && !session.Stopping;
         if (session.Stopping) Headline = "Stopping…";
         else if (session.Retry is { } retry)
         {
@@ -1622,55 +1576,11 @@ public sealed partial class ThinkingFooter : ObservableObject
             Headline = $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
         }
         else if (session.Activity is { } activity) Headline = activity;
+        else if (session.RunningTool is { } tool) Headline = ToolLine(tool, DateTimeOffset.Now);
         else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
             Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s" + session.QuietSuffix(DateTimeOffset.Now);
         else Headline = "Working…" + session.QuietSuffix(DateTimeOffset.Now);
         var reasoning = session.Reasoning;
         Tail = reasoning.Length == 0 ? null : TextUtil.Suffix(reasoning, 400).Replace('\n', ' ').Trim();
-    }
-}
-
-/// <summary>The "Files changed" chips at the end of the transcript.</summary>
-public sealed partial class FilesFooter : ObservableObject
-{
-    private SessionVM? _session;
-
-    public ObservableCollection<ChangedFileChip> Files { get; } = [];
-    [ObservableProperty] private bool _isVisible;
-
-    public SessionVM? Session
-    {
-        get => _session;
-        set
-        {
-            if (_session is not null) _session.ChangedFiles.CollectionChanged -= OnChanged;
-            _session = value;
-            if (_session is not null) _session.ChangedFiles.CollectionChanged += OnChanged;
-            Rebuild();
-        }
-    }
-
-    private void OnChanged(object? sender, NotifyCollectionChangedEventArgs e) => Rebuild();
-
-    private void Rebuild()
-    {
-        Files.Clear();
-        if (_session is { } session)
-        {
-            foreach (var change in session.ChangedFiles)
-            {
-                var name = session.WorkspacePath is { } root && change.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
-                    ? Path.GetRelativePath(root, change.Path)
-                    : Path.GetFileName(change.Path);
-                var (key, fallback, label) = change.Kind switch
-                {
-                    FileChangeKind.Created => ("SystemFillColorSuccessBrush", Colors.SeaGreen, "created"),
-                    FileChangeKind.Deleted => ("SystemFillColorCriticalBrush", Colors.IndianRed, "deleted"),
-                    _ => ("SystemFillColorCautionBrush", Colors.DarkOrange, "modified"),
-                };
-                Files.Add(new ChangedFileChip(change.Path, name, ThemeService.Brush(key, fallback), $"{change.Path} — {label}"));
-            }
-        }
-        IsVisible = Files.Count > 0;
     }
 }

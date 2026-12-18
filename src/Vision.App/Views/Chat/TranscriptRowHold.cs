@@ -225,7 +225,8 @@ internal sealed class TranscriptRowHold
     public bool TrimWhileFollowing<T>(TranscriptWindow<T>? window) where T : class
     {
         if (!_follow.Following || _follow.IsUserScrolling || window is not { IsLive: true }) return false;
-        if (window.Items.Count <= window.MaxRows + window.PageSize) return false;
+        // (In lines: a run of tool calls folded into one line counts once.)
+        if (window.Lines <= window.MaxRows + window.PageSize) return false;
         _follow.Programmatic(() =>
         {
             window.TrimTop(window.MaxRows);
@@ -247,7 +248,7 @@ internal sealed class TranscriptRowHold
         // Rows held in place for a page that just came in would pull the transcript back from where it is going.
         End();
         var moved = false;
-        if (window is not null && (!window.IsLive || window.Items.Count > window.MaxRows))
+        if (window is not null && (!window.IsLive || window.Lines > window.MaxRows))
         {
             _follow.Programmatic(() =>
             {

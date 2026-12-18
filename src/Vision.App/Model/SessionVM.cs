@@ -180,14 +180,10 @@ public sealed partial class TodosEntryVM(IReadOnlyList<TodoItem> items) : ChatEn
 {
     public IReadOnlyList<TodoItem> Items { get; } = items;
     public string Progress => $"{Items.Count(i => i.Status == TodoStatus.Completed)}/{Items.Count}";
-    /// <summary>"Plan updated — 3 of 7 done": the one line the card shrinks to while the plan panel shows the plan.</summary>
-    public string Summary => $"Plan updated — {Items.Count(i => i.Status == TodoStatus.Completed)} of {Items.Count} done";
-    /// <summary>The plan panel is open, so the card is a single line (unless the user asked to see it here).</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowCompact))] private bool _compact;
-    /// <summary>The user pressed "Show" on the single line.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowCompact))] private bool _expanded;
-
-    public bool ShowCompact => Compact && !Expanded;
+    /// <summary>"To-do list · 3 of 7 done": the list is one quiet line in the transcript (the plan panel has it in full).</summary>
+    public string Summary => $"To-do list · {Items.Count(i => i.Status == TodoStatus.Completed)} of {Items.Count} done";
+    /// <summary>The line opened to the items.</summary>
+    [ObservableProperty] private bool _isExpanded;
 }
 
 /// <summary>A record that the older part of a conversation was summarized to fit the context
@@ -615,11 +611,16 @@ public sealed partial class SessionVM : ObservableObject
         Todos = items;
         // A live todo list supersedes a plan read out of a message.
         if (items.Count > 0 && Outline.Count > 0) Outline = [];
-        // Keep one todo card, at the point the list last changed.
-        foreach (var old in Entries.OfType<TodosEntryVM>().ToList()) Entries.Remove(old);
+        // Keep one todo card, at the point the list last changed (still open if the reader opened it).
+        var open = false;
+        foreach (var old in Entries.OfType<TodosEntryVM>().ToList())
+        {
+            open |= old.IsExpanded;
+            Entries.Remove(old);
+        }
         if (items.Count == 0) return;
         EndStreaming();
-        Entries.Add(new TodosEntryVM(items));
+        Entries.Add(new TodosEntryVM(items) { IsExpanded = open });
         UpdatedAt = DateTimeOffset.Now;
         ContentChanged?.Invoke();
     }
