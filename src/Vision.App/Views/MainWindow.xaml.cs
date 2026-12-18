@@ -1081,10 +1081,10 @@ public partial class MainWindow : Window
         if (Model.Host.Session(chatId) is not { } vm) return;
         Model.OpenSession(chatId);
         Activate();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, async () =>
         {
-            // A long chat may still be loading in the background: the row is looked for in its whole timeline.
-            Model.Host.Hydrate(vm);
+            // A long chat may still be loading in the background: the row is looked for in its whole timeline, once it is in.
+            await Model.Host.HydrateAwaitedAsync(vm);
             var rows = Model.Host.Log.LoadItems(chatId);
             if (rows.FirstOrDefault(r => r.Seq == seq) is not { } row) return;
             var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction" };
