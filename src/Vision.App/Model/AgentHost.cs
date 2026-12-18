@@ -280,6 +280,7 @@ public sealed partial class AgentHost : ObservableObject
         _chatTasksPaused.Remove(id);
         _pendingPromptSource.Remove(id);
         AttachmentStoreFor(id).RemoveAll();
+        ForgetComposerDraft(id);
         _pendingShield.Remove(id);
         ForgetPowerState(id);
         if (Session(id) is { } vm) Sessions.Remove(vm);
@@ -1459,6 +1460,7 @@ public sealed partial class AgentHost : ObservableObject
             (badge, delivery) => badge with { Label = badge.Label + " · " + delivery.Label() }).ToList();
         vm.SetAttachments(entryId, badges);
         Log.SetAttachments(vm.Id, badges);
+        KeepPromptAttachments(vm, badges);
         return prepared.Attachments;
     }
 
@@ -1899,6 +1901,8 @@ public sealed partial class AgentHost : ObservableObject
     public void Shutdown()
     {
         _shuttingDown = true;
+        // The composer's draft goes to the writer before it is drained (WaitForSteerWrites).
+        ShuttingDown?.Invoke();
         CancelAllNaming();
         foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
         // Claude Code turns run in their own process: interrupted, a moment to end, then killed — none outlives Vision.

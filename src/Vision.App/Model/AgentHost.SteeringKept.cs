@@ -107,44 +107,15 @@ public sealed partial class AgentHost
     private const string SteerSuffix = ".steer.txt";
 
     /// <summary>Where the messages sent into a chat's running turn and not read yet are kept.</summary>
-    private string SteersFile(string chatId) => Path.Combine(DataFolder, "drafts", chatId + SteerSuffix);
+    private string SteersFile(string chatId) => Path.Combine(DataFolder, DraftStore.FolderName, chatId + SteerSuffix);
 
-    /// <summary>The disk writes, one after another (a delete asked for after a write lands after it), off the UI thread.</summary>
-    private Task _steerWrites = Task.CompletedTask;
-    private readonly Lock _steerWriteLock = new();
+    /// <summary>The disk writes, one after another (a delete asked for after a write lands after it), off the UI thread — on the
+    /// drafts folder's one writer, in order with the composer's unsent drafts (AgentHost.Composer.cs). One that fails is best
+    /// effort: the messages are still in memory, and read at the agent's next step.</summary>
+    private void QueueSteerWrite(Action write) => ComposerDrafts.Enqueue(write);
 
-    private void QueueSteerWrite(Action write)
-    {
-        lock (_steerWriteLock)
-        {
-            _steerWrites = _steerWrites.ContinueWith(_ =>
-            {
-                try
-                {
-                    write();
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    // Best effort: the messages are still in memory, and read at the agent's next step.
-                }
-            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
-        }
-    }
-
-    /// <summary>Wait (a bounded while) for the steering copies on their way to disk: at quit, and in tests.</summary>
-    internal void WaitForSteerWrites(TimeSpan? timeout = null)
-    {
-        Task pending;
-        lock (_steerWriteLock) pending = _steerWrites;
-        try
-        {
-            pending.Wait(timeout ?? TimeSpan.FromSeconds(2));
-        }
-        catch (AggregateException)
-        {
-            // A write that failed already said nothing; there is nothing more to wait for.
-        }
-    }
+    /// <summary>Wait (a bounded while) for the steering copies and the unsent drafts on their way to disk: at quit, and in tests.</summary>
+    internal void WaitForSteerWrites(TimeSpan? timeout = null) => ComposerDrafts.Flush(timeout ?? TimeSpan.FromSeconds(2));
 
     /// <summary>Keep what the chat's box is owed on disk: what was sent into its running turn and not read yet (until the agent
     /// reads it, it is nowhere but in memory, and a turn can sit in one tool call for many minutes), after anything that went back
@@ -154,18 +125,20 @@ public sealed partial class AgentHost
         if (Session(chatId) is null) return;
         IReadOnlyList<SteerMessage> waiting;
         lock (_steering) waiting = _steering.TryGetValue(chatId, out var inbox) ? inbox.WaitingMessages : [];
-        var parts = new List<string>();
-        if (_returnedDrafts.TryGetValue(chatId, out var back)) parts.Add(SteerText(back.Text, back.Attachments));
-        parts.AddRange(waiting.Select(m => SteerText(m.Text, m.Attachments)));
-        var text = string.Join("\n\n", parts.Where(t => t.Length > 0));
-        if (text.Length == 0)
+        var parts = new List<(string Text, IReadOnlyList<MessageAttachment> Attachments)>();
+        if (_returnedDrafts.TryGetValue(chatId, out var back)) parts.Add((back.Text, back.Attachments));
+        parts.AddRange(waiting.Select(m => (m.Text, m.Attachments)));
+        if (parts.All(p => p.Text.Length == 0 && p.Attachments.Count == 0))
         {
             ForgetWaitingSteers(chatId);
             return;
         }
         var path = SteersFile(chatId);
+        var store = AttachmentStoreFor(chatId);
         QueueSteerWrite(() =>
         {
+            // (On the writer: keeping the pictures and files writes them.)
+            var text = string.Join("\n\n", parts.Select(p => SteerText(p.Text, p.Attachments, store)).Where(t => t.Length > 0));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
             File.WriteAllText(temp, text, TextUtil.Utf8NoBom);
@@ -173,9 +146,16 @@ public sealed partial class AgentHost
         });
     }
 
-    /// <summary>Words as the box gets them back after a quit: the words, and the name of each file or picture that went with them.</summary>
-    private static string SteerText(string text, IReadOnlyList<MessageAttachment> attachments) =>
-        string.Join("\n", new[] { text }.Concat(attachments.Select(a => $"[attached: {a.Name}]")).Where(t => t.Length > 0));
+    /// <summary>Words as the box gets them back after a quit: the words, then each picture and file that went with them kept with
+    /// the chat and written as a line with its kept path ("Attached image: C:\…", "@C:\…", as a recalled prompt writes them, so the
+    /// box shows them as cards and sends the pictures again); one that can't be kept (a paste) is named.</summary>
+    private static string SteerText(string text, IReadOnlyList<MessageAttachment> attachments, AttachmentStore store)
+    {
+        var kept = attachments.Select(a => KeepForBubble(store, a)).ToList();
+        var lines = PromptPaths.RecallText(text, kept.Select(b => new PromptPaths.KeptAttachment(b, KeptPathOf(store, b))));
+        var unkept = kept.Where(b => b.Preview is null && b.Kept is null).Select(b => $"[attached: {b.Name}]");
+        return string.Join("\n", new[] { lines }.Concat(unkept).Where(t => t.Length > 0));
+    }
 
     /// <summary>Nothing is waiting in this chat's turn any more (read, sent, back in the box, the chat deleted).</summary>
     private void ForgetWaitingSteers(string chatId)
