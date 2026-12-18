@@ -45,7 +45,7 @@ public sealed class ImportExportPage : UserControl
 
         page.Children.Add(Ui.Section("Backup"));
         page.Children.Add(Ui.Row("Full backup",
-            "Chats, skills, memory, vault, automations, settings and OpenClaw.",
+            "Chats, skills, memory, vault, Credential Manager names, automations, settings and OpenClaw.",
             Ui.Button("Export Everything…", ExportEverything, accent: true), Icons.Download).WithHelp(
             "One timestamped folder (and a zip beside it) with everything Vision holds: chats, skills, harness memory, the vault " +
             "(encrypted for this Windows account), automations, the task queue, attachments, checkpoints, the settings file, " +
@@ -192,6 +192,8 @@ public sealed class ImportExportPage : UserControl
             _model.Host.Log.Flush(wait: true);
             // What was gathered for a moment lands first, so it can't write over what the backup brings in a moment later.
             _model.Host.FlushGatheredWrites();
+            // So does a settings write still queued off the UI thread (AppConfig.Writes.cs).
+            _model.Config.Flush();
             var report = BackupImport.Restore(pick.FileName, wanted);
             _model.Host.ReloadAfterRestore();
             _model.RefreshAll();

@@ -103,9 +103,14 @@ public sealed partial class ModelsPage
     /// then Remove…, which asks as before.</summary>
     private Button MoreActionsButton(ProviderProfile provider, Button remove)
     {
-        var more = new Button { Content = Icons.More, ToolTip = "Duplicate or remove this model", Margin = new Thickness(6, 0, 0, 0) };
+        var more = new Button
+        {
+            Content = Icons.More,
+            ToolTip = ClaudeCodeRoutes.IsClaudeCode(provider) ? "Remove this model" : "Duplicate or remove this model",
+            Margin = new Thickness(6, 0, 0, 0),
+        };
         more.SetResourceReference(StyleProperty, "IconButton");
-        AutomationProperties.SetName(more, "More actions");
+        AutomationProperties.SetName(more, $"More actions for {provider.DisplayName}");
         more.Click += (_, _) =>
         {
             var menu = new ContextMenu();
