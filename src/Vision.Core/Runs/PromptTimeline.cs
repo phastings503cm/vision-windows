@@ -310,8 +310,9 @@ public static class PromptTimeline
     /// <summary>One stored transcript row, as the backfill reads it (kind: user, assistant, notice, error, tool, compaction).</summary>
     public sealed record Row(string Kind, string Text, DateTimeOffset At);
 
-    /// <summary>The harness's own user rows — continuations that belong to the prompt before them.</summary>
-    private static readonly string[] Continuations =
+    /// <summary>The harness's own user rows — continuations that belong to the prompt before them (and, for the transcript,
+    /// prompts the app sent by itself: <see cref="TranscriptFollow.IsAutomaticPrompt"/>).</summary>
+    internal static readonly string[] Continuations =
     [
         "↻ round", "↻ validation", "🤖 Background agents finished", "🎯 /goal (resuming)", "📋 Task (resuming)", "🚀 queue (resuming)",
     ];
