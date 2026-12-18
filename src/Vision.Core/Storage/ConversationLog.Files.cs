@@ -98,7 +98,7 @@ public sealed partial class ConversationLog
     /// when a sealed run is missing: a chat with a gap isn't shown as if it were whole.</summary>
     public static List<LogItemRow>? ReadRows(string path, string sessionId)
     {
-        if (ChatBlobs.ReadShared(path) is not { } bytes) return null;
+        if (ReadChatFile(path) is not { } bytes) return null;
         SessionFile? file;
         try
         {
@@ -260,6 +260,20 @@ public sealed partial class ConversationLog
         Steered = i.Steered ? true : null,
     };
 
+    /// <summary>A chat file's bytes; null when it isn't there or can't be read. A file that is there but can't be opened is
+    /// tried again after a moment: a virus scanner or indexer holding it for an instant shouldn't make a chat look unreadable
+    /// (which would set it aside).</summary>
+    private static byte[]? ReadChatFile(string path)
+    {
+        var bytes = ChatBlobs.ReadShared(path);
+        if (bytes is null && File.Exists(path))
+        {
+            Thread.Sleep(50);
+            bytes = ChatBlobs.ReadShared(path);
+        }
+        return bytes;
+    }
+
     // MARK: Listing at launch
 
     private sealed record ScanResult(List<(string Path, LogSession Session)> Sessions, List<string> Unreadable,
@@ -311,7 +325,7 @@ public sealed partial class ConversationLog
     /// the file can't be read.</summary>
     private static LogSession? Header(string path)
     {
-        if (ChatBlobs.ReadShared(path) is not { } bytes) return null;
+        if (ReadChatFile(path) is not { } bytes) return null;
         try
         {
             if (JsonSerializer.Deserialize<HeaderFile>(bytes, Json) is not { Session: { } session } header) return null;

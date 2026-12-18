@@ -93,6 +93,8 @@ public sealed class ImportExportPage : UserControl
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         try
         {
+            // Every chat's last changes are on disk first (the log gathers them for a moment before writing).
+            _model.Host.Log.Flush(wait: true);
             var manifest = BackupExport.ExportEverything(dialog.FolderName);
             var folder = manifest.ZippedPath is { } zip ? Path.GetDirectoryName(zip)! : dialog.FolderName;
             var sections = string.Join("\n", manifest.Sections.Where(s => s.Files > 0)
@@ -181,6 +183,8 @@ public sealed class ImportExportPage : UserControl
         var wanted = choices.Where(c => c.Box.IsChecked == true).Select(c => c.Module).ToHashSet();
         try
         {
+            // What the log is still gathering is written before the restore compares files with the backup's.
+            _model.Host.Log.Flush(wait: true);
             var report = BackupImport.Restore(pick.FileName, wanted);
             _model.Host.ReloadAfterRestore();
             _model.RefreshAll();

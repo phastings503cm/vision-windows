@@ -97,6 +97,8 @@ public partial class App : Application
         ThemeService.Instance.Attach(config);
         var log = new ConversationLog();
         Model = new AppModel(config, log, Dispatcher);
+        // Signing out or shutting Windows down may end the process without OnExit: chats' pending changes are written first.
+        SessionEnding += (_, _) => FlushChatLog();
         // The screen edges glow while a chat uses the computer; Ctrl+Alt+. stops it from any app.
         MachineGlowController.Install(Model, Dispatcher);
 
@@ -290,7 +292,8 @@ public partial class App : Application
         StopFollowingTimeZone();
         try
         {
-            // Leaves each task list's "resume on launch" alone: quitting mid-list picks it back up.
+            // Leaves each task list's "resume on launch" alone: quitting mid-list picks it back up. (It also writes every chat's
+            // last changes, which the log otherwise gathers for a moment first.)
             Model?.Shutdown();
             // Programs the agent started (game engines, dev servers) must not outlive the app that
             // owns their consoles.

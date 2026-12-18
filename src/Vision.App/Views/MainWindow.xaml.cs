@@ -1083,6 +1083,8 @@ public partial class MainWindow : Window
         Activate();
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
         {
+            // A long chat may still be loading in the background: the row is looked for in its whole timeline.
+            Model.Host.Hydrate(vm);
             var rows = Model.Host.Log.LoadItems(chatId);
             if (rows.FirstOrDefault(r => r.Seq == seq) is not { } row) return;
             var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction" };

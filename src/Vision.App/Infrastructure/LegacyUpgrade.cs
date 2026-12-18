@@ -148,7 +148,7 @@ public static class LegacyUpgrade
         var log = new ConversationLog();
         var sessions = log.List();
         readBack.Conversations = sessions.Count;
-        readBack.ConversationItems = sessions.Sum(s => log.LoadItems(s.Id).Count);
+        readBack.ConversationItems = sessions.Sum(s => log.ReadRows(s.Id)?.Count ?? 0);
         var ok = true;
         var queue = new TaskQueue(TaskQueue.DefaultFilePath);
         readBack.QueueTasks = queue.Count;

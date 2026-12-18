@@ -272,7 +272,7 @@ public sealed partial class SessionVM : ObservableObject
     /// <summary>Pinned when the session is created, like the preset a chat runs under.</summary>
     [ObservableProperty] private PermissionPreset _preset;
 
-    public ObservableCollection<ChatEntryVM> Entries { get; } = [];
+    public ObservableCollection<ChatEntryVM> Entries { get; } = new ChatEntryList();
     public ObservableCollection<GateVM> PendingGates { get; } = [];
     /// <summary>Files this session's tools touched, newest first — shown as chips.</summary>
     public ObservableCollection<FileChange> ChangedFiles { get; } = [];

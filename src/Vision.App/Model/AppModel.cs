@@ -197,11 +197,16 @@ public sealed partial class AppModel : ObservableObject
 
     public void Select(string? id)
     {
+        // The chat being left has its last changes written now, not after the delay.
+        if (Host.SelectedId is { } previous && previous != id) Host.Log.Flush(previous);
         Host.SelectedId = id;
         if (Host.Selected is not { } session) return;
-        Host.Hydrate(session);
+        // A long chat is read off the UI thread and lands in one change; a short one is there at once.
+        Host.HydrateAsync(session);
         // Opened: an error it ended in has been seen.
         Host.NoteOpened(session);
+        // The chats opened longest ago let their timelines go (the most recent few keep theirs).
+        Host.RememberOpened(session);
         // Make sure the context gauge has a number before the user asks.
         Host.EnsureContextProbe();
         // Following a chat into its project keeps both modes in step. (A chat without a project has none to follow; its

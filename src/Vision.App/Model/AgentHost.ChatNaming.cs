@@ -67,7 +67,7 @@ public sealed partial class AgentHost
     {
         if (vm.TitleSource is { } known) return known;
         // The stored rows, not the timeline: working it out doesn't load a chat nobody opened.
-        var first = Log.LoadItems(vm.Id).FirstOrDefault(r => r.Kind == "user")?.Text
+        var first = (Log.ReadRows(vm.Id) ?? []).FirstOrDefault(r => r.Kind == "user")?.Text
                     ?? vm.Entries.OfType<MessageEntryVM>().FirstOrDefault(m => m.Role == MessageRole.User)?.Text;
         var inferred = ChatNaming.InferredSource(vm.Title, first, vm.IsAgent);
         vm.TitleSource = inferred;

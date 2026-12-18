@@ -345,6 +345,8 @@ public sealed partial class AgentHost
             }
             if (QueueActive(chatId, run) && !run.Auto && Queue.Stats(chatId) is { Finished: true } s)
                 ChatNote(chatId, $"Task list done: {s.Completed} complete, {s.Failed} failed, {s.Blocked} blocked.");
+            // Ran dry: a chat nobody is looking at lets its memory go once the list has let go of it (AgentHost.ChatLog.cs).
+            if (QueueActive(chatId, run)) _ = _dispatcher.BeginInvoke(() => AfterTaskListRanDry(chatId), System.Windows.Threading.DispatcherPriority.Background);
         }
         catch (Exception error)
         {
@@ -371,6 +373,8 @@ public sealed partial class AgentHost
     private async Task<(WorkOutcome, string?)> WorkPromptTaskAsync(string chatId, string taskId, ChatQueueRun run)
     {
         if (Session(chatId) is not { } vm) return (WorkOutcome.Stopped, null);
+        // A long chat that was let go is read off the UI thread first (while its list runs it isn't let go again).
+        await HydrateAwaitedAsync(vm);
         // Free means: no turn, no permission question waiting, no background agent still working, and the chat's own model server
         // not switching models (another box switching holds nothing back; this chat's box switching would refuse the prompt).
         while (IsBusy(vm) || vm.PendingGates.Count > 0 || vm.RunningBackgroundJobs.Count > 0 || ChatServerSwitching(vm))
@@ -388,6 +392,8 @@ public sealed partial class AgentHost
     private async Task<WorkOutcome> WorkAsync(string chatId, string taskId, ChatQueueRun run)
     {
         if (Session(chatId) is not { } vm) return WorkOutcome.Stopped;
+        // A long chat that was let go is read off the UI thread first (while its list runs it isn't let go again).
+        await HydrateAwaitedAsync(vm);
         // The user may be mid-turn in the chat: their turn finishes first.
         while (IsBusy(vm))
         {
@@ -872,7 +878,7 @@ public sealed partial class AgentHost
         }
         if (index < 0 || vm.Entries[index] is not MessageEntryVM { Role: MessageRole.User } message) return;
         vm.Entries[index] = new MessageEntryVM(MessageRole.Notice, UndeliveredPrefix + message.Text, at: message.At);
-        Log.Resync(vm.Id, LogRows(vm.Entries, vm.Id));
+        if (vm.Loaded) Log.Resync(vm.Id, LogRows(vm.Entries, vm.Id));
         vm.NotifyContentChanged();
     }
 
