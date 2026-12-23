@@ -83,6 +83,10 @@ public static class ClaudeCodeRunner
     /// begins one within milliseconds).</summary>
     public static TimeSpan ContinuationGrace { get; set; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long the agents, workflows and watches Claude Code left in the background get after its answer. It gives them as
+    /// long by itself, but only counts once stdin is closed.</summary>
+    public static TimeSpan BackgroundLimit { get; set; } = TimeSpan.FromMinutes(10);
+
     public static ClaudeCodeProcessStarter DefaultStarter { get; } = (launch, args, cwd) => ClaudeCodeProcess.Start(launch.StartInfo(args, cwd));
 
     /// <summary>The turns running now: their process, and how to stop them when Vision closes.</summary>
@@ -122,7 +126,8 @@ public static class ClaudeCodeRunner
     /// the reply is in, the process gone, the CLI withdrew it — is cancelled (<paramref name="decide"/>'s token), so a card
     /// nobody can answer never holds the turn. With <paramref name="checkpoints"/>, what Claude Code's own tools change is
     /// recorded: it says before each such call what it is about to do, and is answered once the files are kept; stdin then stays
-    /// open until its background work is done too, since it refuses those calls once nobody can answer.</summary>
+    /// open until its background work is done too, since it refuses those calls once nobody can answer — for as long as Claude
+    /// Code would wait for that work by itself (<see cref="BackgroundLimit"/>).</summary>
     public static async Task<ClaudeCodeTurnResult> RunAsync(ClaudeCodeLaunch launch, ClaudeCodeTurnOptions options, string workingDirectory,
         string userMessage, ClaudeCodeStream stream, Func<ClaudeCodePermissionRequest, CancellationToken, Task<ClaudeCodePermissionDecision>> decide,
         CancellationToken cancellationToken, ClaudeCodeProcessStarter? starter = null, Action<string?>? activity = null,
@@ -263,14 +268,22 @@ public static class ClaudeCodeRunner
             var gone = GoneAsync();
             Task<string?>? read = null;
             Task? quiet = null; // the reply is in and the background work done: closes stdin unless another turn begins
+            Task? overdue = null; // the reply is in: what is still at work then has had its time
             while (true)
             {
                 read ??= ReadAsync();
-                var first = await (quiet is null ? Task.WhenAny(read, gone) : Task.WhenAny(read, gone, quiet)).ConfigureAwait(false);
+                var first = await Task.WhenAny(new[] { read, gone, quiet, overdue }.OfType<Task>()).ConfigureAwait(false);
                 if (first == quiet)
                 {
                     quiet = null;
                     await CloseInput().ConfigureAwait(false);
+                    continue;
+                }
+                if (first == overdue)
+                {
+                    overdue = null;
+                    // (Closing stdin alone would only start Claude Code's own ten minutes, with every change its agents make refused.)
+                    if (!process.InputClosed && stream.BackgroundAgents) process.Kill();
                     continue;
                 }
                 if (first != read) break; // gone, stdout held open by a child
@@ -303,9 +316,11 @@ public static class ClaudeCodeRunner
                     results++;
                     usage = LlmUsage.Sum(usage, result.Usage);
                     if (results == 1 && !interrupted) _ = NoteBackgroundWorkAsync();
+                    overdue = checkpoints is null ? null : Task.Delay(BackgroundLimit, stopping.Token);
                 }
                 // The reply is in: let it finish (and wait for any background work it started) and exit. While it still has to be
                 // answered before it changes a file, stdin stays open for that work, and for the turn it begins once that is done.
+                if (!stream.Idle) overdue = null;
                 if (stream.Result is null || process.InputClosed) continue;
                 if (!stream.Idle || (stream.BackgroundTasks > 0 && !interrupted && checkpoints is not null)) quiet = null;
                 else if (checkpoints is null || stream.BackgroundTasks is null || interrupted) await CloseInput().ConfigureAwait(false);
