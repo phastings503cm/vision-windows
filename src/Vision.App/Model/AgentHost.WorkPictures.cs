@@ -157,6 +157,21 @@ public sealed partial class AgentHost
         return new ShowWork(work.Change.Reason.What, means, work.Change.Moves && means.Records, MayAct(vm), sees);
     }
 
+    /// <summary><see cref="WorkToShowAsync"/> as the engine asks it, at the end of a run: a picture nobody asked for never fails the run.
+    /// What couldn't be read or judged is nothing to show.</summary>
+    private async Task<ShowWork?> WorkOwedAsync(SessionVM vm, WorkWatch watch, int generation)
+    {
+        try
+        {
+            return await WorkToShowAsync(vm, watch, generation);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException
+                                       or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The run has ended by itself: put what it captured of the work as it is now on a card.</summary>
     private async Task ShowWorkAsync(SessionVM vm, WorkWatch watch)
     {
@@ -343,9 +358,11 @@ public sealed partial class AgentHost
                         kept.Add(new ShotPicture(picture.Name, store.SaveImage(picture)));
                     }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException
+                                               or InvalidOperationException or FormatException or OverflowException
+                                               or System.Runtime.InteropServices.COMException)
                 {
-                    // Left out: the disk refused it.
+                    // Left out: the disk refused it, or the picture couldn't be made smaller (one WPF can't decode).
                 }
             }
             return kept;

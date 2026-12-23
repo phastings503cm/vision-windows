@@ -267,6 +267,36 @@ public sealed class BrowserToolTests : IDisposable
         Assert.Equal("Done.", BrowserTool.ToToolResult(BrowserResult.Ok()).Output);
     }
 
+    /// <summary>A click or a redirect may have led away from the page the agent opened: the picture says which one it is of. (Ported
+    /// from BrowserToolTests.swift, 9113db1.) A browser that can't say where it is still gives the picture.</summary>
+    [Fact]
+    public async Task APictureSaysWhichPageItIsOf()
+    {
+        var shot = new BrowserResult([new BrowserPart("Screenshot of tab 1"), BrowserPart.Picture([1, 2, 3], "image/png")], false);
+        var browser = new FakeBrowser(url: "https://accounts.example.com/login",
+                                      answers: new Dictionary<string, BrowserResult> { [BrowserCatalog.Screenshot] = shot });
+        var context = Context(PermissionPreset.FullAccess, new Asker(allow: true));
+        var one = await Run(Tool(BrowserCatalog.Screenshot, browser), "{}", context);
+        Assert.Equal(["https://accounts.example.com/login"], one.Images.Select(i => i.Page));
+        const string steps = """{"actions":[{"tool":"navigate","args":{"url":"localhost:3000"}},{"tool":"screenshot","args":{}}]}""";
+        var batch = await Run(Tool(BrowserCatalog.Batch, browser), steps, context);
+        Assert.Equal(["https://accounts.example.com/login"], batch.Images.Select(i => i.Page));
+
+        var lost = await Run(BrowserTool.All(new LostBrowser(shot), new BrowserChat("c")).Single(t => t.Name == BrowserCatalog.Screenshot), "{}", context);
+        Assert.Equal("Screenshot of tab 1", lost.Output);
+        Assert.Equal([null], lost.Images.Select(i => i.Page));
+    }
+
+    /// <summary>Takes pictures, but can't say of which page.</summary>
+    private sealed class LostBrowser(BrowserResult shot) : IBrowserBackend
+    {
+        public string Name => "lost";
+        public IReadOnlySet<string> Tools { get; } = BrowserCatalog.Names.ToHashSet();
+        public Task<BrowserResult> CallAsync(BrowserCall call, CancellationToken cancellationToken) => Task.FromResult(shot);
+        public Task<string?> PageUrlAsync(BrowserChat chat, long? tab, CancellationToken cancellationToken) =>
+            throw new TimeoutException("The page didn't answer.");
+    }
+
     // MARK: Batches
 
     [Fact]

@@ -1514,7 +1514,7 @@ public sealed partial class AgentHost : ObservableObject
         var workBefore = unseen is null ? null : vm.WorkBegan;
         vm.WorkBegan = workBefore ?? DateTimeOffset.UtcNow;
         var watch = WatchWork(vm, generation, vm.Goal?.Text ?? unseen ?? displayText, workBefore);
-        ShowWorkCheck? toShow = watch is null ? null : () => _dispatcher.InvokeAsync(() => WorkToShowAsync(vm, watch, generation)).Task.Unwrap();
+        ShowWorkCheck? toShow = watch is null ? null : () => _dispatcher.InvokeAsync(() => WorkOwedAsync(vm, watch, generation)).Task.Unwrap();
         // The plan as it stands, and whose it is: the engine ticks, reminds and asks with it (PlanKeeper, ClosingAsk).
         var runPlan = new RunPlan(vm.Todos, vm.PlanIsCurrent, vm.PlanMayBeMeant && !_shotRuns.ContainsKey(sessionId));
         RunResult result;

@@ -214,7 +214,10 @@ public sealed class BrowserTool(BrowserToolDef def, IBrowserBackend backend, Bro
                 {
                     page = await Backend.PageUrlAsync(Chat, args.Int("tab"), cancellationToken).ConfigureAwait(false);
                 }
-                catch (BrowserFailure) { }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    // (Only what the picture is of: the picture itself is taken.)
+                }
                 if (page is not null) result = result with { Content = result.Content.Select(p => p.IsImage ? p with { Page = page } : p).ToList() };
             }
             return new Outcome(result, null);

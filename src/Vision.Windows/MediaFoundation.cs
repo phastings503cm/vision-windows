@@ -7,6 +7,7 @@ namespace Vision.Windows;
 // Windows' own video stack, which every Windows 10 and 11 desktop has (the "N" editions get it with the Media Feature Pack): the sink
 // writer encodes frames to an H.264 .mp4, the source reader decodes one back. Only the few interfaces and attributes a clip needs are
 // declared here. Every interface that derives from IMFAttributes repeats its methods first, in vtable order, as COM interop requires.
+// Their BOOLs are 4 bytes: COM interop would pass a bool as a 2-byte VARIANT_BOOL unless told otherwise.
 
 internal static class Mf
 {
@@ -126,8 +127,8 @@ internal interface IMFAttributes
 {
     [PreserveSig] int GetItem(in Guid key, IntPtr value);
     [PreserveSig] int GetItemType(in Guid key, out int type);
-    [PreserveSig] int CompareItem(in Guid key, IntPtr value, out bool result);
-    [PreserveSig] int Compare(IMFAttributes theirs, int type, out bool result);
+    [PreserveSig] int CompareItem(in Guid key, IntPtr value, [MarshalAs(UnmanagedType.Bool)] out bool result);
+    [PreserveSig] int Compare(IMFAttributes theirs, int type, [MarshalAs(UnmanagedType.Bool)] out bool result);
     [PreserveSig] int GetUINT32(in Guid key, out uint value);
     [PreserveSig] int GetUINT64(in Guid key, out ulong value);
     [PreserveSig] int GetDouble(in Guid key, out double value);
@@ -162,8 +163,8 @@ internal interface IMFMediaType
     // IMFAttributes
     [PreserveSig] int GetItem(in Guid key, IntPtr value);
     [PreserveSig] int GetItemType(in Guid key, out int type);
-    [PreserveSig] int CompareItem(in Guid key, IntPtr value, out bool result);
-    [PreserveSig] int Compare(IMFAttributes theirs, int type, out bool result);
+    [PreserveSig] int CompareItem(in Guid key, IntPtr value, [MarshalAs(UnmanagedType.Bool)] out bool result);
+    [PreserveSig] int Compare(IMFAttributes theirs, int type, [MarshalAs(UnmanagedType.Bool)] out bool result);
     [PreserveSig] int GetUINT32(in Guid key, out uint value);
     [PreserveSig] int GetUINT64(in Guid key, out ulong value);
     [PreserveSig] int GetDouble(in Guid key, out double value);
@@ -192,7 +193,7 @@ internal interface IMFMediaType
     [PreserveSig] int CopyAllItems(IMFAttributes destination);
     // IMFMediaType
     [PreserveSig] int GetMajorType(out Guid type);
-    [PreserveSig] int IsCompressedFormat(out bool compressed);
+    [PreserveSig] int IsCompressedFormat([MarshalAs(UnmanagedType.Bool)] out bool compressed);
     [PreserveSig] int IsEqual(IMFMediaType other, out uint flags);
     [PreserveSig] int GetRepresentation(Guid representation, out IntPtr data);
     [PreserveSig] int FreeRepresentation(Guid representation, IntPtr data);
@@ -204,8 +205,8 @@ internal interface IMFSample
     // IMFAttributes
     [PreserveSig] int GetItem(in Guid key, IntPtr value);
     [PreserveSig] int GetItemType(in Guid key, out int type);
-    [PreserveSig] int CompareItem(in Guid key, IntPtr value, out bool result);
-    [PreserveSig] int Compare(IMFAttributes theirs, int type, out bool result);
+    [PreserveSig] int CompareItem(in Guid key, IntPtr value, [MarshalAs(UnmanagedType.Bool)] out bool result);
+    [PreserveSig] int Compare(IMFAttributes theirs, int type, [MarshalAs(UnmanagedType.Bool)] out bool result);
     [PreserveSig] int GetUINT32(in Guid key, out uint value);
     [PreserveSig] int GetUINT64(in Guid key, out ulong value);
     [PreserveSig] int GetDouble(in Guid key, out double value);
@@ -278,8 +279,8 @@ internal interface IMFSinkWriter
 [ComImport, Guid("70ae66f2-c809-4e4f-8915-bdcb406b7993"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMFSourceReader
 {
-    [PreserveSig] int GetStreamSelection(uint streamIndex, out bool selected);
-    [PreserveSig] int SetStreamSelection(uint streamIndex, bool selected);
+    [PreserveSig] int GetStreamSelection(uint streamIndex, [MarshalAs(UnmanagedType.Bool)] out bool selected);
+    [PreserveSig] int SetStreamSelection(uint streamIndex, [MarshalAs(UnmanagedType.Bool)] bool selected);
     [PreserveSig] int GetNativeMediaType(uint streamIndex, uint mediaTypeIndex, out IMFMediaType type);
     [PreserveSig] int GetCurrentMediaType(uint streamIndex, out IMFMediaType type);
     [PreserveSig] int SetCurrentMediaType(uint streamIndex, IntPtr reserved, IMFMediaType type);

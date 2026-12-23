@@ -103,8 +103,9 @@ internal sealed class ScreenRecorder : IDisposable
                 if (wait > TimeSpan.Zero) Thread.Sleep(wait);
             }
         }
-        catch (Exception ex) when (ex is OutOfMemoryException or InvalidOperationException)
+        catch (Exception ex)
         {
+            // (A thread of its own: anything it let out would end the app. The clip ends here, with what it has.)
             _ended = $"the recording ended by itself ({ex.Message})";
         }
         finally
@@ -131,6 +132,7 @@ internal sealed class ScreenRecorder : IDisposable
         _writer.Cancel();
     }
 
-    /// <summary>(The thread ends with the stop; the event it signals is left to the collector, which is safe whenever it ends.)</summary>
-    public void Dispose() => _stop = true;
+    /// <summary>Stop recording; a recording that wasn't finished keeps nothing (its file goes, and Media Foundation is let go of). (The
+    /// event the thread signals is left to the collector, which is safe whenever it ends.)</summary>
+    public void Dispose() => Abandon();
 }
