@@ -82,26 +82,28 @@ internal static class Strays
 
     /// <summary>PowerShell that starts a PowerShell which sleeps <paramref name="seconds"/> on a hidden console of its own,
     /// so neither a Ctrl+C typed into the caller's console nor that console closing reaches it (it is born out of their
-    /// reach, as the Mac's late child is born ignoring SIGTERM), and writes its process id to
-    /// <paramref name="pidFile"/>.</summary>
+    /// reach, as the Mac's late child is born ignoring SIGTERM), and writes its process id to <paramref name="pidFile"/>.
+    /// Only .NET calls, no cmdlets: it runs in a <c>finally</c> after Ctrl+C has stopped the script, where PowerShell may refuse
+    /// to start a command.</summary>
     public static string StartChild(string pidFile, int seconds = 60)
     {
         var sleep = Encoded($"Start-Sleep -Seconds {seconds}");
         return string.Join(Environment.NewLine,
-            $"$visionChild = New-Object System.Diagnostics.ProcessStartInfo {Quote(PowerShell)}",
+            $"$visionChild = [System.Diagnostics.ProcessStartInfo]::new({Quote(PowerShell)})",
             $"$visionChild.Arguments = '-NoLogo -NoProfile -NonInteractive -EncodedCommand {sleep}'",
             "$visionChild.UseShellExecute = $false",
             "$visionChild.CreateNoWindow = $true",
             "$visionStarted = [System.Diagnostics.Process]::Start($visionChild)",
+            // Written aside and moved into place, so a reader never sees half an id.
             $"[System.IO.File]::WriteAllText({Quote(pidFile + ".tmp")}, [string]$visionStarted.Id)",
-            $"Move-Item -LiteralPath {Quote(pidFile + ".tmp")} -Destination {Quote(pidFile)} -Force");
+            $"[System.IO.File]::Move({Quote(pidFile + ".tmp")}, {Quote(pidFile)})");
     }
 
     /// <summary>PowerShell that leaves a sleeping PowerShell behind whose parent has already gone: a second PowerShell starts
     /// it (<see cref="StartChild"/>) and exits, and the caller waits for that. A walk down the caller's tree by parent ids
     /// never finds it, as a kill sent to the Mac's process group never reached a job in a group of its own.</summary>
     public static string StartOrphan(string pidFile, int seconds = 60) => string.Join(Environment.NewLine,
-        $"$visionMiddle = New-Object System.Diagnostics.ProcessStartInfo {Quote(PowerShell)}",
+        $"$visionMiddle = [System.Diagnostics.ProcessStartInfo]::new({Quote(PowerShell)})",
         $"$visionMiddle.Arguments = '-NoLogo -NoProfile -NonInteractive -EncodedCommand {Encoded(StartChild(pidFile, seconds))}'",
         "$visionMiddle.UseShellExecute = $false",
         "$visionMiddle.CreateNoWindow = $true",
