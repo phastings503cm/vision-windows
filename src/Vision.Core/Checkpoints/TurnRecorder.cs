@@ -343,7 +343,13 @@ public sealed class TurnRecorder
                 _finished = true;
                 files = _files.Values.ToList();
             }
-            foreach (var file in files) TakeAfter(file, keep: true);
+            foreach (var file in files)
+            {
+                TakeAfter(file, keep: true);
+                // (What another turn wrote to it since is in there too, and would go with it: a rewind asks first.)
+                if (file is { Unchanged: false, Skipped: null, KeptAt: { } kept } && _store.WroteSince(file.Path, kept.UtcDateTime, except: this))
+                    lock (_lock) file.Late = true;
+            }
         }
         TurnCheckpoint snapshot = null!;
         TrySave(() => _store.End(this, () =>

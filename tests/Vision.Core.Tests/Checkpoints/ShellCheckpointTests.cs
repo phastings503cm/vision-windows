@@ -995,6 +995,39 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData("sed -i s/one/uno/ notes.md && npm test", false)]
+    public void AFileAnotherChatWroteToAsWellGoesBackOnlyWhenConfirmed(string? command, bool andAgain)
+    {
+        var (notes, mine) = (File_("notes.md", "one\n"), File_("mine.md", "one\n"));
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Add a line");
+        void Write(TurnRecorder turn, string file, string text)
+        {
+            turn.BeforeChange(file, "edit");
+            File.WriteAllText(file, text);
+        }
+        Write(other, mine, "before\n");
+        Write(_recorder, mine, "uno\n");
+        var before = command is null ? null : _recorder.BeforeShell(Root, Line(command));
+        if (command is null) Write(_recorder, notes, "uno\n");
+        else File.WriteAllText(notes, "uno\n");
+        Write(other, notes, "uno\ntwo\n");
+        if (andAgain) Write(_recorder, notes, "uno!\ntwo\n");
+        _recorder.AfterShell(before, "run_shell_command");
+
+        var turn = _recorder.Finish()!;
+        Assert.Equal(2, turn.Files.Single(f => f.Path == notes).Added);
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Equal(notes, Assert.Single(plan.Conflicts).Path);
+        Assert.Equal(mine, Assert.Single(plan.Safe).Path); // (written to by the other chat only before)
+        CheckpointRewind.Apply(_store, plan, includeConflicts: false);
+        Assert.Contains("two\n", File.ReadAllText(notes));
+        CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, turn), includeConflicts: true);
+        Assert.Equal(("one\n", "before\n"), (File.ReadAllText(notes), File.ReadAllText(mine)));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void WhatAnotherChatsScriptCommitsWhileACommandRunsIsntTheCommands(bool itIsDoneFirst)
