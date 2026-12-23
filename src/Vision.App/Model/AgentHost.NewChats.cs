@@ -230,6 +230,22 @@ public sealed partial class AgentHost
         foreach (var vm in chats) DeleteSession(vm.Id);
     }
 
+    /// <summary>The chat goes to the archive: words handed back to it (a turn stopped before reading them, a first message that
+    /// never went out) that no composer took go into its own prompt box, in front of what waits there. The box stays with the
+    /// chat's id, so a chat brought back from the archive has them again.</summary>
+    private void KeepHandedBackForArchive(SessionVM vm)
+    {
+        if (!_returnedDrafts.TryGetValue(vm.Id, out var back)) return;
+        // (A chat with words handed back is a used one: its box is its own.)
+        var box = PromptBoxes.Contents(PromptBoxes.KeyFor(vm.Id));
+        PromptBoxes.Keep(box with
+        {
+            Text = box.Text.Length == 0 ? back.Text : back.Text.Length == 0 ? box.Text : back.Text + "\n\n" + box.Text,
+            Attachments = [.. back.Attachments, .. box.Attachments],
+        }, vm.Id);
+        PromptBoxes.Save(vm.Id);
+    }
+
     /// <summary>Tests: hand words back to a chat's box, as a stopped turn does.</summary>
     internal void ReturnToBoxForTesting(SessionVM vm, string text) => ReturnToBox(vm, text);
 

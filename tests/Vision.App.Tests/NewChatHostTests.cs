@@ -609,6 +609,22 @@ public sealed class NewChatHostTests : RunControlHarness
         }
     });
 
+    [Fact]
+    public void ArchivingKeepsAMessageHandedBack() => RunNew(host =>
+    {
+        var composer = new Composer(host);
+        var used = UsedChat(host);
+        GoTo(host, composer, used);
+        composer.Type("typed since");
+        NewChat(host, composer);
+        host.ReturnToBoxForTesting(used, "never read");
+        Assert.True(host.ArchiveSession(used.Id, "test"));
+        Assert.Null(host.Session(used.Id));
+        host.WaitForSteerWrites();
+        Assert.Equal("never read\n\ntyped since", host.ComposerDrafts.Load(used.Id));
+        return Task.CompletedTask;
+    });
+
     // MARK: The app: New Chat, the modes, the project
 
     private static AppModel Model(AgentHost host)

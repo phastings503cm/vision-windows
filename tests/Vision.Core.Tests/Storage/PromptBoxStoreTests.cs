@@ -283,6 +283,30 @@ public sealed class PromptBoxStoreTests : IDisposable
         Assert.Equal("", Box.Shown.Text);
     }
 
+    /// <summary>The turn can begin — and the chat be a used one — before the box is emptied by the send (Windows raises it at
+    /// once): what was sent isn't left behind on disk for the next new chat.</summary>
+    [Fact]
+    public void SendingEmptiesItWhenTheChatIsUsedBeforeTheBoxIs()
+    {
+        var first = _app.NewChat();
+        Box.Type("hello");
+        _app.Boxes.Save(first);
+        // The send: the field empties (kept like any change), the turn begins and the box is saved, then the box is cleared.
+        Box.Shown = PromptBox.Empty;
+        Box.Keep();
+        _app.Use(first);
+        _app.Boxes.Save(first);
+        _app.Boxes.Clear(first);
+        Assert.True(_app.Drafts.Flush());
+        // The app crashes: nothing else is saved.
+        var chats = _app.Chats;
+        _app = new App(_dir.Path);
+        foreach (var (id, key) in chats) _app.Chats[id] = key;
+        _app.Places[first] = (false, null);
+        _app.NewChat();
+        Assert.Equal("", Box.Shown.Text);
+    }
+
     [Fact]
     public void AChatWithSomethingInItKeepsItsOwnText()
     {

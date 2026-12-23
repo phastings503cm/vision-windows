@@ -176,10 +176,15 @@ public partial class ChatView
         UpdateRetry();
     }
 
-    /// <summary>A new chat's first turn began (from the box or not): what is still in the box is this chat's now.</summary>
+    /// <summary>A new chat's first turn began (from the box or not): what is still in the box is this chat's now. (Once the send
+    /// that started it is through: it empties the box the chat shared first.)</summary>
     private void OnSessionRunningForBox(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SessionVM.Running) && sender is SessionVM { Running: true } vm && _boxOwner == vm.Id) Boxes.Save(vm.Id);
+        if (e.PropertyName != nameof(SessionVM.Running) || sender is not SessionVM { Running: true } vm || _boxOwner != vm.Id) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (_boxOwner == vm.Id) Boxes.Save(vm.Id);
+        });
     }
 
     /// <summary>The app is closing: the open chat's box goes to the writer before it is drained.</summary>

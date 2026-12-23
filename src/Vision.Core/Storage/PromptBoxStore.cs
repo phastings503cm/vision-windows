@@ -218,7 +218,12 @@ public sealed class PromptBoxStore(DraftStore drafts, IPromptBoxChats chats)
         {
             if (key == target) continue;
             var waiting = Contents(key);
-            if (waiting.IsEmpty) continue;
+            if (waiting.IsEmpty)
+            {
+                // Emptied here (sent or cleared) and not written yet: nothing waits there, on disk either.
+                if (_held.ContainsKey(key)) Drop(key);
+                continue;
+            }
             // A chat's own pictures and files go with the chat: what its text names comes along, and its cards are kept again.
             var fromChat = !NewChatBox.IsKey(key) && NewChatBox.IsKey(target);
             if (fromChat) waiting = waiting with { Text = NewChats.MoveKeptFiles(waiting.Text, chats.FilesFolder(key), chats.FilesFolder(target)) };
