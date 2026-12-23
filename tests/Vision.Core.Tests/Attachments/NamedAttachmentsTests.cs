@@ -136,6 +136,7 @@ public sealed class NamedAttachmentsTests : IDisposable
         public readonly List<string> Went = [];
         public readonly List<(TaskCompletionSource<string> Done, bool WithText)> Reads = [];
         public readonly List<bool> Shown = [];
+        public readonly List<string> Left = [];
         public readonly NamedAttachmentHold<string> Hold;
 
         public Box() => Hold = new NamedAttachmentHold<string>((_, withText) =>
@@ -143,21 +144,21 @@ public sealed class NamedAttachmentsTests : IDisposable
             var done = new TaskCompletionSource<string>();
             Reads.Add((done, withText));
             return done.Task;
-        }, () => (Chat, Text), () => Shown.Add(Hold!.Reading));
+        }, () => (Chat, Text), _ => Running, () => Shown.Add(Hold!.Reading), (chat, _, forTaskList) => Left.Add(chat + (forTaskList ? " queued" : " sent")));
 
-        public void Send() => Go("sent", Send, Running);
-        public void AddToTasks() => Go("queued", AddToTasks, withText: false);
+        public void Send() => Go("sent", Send, forTaskList: false);
+        public void AddToTasks() => Go("queued", AddToTasks, forTaskList: true);
 
         /// <summary>Enter while a task-list run works: Send, which ends in "Add to tasks" within the same press.</summary>
         public void SendIntoATaskRun()
         {
-            if (Hold.Holds(Chat, Text, false, SendIntoATaskRun)) return;
+            if (Hold.Holds(Chat, Text, forTaskList: false, SendIntoATaskRun)) return;
             AddToTasks();
         }
 
-        private void Go(string how, Action again, bool withText)
+        private void Go(string how, Action again, bool forTaskList)
         {
-            if (Hold.Holds(Chat, Text, withText, again) || Text.Length == 0 || Refuses) return;
+            if (Hold.Holds(Chat, Text, forTaskList, again) || Text.Length == 0 || Refuses) return;
             Went.Add($"{how} {Hold.Ready ?? "with nothing"}");
             Text = "";
         }
@@ -229,6 +230,71 @@ public sealed class NamedAttachmentsTests : IDisposable
         left.Reads[1].Done.SetResult("with its own");
         Assert.Equal(["sent with its own"], left.Went);
         Assert.False(left.Hold.Reading);
+        // The first chat hears that its prompt didn't go; a prompt changed on screen needs no word.
+        Assert.Equal(["c1 sent"], left.Left);
+        Assert.Empty(changed.Left);
+        Assert.StartsWith("Not sent: you left this chat", NamedAttachments.LeftNote(forTaskList: false), StringComparison.Ordinal);
+        Assert.StartsWith("Not added to this chat's tasks: you left", NamedAttachments.LeftNote(forTaskList: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ADocumentsTextIsReadHereOnlyForTheRunningTurnNotForTheTaskList()
+    {
+        // The task list keeps only the bytes: a long scan read here would hold the prompt back for text that is thrown away.
+        var queued = new Box { Running = true };
+        queued.AddToTasks();
+        Assert.False(Assert.Single(queued.Reads).WithText);
+        queued.Reads[0].Done.SetResult("without its text");
+        Assert.Equal(["queued without its text"], queued.Went);
+        Assert.Single(queued.Reads);
+
+        var steered = new Box { Running = true };
+        steered.Send();
+        Assert.True(Assert.Single(steered.Reads).WithText);
+        steered.Reads[0].Done.SetResult("with its text");
+        Assert.Equal(["sent with its text"], steered.Went);
+    }
+
+    [Fact]
+    public void AChatLeftWhileItsPromptIsReadSaysSoUnlessItIsBackInTime()
+    {
+        var left = new Box();
+        left.AddToTasks();
+        left.Chat = "c2";
+        left.Text = "";
+        Assert.Single(left.Reads).Done.SetResult("with shot.png");
+        Assert.Empty(left.Went);
+        Assert.Equal(["c1 queued"], left.Left);
+
+        // Back before it is read, a prompt sent in the other chat meanwhile: it goes after all, and only the other one stays behind.
+        var back = new Box();
+        var prompt = back.Text;
+        back.Send();
+        back.Chat = "c2";
+        back.Text = prompt + " too";
+        back.Send();
+        back.Chat = "c1";
+        back.Text = prompt;
+        back.Reads[0].Done.SetResult("with shot.png");
+        Assert.Equal(["sent with shot.png"], back.Went);
+        Assert.Empty(back.Left);
+        back.Reads[1].Done.SetResult("with the other's");
+        Assert.Single(back.Went);
+        Assert.Equal(["c2 sent"], back.Left);
+
+        // Asked for again instead: once, with the later read.
+        var again = new Box();
+        again.Send();
+        again.Chat = "c2";
+        again.Send();
+        again.Chat = "c1";
+        again.Send();
+        Assert.Equal(3, again.Reads.Count);
+        again.Reads[0].Done.SetResult("read first");
+        Assert.Empty(again.Went);
+        again.Reads[2].Done.SetResult("read again");
+        Assert.Equal(["sent read again"], again.Went);
+        Assert.Empty(again.Left);
     }
 
     [Fact]

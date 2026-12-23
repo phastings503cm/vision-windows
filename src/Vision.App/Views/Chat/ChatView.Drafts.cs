@@ -16,8 +16,9 @@ namespace Vision.App.Views.Chat;
 // to the drafts folder, written off the UI thread. The cards themselves stay in memory while the app runs (switching chats keeps
 // them); on disk they are lines naming them by path, kept with the box (off the UI thread), so a relaunch brings them back as
 // lines the tray shows as cards. While an earlier prompt is only being looked at (Ctrl+Up), what was typed before it is what is
-// kept. Sending empties the box. The eraser beside Send — whenever something is in the box — and Session › Clear Prompt
-// (Ctrl+Alt+Backspace) wipe the text, pictures, files and folders in one go; Ctrl+Z brings the text back.
+// kept; sent again, and waiting for the pictures and files it names to be read, the earlier prompt itself is. Sending empties the
+// box. The eraser beside Send — whenever something is in the box — and Session › Clear Prompt (Ctrl+Alt+Backspace) wipe the text,
+// pictures, files and folders in one go; Ctrl+Z brings the text back.
 
 public partial class ChatView
 {
@@ -39,11 +40,13 @@ public partial class ChatView
 
     private PromptBoxStore Boxes => _model.Host.PromptBoxes;
 
-    /// <summary>What is kept of the box: its cards, and its words — while an earlier prompt is only being looked at, the words typed
-    /// before that, not a prompt that was sent already.</summary>
+    /// <summary>What is kept of the box: its cards, and its words — while an earlier prompt is only being looked at (not on its way
+    /// again, waiting for what it names to be read), the words typed before that, not a prompt that was sent already.</summary>
     private PromptBox Unsent => new()
     {
-        Text = _recall?.Typed(Composer.Text) ?? Composer.Text,
+        Text = _boxOwner is { } owner && _named.Reading && _named.ReadsFor(owner, ComposedText())
+            ? Composer.Text
+            : _recall?.Typed(Composer.Text) ?? Composer.Text,
         Attachments = _attachments.Select(c => c.Attachment).ToList(),
         Links = _links.ToList(),
     };

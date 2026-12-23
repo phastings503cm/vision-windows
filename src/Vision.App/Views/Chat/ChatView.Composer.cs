@@ -427,10 +427,16 @@ public partial class ChatView
 
     /// <summary>Send and "Add to tasks": when the prompt names pictures, or documents only Vision can read, they are read off the UI
     /// thread first and <paramref name="go"/> runs again with them (NamedAttachmentHold). True while that waits; false when it can
-    /// go on now. Another chat coming up, or the prompt changing, while they are read: nothing goes, and the box keeps what it
-    /// has.</summary>
-    private bool HoldsForNamed(SessionVM session, Action go) =>
-        _named.Holds(session.Id, ComposedText(), withText: _model.Host.AcceptsSteering(session.Id), go);
+    /// go on now. The prompt changed, or another chat is up, once they are read: nothing goes, the box keeps what it has, and a
+    /// chat that was left says so.</summary>
+    private bool HoldsForNamed(SessionVM session, bool forTaskList, Action go) => _named.Holds(session.Id, ComposedText(), forTaskList, go);
+
+    /// <summary>The chat was left before what its prompt names had been read, so the prompt didn't go: the chat says so, unless the
+    /// prompt was changed, cleared or sent after all before it was left.</summary>
+    private void NoteLeftUnsent(string chatId, string prompt, bool forTaskList)
+    {
+        if (_model.Host.Session(chatId) is { } session && Boxes.StillHolds(chatId, prompt)) session.Note(NamedAttachments.LeftNote(forTaskList));
+    }
 
     /// <summary>Reading what the prompt names began or ended: the buttons, and the cards of what is being read.</summary>
     private void ShowNamedReading()
