@@ -8,6 +8,7 @@ namespace Vision.Windows;
 // writer encodes frames to an H.264 .mp4, the source reader decodes one back. Only the few interfaces and attributes a clip needs are
 // declared here. Every interface that derives from IMFAttributes repeats its methods first, in vtable order, as COM interop requires.
 // Their BOOLs are 4 bytes: COM interop would pass a bool as a 2-byte VARIANT_BOOL unless told otherwise.
+// Their byte buffers are C arrays: COM interop would pass a byte[] as a SAFEARRAY unless told otherwise, which crashes the runtime.
 
 internal static class Mf
 {
@@ -137,7 +138,7 @@ internal interface IMFAttributes
     [PreserveSig] int GetString(in Guid key, IntPtr value, uint size, out uint length);
     [PreserveSig] int GetAllocatedString(in Guid key, out IntPtr value, out uint length);
     [PreserveSig] int GetBlobSize(in Guid key, out uint size);
-    [PreserveSig] int GetBlob(in Guid key, [Out] byte[] buffer, uint size, out uint written);
+    [PreserveSig] int GetBlob(in Guid key, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] buffer, uint size, out uint written);
     [PreserveSig] int GetAllocatedBlob(in Guid key, out IntPtr buffer, out uint size);
     [PreserveSig] int GetUnknown(in Guid key, in Guid iid, out IntPtr unknown);
     [PreserveSig] int SetItem(in Guid key, IntPtr value);
@@ -148,7 +149,7 @@ internal interface IMFAttributes
     [PreserveSig] int SetDouble(in Guid key, double value);
     [PreserveSig] int SetGUID(in Guid key, in Guid value);
     [PreserveSig] int SetString(in Guid key, [MarshalAs(UnmanagedType.LPWStr)] string value);
-    [PreserveSig] int SetBlob(in Guid key, byte[] buffer, uint size);
+    [PreserveSig] int SetBlob(in Guid key, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] buffer, uint size);
     [PreserveSig] int SetUnknown(in Guid key, [MarshalAs(UnmanagedType.IUnknown)] object unknown);
     [PreserveSig] int LockStore();
     [PreserveSig] int UnlockStore();
@@ -173,7 +174,7 @@ internal interface IMFMediaType
     [PreserveSig] int GetString(in Guid key, IntPtr value, uint size, out uint length);
     [PreserveSig] int GetAllocatedString(in Guid key, out IntPtr value, out uint length);
     [PreserveSig] int GetBlobSize(in Guid key, out uint size);
-    [PreserveSig] int GetBlob(in Guid key, [Out] byte[] buffer, uint size, out uint written);
+    [PreserveSig] int GetBlob(in Guid key, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] buffer, uint size, out uint written);
     [PreserveSig] int GetAllocatedBlob(in Guid key, out IntPtr buffer, out uint size);
     [PreserveSig] int GetUnknown(in Guid key, in Guid iid, out IntPtr unknown);
     [PreserveSig] int SetItem(in Guid key, IntPtr value);
@@ -184,7 +185,7 @@ internal interface IMFMediaType
     [PreserveSig] int SetDouble(in Guid key, double value);
     [PreserveSig] int SetGUID(in Guid key, in Guid value);
     [PreserveSig] int SetString(in Guid key, [MarshalAs(UnmanagedType.LPWStr)] string value);
-    [PreserveSig] int SetBlob(in Guid key, byte[] buffer, uint size);
+    [PreserveSig] int SetBlob(in Guid key, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] buffer, uint size);
     [PreserveSig] int SetUnknown(in Guid key, [MarshalAs(UnmanagedType.IUnknown)] object unknown);
     [PreserveSig] int LockStore();
     [PreserveSig] int UnlockStore();
@@ -215,7 +216,7 @@ internal interface IMFSample
     [PreserveSig] int GetString(in Guid key, IntPtr value, uint size, out uint length);
     [PreserveSig] int GetAllocatedString(in Guid key, out IntPtr value, out uint length);
     [PreserveSig] int GetBlobSize(in Guid key, out uint size);
-    [PreserveSig] int GetBlob(in Guid key, [Out] byte[] buffer, uint size, out uint written);
+    [PreserveSig] int GetBlob(in Guid key, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] buffer, uint size, out uint written);
     [PreserveSig] int GetAllocatedBlob(in Guid key, out IntPtr buffer, out uint size);
     [PreserveSig] int GetUnknown(in Guid key, in Guid iid, out IntPtr unknown);
     [PreserveSig] int SetItem(in Guid key, IntPtr value);
@@ -226,7 +227,7 @@ internal interface IMFSample
     [PreserveSig] int SetDouble(in Guid key, double value);
     [PreserveSig] int SetGUID(in Guid key, in Guid value);
     [PreserveSig] int SetString(in Guid key, [MarshalAs(UnmanagedType.LPWStr)] string value);
-    [PreserveSig] int SetBlob(in Guid key, byte[] buffer, uint size);
+    [PreserveSig] int SetBlob(in Guid key, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] buffer, uint size);
     [PreserveSig] int SetUnknown(in Guid key, [MarshalAs(UnmanagedType.IUnknown)] object unknown);
     [PreserveSig] int LockStore();
     [PreserveSig] int UnlockStore();
