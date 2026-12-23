@@ -143,21 +143,21 @@ public sealed class NamedAttachmentsTests : IDisposable
             var done = new TaskCompletionSource<string>();
             Reads.Add((done, withText));
             return done.Task;
-        }, () => (Chat, Text), () => Shown.Add(Hold!.Reading));
+        }, () => (Chat, Text), _ => Running, () => Shown.Add(Hold!.Reading));
 
-        public void Send() => Go("sent", Send, Running);
-        public void AddToTasks() => Go("queued", AddToTasks, withText: false);
+        public void Send() => Go("sent", Send, forTaskList: false);
+        public void AddToTasks() => Go("queued", AddToTasks, forTaskList: true);
 
         /// <summary>Enter while a task-list run works: Send, which ends in "Add to tasks" within the same press.</summary>
         public void SendIntoATaskRun()
         {
-            if (Hold.Holds(Chat, Text, false, SendIntoATaskRun)) return;
+            if (Hold.Holds(Chat, Text, forTaskList: false, SendIntoATaskRun)) return;
             AddToTasks();
         }
 
-        private void Go(string how, Action again, bool withText)
+        private void Go(string how, Action again, bool forTaskList)
         {
-            if (Hold.Holds(Chat, Text, withText, again) || Text.Length == 0 || Refuses) return;
+            if (Hold.Holds(Chat, Text, forTaskList, again) || Text.Length == 0 || Refuses) return;
             Went.Add($"{how} {Hold.Ready ?? "with nothing"}");
             Text = "";
         }
@@ -229,6 +229,24 @@ public sealed class NamedAttachmentsTests : IDisposable
         left.Reads[1].Done.SetResult("with its own");
         Assert.Equal(["sent with its own"], left.Went);
         Assert.False(left.Hold.Reading);
+    }
+
+    [Fact]
+    public void ADocumentsTextIsReadHereOnlyForTheRunningTurnNotForTheTaskList()
+    {
+        // The task list keeps only the bytes: a long scan read here would hold the prompt back for text that is thrown away.
+        var queued = new Box { Running = true };
+        queued.AddToTasks();
+        Assert.False(Assert.Single(queued.Reads).WithText);
+        queued.Reads[0].Done.SetResult("without its text");
+        Assert.Equal(["queued without its text"], queued.Went);
+        Assert.Single(queued.Reads);
+
+        var steered = new Box { Running = true };
+        steered.Send();
+        Assert.True(Assert.Single(steered.Reads).WithText);
+        steered.Reads[0].Done.SetResult("with its text");
+        Assert.Equal(["sent with its text"], steered.Went);
     }
 
     [Fact]

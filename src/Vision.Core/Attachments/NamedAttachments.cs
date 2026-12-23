@@ -113,9 +113,10 @@ public static class NamedAttachments
 /// it runs on the thread that owns the box; only <paramref name="read"/> works off it.</summary>
 /// <param name="read">Reads what the lines name (its text too, when told to).</param>
 /// <param name="box">The chat and the prompt in its box now; null with no chat open.</param>
+/// <param name="intoTurn">Whether a message sent in the chat now goes into its running turn.</param>
 /// <param name="readingChanged">Reading began or ended.</param>
 public sealed class NamedAttachmentHold<T>(Func<IReadOnlyList<LinkedPath>, bool, Task<T>> read, Func<(string Chat, string Text)?> box,
-                                           Action? readingChanged = null) where T : class
+                                           Func<string, bool> intoTurn, Action? readingChanged = null) where T : class
 {
     private sealed record Prompt(string Chat, string Text, bool WithText);
 
@@ -135,9 +136,11 @@ public sealed class NamedAttachmentHold<T>(Func<IReadOnlyList<LinkedPath>, bool,
     /// <summary>Whether the prompt has to wait. True: what it names is being read, and <paramref name="go"/> runs once it is —
     /// once, however often it is asked for meanwhile, and not at all when another chat came up or the prompt changed (the box
     /// keeps it). False: it names nothing, or this is <paramref name="go"/> running, with <see cref="Ready"/> to send.</summary>
-    /// <param name="withText">It goes into a running turn, so a document's text is read here.</param>
-    public bool Holds(string chat, string text, bool withText, Action go)
+    /// <param name="forTaskList">It goes on the task list, which keeps a document's bytes and has it read when its turn comes. Only
+    /// a message into a running turn has a document's text read here: a long scan can take minutes.</param>
+    public bool Holds(string chat, string text, bool forTaskList, Action go)
     {
+        var withText = !forTaskList && intoTurn(chat);
         if (_ready is { } ready && ready.For.Chat == chat && ready.For.Text == text && (ready.For.WithText || !withText)) return false;
         _ready = null;
         var links = NamedAttachments.In(text);

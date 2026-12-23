@@ -49,7 +49,7 @@ public partial class ChatView : UserControl
     {
         _model = model;
         _named = new NamedAttachmentHold<ReferencedPictures.Loaded>(ReferencedPictures.LoadAsync,
-            () => _session is { } session ? (session.Id, ComposedText()) : null, ShowNamedReading);
+            () => _session is { } session ? (session.Id, ComposedText()) : null, _model.Host.AcceptsSteering, ShowNamedReading);
         InitializeComponent();
         InitPaging();
         _attachments.CollectionChanged += (_, _) =>
@@ -784,7 +784,7 @@ public partial class ChatView : UserControl
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
         // Pictures and documents the prompt names by lines are read first, and Send comes back here (ChatView.Composer.cs).
-        if (HoldsForNamed(session, Send)) return;
+        if (HoldsForNamed(session, forTaskList: false, Send)) return;
         var text = ComposedText();
         // A reply being read aloud goes quiet once there is something to send.
         if (text.Length > 0 || _attachments.Count > 0) StopReading();
@@ -854,7 +854,7 @@ public partial class ChatView : UserControl
         if (_session is not { } session) return;
         // Corrected the same way a sent prompt is.
         RunAutoCorrect();
-        if (HoldsForNamed(session, AddToTasks)) return;
+        if (HoldsForNamed(session, forTaskList: true, AddToTasks)) return;
         var text = ComposedText();
         if (text.Length == 0 && _attachments.Count == 0) return;
         var payload = OutgoingAttachments();

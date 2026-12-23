@@ -429,8 +429,7 @@ public partial class ChatView
     /// thread first and <paramref name="go"/> runs again with them (NamedAttachmentHold). True while that waits; false when it can
     /// go on now. Another chat coming up, or the prompt changing, while they are read: nothing goes, and the box keeps what it
     /// has.</summary>
-    private bool HoldsForNamed(SessionVM session, Action go) =>
-        _named.Holds(session.Id, ComposedText(), withText: _model.Host.AcceptsSteering(session.Id), go);
+    private bool HoldsForNamed(SessionVM session, bool forTaskList, Action go) => _named.Holds(session.Id, ComposedText(), forTaskList, go);
 
     /// <summary>Reading what the prompt names began or ended: the buttons, and the cards of what is being read.</summary>
     private void ShowNamedReading()
