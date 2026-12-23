@@ -282,15 +282,9 @@ public sealed partial class AgentHost
             setter(on);
             return;
         }
-        // The execution state belongs to the thread that sets it: always the UI thread, which lives as long as the app.
-        try
-        {
-            SetThreadExecutionState(on ? ExecutionState.Continuous | ExecutionState.SystemRequired : ExecutionState.Continuous);
-        }
-        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
-        {
-            // Not fatal: the work just doesn't hold off sleep.
-        }
+        // The execution state belongs to the thread that sets it: always the UI thread, which lives as long as the app. One call
+        // carries both holds — this one and Keep computer awake's (AgentHost.KeepAwake.cs) — since each call replaces the last.
+        ApplyExecutionState();
         // Windows' power throttling (EcoQoS) slows a background window's threads; agents at work run at full speed.
         try
         {
@@ -307,6 +301,7 @@ public sealed partial class AgentHost
     private enum ExecutionState : uint
     {
         SystemRequired = 0x00000001,
+        DisplayRequired = 0x00000002,
         Continuous = 0x80000000,
     }
 

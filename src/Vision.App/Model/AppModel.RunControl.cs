@@ -36,5 +36,7 @@ public sealed partial class AppModel
     {
         Host.UserIsLooking = id => id == Host.SelectedId && Application.Current?.MainWindow?.IsActive == true;
         Host.WatchKeepAwake();
+        // Keep computer awake, when it was left on (AgentHost.KeepAwake.cs).
+        Host.ReconcileKeepComputerAwake();
     }
 }

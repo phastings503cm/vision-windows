@@ -994,6 +994,10 @@ public sealed partial class AgentHost : ObservableObject
                 SensitiveCommand(sensitive.Argument, vm);
                 break;
 
+            case SlashCommand.Awake awake:
+                AwakeCommand(awake.Argument, vm); // Keep computer awake (AgentHost.KeepAwake.cs)
+                break;
+
             case SlashCommand.GitSync gitSync:
                 GitSyncCommand(gitSync.Argument, vm);
                 break;

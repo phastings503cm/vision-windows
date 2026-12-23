@@ -124,6 +124,8 @@ public partial class MainWindow : Window
         InitVoice();
         // The turn footer's Review and prompts links (MainWindow.ConversationLook.cs).
         InitConversationLook();
+        // The top bar's Keep computer awake button (MainWindow.KeepAwake.cs).
+        InitKeepAwake();
     }
 
     // MARK: - State → chrome

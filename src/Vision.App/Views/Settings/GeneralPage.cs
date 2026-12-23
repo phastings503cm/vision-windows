@@ -176,6 +176,9 @@ public sealed class GeneralPage : UserControl
         // Voice: voice input (Ctrl+Shift+Space) and reading replies aloud
         VoiceSettings.AddTo(page, _model);
 
+        // Power (Keep computer awake) and Usage limits (waiting out a plan's used-up window)
+        LongRunsSettings.AddTo(page, _model);
+
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
         page.Children.Add(Ui.Row("Let the agent see and use this PC",

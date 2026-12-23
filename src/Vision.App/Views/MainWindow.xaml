@@ -182,6 +182,11 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Button>
+                    <!-- Keep computer awake (Vision for macOS 0.24's cup): click turns it on or off; right-click keeps the display on too
+                         (MainWindow.KeepAwake.cs). -->
+                    <Button x:Name="KeepAwakeButton" Style="{StaticResource IconButton}" Margin="2,0,0,0" FontSize="14"
+                            Content="{x:Static infra:Icons.Awake}" AutomationProperties.Name="Keep computer awake"
+                            Click="KeepAwake_Click" MouseRightButtonUp="KeepAwake_RightClick" />
                     <!-- Everything working right now, with the model each runs on: a live count. -->
                     <Button x:Name="ActivityButton" Style="{StaticResource IconButton}" Margin="4,0,0,0"
                             ToolTip="Background activity (Ctrl+Shift+A) — what is working right now, on which model, assigned to what"
