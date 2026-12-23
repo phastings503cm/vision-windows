@@ -15,10 +15,10 @@ public sealed record BuiltinSkill(string Slug, string SkillMarkdown)
     public IReadOnlyDictionary<string, string> Files { get; init; } = new Dictionary<string, string>();
 }
 
-public static class BuiltinSkills
+public static partial class BuiltinSkills
 {
     /// <summary>Every skill the app ships.</summary>
-    public static IReadOnlyList<BuiltinSkill> All => [GodotDebugging];
+    public static IReadOnlyList<BuiltinSkill> All => [GodotDebugging, ModelWorkshop];
 
     /// <summary>Write every builtin skill into <paramref name="directory"/> unless an identical copy
     /// is already there, and return the slugs whose SKILL.md or bundled files changed (for a launch
