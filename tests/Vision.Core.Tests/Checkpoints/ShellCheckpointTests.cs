@@ -340,6 +340,68 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.NotNull(new FileInfo(link).LinkTarget);
     }
 
+    /// <summary>Until what is there is older than the command that comes next.</summary>
+    private static void Wait() => Thread.Sleep(250);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FilesGitOnlyComparesInAnotherWayStayAsTheyAre(bool inTwoCommands)
+    {
+        File_(".gitattributes", "*.txt text eol=crlf\n");
+        Repository("");
+        var file = File_("notes.txt", "one\r\ntwo\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "notes"); // git has it with \n alone
+        Wait();
+        void Attributes() => File_(".gitattributes", "* -text\n");
+        if (inTwoCommands)
+        {
+            var before = _recorder.BeforeShell(Root, Line("echo '* -text' > .gitattributes"));
+            Attributes();
+            _recorder.AfterShell(before, "run_shell_command");
+        }
+        var turn = GitTurn("./lines.sh", () =>
+        {
+            if (!inTwoCommands) Attributes();
+            Git("add", "--renormalize", ".");
+        })!;
+        Assert.Equal(".gitattributes", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void AFileGitWasToldNotToLookAtKeepsWhatThePersonPutInIt()
+    {
+        Repository("");
+        var settings = File_("appsettings.json", "shared\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "settings");
+        Git("update-index", "--assume-unchanged", "appsettings.json");
+        File.WriteAllText(settings, "mine\n");
+        Wait();
+        // (What is usually done to make a changed .gitignore count: git forgets what it was told.)
+        Assert.Null(GitTurn("git rm -r -q --cached . && git add .", () =>
+        {
+            Git("rm", "-r", "-q", "--cached", ".");
+            Git("add", ".");
+        }));
+        Assert.Equal("mine\n", File.ReadAllText(settings));
+    }
+
+    [Fact]
+    public void ACleanFileReplacedByAnOlderOneGoesBack()
+    {
+        if (!OperatingSystem.IsWindows()) return; // (nothing else tells that such a file changed)
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        var other = Path.GetFullPath(_data.Write("other.cs", "class Other;\n"));
+        File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddYears(-1));
+        Wait();
+        GitTurn("./copy.ps1", () => File.Copy(other, app, overwrite: true)); // (keeps the date, as Copy-Item does)
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+    }
+
     private void DeleteFolder(string name)
     {
         var folder = new DirectoryInfo(_tools.Root[name]);

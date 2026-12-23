@@ -36,6 +36,8 @@ public sealed class TurnRecorder
     /// <summary>A file's time moves in steps (about 16 ms on Windows): one written this shortly before it was read may be written
     /// again and look the same.</summary>
     private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(100);
+    /// <summary>How far a file server's clock may be behind.</summary>
+    private static readonly TimeSpan ServerClock = TimeSpan.FromMinutes(5);
     private readonly Lock _lock = new();
     /// <summary>One reading of the files' state at a time (taken before <see cref="_lock"/>, never after).</summary>
     private readonly Lock _reading = new();
@@ -154,16 +156,18 @@ public sealed class TurnRecorder
 
         // Not listed before the command: a clean file then, which held what the commit has — or one git left out — or none at all.
         var commit = GitFiles.Commit(git.Root, before.Head);
+        bool WasThere(string full) => commit is null || commit.Has(full) || git.LeftOut(full) || commit.InSubmodule(full);
+        // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
+        // taken out of the index, or git compares it in another way (line endings, LFS), or was told to look at it after all
+        // (`git update-index --assume-unchanged`: it may hold something else than the commit).
+        var began = Began(before);
+        candidates.RemoveWhere(full => WasThere(full) && !WrittenSince(full, commit?.Has(full) == true ? began : before.TakenAtUtc));
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
         foreach (var full in candidates)
         {
             if (unchanged.Contains(full)) continue; // the command only made git list it
-            if (commit is null || (!commit.Has(full) && (git.LeftOut(full) || commit.InSubmodule(full))))
-            {
-                // It may well have been there, holding anything: one the command hasn't written to isn't its doing.
-                if (WrittenSince(full, before.TakenAtUtc)) Unknown(full);
-            }
-            else if (!commit.Has(full)) Changed(full, null, null, before.TakenAtUtc);
+            if (!WasThere(full)) Changed(full, null, null, before.TakenAtUtc);
+            else if (commit?.Has(full) != true) Unknown(full); // (it may have held anything)
             else if (commit.IsLink(full) && new FileInfo(full).LinkTarget is not null)
             {
                 // What it says where it leads is no file's content to put back.
@@ -175,13 +179,31 @@ public sealed class TurnRecorder
         return found;
     }
 
-    /// <summary>Made or written to since <paramref name="at"/>, or gone.</summary>
+    /// <summary>From when on a file's time may be the command's: a moment before the snapshot, or minutes on a share, where it is the
+    /// server's clock that says when.</summary>
+    private static DateTime Began(ShellSnapshot before) => before.TakenAtUtc - (IsOnShare(before.RepoRoot!) ? ServerClock : ClockStep);
+
+    private static bool IsOnShare(string folder)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        if (folder.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+        try
+        {
+            return new DriveInfo(folder).DriveType == DriveType.Network;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Made, written to or moved there since <paramref name="at"/>, or gone.</summary>
     private static bool WrittenSince(string full, DateTime at)
     {
         try
         {
             var file = new FileInfo(full);
-            return !file.Exists || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at;
+            return !file.Exists || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at || FileChangeTime.Utc(full) >= at;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
