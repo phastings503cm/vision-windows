@@ -534,6 +534,74 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file));
     }
 
+    /// <summary>What a git before 2.41 makes of it: it only goes by the .gitattributes files on disk.</summary>
+    private TurnCheckpoint TurnWithAnOlderGit(Action work)
+    {
+        Wait();
+        var now = _recorder.BeforeShell(Root, Line("./script.sh"))!;
+        var before = new ShellSnapshot { Git = now.Git, Head = now.Head, Conversion = now.Conversion! with { AttributeSource = false }, Index = now.Index, Dirty = now.Dirty };
+        work();
+        _recorder.AfterShell(before, "run_shell_command");
+        var turn = _recorder.Finish()!;
+        Rewind(turn);
+        return turn;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // the template brings the project's first
+    public void AnOlderGitDoesntWriteAFileOutByTheAttributesOfATemplate(bool hadAttributes)
+    {
+        if (hadAttributes) File_("win/.gitattributes", "*.bat text eol=crlf\n");
+        Repository("");
+        var file = File_("win/run.bat", hadAttributes ? "mine\r\n" : "mine\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        var (script, attributes) = (OlderFile("the template's\n"), Path.GetFullPath(_data.Write("attributes", hadAttributes ? "# none\n" : "*.bat text eol=crlf\n")));
+        File.SetLastWriteTimeUtc(attributes, DateTime.UtcNow.AddYears(-1));
+        var turn = TurnWithAnOlderGit(() =>
+        {
+            File.Copy(script, file, overwrite: true); // (keeps the date)
+            File.Copy(attributes, _tools.Root["win/.gitattributes"], overwrite: true);
+        });
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == file).Skipped);
+        Assert.Equal("the template's\n", File.ReadAllText(file)); // (never "mine" with other line endings)
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the person had just changed them
+    public void AnOlderGitStillPutsAFileBackWhenTheAttributesAreAsTheyWere(bool changedBefore)
+    {
+        File_(".gitattributes", "*.bat text eol=crlf\n");
+        Repository("");
+        var file = File_("run.bat", "mine\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        // (Another date than git's index has, as in a copied project.)
+        if (changedBefore) File_(".gitattributes", "*.bat text eol=crlf\n*.png binary\n");
+        else File.SetLastWriteTimeUtc(_tools.Root[".gitattributes"], DateTime.UtcNow.AddDays(-1));
+        TurnWithAnOlderGit(() => File.Delete(file));
+        Assert.Equal("mine\r\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void AnOlderGitDoesntTakeAFileForChangedBecauseItsAttributesAre()
+    {
+        File_(".gitattributes", "*.bat text eol=crlf\n");
+        Repository("");
+        Git("config", "core.trustctime", "false");
+        // (As after a clone: as old as the index, so git compares what it holds.)
+        var (file, checkedOut) = (File_("run.bat", "mine\r\n"), new DateTime(2025, 12, 1, 9, 30, 15, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(file, checkedOut);
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        File.SetLastWriteTimeUtc(_tools.Root[".git/index"], checkedOut);
+        var turn = TurnWithAnOlderGit(() => File_(".gitattributes", "* -text\n"));
+        Assert.Equal(".gitattributes", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.Equal("mine\r\n", File.ReadAllText(file));
+    }
+
     [Fact]
     public void AFilterTurnedOffDoesntPutItsPointerInAFilesPlace()
     {
