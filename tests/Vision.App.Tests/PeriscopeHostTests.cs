@@ -171,7 +171,7 @@ public sealed class PeriscopeHostTests : RunControlHarness
         await WaitUntil("the turn ends", () => Server.Seen.Count == 1 && !vm.Running);
         await Episodes(host, vm);
         host.Send("/periscope export", vm.Id);
-        await WaitUntil("the capture is shown", () => Notes(vm)[^1].StartsWith("This chat's Periscope capture:", StringComparison.Ordinal));
+        await WaitUntil("the capture is shown", () => Notes(vm).LastOrDefault()?.StartsWith("This chat's Periscope capture:", StringComparison.Ordinal) == true);
         Assert.Equal([Path.Combine(Captures, vm.Id + ".jsonl")], revealed);
         Assert.Contains("(1 turn)", Notes(vm)[^1]);
     }, Recording);

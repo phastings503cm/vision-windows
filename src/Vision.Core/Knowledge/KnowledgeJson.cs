@@ -16,7 +16,8 @@ namespace Vision.Core;
 public static class KnowledgeJson
 {
     private static readonly JsonWriterOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    private static readonly JsonWriterOptions Pretty = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Indented = true };
+    // "\n" between lines on every system, as Periscope writes them: Utf8JsonWriter would use "\r\n" on Windows.
+    private static readonly JsonWriterOptions Pretty = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Indented = true, NewLine = "\n" };
 
     /// <summary><paramref name="node"/> as JSON text, keys sorted at every level.</summary>
     public static string Write(JsonNode? node, bool indented = false)
