@@ -1000,13 +1000,13 @@ allowed to do.
 ### Active Agents, and chats that need you
 
 **Active Agents**, at the top of the sidebar, lists everything working right now, in every mode. Its header counts
-what is working; folded (the default, remembered), a red stop button beside it stops everything. Unfolded, the work is
-grouped under **Chats**, **Code Agents**, **Agent Threads**, **Queue & Automations** and **Subagents & Background**,
-each row with its model, what it is doing (*Execution · Running edit_file*, *Goal round 3*, *Retrying (attempt 2)*),
-how long it has run and a stop of its own (a task list's row stops the list and puts its task back in line). A chat
-waiting on a permission question shows an orange shield. Click a row to open its chat in its own mode (see *Opening a
-chat from another mode*). **Stop All** (also **Ctrl+Shift+.**, **Session › Stop All Agents**) stops every agent and
-task list; **Details…** opens Background activity.
+what is working; folded (the default, remembered), a red stop button beside it stops everything, after asking.
+Unfolded, the work is grouped under **Chats**, **Code Agents**, **Agent Threads**, **Queue & Automations** and
+**Subagents & Background**, each row with its model, what it is doing (*Execution · Running edit_file*, *Goal round
+3*, *Retrying (attempt 2)*), how long it has run and a stop of its own (a task list's row stops the list and puts its
+task back in line). A chat waiting on a permission question shows an orange shield. Click a row to open its chat in
+its own mode (see *Opening a chat from another mode*). **Stop All…** stops every agent and task list, after asking
+(**Ctrl+Shift+.** and **Session › Stop All Agents** stop them at once); **Details…** opens Background activity.
 
 **Chats that need you** — one with a permission question, or whose turn ended in an error you haven't seen — carry an
 amber dot on their icon in the sidebar (point at it for which), and put a count on Vision's taskbar button (*9+*

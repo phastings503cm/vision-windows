@@ -7,14 +7,15 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Vision.App.Infrastructure;
 using Vision.App.Model;
+using Vision.App.Views.Dialogs;
 using Vision.Core;
 
 namespace Vision.App.Views;
 
 /// <summary>The sidebar's "Active Agents": a one-line header with the count and, unfolded, everything working right now in every
 /// mode, grouped — chats, code agents, Agent threads, task lists and automations, subagents and background agents. A row opens
-/// its chat (switching mode when it lives in another) and stops it where it can be stopped on its own. Folded or not is
-/// remembered (Vision for macOS's ActiveAgentsPanel).</summary>
+/// its chat (switching mode when it lives in another) and stops it where it can be stopped on its own. Stop All asks first.
+/// Folded or not is remembered (Vision for macOS's ActiveAgentsPanel).</summary>
 public sealed class ActiveAgentsPanel : UserControl
 {
     private readonly AppModel _model;
@@ -24,7 +25,7 @@ public sealed class ActiveAgentsPanel : UserControl
     private const int RowsBeforeScrolling = 7;
     private const double ScrollingHeight = 176;
 
-    public const string StopAllTooltip = "Stop every agent, the task lists included (Ctrl+Shift+.)";
+    public const string StopAllTooltip = "Stop every agent, the task lists included (asks first; Ctrl+Shift+. stops at once)";
 
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Button _header = new();
@@ -84,7 +85,7 @@ public sealed class ActiveAgentsPanel : UserControl
     private UIElement BuildHeader()
     {
         var row = new DockPanel { Margin = new Thickness(6, 0, 6, 0) };
-        // Folded, Stop All stays one click away, as the running bar this list replaced had it.
+        // Folded, Stop All stays in reach, as the running bar this list replaced had it.
         _foldedStop.Content = Icons.Stop;
         _foldedStop.SetResourceReference(StyleProperty, "IconButton");
         _foldedStop.SetResourceReference(ForegroundProperty, "SystemFillColorCriticalBrush");
@@ -94,7 +95,7 @@ public sealed class ActiveAgentsPanel : UserControl
         _foldedStop.ToolTip = StopAllTooltip;
         _foldedStop.Visibility = Visibility.Collapsed;
         AutomationProperties.SetName(_foldedStop, "Stop all agents");
-        _foldedStop.Click += (_, _) => _model.StopAll();
+        _foldedStop.Click += (_, _) => StopAllAsking();
         DockPanel.SetDock(_foldedStop, Dock.Right);
         row.Children.Add(_foldedStop);
 
@@ -137,6 +138,27 @@ public sealed class ActiveAgentsPanel : UserControl
         _header.ToolTip = count == 0 ? "No agents are working" : $"{count} working across every mode — click to {(Collapsed ? "show" : "hide")} them";
         AutomationProperties.SetName(_header, $"Active agents, {count}");
         _foldedStop.Visibility = Collapsed && count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // MARK: Stop All
+
+    /// <summary>How Stop All asks, given how many are working — the tray's question. (Tests answer it here.)</summary>
+    internal Func<int, bool> ConfirmStopAll { get; set; } =
+        count => Dialog.Confirm(LaunchReplies.StopTitle, LaunchReplies.StopQuestion(count), "Stop All", destructive: true);
+
+    /// <summary>Stop everything, after asking, as the tray does: it all stops at once and work in progress is lost. When the last
+    /// one finished since the list was read, there is nothing to ask or stop. (Ctrl+Shift+. and the menus stop at once.)</summary>
+    internal void StopAllAsking()
+    {
+        var count = _model.ActiveAgentsNow().Count;
+        if (count == 0 && !_model.AnythingRunning && !Host.QueueRunning)
+        {
+            Refresh();
+            return;
+        }
+        if (!ConfirmStopAll(count)) return;
+        _model.StopAll();
+        Refresh();
     }
 
     // MARK: The list
@@ -205,7 +227,7 @@ public sealed class ActiveAgentsPanel : UserControl
         else _body.Children.Add(rows);
 
         var footer = new DockPanel { Margin = new Thickness(8, 2, 8, 2) };
-        var stopAll = Ui.LinkButton("Stop All", () => _model.StopAll());
+        var stopAll = Ui.LinkButton("Stop All…", StopAllAsking);
         if (stopAll.Content is TextBlock stopText)
         {
             stopText.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorCriticalBrush");
