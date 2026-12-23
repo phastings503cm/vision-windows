@@ -491,6 +491,28 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Fact]
+    public void AFileAsOldAsTheIndexGoesBackThoughItLooksTheSame()
+    {
+        // (As after a clone or a checkout: the files and the index are all from one second.)
+        var checkedOut = new DateTime(2025, 12, 1, 9, 30, 15, DateTimeKind.Utc);
+        Repository("");
+        Git("config", "core.trustctime", "false"); // (as good as off on Windows, where git has the time the file was made there)
+        var config = File_("config.json", "dev\n");
+        var production = File_("config.prd.json", "prd\n");
+        foreach (var file in new[] { config, production }) File.SetLastWriteTimeUtc(file, checkedOut);
+        Git("add", ".");
+        Git("commit", "-q", "-m", "settings");
+        File.SetLastWriteTimeUtc(_tools.Root[".git/index"], checkedOut);
+        var turn = GitTurn("./use-production.sh", () =>
+        {
+            File.WriteAllText(config, "prd\n");
+            File.SetLastWriteTimeUtc(config, checkedOut); // (a copy that keeps the date)
+        })!;
+        Assert.Equal(config, Assert.Single(turn.Files).Path);
+        Assert.Equal("dev\n", File.ReadAllText(config));
+    }
+
+    [Fact]
     public void ALinkToAFolderThatGitListsIsntDeletedByEveryCommand()
     {
         Repository("node_modules/\n"); // (which a link by that name isn't, to git)

@@ -29,7 +29,7 @@ public sealed class ShellSnapshot
     public GitConversion? Conversion { get; init; }
     /// <summary>Git's index as it was before the command: what each file it had checked looked like (<see cref="GitFiles.Touched"/>).
     /// Null when it couldn't be read.</summary>
-    public byte[]? Index { get; init; }
+    public GitIndex? Index { get; init; }
     /// <summary>When this was taken: the command had not begun.</summary>
     public DateTime TakenAtUtc { get; } = DateTime.UtcNow;
     /// <summary>Full path → what was there before the command, for files git listed as changed (and those that links among them lead to).</summary>
@@ -128,6 +128,11 @@ public sealed class GitListing
         return false;
     }
 }
+
+/// <summary>Git's index at one moment.</summary>
+/// <param name="WrittenUtc">The index file's own date. A file from the same second (any of a fresh checkout) may have changed since
+/// and look no different, so git compares what it holds.</param>
+public sealed record GitIndex(byte[] Bytes, DateTime WrittenUtc);
 
 /// <summary>How git turns what it has into files, apart from the .gitattributes files: its settings for line endings and for filters
 /// such as LFS, as options that make them hold for one git command (<c>-c name=value</c>).</summary>
@@ -292,7 +297,7 @@ public static class GitFiles
             ? Full(root, path) : null;
 
     /// <summary>What the index holds now, or null when there is none, or it is too large to keep for each command.</summary>
-    public static byte[]? ReadIndex(string? file)
+    public static GitIndex? ReadIndex(string? file)
     {
         try
         {
@@ -301,7 +306,7 @@ public static class GitFiles
             if (stream.Length is 0 or > MaxIndexBytes) return null;
             var bytes = new byte[stream.Length];
             stream.ReadExactly(bytes);
-            return bytes;
+            return new GitIndex(bytes, File.GetLastWriteTimeUtc(stream.SafeFileHandle)); // (this very file's: git puts a new one in its place)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -320,7 +325,10 @@ public static class GitFiles
         var file = Path.Combine(Path.GetTempPath(), $"vision-index-{Guid.NewGuid():N}");
         try
         {
-            File.WriteAllBytes(file, index);
+            File.WriteAllBytes(file, index.Bytes);
+            // (Or git would take what is as old as the index for older. One that only goes by the .gitattributes on disk can't compare it as
+            // before the command, though.)
+            if (KnowsAttributeSource) File.SetLastWriteTimeUtc(file, index.WrittenUtc);
             IReadOnlyList<string> asThen = before.Conversion?.Options ?? [];
             if (Run(root, [.. asThen, "-c", "core.fsmonitor=false", "diff-files", "--name-only", "-z", "--ignore-submodules=all"], index: file) is not { } output) return null;
             return Encoding.UTF8.GetString(output).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()
