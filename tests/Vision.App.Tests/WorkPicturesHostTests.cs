@@ -432,6 +432,53 @@ public sealed class WorkPicturesHostTests : IDisposable
         await WaitUntil("the picture's run to end", () => !vm.Running && vm.ScreenshotOffer is not null);
     }, PermissionPreset.WorkspaceWrite);
 
+    /// <summary>They did their work before the turn that carries on with it began: it is shown then. (Vision for macOS, 9113db1.)</summary>
+    [Fact]
+    public void WhatBackgroundAgentsMadeIsShownWhenTheChatCarriesOn() => Run(async host =>
+    {
+        _server.Reset((request, _) =>
+        {
+            if (request.System.StartsWith("You are a focused subagent", StringComparison.Ordinal))
+                return request.Fresh ? Draw() : new FakeReply.Text("Drawn.");
+            if (IsShowing(request)) return Results(request) == 0 ? Look() : new FakeReply.Text("A bar for each of the twelve months.");
+            if (request.LastUser.Contains("Your background agents finished")) return new FakeReply.Text("The chart is drawn.");
+            return request.Fresh
+                ? new FakeReply.ToolCall("agent", """{"description":"chart","prompt":"Draw it","run_in_background":true}""")
+                : new FakeReply.Text("It is being drawn.");
+        });
+        var vm = host.NewSession(Project);
+        host.Send("draw the sales by month", vm.Id);
+        await WaitUntil("the picture", () => !vm.Running && Cards(vm).Count > 0 && vm.RunningBackgroundJobs.Count == 0);
+        Assert.Equal(1, TimesAsked);
+        var card = Assert.Single(Cards(vm));
+        Assert.Equal("chart.png", card.Subject);
+        Assert.Equal("draw the sales by month", card.Goal);
+        Assert.Null(vm.ScreenshotOffer); // it has just been shown
+    });
+
+    /// <summary>The user asks for something else while the picture they clicked for is taken: the one from before that is out of date.
+    /// (Vision for macOS, 9113db1.)</summary>
+    [Fact]
+    public void APictureFromBeforeWhatTheUserWroteIsNotShown() => Run(async host =>
+    {
+        _config.WorkPictures = WorkPictures.Ask;
+        _server.Reset((request, _) => Results(request) == 0 ? Draw() : new FakeReply.Text("The chart is drawn."));
+        var vm = host.NewSession(Project);
+        await Ask(host, "draw the sales by month", vm);
+        await Offer(vm);
+        _server.Reset((request, _) =>
+        {
+            if (request.AllUserText.Contains("put it on a page", StringComparison.Ordinal))
+                return request.Messages[^1].Role == "tool" ? new FakeReply.Text("It is on a page.") : Page();
+            return Results(request) == 0 ? Look() : new FakeReply.Slow(TimeSpan.FromSeconds(1.5), "The chart.");
+        });
+        Assert.NotNull(host.TakeGoalScreenshot(vm));
+        await WaitUntil("the picture to be taken", () => _server.Seen.Count >= 2);
+        Assert.NotNull(host.Steer(vm.Id, "put it on a page"));
+        await WaitUntil("the end", () => !vm.Running && Replies(vm).LastOrDefault() == "It is on a page." && vm.ScreenshotOffer is not null);
+        Assert.Empty(Cards(vm));
+    });
+
     // MARK: - A goal
 
     /// <summary>Stop while only the picture is missing: the goal was finished before that.</summary>
