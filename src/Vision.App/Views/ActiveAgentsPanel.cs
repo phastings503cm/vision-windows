@@ -197,6 +197,7 @@ public sealed class ActiveAgentsPanel : UserControl
 
     private void Draw(IReadOnlyList<ActiveAgent> agents, DateTimeOffset now)
     {
+        var focused = ActiveAgentRow.FocusedId(_rows);
         _body.Children.Clear();
         _rows.Clear();
         if (agents.Count == 0)
@@ -243,10 +244,11 @@ public sealed class ActiveAgentsPanel : UserControl
         details.HorizontalAlignment = HorizontalAlignment.Left;
         footer.Children.Add(details);
         _body.Children.Add(footer);
+        ActiveAgentRow.Refocus(_rows, focused);
     }
 
-    /// <summary>One working agent: what it is, on which model, what it is doing, for how long; a click opens its chat (in the mode
-    /// that lists it).</summary>
+    /// <summary>One working agent: what it is, on which model, what it is doing, for how long; a click (or Enter) opens its chat (in
+    /// the mode that lists it).</summary>
     private ActiveAgentRow Row(ActiveAgent agent, DateTimeOffset now)
     {
         var row = new ActiveAgentRow(agent, now, Host.StopActiveAgent, a => _model.Reveal(a.SessionId));

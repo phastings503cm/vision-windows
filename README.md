@@ -1005,8 +1005,10 @@ Unfolded, the work is grouped under **Chats**, **Code Agents**, **Agent Threads*
 **Subagents & Background**, each row with its model, what it is doing (*Execution · Running edit_file*, *Goal round
 3*, *Retrying (attempt 2)*), how long it has run and a stop of its own (a task list's row stops the list and puts its
 task back in line). A chat waiting on a permission question shows an orange shield. Click a row to open its chat in
-its own mode (see *Opening a chat from another mode*). **Stop All…** stops every agent and task list, after asking
-(**Ctrl+Shift+.** and **Session › Stop All Agents** stop them at once); **Details…** opens Background activity.
+its own mode (see *Opening a chat from another mode*); from the keyboard, **Tab** reaches a row, **Enter** opens its
+chat, and the menu key (or a right-click) offers **Open Chat** and its stop. **Stop All…** stops every agent and task
+list, after asking (**Ctrl+Shift+.** and **Session › Stop All Agents** stop them at once); **Details…** opens
+Background activity.
 
 **Chats that need you** — one with a permission question, or whose turn ended in an error you haven't seen — carry an
 amber dot on their icon in the sidebar (point at it for which), and put a count on Vision's taskbar button (*9+*
