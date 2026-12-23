@@ -76,6 +76,9 @@ public sealed record ToolContext
     /// <summary>The chat whose background processes these tools may see and start (its subagents share it). Another
     /// chat's processes read as unknown. Null = the chat of the run's async flow (<see cref="ChatProcesses.Current"/>).</summary>
     public string? ProcessOwner { get; init; }
+    /// <summary>Where a tool that works for a long time (a subagent) notes the files it changes as it goes, for the engine to read
+    /// when it stops waiting for the call (Stop, the time limit). Set for each call; null = nobody asks.</summary>
+    public FilesSoFar? FilesSoFar { get; init; }
 }
 
 public enum FileChangeKind { Created, Modified, Deleted }
@@ -97,6 +100,9 @@ public sealed record ToolResult(string Output)
     /// <summary>Images the tool produced. Chat-completion tool messages are text-only, so the engine
     /// hands these to the model on a follow-up user message.</summary>
     public IReadOnlyList<MessageAttachment> Images { get; init; } = [];
+    /// <summary>The same pictures at the size they were captured, when <see cref="Images"/> holds smaller copies made for the
+    /// model (one for one). Only the user is shown these (a picture of finished work stays sharp when enlarged).</summary>
+    public IReadOnlyList<MessageAttachment> Originals { get; init; } = [];
     /// <summary>A verdict for the /goal loop (<c>goal_complete</c> / <c>goal_blocked</c>): the engine
     /// ends the run after this tool turn and hands the verdict to the harness, which stops looping.</summary>
     public GoalStatus? Goal { get; init; }

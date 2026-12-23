@@ -71,7 +71,14 @@ public sealed record RunResult(
     /// and over (see <see cref="StallTracker"/>) — the harness stops rather than spin.</summary>
     bool Stalled = false,
     /// <summary>The turn's tokens, speed and timing (its footer); null when no model call finished.</summary>
-    GenerationStats? Generation = null)
+    GenerationStats? Generation = null,
+    /// <summary>Which calls had only been repeating themselves when the run used up its steps: hand it to the run that carries
+    /// on with the same work (RunAsync's <c>circles</c>), so a circle longer than one run is still noticed. Null unless
+    /// <see cref="HitIterationLimit"/>.</summary>
+    CircleWatch? Circles = null,
+    /// <summary>What the last reply stopped short of, when the run ended there anyway: the model had been asked to follow
+    /// through as often as it may be in a row (see <see cref="FollowThrough"/>). Null when the reply reads as a finished one.</summary>
+    FollowThrough.Gap? Unfinished = null)
 {
     public string LastReplyText => LastReply ?? FinalText;
 }
@@ -182,8 +189,9 @@ public sealed record EngineConfig(string Model)
     public int StallNudgeAt { get; init; } = 4;
     /// <summary>Identical repeats before the run ends (0 = never).</summary>
     public int StallStopAt { get; init; } = 8;
-    /// <summary>Replies in a row cut off by the output-token limit that are continued automatically.</summary>
-    public int MaxTruncationContinuations { get; init; } = 6;
+    /// <summary>Replies in a row cut off by the output-token limit that are continued automatically (one cut off before it
+    /// wrote anything gets <see cref="Core.FollowThrough.MaxInARow"/>).</summary>
+    public int MaxTruncationContinuations { get; init; } = Core.FollowThrough.MaxCutOffInARow;
     /// <summary>Reply to a message-less, tool-less reply by asking the model to carry on (or say what it did), up to
     /// <see cref="FollowThrough.MaxInARow"/> in a row — the backstop for "let me now…" and nothing else.</summary>
     public bool FollowThrough { get; init; } = true;
@@ -332,12 +340,14 @@ public sealed class Engine
 
     /// <summary>Drive one user turn to completion, executing tool calls along the way.
     /// <paramref name="progress"/>, when given, tracks the transcript as it grows so a caller whose run
-    /// throws can keep the work already done (see <see cref="RunProgress.Salvaged"/>).</summary>
+    /// throws can keep the work already done (see <see cref="RunProgress.Salvaged"/>). <paramref name="circles"/> is what an
+    /// earlier part of the same work had already repeated (<see cref="RunResult.Circles"/>).</summary>
     public async Task<RunResult> RunAsync(IReadOnlyList<LlmMessage> input, string userText,
                                           IReadOnlyList<MessageAttachment>? userAttachments = null,
                                           Action<EngineEvent>? sink = null,
                                           CancellationToken cancellationToken = default,
-                                          RunProgress? progress = null)
+                                          RunProgress? progress = null,
+                                          CircleWatch? circles = null)
     {
         sink ??= static _ => { };
         var messages = input.ToList();
@@ -376,9 +386,14 @@ public sealed class Engine
         var batchSize = 0;         // tool calls in the model turn being recorded
         var lastRead = new Dictionary<string, string>(StringComparer.Ordinal); // read_file arguments → result key of the last full read
         var toolImages = new List<(string Tool, IReadOnlyList<MessageAttachment> Images)>();
-        var followUps = 0;         // automatic "carry on" messages sent in this run
+        // A reply that stops short is asked to follow through a bounded number of times in a row; a tool call starts the
+        // count again. There is no total: it would end a long run over stops that each led to more work.
         var followUpsInARow = 0;
+        var emptyRepliesInARow = 0; // blank replies in the middle of the work, asked again
         var workedWithTools = false;
+        // The same call made again and again with the same result, over a span no StallTracker window covers: with no step cap,
+        // this is what ends a run that will never finish (see CircleWatch).
+        var circleWatch = circles?.Copy() ?? new CircleWatch();
 
         // Messages the person sent while this run was working are read at the run's next step (and before it
         // would end), so the model adjusts instead of waiting for the turn to finish.
@@ -392,8 +407,23 @@ public sealed class Engine
                 ImageSource = "steering",
                 Attachments = waiting.SelectMany(m => m.Attachments).ToList() is { Count: > 0 } files ? files : null,
             });
+            // A new instruction is progress: the same call failing before it is not "again" after it.
+            circleWatch.StartOver();
             progress?.Update(messages);
             return true;
+        }
+
+        // An automatic note after a reply that stopped short. A blank reply (the limit hit while it was still thinking) is left
+        // out of the transcript first — some servers refuse an empty assistant turn — and the note then joins a trailing user
+        // message rather than stacking a second one after it.
+        void AddNote(bool blank, string note, string source)
+        {
+            if (blank && messages.Count > 0 && messages[^1].Role == MessageRole.Assistant) messages.RemoveAt(messages.Count - 1);
+            if (messages.Count > 0 && messages[^1].Role == MessageRole.User)
+                messages[^1] = messages[^1] with { Content = (messages[^1].Content ?? "") + "\n\n" + note };
+            else
+                messages.Add(new LlmMessage(MessageRole.User, note) { ImageSource = source });
+            progress?.Update(messages);
         }
 
         ToolContext MakeContext() => new()
@@ -446,7 +476,10 @@ public sealed class Engine
             timeout = MeshyGenerate3DTool.Watchdog(call.Name, arguments, timeout);
             // A browser call may wait for the browser to start, or for the user to let Vision in: it gets its own, longer limit.
             timeout = BrowserTool.TimeoutFor(executor, timeout);
-            var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext(), timeout, cancellationToken).ConfigureAwait(false);
+            // A call that is given up on (Stop, its time limit) doesn't return its files any more, but it has left them here.
+            var changed = new FilesSoFar();
+            var fresh = await ExecuteWithTimeoutAsync(executor, arguments, MakeContext() with { FilesSoFar = changed }, timeout, cancellationToken).ConfigureAwait(false);
+            if (fresh.Files.Count == 0 && changed.All is { Count: > 0 } left) fresh = fresh with { Files = left };
             Cache?.Observe(call.Name, call.Arguments, Workspace, ResolvePath, fresh, messages.Count);
             return fresh;
         }
@@ -472,6 +505,7 @@ public sealed class Engine
                 if (ToolCache.IsUnchangedNote(output) && lastRead.TryGetValue(arguments, out var known)) key = known;
                 else lastRead[arguments] = key;
             }
+            NoteCircle(call, output);
             switch (stall.Observe(call.Name, call.Arguments, key, StallTracker.Failed(call.Name, output), changedFiles,
                         StallTracker.BareFailure(call.Name, output)))
             {
@@ -485,6 +519,25 @@ public sealed class Engine
             return output;
         }
 
+        // What a call answered, as the circle watch counts it. (The same subagent started once more is nothing new, though it
+        // has another number; neither is asking after it.)
+        void NoteCircle(ToolCall call, string output)
+        {
+            var failed = StallTracker.Failed(call.Name, output);
+            switch (call.Name)
+            {
+                case AgentTool.ToolName:
+                    circleWatch.Note(call.Name, call.Arguments, CircleWatch.WithoutDigits(output), failed);
+                    break;
+                case AgentStatusTool.ToolName:
+                    circleWatch.Note(call.Name, CircleWatch.WithoutDigits(call.Arguments), CircleWatch.WithoutDigits(output), failed);
+                    break;
+                default:
+                    circleWatch.Note(call.Name, call.Arguments, output, failed);
+                    break;
+            }
+        }
+
         // Everything that happens once a call has a result: todos, redaction, images, file changes, the
         // transcript entry, the goal verdict, and the repeat check.
         void Record(ToolCall call, ToolResult result)
@@ -495,14 +548,18 @@ public sealed class Engine
             var resultOutput = secrets.Count == 0 ? result.Output : VaultPlaceholders.Redact(result.Output, secrets);
             if (result.Images.Count > 0)
             {
+                // The user sees what was captured even when the model can't — at the size it was captured, when the tool kept
+                // that (the model's copies are smaller).
+                sink(new EngineEvent.ToolImages(call.Id, result.Originals.Count > 0 ? result.Originals : result.Images));
                 if (Config.VisionEnabled)
                 {
                     toolImages.Add((call.Name, result.Images));
-                    sink(new EngineEvent.ToolImages(call.Id, result.Images));
                 }
                 else
                 {
-                    resultOutput += $"\n({result.Images.Count} image(s) not shown: the selected model can't take images. Use text tools — ui_tree, process_read, logs — instead.)";
+                    // (A subagent's captures reach nobody: only the chat's own are on its cards.)
+                    var whose = Config.Depth == 0 ? "shown to the user but not to you" : "captured but not shown to you";
+                    resultOutput += $"\n({result.Images.Count} image(s) {whose}: the selected model can't take images. Use text tools — ui_tree, process_read, logs — to check them yourself.)";
                 }
             }
             if (result.Files.Count > 0) sink(new EngineEvent.FilesChanged(result.Files));
@@ -514,8 +571,9 @@ public sealed class Engine
                 else goal = verdict;
             }
             resultOutput = Observe(call, resultOutput, result.Files.Count > 0 || MayChangeThings(call));
-            // The start and the end, with the gap marked; on a small window, only the result's share of it.
-            var (head, tail) = ToolResultBudget.For(Config.ContextWindow);
+            // The start and the end, with the gap marked; on a small window, only the result's share of it (and a step's
+            // results share too).
+            var (head, tail) = ToolResultBudget.For(Config.ContextWindow, batchSize);
             var truncated = TextUtil.MiddleOut(resultOutput, head, tail);
             messages.Add(LlmMessage.ToolOutput(call.Id, call.Name, truncated));
             progress?.Update(messages);
@@ -674,7 +732,23 @@ public sealed class Engine
             usage = LlmUsage.Sum(usage, turnUsage);
             if (turnUsage is not null) lastPromptTokens = turnUsage.PromptTokens;
             finalText = text.ToString();
-            if (finalText.Trim().Length > 0) lastReplyText = finalText;
+            var blank = finalText.Trim().Length == 0;
+            if (!blank) lastReplyText = finalText;
+            // A goal's verdict is already in: the blank after it is the end. Asking about it would only put another reply over
+            // the verdict and send the goal round again.
+            var concluded = blank && calls.Count == 0 && GoalProtocol.Status(lastReplyText) is not GoalStatus.Working;
+            // Nothing came back in the middle of the work. (One that ran into the output limit before it wrote a word is told
+            // that instead, below.)
+            var wentSilent = calls.Count == 0 && blank && workedWithTools && !concluded && Config.FollowThrough
+                             && !IsTruncated(finish) && WasMidWork(messages);
+            // Ask again (the blank itself is left out of the transcript — some servers refuse an empty assistant turn).
+            if (wentSilent && emptyRepliesInARow < Core.FollowThrough.MaxInARow)
+            {
+                emptyRepliesInARow++;
+                messages.Add(new LlmMessage(MessageRole.User, Core.FollowThrough.Nudge(new FollowThrough.Gap.Silent())) { ImageSource = "empty reply" });
+                progress?.Update(messages);
+                continue;
+            }
 
             var assistantId = $"m{step++}";
             // The provider's opaque state (signed reasoning) rides on the message so the next request
@@ -685,39 +759,49 @@ public sealed class Engine
 
             if (calls.Count == 0)
             {
+                // The last step the budget allows: what still waits (a message the person sent) goes to the caller, who sends it
+                // as the next turn.
+                var lastStep = !Config.ContinueAfterLimit && segmentSteps >= Config.MaxIterations;
+                FollowThrough.Gap? gap = null;
+                if (IsTruncated(finish) && !concluded)
+                {
+                    // Cut off by the output-token limit rather than finished: pick up where the reply stopped instead of leaving
+                    // the user to type "continue". An answer that is only longer than one reply may be is let through more often
+                    // than one cut off before it wrote a word (the limit hit while it was still thinking).
+                    gap = new FollowThrough.Gap.CutOff();
+                    if (truncations < (blank ? Core.FollowThrough.MaxInARow : Config.MaxTruncationContinuations))
+                    {
+                        truncations++;
+                        AddNote(blank, TruncationNotice, "output limit");
+                        continue;
+                    }
+                }
+                else if (!IsTruncated(finish) && !concluded && Config.FollowThrough
+                         && Core.FollowThrough.Find(finalText, finish, workedWithTools) is { } found
+                         && !(found is FollowThrough.Gap.Announced && handsTurnBack(finalText)))
+                {
+                    // "Now let me take a screenshot." with no call in it: the work stopped short, not finished. Ask for the call
+                    // (or, if it really is done, the result) instead of ending the run — a bounded number of times in a row.
+                    gap = found;
+                    if (followUpsInARow < Core.FollowThrough.MaxInARow)
+                    {
+                        followUpsInARow++;
+                        AddNote(blank, Core.FollowThrough.Nudge(found), Core.FollowThrough.Source);
+                        continue;
+                    }
+                }
                 // A message that arrived while the final answer was being written keeps the turn going for another
                 // step, so the model reads it before anyone is told the run is over.
-                if (TakeSteering() && followUps < FollowThrough.MaxPerRun)
-                {
-                    followUps++;
-                    continue;
-                }
-                // Cut off by the output-token limit rather than finished: pick up where the reply
-                // stopped instead of leaving the user to type "continue".
-                if (IsTruncated(finish) && truncations < Config.MaxTruncationContinuations)
-                {
-                    truncations++;
-                    messages.Add(new LlmMessage(MessageRole.User, TruncationNotice) { ImageSource = "output limit" });
-                    progress?.Update(messages);
-                    continue;
-                }
-                // "Now let me take a screenshot." with no call in it: the work stopped short, not finished. Ask for the
-                // call (or, if it really is done, the result) instead of ending the run — a bounded number of times.
-                // A reply the truncation continuations already ran out on is theirs to end, not this one's.
-                if (!IsTruncated(finish) && Config.FollowThrough && followUps < FollowThrough.MaxPerRun
-                    && followUpsInARow < FollowThrough.MaxInARow
-                    && FollowThrough.Find(finalText, finish, workedWithTools) is { } gap
-                    && !(gap is FollowThrough.Gap.Announced && handsTurnBack(finalText)))
-                {
-                    followUps++;
-                    followUpsInARow++;
-                    messages.Add(new LlmMessage(MessageRole.User, FollowThrough.Nudge(gap)) { ImageSource = FollowThrough.Source });
-                    progress?.Update(messages);
-                    continue;
-                }
+                if (!lastStep && TakeSteering()) continue;
+                FollowThrough.Gap? unfinished = wentSilent ? new FollowThrough.Gap.Silent() : gap;
+                // The chat can go on from here: some servers refuse an empty assistant turn, and some two user messages in a
+                // row, so a turn that says as much stays.
+                if (blank && unfinished is not null && messages[^1].Role == MessageRole.Assistant)
+                    messages[^1] = messages[^1] with { Content = "(No reply.)" };
+                progress?.Update(messages);
                 sink(new EngineEvent.Finished(usage));
                 return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
-                                     Generation: meter.Stats(DateTimeOffset.UtcNow));
+                                     Generation: meter.Stats(DateTimeOffset.UtcNow), Unfinished: unfinished);
             }
             // The reply ran into the output-token limit in the middle of a tool call: its arguments are cut off. Running
             // it would act on half a file, and sending broken JSON back would poison every later request, so each
@@ -745,6 +829,7 @@ public sealed class Engine
             }
             truncations = 0;
             followUpsInARow = 0;
+            emptyRepliesInARow = 0;
             batchSize = calls.Count;
             workedWithTools = true;
 
@@ -840,11 +925,25 @@ public sealed class Engine
                 return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
                                      Goal: goal, Stalled: stalled, Generation: meter.Stats(DateTimeOffset.UtcNow));
             }
-            if (AppendBackgroundResults(messages, BackgroundAgents))
+            var arrived = TakeBackgroundResults(messages, BackgroundAgents);
+            if (arrived.Count > 0)
             {
                 // A background agent may have been editing files while this run searched them.
                 Cache?.NoteExternalChange();
+                progress?.NoteReports(arrived);
                 progress?.Update(messages);
+                // One that failed is a failure like any other call's: a model that starts it again each time is going in circles.
+                foreach (var job in arrived.Where(j => j.Status == BackgroundAgentStatus.Failed))
+                    circleWatch.Note(AgentTool.ToolName, job.Description, job.Report ?? "", failed: true);
+            }
+            // The same results over and over with nothing new in between: with no step cap, this is what ends a run that will
+            // never finish. (Not over something the user or a background agent has just said, unless that is only that it failed.)
+            if (circleWatch.IsStuck && arrived.All(j => j.Status == BackgroundAgentStatus.Failed) && Steering?.HasWaiting != true)
+            {
+                lastReplyText = CircleWatch.StopText;
+                sink(new EngineEvent.Finished(usage));
+                return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
+                                     Stalled: true, Generation: meter.Stats(DateTimeOffset.UtcNow));
             }
         }
 
@@ -858,7 +957,21 @@ public sealed class Engine
         var generation = meter.Stats(DateTimeOffset.UtcNow); // (the wrap-up report above is outside the meter, as on the Mac)
         sink(new EngineEvent.Finished(usage));
         return new RunResult(messages, usage, denied, finalText, lastPromptTokens, HitIterationLimit: true,
-                             LastReply: lastReplyText, Generation: generation);
+                             LastReply: lastReplyText, Generation: generation, Circles: circleWatch);
+    }
+
+    /// <summary>Whether the model was still working when it last wrote something: its last message said nothing beside its calls,
+    /// or said what it would do next. Only that message counts: what it said earlier in the run is no answer ("Found it, fixing
+    /// that now" and then ten silent steps), and a conclusion written beside the last call is one.</summary>
+    internal static bool WasMidWork(IReadOnlyList<LlmMessage> messages)
+    {
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            if (messages[i].Role != MessageRole.Assistant) continue;
+            var last = messages[i].Content ?? "";
+            return last.Trim().Length == 0 || Core.FollowThrough.Announcement(last) is not null;
+        }
+        return true;
     }
 
     /// <summary>Whether a reply that announced a next step actually hands the turn back to the person ("… let me know
@@ -1170,7 +1283,13 @@ public sealed class Engine
             case "write_file":
             case "edit": return S("file_path") ?? call.Name;
             case "run_shell_command": return S("command") ?? call.Name;
-            case "web_fetch": return S("url") ?? call.Name;
+            // In full: what is told apart by its preview (the pictures a run opened, the pages it went to) would run together.
+            case "web_fetch":
+            case BrowserCatalog.Navigate: return S("url") ?? call.Name;
+            case "view_image": return S("file_path") ?? call.Name;
+            // What it is a picture of, not what the agent wants to know about it.
+            case "screenshot":
+            case "screen_watch": return new[] { S("window"), S("area") }.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? call.Name;
             case "list_directory": return S("path") ?? call.Name;
             case "todo_write": return "update task list";
             case "delegate": return args["tasks"] is System.Text.Json.Nodes.JsonArray tasks ? $"{tasks.Count} parallel task{(tasks.Count == 1 ? "" : "s")}" : "parallel tasks";

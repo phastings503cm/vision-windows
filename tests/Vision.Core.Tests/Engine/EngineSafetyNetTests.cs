@@ -372,10 +372,10 @@ public sealed class EngineSafetyNetTests : IDisposable
         var result = await MakeEngine(client, Config(), [new FixedTool("write_file", "written")]).RunAsync([], "go");
 
         Assert.True(result.Stalled);
-        Assert.Equal(7, client.Requests.Count); // the default 6 continuations, then it gives up
+        Assert.Equal(11, client.Requests.Count); // the default 10 continuations (the Mac's), then it gives up
         Assert.Contains("output-token limit", result.LastReplyText);
         // Every call was still closed, so the transcript is a valid request.
-        Assert.Equal(7, result.Messages.Count(m => m.Role == MessageRole.Tool));
+        Assert.Equal(11, result.Messages.Count(m => m.Role == MessageRole.Tool));
     }
 
     // MARK: - "Done" only counts once the model has seen the rest

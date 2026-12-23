@@ -48,16 +48,25 @@ internal sealed class CompactionBudget(int ceiling)
 
 /// <summary>The characters one tool result may keep (the start and the end, the middle cut): 40K, or about 12% of a small
 /// window (at roughly four characters a token), so on a 32K route a single big result can't take a third of the window and
-/// force a compaction every couple of steps. Never under 6K, which a useful result needs.</summary>
+/// force a compaction every couple of steps. Never under 6K, which a useful result needs.
+///
+/// The results of one step (<c>calls</c> of them) stay together through a compaction, so together they must fit too: they share
+/// 40% of the window, never under 2K each.</summary>
 internal static class ToolResultBudget
 {
     public const int Most = 40_000;
     public const int Least = 6_000;
+    /// <summary>The least each of several results in one step keeps.</summary>
+    public const int LeastShared = 2_000;
 
-    public static (int Head, int Tail) For(int? contextWindow)
+    public static (int Head, int Tail) For(int? contextWindow, int calls = 1)
     {
         var total = Most;
-        if (contextWindow is > 0 and var window) total = Math.Min(total, Math.Max(Least, (int)(window * 4 * 0.12)));
+        if (contextWindow is > 0 and var window)
+        {
+            total = Math.Min(total, Math.Max(Least, (int)(window * 4 * 0.12)));
+            if (calls > 1) total = Math.Min(total, Math.Max(LeastShared, (int)(window * 4 * 0.4) / calls));
+        }
         var head = total * 13 / 20;
         return (head, total - head);
     }
