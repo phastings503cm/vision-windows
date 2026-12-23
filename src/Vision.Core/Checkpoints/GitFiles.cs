@@ -209,7 +209,9 @@ public sealed class GitCommit
     /// <summary>What the commit has for each of <paramref name="files"/>, in their order, as it was on disk then (smudge filters and line
     /// endings applied), or null when git can't say. It took them for unchanged, but that only means it would keep the same of them: a
     /// script made with LF stays so where git writes CRLF, and of a notebook without its outputs (nbstripout), or an LFS file fetched
-    /// later, git has less than there was. What isn't as long as the file was isn't what it held.</summary>
+    /// later, git has less than there was. What isn't as long as the file was isn't what it held; but where git only leaves out line
+    /// endings, a file that is longer by one byte for each line had CRLF in all of them. With some of each, git has its text but can't say
+    /// which line had what: good enough only where the command left no file at all.</summary>
     /// <param name="changed">Whether the command may have changed, made or deleted a file.</param>
     public IEnumerable<(string File, byte[]? Content)> Contents(IEnumerable<string> files, Func<string, bool> changed)
     {
@@ -218,9 +220,19 @@ public sealed class GitCommit
             var written = _asThen is null ? [] : Read([.. asked.Where(f => Has(f) && (_attributesAsThen || !AttributesChanged(f, changed)))], _asThen);
             var others = written.Where(w => Size(w.Key) is > 0 and var size && size != (uint)w.Value.LongLength).Select(w => w.Key).ToList();
             var kept = Read(others, null);
+            var plain = OtherwiseAsTheyAre([.. others.Where(f => kept.GetValueOrDefault(f) is { } blob && blob.LongLength < Size(f))]);
             foreach (var file in others)
-                if (kept.GetValueOrDefault(file) is { } blob && (uint)blob.LongLength == Size(file)) written[file] = blob;
+            {
+                var (blob, size) = (kept.GetValueOrDefault(file), Size(file));
+                if (blob is not null && plain.Contains(file))
+                {
+                    var (more, lines) = (size - blob.LongLength, blob.AsSpan().Count((byte)'\n'));
+                    if (more == lines) blob = WithCrLf(blob);
+                    else if (more < lines && !Path.Exists(file)) continue; // (as git writes it out)
+                }
+                if (blob is not null && (uint)blob.LongLength == size) written[file] = blob;
                 else written.Remove(file);
+            }
             foreach (var file in asked) yield return (file, written.GetValueOrDefault(file));
         }
     }
@@ -264,6 +276,29 @@ public sealed class GitCommit
             if (GitFiles.Run(_root, asThen is null ? ["cat-file", "blob", _files[file].Blob] : [.. asThen, "cat-file", "--filters", "--path=" + _files[file].Relative, _files[file].Blob]) is { } content)
                 read[file] = content;
         return read;
+    }
+
+    /// <summary>Those that git keeps as they are but for their line endings: no filter or encoding makes something else of them.</summary>
+    private HashSet<string> OtherwiseAsTheyAre(IReadOnlyList<string> files)
+    {
+        string[] attributes = ["filter", "ident", "working-tree-encoding"];
+        if (files.Count == 0 || GitFiles.Run(_root, [.. _asThen ?? [], "check-attr", "-z", "--stdin", .. attributes],
+                string.Concat(files.Select(f => _files[f].Relative + "\0"))) is not { } output) return [];
+        // ("name\0attribute\0value\0", for each file in turn.)
+        var said = Encoding.UTF8.GetString(output).Split('\0').Chunk(3).Where(entry => entry.Length == 3).Chunk(attributes.Length).ToList();
+        return said.Count != files.Count ? []
+            : files.Where((_, i) => said[i].All(entry => entry[2] is "unspecified" or "unset")).ToHashSet(TurnRecorder.PathComparer);
+    }
+
+    private static byte[] WithCrLf(byte[] text)
+    {
+        using var output = new MemoryStream();
+        foreach (var b in text)
+        {
+            if (b == '\n') output.WriteByte((byte)'\r');
+            output.WriteByte(b);
+        }
+        return output.ToArray();
     }
 
     /// <summary>What follows each <paramref name="mark"/>, without the line end git puts after it.</summary>
@@ -447,26 +482,37 @@ public static class GitFiles
     }
 
     /// <summary>The files that are others in the commits the command itself made on top of the one from before: git no longer lists them.
-    /// None when it also brought in other commits (a pull, a merge) or checked something else out: that isn't work of the turn's, and with
-    /// the files alone put back, the project would undo it.</summary>
-    public static IReadOnlyList<string> Committed(ShellSnapshot before)
+    /// None when HEAD moved in any other way as well (a pull, a merge, a rebase, a checkout). What those bring in isn't work of the turn's,
+    /// however new the commits are — a rebase makes the person's own anew — and with the files alone put back, the project would undo
+    /// it.</summary>
+    /// <param name="first">The commit checked out before the turn's first command, when there was one: a file that is as it was in that
+    /// one (the turn checked out another branch and brought it in there) wasn't changed by the turn.</param>
+    public static IReadOnlyList<string> Committed(ShellSnapshot before, string? first = null)
     {
+        // (HEAD's own log says how it moved: a commit's dates don't tell.)
         if (before is not { Git.Root: var root, Head: { } head }
-            || Run(root, ["rev-list", "--timestamp", "--parents", "--max-count=100", "HEAD"]) is not { } output) return [];
-        var began = new DateTimeOffset(before.TakenAtUtc).ToUnixTimeSeconds();
+            || Run(root, ["log", "-g", "--no-show-signature", "--format=%H %gs", "--max-count=100", "HEAD"]) is not { } output) return [];
         string? now = null;
-        // ("date commit parent…", the newest first: each made since then, on the one before it.)
+        // ("commit how it got there", the newest first.)
         foreach (var line in Encoding.UTF8.GetString(output).Split('\n'))
         {
-            if (line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not [var date, var commit, .. var parents]) break;
+            if (line.Split(' ', 2) is not [var commit, var how]) break;
             if (commit == head)
-                return now is not null && Run(root, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", head, now]) is { } names
-                    ? [.. Encoding.UTF8.GetString(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()] : [];
-            if (parents.Length != 1 || !long.TryParse(date, out var made) || made < began) break;
+            {
+                if (now is null) break;
+                var changed = Between(root, head, now);
+                return first is null || first == head ? changed : [.. changed.Intersect(Between(root, first, now))];
+            }
+            if (!how.StartsWith("commit:", StringComparison.Ordinal)) break; // (an amended one is "commit (amend):")
             now ??= commit;
         }
         return [];
     }
+
+    /// <summary>The files that aren't the same in two commits; none when git can't say.</summary>
+    private static IReadOnlyList<string> Between(string root, string one, string other) =>
+        Run(root, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", one, other]) is { } names
+            ? [.. Encoding.UTF8.GetString(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()] : [];
 
     /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
     /// read any more.</summary>

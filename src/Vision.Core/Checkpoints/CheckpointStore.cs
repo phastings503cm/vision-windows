@@ -35,8 +35,11 @@ public sealed partial class CheckpointStore
     private readonly Lock _lock = new();
     /// <summary>Turns still recording: their contents are in use even before their record is saved.</summary>
     private readonly HashSet<TurnRecorder> _live = [];
-    /// <summary>Full path → the turn whose file tools last wrote there, or whose command named it and changed it, and when.</summary>
-    private readonly Dictionary<string, (string Turn, DateTime AtUtc)> _writers = new(TurnRecorder.PathComparer);
+    /// <summary>Full path → the turns that wrote there, and when, in that order.</summary>
+    private readonly Dictionary<string, List<Written>> _writers = new(TurnRecorder.PathComparer);
+    /// <summary>The commands at work now whose repository git is asked about, each with its turn, and whether another turn's has been at
+    /// work there too meanwhile.</summary>
+    private readonly Dictionary<ShellSnapshot, (string Turn, bool Shared)> _commands = [];
     /// <summary>Chats deleted while Vision runs: what still works for them (a program that takes a while to end) leaves nothing behind.</summary>
     private readonly HashSet<string> _deleted = new(StringComparer.Ordinal);
 
@@ -92,16 +95,43 @@ public sealed partial class CheckpointStore
         }
     }
 
+    /// <summary>A turn writes to a file (or has, by <paramref name="AtUtc"/>), which <paramref name="Held"/> something before that; null =
+    /// nobody can say what.</summary>
+    /// <param name="Sure">Its file tools did, or its command named the file; else it only changed while a command of the turn ran.</param>
+    internal sealed record Written(string Turn, DateTime AtUtc, HeldFile? Held, bool Sure);
+
     /// <summary>A turn writes to a file: another chat's command at work in the same folder didn't.</summary>
-    internal void NoteWriter(TurnRecorder recorder, string full)
+    internal void NoteWriter(TurnRecorder recorder, string full, HeldFile? held, bool sure = true)
     {
-        lock (_lock) _writers[full] = (recorder.Key, DateTime.UtcNow);
+        lock (_lock)
+        {
+            if (!_writers.TryGetValue(full, out var known)) _writers[full] = known = [];
+            known.Add(new Written(recorder.Key, DateTime.UtcNow, held, sure));
+        }
     }
 
-    /// <summary>Whether another turn is known to have written to a file since then.</summary>
-    internal bool WroteSince(string full, DateTime atUtc, TurnRecorder except)
+    /// <summary>The first another turn is known to have written to a file since then, if any has — or, with <paramref name="sure"/> false,
+    /// may have.</summary>
+    internal Written? FirstWritten(string full, DateTime sinceUtc, TurnRecorder except, bool sure = true)
     {
-        lock (_lock) return _writers.TryGetValue(full, out var writer) && writer.AtUtc >= atUtc && writer.Turn != except.Key;
+        lock (_lock) return _writers.GetValueOrDefault(full)?.Find(w => w.AtUtc >= sinceUtc && w.Turn != except.Key && (w.Sure || !sure));
+    }
+
+    /// <summary>A command is about to run.</summary>
+    internal void CommandBegins(TurnRecorder recorder, ShellSnapshot command)
+    {
+        lock (_lock)
+        {
+            var beside = _commands.Where(c => c.Value.Turn != recorder.Key && TurnRecorder.PathComparer.Equals(c.Key.RepoRoot, command.RepoRoot)).ToList();
+            foreach (var (other, known) in beside) _commands[other] = known with { Shared = true };
+            _commands[command] = (recorder.Key, beside.Count > 0);
+        }
+    }
+
+    /// <summary>It is done, or won't run. Whether another turn's command was at work in its repository meanwhile.</summary>
+    internal bool CommandEnds(ShellSnapshot command)
+    {
+        lock (_lock) return _commands.Remove(command, out var known) && known.Shared;
     }
 
     // MARK: Records

@@ -765,6 +765,85 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.All(files, file => Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file)));
     }
 
+    [Theory]
+    [InlineData("* text=auto eol=lf\n", "false")]
+    [InlineData("", "input")] // ("checkout as-is, commit Unix-style")
+    public void FilesWithCrLfGoBackWithItWhereGitWouldWriteLineFeeds(string attributes, string autoCrLf)
+    {
+        File_(".gitattributes", attributes);
+        Repository("");
+        Git("config", "core.autocrlf", autoCrLf);
+        Git("config", "core.safecrlf", "false");
+        var files = new[] { "a.cs", "b.cs", "c.cs" }.Select(name => File_(name, "one\r\n\r\ntwo\r\nlast")).ToArray();
+        Git("add", ".");
+        Git("commit", "-q", "-m", "made with CRLF");
+        var turn = GitTurn("dotnet format", () =>
+        {
+            File.WriteAllText(files[0], "other\n");
+            File.WriteAllText(files[1], "one\n\ntwo\nlast"); // (to git the same)
+            File.Delete(files[2]);
+        })!;
+        Assert.Equal(files, turn.Files.Select(f => f.Path));
+        Assert.All(files, file => Assert.Equal("one\r\n\r\ntwo\r\nlast", File.ReadAllText(file)));
+    }
+
+    [Fact]
+    public void AFileWithSomeOfEachLineEndingComesBackWhenItWasDeleted()
+    {
+        Repository("");
+        Git("config", "core.autocrlf", "true");
+        Git("config", "core.safecrlf", "false");
+        var foo = File_("Foo.cs", "class Foo\r\n{\r\n    int added;\n}\r\n");
+        var kept = File_("Kept.cs", "class Kept\r\n{\r\n    int added;\n}\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "mixed");
+        var bar = _tools.Root["Bar.cs"];
+        var turn = GitTurn("python rename_class.py", () =>
+        {
+            File.WriteAllText(bar, "class Bar\r\n{\r\n    int added;\n}\r\n");
+            File.Delete(foo);
+            File.WriteAllText(kept, "class Kept { }\n");
+        })!;
+        Assert.Equal("class Foo\n{\n    int added;\n}\n", File.ReadAllText(foo).ReplaceLineEndings("\n"));
+        Assert.False(File.Exists(bar));
+        // One that is still there is left alone: nobody can say which of its lines had what.
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == kept).Skipped);
+        Assert.Equal("class Kept { }\n", File.ReadAllText(kept));
+    }
+
+    [Fact]
+    public void WhatAFileThatCantBePutBackBecameIsNotRemoved()
+    {
+        var notebook = Notebook();
+        Wait();
+        var (renamed, log) = (_tools.Root["final.ipynb"], _tools.Root["rename.log"]);
+        var turn = Turn("python rename.py", () =>
+        {
+            File.WriteAllText(renamed, "new source\noutput: 0.93 after 6 hours\n");
+            File_("rename.log", "done\n");
+            File.Delete(notebook);
+        })!;
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Equal("1 file it created is removed (rename.log).\n\n2 can't be rewound (final.ipynb, train.ipynb).\n\n1 of them stays deleted (train.ipynb).",
+            CheckpointRewind.Confirmation(plan, Root));
+        var result = CheckpointRewind.Apply(_store, plan, includeConflicts: true);
+        Assert.EndsWith("Left 2 files as they are (final.ipynb, train.ipynb). Still deleted: train.ipynb.", CheckpointRewind.Summary(result, turn.Title, Root));
+        Assert.Equal("new source\noutput: 0.93 after 6 hours\n", File.ReadAllText(renamed));
+        Assert.False(File.Exists(log));
+    }
+
+    [Fact]
+    public void AFileAFilterLeavesPartOfOutIsntTakenForOneWithOtherLineEndings()
+    {
+        Notebook();
+        var other = File_("other.ipynb", "1\n2\n3\n4\n5\n6\n7\noutput\n"); // (what git leaves out is as long as the lines it keeps are many)
+        Git("add", ".");
+        Git("commit", "-q", "-m", "other");
+        var turn = GitTurn("./script.sh", () => File.WriteAllText(other, "now\n"))!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, Assert.Single(turn.Files).Skipped);
+        Assert.Equal("now\n", File.ReadAllText(other));
+    }
+
     // MARK: What a command commits itself
 
     [Fact]
@@ -812,6 +891,78 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("class Theirs;\n", File.ReadAllText(app));
     }
 
+    /// <summary>A branch with work of the person's, "feature", and one that went on since, "base", which is checked out.</summary>
+    private (string App, string Wizard) Branches()
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        Git("checkout", "-q", "-b", "base");
+        Git("checkout", "-q", "-b", "feature");
+        File.WriteAllText(app, "class Mine;\n");
+        var wizard = File_("src/wizard.cs", "class Wizard;\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "wizard");
+        Git("checkout", "-q", "base");
+        File_("other.cs", "class Other;\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "other");
+        return (app, wizard);
+    }
+
+    [Theory]
+    [InlineData("git checkout -q feature && git rebase -q base")] // (makes each commit anew, on top of the one that was there)
+    [InlineData("git cherry-pick feature")]
+    public void WorkThatWasCommittedBeforeIsNotTheTurnsWhenItsCommitsAreMadeAnew(string command)
+    {
+        var (app, wizard) = Branches();
+        Assert.Null(GitTurn(command, () =>
+        {
+            foreach (var part in command.Split(" && ")) Git(part.Split(' ')[1..]);
+        }));
+        Assert.Equal(("class Mine;\n", "class Wizard;\n"), (File.ReadAllText(app), File.ReadAllText(wizard)));
+    }
+
+    [Fact]
+    public void WorkThatWasThereWhenTheTurnBeganIsNotTheTurnsWhenItIsCommittedOnAnotherBranch()
+    {
+        var (app, wizard) = Branches();
+        Git("checkout", "-q", "feature");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("git checkout -q base"));
+        Git("checkout", "-q", "base");
+        Assert.Empty(_recorder.AfterShell(before, "run_shell_command"));
+        var turn = GitTurn("./squash.sh", () =>
+        {
+            Git("merge", "-q", "--squash", "feature");
+            File_("VERSION", "2\n");
+            Git("add", ".");
+            Git("commit", "-q", "-m", "wizard");
+        })!;
+        Assert.Equal("VERSION", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.Equal(("class Mine;\n", "class Wizard;\n"), (File.ReadAllText(app), File.ReadAllText(wizard)));
+    }
+
+    [Fact]
+    public void WhatIsMergedInWhileACommandRunsIsNotTheTurns()
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        using var elsewhere = new TempDirectory("vision-worktree");
+        var worktree = elsewhere["wizard"];
+        Git("worktree", "add", "-q", "-b", "wizard", worktree);
+        // (Another chat's work, merged when its turn is over; a pull of a commit just made on the server is the same.)
+        Assert.Null(GitTurn("npm test", () =>
+        {
+            File.WriteAllText(Path.Combine(worktree, "src", "app.cs"), "class Theirs;\n");
+            File.WriteAllText(Path.Combine(worktree, "wizard.cs"), "class Wizard;\n");
+            Git("-C", worktree, "add", ".");
+            Git("-C", worktree, "commit", "-q", "-m", "wizard");
+            Git("merge", "-q", "--ff", "--no-edit", "wizard");
+        }));
+        Assert.Equal("class Theirs;\n", File.ReadAllText(app));
+        Assert.True(File.Exists(_tools.Root["wizard.cs"]));
+    }
+
     // MARK: Two chats in one folder
 
     [Fact]
@@ -841,6 +992,123 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("coverage.txt", Path.GetFileName(Assert.Single(turn.Files).Path));
         Assert.All(new[] { app, notes, lexer, reported, held }, file => Assert.Equal("the other chat's\n", File.ReadAllText(file)));
         Assert.Equal(5, other.Finish()!.Files.Count);
+    }
+
+    [Fact]
+    public void WhatACommandHadChangedWhenAnotherChatWroteToTheFileIsStillTheCommands()
+    {
+        Repository("");
+        var (app, notes, made) = (_tools.Root["src/app.cs"], File_("notes.md", "not committed yet\n"), _tools.Root["made.cs"]);
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Add a line");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("npm run format && npm test"));
+        foreach (var file in new[] { app, notes, made }) File.WriteAllText(file, "formatted\n");
+        foreach (var file in new[] { app, notes })
+        {
+            other.BeforeChange(file, "edit");
+            File.WriteAllText(file, "formatted\nthe other chat's\n");
+        }
+        other.BeforeChange(made, "edit"); // (and then couldn't write it)
+        Assert.Equal(3, _recorder.AfterShell(before, "run_shell_command").Count);
+
+        var (turn, others) = (_recorder.Finish()!, other.Finish()!);
+        Assert.Equal(3, CheckpointRewind.Plan(_store, turn).Conflicts.Count);
+        Rewind(others);
+        Assert.All(new[] { app, notes, made }, file => Assert.Equal("formatted\n", File.ReadAllText(file)));
+        CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, turn), includeConflicts: true);
+        Assert.Equal(("class App;\n", "not committed yet\n"), (File.ReadAllText(app), File.ReadAllText(notes)));
+        Assert.False(File.Exists(made));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatTwoChatsCommandsMayBothHaveChangedGoesBackOnlyWhenConfirmed(bool theOthersDidIt)
+    {
+        Repository("");
+        var (app, made) = (_tools.Root["src/app.cs"], _tools.Root["made.cs"]);
+        void Change()
+        {
+            File.WriteAllText(app, "class App2;\n");
+            File.WriteAllText(made, "class Made;\n");
+        }
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Generate it");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line(theOthersDidIt ? "npm test" : "python gen.py && npm test"));
+        var brief = other.BeforeShell(Root, theOthersDidIt ? Line("python gen.py") : null); // (null: an MCP server's tool)
+        Change();
+        Assert.Equal(2, other.AfterShell(brief, "run_shell_command").Count);
+        _recorder.AfterShell(before, "run_shell_command");
+
+        // Nothing falls out of either turn, and rewinding the one that was done last asks.
+        var (turn, others) = (_recorder.Finish()!, other.Finish()!);
+        Assert.Equal(2, CheckpointRewind.Plan(_store, others).Safe.Count);
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Equal((0, 2), (plan.Safe.Count, plan.Conflicts.Count));
+        Rewind(turn);
+        Assert.Equal(("class App2;\n", "class Made;\n"), (File.ReadAllText(app), File.ReadAllText(made)));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    [InlineData("sed -i s/one/uno/ notes.md && npm test", false)]
+    public void AFileAnotherChatWroteToAsWellGoesBackOnlyWhenConfirmed(string? command, bool andAgain)
+    {
+        var (notes, mine) = (File_("notes.md", "one\n"), File_("mine.md", "one\n"));
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Add a line");
+        void Write(TurnRecorder turn, string file, string text)
+        {
+            turn.BeforeChange(file, "edit");
+            File.WriteAllText(file, text);
+        }
+        Write(other, mine, "before\n");
+        Write(_recorder, mine, "uno\n");
+        var before = command is null ? null : _recorder.BeforeShell(Root, Line(command));
+        if (command is null) Write(_recorder, notes, "uno\n");
+        else File.WriteAllText(notes, "uno\n");
+        Write(other, notes, "uno\ntwo\n");
+        if (andAgain) Write(_recorder, notes, "uno!\ntwo\n");
+        _recorder.AfterShell(before, "run_shell_command");
+
+        var turn = _recorder.Finish()!;
+        Assert.Equal(2, turn.Files.Single(f => f.Path == notes).Added);
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Equal(notes, Assert.Single(plan.Conflicts).Path);
+        Assert.Equal(mine, Assert.Single(plan.Safe).Path); // (written to by the other chat only before)
+        CheckpointRewind.Apply(_store, plan, includeConflicts: false);
+        Assert.Contains("two\n", File.ReadAllText(notes));
+        CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, turn), includeConflicts: true);
+        Assert.Equal(("one\n", "before\n"), (File.ReadAllText(notes), File.ReadAllText(mine)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatAnotherChatsScriptCommitsWhileACommandRunsIsntTheCommands(bool itIsDoneFirst)
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Release it");
+        ShellSnapshot? script = null;
+        Assert.Null(GitTurn("npm test", () =>
+        {
+            script = other.BeforeShell(Root, Line("./release.sh"));
+            File.WriteAllText(app, "class App2;\n");
+            File_("VERSION", "2\n");
+            Git("add", ".");
+            Git("commit", "-q", "-m", "release");
+            if (itIsDoneFirst) other.AfterShell(script, "run_shell_command");
+        }));
+        if (!itIsDoneFirst) other.AfterShell(script, "run_shell_command");
+        Assert.Equal("class App2;\n", File.ReadAllText(app));
+        Assert.True(File.Exists(_tools.Root["VERSION"]));
+        // Once it is alone, what a command commits is its own again.
+        var turn = new TurnRecorder(_store, "chat-1", "turn-3", Root, "Release it again");
+        var before = turn.BeforeShell(Root, Line("./release.sh"));
+        File_("VERSION", "3 of more\n");
+        Git("commit", "-q", "-a", "-m", "release");
+        Assert.Single(turn.AfterShell(before, "run_shell_command"));
     }
 
     // MARK: Many files
