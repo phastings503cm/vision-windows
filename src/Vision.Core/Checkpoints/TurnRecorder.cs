@@ -147,7 +147,7 @@ public sealed class TurnRecorder
         {
             var now = Look(full).Hash;
             Add(new CheckpointFile { Path = full, Before = null, After = now, By = by, Skipped = GitCouldntSay });
-            found.Add(new FileChange(full, now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
+            found.Add(new FileChange(full, now is null && !Path.Exists(full) ? FileChangeKind.Deleted : FileChangeKind.Modified));
         }
 
         foreach (var full in candidates)
@@ -204,7 +204,9 @@ public sealed class TurnRecorder
         try
         {
             var file = new FileInfo(full);
-            return !file.Exists || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at || FileChangeTime.Utc(full) >= at;
+            // (No file, but there all the same: a link to a folder. git lists it like a file.)
+            var isFolder = !file.Exists && new DirectoryInfo(full).LinkTarget is not null;
+            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at || (!isFolder && FileChangeTime.Utc(full) >= at);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

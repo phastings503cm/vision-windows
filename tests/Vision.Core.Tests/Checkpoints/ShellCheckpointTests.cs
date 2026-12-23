@@ -453,6 +453,27 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("class App;\n", File.ReadAllText(app));
     }
 
+    [Fact]
+    public void ALinkToAFolderThatGitListsIsntDeletedByEveryCommand()
+    {
+        Repository("node_modules/\n"); // (which a link by that name isn't, to git)
+        File_("out/a.js", "x");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "out");
+        try
+        {
+            Directory.CreateSymbolicLink(_tools.Root["node_modules"], _tools.Root["out"]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the right to make links.
+        }
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("./build.sh"));
+        var app = File_("src/app.cs", "class Other;\n");
+        Assert.Equal(new FileChange(app, FileChangeKind.Modified), Assert.Single(_recorder.AfterShell(before, "run_shell_command")));
+    }
+
     private void DeleteFolder(string name)
     {
         var folder = new DirectoryInfo(_tools.Root[name]);
