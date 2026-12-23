@@ -30,8 +30,9 @@ public static class CheckpointSpan
             foreach (var file in now.Files.Where(f => f.After is { } after && !store.Has(after))) file.Late = true;
             if (now.Files.Count > 0) turns.Add(now);
         }
-        // (Saved times are whole seconds: a rewind in the same second as its turn comes after it.)
-        return turns.OrderBy(t => t.StartedAt.ToUnixTimeSeconds()).ThenBy(t => t.IsRewind).ToList();
+        // (Saved times are whole seconds: a rewind in the same second as its turn comes after it, and one that was rewound itself
+        // before the rewind that did it.)
+        return turns.OrderBy(t => t.StartedAt.ToUnixTimeSeconds()).ThenBy(t => t.IsRewind).ThenBy(t => t.IsRewind && !t.IsRewound).ToList();
     }
 
     /// <summary>The turns from the one <paramref name="promptId"/> began (a turn has its prompt's id) to the newest, those the chat

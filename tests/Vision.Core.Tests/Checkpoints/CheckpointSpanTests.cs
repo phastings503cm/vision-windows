@@ -126,6 +126,27 @@ public sealed class CheckpointSpanTests : IDisposable
         Assert.Equal(["a.txt Modified +2 −0", "new.txt Created +1 −0"], Rows());
     }
 
+    /// <summary>Saved times are whole seconds, and a rewind's id is made up: neither says which of the two came first.</summary>
+    [Theory]
+    [InlineData("a", "b")]
+    [InlineData("b", "a")]
+    public void ARewindRewoundWithinTheSecondStillBringsItsTurnBack(string first, string second)
+    {
+        _root.Write("a.txt", "1\n");
+        Turn("t1", ("a.txt", "1\n2\n"));
+        void Undo(string turnId, string name)
+        {
+            var recorder = new TurnRecorder(_store, "chat-1", TurnCheckpoint.RewindPrefix + name, _root.Path, name, _at);
+            CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, _store.Load("chat-1", turnId)!), includeConflicts: false, recorder, _at);
+            recorder.Finish(_at);
+        }
+        Undo("t1", first);
+        Assert.Empty(Rows());
+        Undo(TurnCheckpoint.RewindPrefix + first, second);
+        Assert.Equal(["a.txt Modified +1 −0"], Rows());
+        Assert.Equal(["a.txt Modified +1 −0"], Rows(since: "t1"));
+    }
+
     [Fact]
     public void AFileARewindLeftAloneStaysListed()
     {
