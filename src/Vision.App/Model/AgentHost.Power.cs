@@ -29,7 +29,7 @@ public sealed partial class AgentHost
     /// <summary>checkpoints\ in the data folder.</summary>
     public CheckpointStore Checkpoints => _checkpointStore ??= WatchCheckpointSaves(new CheckpointStore(Path.Combine(DataFolder, CheckpointStore.FolderName)));
 
-    /// <summary>Raised when a chat's checkpoints change (one was added or rewound) — the Rewind window listens.</summary>
+    /// <summary>Raised when a chat's checkpoints change (one was added or rewound) and when a turn ends — the Rewind window listens.</summary>
     public event Action<string>? CheckpointsChanged;
 
     /// <summary>/rewind: the UI opens the Rewind window for the chat — at a turn to confirm (null = the list).</summary>
@@ -46,7 +46,7 @@ public sealed partial class AgentHost
     {
         var slot = CheckpointSlotFor(vm.Id);
         if (slot.Current is not null) FinishCheckpoint(vm); // a turn that never closed its own
-        slot.Current = new TurnRecorder(Checkpoints, vm.Id, vm.CurrentPromptId ?? "auto-" + Guid.NewGuid(), vm.WorkingFolder,
+        slot.Current = new TurnRecorder(Checkpoints, vm.Id, vm.CurrentPromptId ?? TurnCheckpoint.AutoPrefix + Guid.NewGuid(), vm.WorkingFolder,
             TurnCheckpoint.TitleOf(prompt));
     }
 
@@ -81,6 +81,7 @@ public sealed partial class AgentHost
         }
         PruneCheckpointsOnce();
         if (turn is not null) AddCheckpointRow(vm, turn);
+        else CheckpointsChanged?.Invoke(vm.Id);
     }
 
     private void AddCheckpointRow(SessionVM vm, TurnCheckpoint turn)
@@ -114,6 +115,23 @@ public sealed partial class AgentHost
     /// <summary>The chat's recent turns that changed files, newest first.</summary>
     public IReadOnlyList<TurnCheckpoint> CheckpointsOf(SessionVM vm, int limit = 30) => Checkpoints.List(vm.Id).Take(limit).ToList();
 
+    /// <summary>What the chat's latest prompt (or, with <paramref name="wholeChat"/>, every turn on record) has changed so far, one
+    /// row per file, the most recently touched first — subagents' files, shell commands' and Claude Code's included, and without
+    /// what a rewind put back. Read off the UI thread, while a turn runs too. A row's diff: <see cref="CheckpointRewind.Diff"/> of its
+    /// file, off the UI thread as well.</summary>
+    public async Task<IReadOnlyList<SpanChange>> SpanChangesAsync(SessionVM vm, bool wholeChat)
+    {
+        var prompt = PromptsOf(vm).LastOrDefault();
+        if (!wholeChat && prompt is null) return [];
+        var (store, chat) = (Checkpoints, vm.Id);
+        var running = _checkpointSlots.GetValueOrDefault(chat)?.Current;
+        return await Task.Run(() =>
+        {
+            var turns = CheckpointSpan.Turns(store, chat, running);
+            return CheckpointSpan.Changes(store, wholeChat ? turns : CheckpointSpan.Since(turns, prompt!.Id, prompt.At));
+        });
+    }
+
     public TurnCheckpoint? CheckpointOf(SessionVM vm, string turnId) => Checkpoints.Load(vm.Id, turnId);
 
     /// <summary>What rewinding a turn would do now (null when its record is gone).</summary>
@@ -129,7 +147,7 @@ public sealed partial class AgentHost
     public RewindResult Rewind(SessionVM vm, RewindPlan plan, bool includeConflicts)
     {
         if (RewindBlocked(vm) is { } why) throw new InvalidOperationException(why);
-        var recorder = new TurnRecorder(Checkpoints, vm.Id, "rewind-" + Guid.NewGuid(), vm.WorkingFolder, $"Rewind of “{plan.Turn.Title}”");
+        var recorder = new TurnRecorder(Checkpoints, vm.Id, TurnCheckpoint.RewindPrefix + Guid.NewGuid(), vm.WorkingFolder, $"Rewind of “{plan.Turn.Title}”");
         var result = CheckpointRewind.Apply(Checkpoints, plan, includeConflicts, recorder);
         var root = vm.WorkspacePath ?? plan.Turn.Workspace;
         var text = CheckpointRewind.Summary(result, plan.Turn.Title, root);

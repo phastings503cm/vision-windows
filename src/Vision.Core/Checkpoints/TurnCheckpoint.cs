@@ -26,7 +26,7 @@ public sealed class CheckpointFile
     /// <summary>SHA-256 of what the turn left; null = the turn deleted it.</summary>
     public string? After { get; set; }
     /// <summary>What changed it: the tool ("edit", "write_file", "run_shell_command" — a shell command's change, found through git or by
-    /// the files it names — an MCP tool, "rewind").</summary>
+    /// the files it names — an MCP tool, "rewind"). Claude Code's own tools go by Vision's names for them.</summary>
     public string By { get; set; } = "";
     /// <summary>Why it can't be rewound (its content wasn't kept: too large, unreadable); null = it can.</summary>
     public string? Skipped { get; set; }
@@ -74,6 +74,13 @@ public sealed class TurnCheckpoint
     [JsonIgnore] public IReadOnlyList<CheckpointFile> Changed => Files.Where(f => !f.Unchanged).ToList();
 
     [JsonIgnore] public bool IsRewound => RewoundAt is not null;
+
+    /// <summary>It is a rewind, not work the agent did.</summary>
+    [JsonIgnore] public bool IsRewind => Id.StartsWith(RewindPrefix, StringComparison.Ordinal);
+
+    public const string RewindPrefix = "rewind-";
+    /// <summary>A turn the chat began by itself (its background agents finished): no prompt's id to go by.</summary>
+    public const string AutoPrefix = "auto-";
 
     /// <summary>"Files changed (3)" — the same words on every harness.</summary>
     [JsonIgnore] public string Heading => $"Files changed ({Changed.Count})";
