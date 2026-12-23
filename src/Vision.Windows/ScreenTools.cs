@@ -84,7 +84,13 @@ public sealed class ScreenshotTool : IToolExecutor
                 context.Thinking, cancellationToken).ConfigureAwait(false);
             output += "\n\nQuestion — " + question + "\n" + answer;
         }
-        return new ToolResult(output) { Images = [new MessageAttachment(AttachmentKind.Image, image.Name, image.Data)] };
+        return new ToolResult(output)
+        {
+            Images = [new MessageAttachment(AttachmentKind.Image, image.Name, image.Data)],
+            // The user is shown the capture itself, not the 1600 px copy made for the model: a picture of finished work stays
+            // sharp when it is enlarged.
+            Originals = ImagePipeline.Original(capture, image) is { } whole ? [new MessageAttachment(AttachmentKind.Image, image.Name, whole)] : [],
+        };
     }
 
     /// <summary>What a window's capture tells the model about its next click: which window the coordinates belong to.</summary>
@@ -282,7 +288,7 @@ public sealed class ViewImageTool : IToolExecutor
         {
             var answer = await PictureQuestion.AskAsync(context.Client, context.Model, prepared, question,
                 context.Thinking, cancellationToken).ConfigureAwait(false);
-            return new ToolResult(result.Output + "\n\nQuestion — " + question + "\n" + answer) { Images = result.Images };
+            return result with { Output = result.Output + "\n\nQuestion — " + question + "\n" + answer };
         }
         return result;
     }
@@ -313,6 +319,10 @@ public sealed class ViewImageTool : IToolExecutor
         return new ToolResult($"Loaded {name} ({image.Data.Length / 1024} KB, {size}).")
         {
             Images = [new MessageAttachment(AttachmentKind.Image, image.Name, image.Data)],
+            // The file's own bytes for the user, when the model's copy is smaller than the picture.
+            Originals = image.ScaledFrom is not null && data.Length <= ImagePipeline.LargestOriginal
+                ? [new MessageAttachment(AttachmentKind.Image, name, data)]
+                : [],
         };
     }
 }
