@@ -82,12 +82,11 @@ public sealed partial class CheckpointStore
 
     public bool Has(string hash) => hash.Length > 2 && File.Exists(ObjectPath(hash));
 
-    internal void Track(TurnRecorder recorder, bool live)
+    internal void Track(TurnRecorder recorder)
     {
         lock (_lock)
         {
-            if (!live) _live.Remove(recorder);
-            else if (_live.Add(recorder)) _deleted.Remove(recorder.ChatId); // (a chat with a turn is there, or there again)
+            if (_live.Add(recorder)) _deleted.Remove(recorder.ChatId); // (a chat with a turn is there, or there again)
         }
     }
 
@@ -116,6 +115,19 @@ public sealed partial class CheckpointStore
         }
     }
 
+    /// <summary>A turn is over. Its <paramref name="record"/> is made and saved in one step: a file that joins the turn meanwhile is in it,
+    /// or finds it on disk (<see cref="AddLate"/>). False when there was nothing to save.</summary>
+    internal bool End(TurnRecorder recorder, Func<TurnCheckpoint> record)
+    {
+        lock (_lock)
+        {
+            _live.Remove(recorder);
+            if (record() is not { Files.Count: > 0 } turn) return false;
+            Save(turn);
+            return true;
+        }
+    }
+
     /// <summary>A file joins a turn that is over. The record as it is on disk stands, whatever became of it since (rewound, joined by
     /// others); <paramref name="turn"/> is saved when there is none, as the first file of a turn that had changed nothing.</summary>
     internal void AddLate(TurnCheckpoint turn, CheckpointFile file, DateTimeOffset at)
@@ -123,6 +135,7 @@ public sealed partial class CheckpointStore
         lock (_lock)
         {
             var record = Load(turn.ChatId, turn.Id) ?? turn;
+            record.Files.RemoveAll(f => f.Unchanged && TurnRecorder.PathComparer.Equals(f.Path, file.Path)); // (it changed after all)
             if (record.Files.All(f => !TurnRecorder.PathComparer.Equals(f.Path, file.Path))) record.Files.Add(file.Clone());
             record.Files = [.. record.Files.OrderBy(f => f.Path, TurnRecorder.PathComparer)];
             record.UpdatedAt = at;

@@ -36,6 +36,8 @@ public sealed class TurnRecorder
     /// <summary>A file's time moves in steps (about 16 ms on Windows): one written this shortly before it was read may be written
     /// again and look the same.</summary>
     private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(100);
+    /// <summary>How far a file server's clock may be behind.</summary>
+    private static readonly TimeSpan ServerClock = TimeSpan.FromMinutes(5);
     private readonly Lock _lock = new();
     /// <summary>One reading of the files' state at a time (taken before <see cref="_lock"/>, never after).</summary>
     private readonly Lock _reading = new();
@@ -44,6 +46,7 @@ public sealed class TurnRecorder
     private readonly Lazy<Func<string, string>?> _asOpened;
     private string? _repoRoot;
     private bool _repoLooked;
+    private GitConversion? _conversion;
 
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -56,7 +59,7 @@ public sealed class TurnRecorder
         var started = at ?? DateTimeOffset.Now;
         _turn = new TurnCheckpoint { Id = turnId, ChatId = chatId, Workspace = workspace, Title = title, StartedAt = started, UpdatedAt = started };
         _asOpened = new Lazy<Func<string, string>?>(() => ClaudeCodePaths.AsOpened(workspace));
-        store.Track(this, live: true);
+        store.Track(this);
     }
 
     public string TurnId => _turn.Id;
@@ -87,11 +90,11 @@ public sealed class TurnRecorder
         if (Spelled(path) is not { } full) return;
         lock (_lock)
         {
-            if (_files.ContainsKey(full)) return;
+            if (_files.TryGetValue(full, out var known) && !LeftAsItWas(known)) return;
         }
         if (Directory.Exists(full)) return;
         var was = EarliestHeld(full) ?? Keep(full);
-        Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At });
+        Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At, Link = was.Link });
     }
 
     /// <summary>A call is about to run that may change these files: keep them as they are now. They join the turn only once they
@@ -111,8 +114,8 @@ public sealed class TurnRecorder
         var named = Held(command is null ? [] : ShellTargets.Of(command with { Folder = Spelled(command.Folder) ?? command.Folder }, () => listing.Value, git is not null));
         if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
-        foreach (var full in git.Changed) dirty[full] = named.GetValueOrDefault(full) ?? Keep(full);
-        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Dirty = dirty, Named = named, By = by });
+        foreach (var full in git.Changed) Keep(full, dirty, named);
+        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Conversion = Conversion(git.Root), Dirty = dirty, Named = named, By = by });
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
@@ -131,11 +134,11 @@ public sealed class TurnRecorder
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
 
-        void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt)
+        void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt, string? link = null)
         {
             var now = Look(full).Hash;
-            if (was == now) return;
-            Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped, KeptAt = keptAt });
+            if (was == now || (link is not null && LinkAt(full) == link)) return;
+            Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped, KeptAt = keptAt, Link = link });
             found.Add(new FileChange(full, was is null ? FileChangeKind.Created : now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
         }
 
@@ -144,29 +147,32 @@ public sealed class TurnRecorder
         {
             var now = Look(full).Hash;
             Add(new CheckpointFile { Path = full, Before = null, After = now, By = by, Skipped = GitCouldntSay });
-            found.Add(new FileChange(full, now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
+            found.Add(new FileChange(full, now is null && !Path.Exists(full) ? FileChangeKind.Deleted : FileChangeKind.Modified));
         }
 
         foreach (var full in candidates)
-            if (before.Dirty.TryGetValue(full, out var kept) && !kept.IsUnknown) Changed(full, kept.Hash, kept.Skipped, kept.At);
+            if (before.Dirty.TryGetValue(full, out var kept) && !kept.IsUnknown) Changed(full, kept.Hash, kept.Skipped, kept.At, kept.Link);
         candidates.ExceptWith(before.Dirty.Keys);
         if (candidates.Count == 0) return found;
 
         // Not listed before the command: a clean file then, which held what the commit has — or one git left out — or none at all.
-        var commit = GitFiles.Commit(git.Root, before.Head);
+        var began = FileTimeOf(before.TakenAtUtc, git.Root);
+        var commit = GitFiles.Commit(before, began);
+        bool WasThere(string full) => commit is null || commit.Has(full) || git.LeftOut(full) || commit.InSubmodule(full);
+        // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
+        // taken out of the index, or git compares it in another way (line endings, LFS), or was told to look at it after all
+        // (`git update-index --assume-unchanged`: it may hold something else than the commit).
+        candidates.RemoveWhere(full => WasThere(full) && !WrittenSince(full, commit?.Has(full) == true ? began : before.TakenAtUtc));
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
-        foreach (var full in candidates)
+        // (New ones last: what the command took away is known by then.)
+        foreach (var full in candidates.OrderBy(full => !WasThere(full)).ToList())
         {
             if (unchanged.Contains(full)) continue; // the command only made git list it
-            if (commit is null || (!commit.Has(full) && (git.LeftOut(full) || commit.InSubmodule(full))))
+            if (!WasThere(full)) Changed(full, null, MovedHere(full, git.Root) ? WasElsewhere : null, before.TakenAtUtc);
+            else if (commit?.Has(full) != true) Unknown(full); // (it may have held anything)
+            else if (commit.IsLink(full))
             {
-                // It may well have been there, holding anything: one the command hasn't written to isn't its doing.
-                if (WrittenSince(full, before.TakenAtUtc)) Unknown(full);
-            }
-            else if (!commit.Has(full)) Changed(full, null, null, before.TakenAtUtc);
-            else if (commit.IsLink(full) && new FileInfo(full).LinkTarget is not null)
-            {
-                // What it says where it leads is no file's content to put back.
+                if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
             }
             else if (commit.Content(full) is not { } content) Unknown(full);
             else if (content.LongLength > CheckpointStore.MaxFileBytes) Changed(full, CheckpointStore.Hash(content), TooLarge(content.LongLength), before.TakenAtUtc);
@@ -175,15 +181,51 @@ public sealed class TurnRecorder
         return found;
     }
 
-    /// <summary>Made or written to since <paramref name="at"/>, or gone. (A file's time is the clock's last step, so one written right
-    /// after may look a little older.)</summary>
-    private static bool WrittenSince(string full, DateTime at)
+    /// <summary>A file that is new to git, but older than the turn: it was moved here (a copy, or a file unpacked, is made anew). When
+    /// the turn doesn't put it back where it was — git ignored it there, or it came from outside the project — it is the only one there
+    /// is, and a rewind mustn't delete it.</summary>
+    private bool MovedHere(string full, string root)
     {
-        at -= ClockStep;
         try
         {
             var file = new FileInfo(full);
-            return !file.Exists || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at;
+            var began = FileTimeOf(_turn.StartedAt.UtcDateTime, root);
+            if (!file.Exists || file.CreationTimeUtc >= began || file.LastWriteTimeUtc >= began || Look(full).Hash is not { } hash) return false;
+            lock (_lock) return !_files.Values.Any(f => f.Before == hash && f.Skipped is null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>What was written after <paramref name="at"/> has a time from this on: a moment earlier, or minutes on a share, where it is
+    /// the server's clock that says when.</summary>
+    private static DateTime FileTimeOf(DateTime at, string root) => at - (IsOnShare(root) ? ServerClock : ClockStep);
+
+    private static bool IsOnShare(string folder)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        if (folder.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+        try
+        {
+            return new DriveInfo(folder).DriveType == DriveType.Network;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Made, written to or moved there since <paramref name="at"/>, or gone.</summary>
+    internal static bool WrittenSince(string full, DateTime at)
+    {
+        try
+        {
+            var file = new FileInfo(full);
+            // (No file, but there all the same: a link to a folder. git lists it like a file.)
+            var isFolder = !file.Exists && new DirectoryInfo(full).LinkTarget is not null;
+            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at || (!isFolder && FileChangeTime.Utc(full) >= at);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -267,15 +309,16 @@ public sealed class TurnRecorder
             }
             foreach (var file in files) TakeAfter(file, keep: true);
         }
-        TurnCheckpoint snapshot;
-        lock (_lock)
+        TurnCheckpoint snapshot = null!;
+        TrySave(() => _store.End(this, () =>
         {
-            _turn.UpdatedAt = at ?? DateTimeOffset.Now;
-            _turn.Files = _files.Values.OrderBy(f => f.Path, PathComparer).Select(f => f.Clone()).ToList();
-            snapshot = _turn.Clone();
-        }
-        _store.Track(this, live: false);
-        if (snapshot.Files.Count > 0) TrySave(() => _store.Save(snapshot));
+            lock (_lock)
+            {
+                _turn.UpdatedAt = at ?? DateTimeOffset.Now;
+                _turn.Files = _files.Values.OrderBy(f => f.Path, PathComparer).Select(f => f.Clone()).ToList();
+                return snapshot = _turn.Clone();
+            }
+        }));
         return snapshot.Changed.Count == 0 ? null : snapshot;
     }
 
@@ -308,8 +351,43 @@ public sealed class TurnRecorder
     {
         var held = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var path in paths)
-            if (Spelled(path) is { } full && !Directory.Exists(full)) held[full] = Keep(full);
+            if (Spelled(path) is { } full && !Directory.Exists(full)) Keep(full, held);
         return held;
+    }
+
+    /// <summary>Keep a file as it is now — and when it is a link, the file it leads to as well, by its own name: that is the one that
+    /// changes when the link is written to.</summary>
+    private void Keep(string full, Dictionary<string, HeldFile> held, IReadOnlyDictionary<string, HeldFile>? known = null)
+    {
+        if (held.ContainsKey(full)) return;
+        var kept = held[full] = known?.GetValueOrDefault(full) ?? Keep(full);
+        if (kept.Link is not null && Target(full) is { } target && !Directory.Exists(target)) held.TryAdd(target, known?.GetValueOrDefault(target) ?? Keep(target));
+    }
+
+    private string? Target(string link)
+    {
+        try
+        {
+            return File.ResolveLinkTarget(link, returnFinalTarget: true) is { } target ? Spelled(target.FullName) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Where the symbolic link at <paramref name="full"/> leads, as it says it; null when there is none.</summary>
+    internal static string? LinkAt(string full)
+    {
+        try
+        {
+            var file = new FileInfo(full);
+            return file.Attributes.HasFlag(FileAttributes.ReparsePoint) ? file.LinkTarget : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private ShellSnapshot Open(ShellSnapshot snapshot)
@@ -337,8 +415,9 @@ public sealed class TurnRecorder
         {
             var now = Look(full);
             if (now.Hash == held.Hash || held.IsUnknown) continue;
+            if (held.Link is not null && LinkAt(full) == held.Link) continue; // (the file it leads to changed)
             var was = EarliestHeld(full) ?? held;
-            Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At });
+            Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At, Link = was.Link });
             // (One that can't be read just now is still there.)
             found.Add(new FileChange(full, held.Hash is null ? FileChangeKind.Created
                 : now is { Hash: null, Skipped: null } ? FileChangeKind.Deleted : FileChangeKind.Modified));
@@ -360,22 +439,34 @@ public sealed class TurnRecorder
         file.KeptAt ??= DateTimeOffset.Now;
         lock (_lock)
         {
-            if (!_files.TryAdd(file.Path, file)) return;
-            late = _finished;
+            if (!_files.TryAdd(file.Path, file))
+            {
+                var known = _files[file.Path];
+                if (!LeftAsItWas(known)) return;
+                (known.KeptAt, file) = (file.KeptAt, known);
+            }
+            // A background agent of a turn that is already over: it joins the turn, what it leaves unknown.
+            if (late = _finished) file.Late = true;
         }
         if (!late) return;
-        // A background agent of a turn that is already over: it joins the turn, what it leaves unknown. The saved record may say more
-        // by now than this copy of it (that the turn was rewound), and is gone when its chat was deleted.
-        file.Late = true;
-        TrySave(() => _store.AddLate(Snapshot, file, DateTimeOffset.Now));
+        // The saved record may say more by now than this copy of it (that the turn was rewound), and is gone when its chat was deleted.
+        TrySave(() =>
+        {
+            _store.AddLate(Snapshot, file, DateTimeOffset.Now);
+            return true;
+        });
     }
 
-    private void TrySave(Action save)
+    /// <summary>The turn is over and had left the file as it found it (changed and put back, or not changed yet): what changes it now
+    /// changes it after all.</summary>
+    private bool LeftAsItWas(CheckpointFile file) => _finished && file is { Unchanged: true, Skipped: null };
+
+    /// <param name="save">Says whether it wrote anything.</param>
+    private void TrySave(Func<bool> save)
     {
         try
         {
-            save();
-            _store.NoteWriteLanded();
+            if (save()) _store.NoteWriteLanded();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -432,7 +523,7 @@ public sealed class TurnRecorder
     private HeldFile Keep(string full)
     {
         var now = Look(full);
-        return new HeldFile(now.Bytes is { } bytes ? Put(bytes) : now.Hash, now.Skipped);
+        return new HeldFile(now.Bytes is { } bytes ? Put(bytes) : now.Hash, now.Skipped) { Link = LinkAt(full) };
     }
 
     /// <summary>What is at <paramref name="full"/> now: its content and hash (null when there is no file), or why it can't be kept. A
@@ -458,6 +549,9 @@ public sealed class TurnRecorder
 
     /// <summary>A shell command changed a file git couldn't give the earlier content of (the Mac's words).</summary>
     public const string GitCouldntSay = "git couldn't say what it held before";
+
+    /// <summary>A command moved a file here from where git didn't know of it.</summary>
+    public const string WasElsewhere = "it was moved here from a place that wasn't kept";
 
     /// <summary>A tool of Claude Code's changed it before Vision could keep it.</summary>
     public const string HeardLate = "Vision heard of the change only once it was made";
@@ -500,6 +594,17 @@ public sealed class TurnRecorder
             _repoRoot = root;
         }
         return root;
+    }
+
+    /// <summary>Asked for once, before the turn's first command: one that changes git's settings leaves the files as they are.</summary>
+    private GitConversion? Conversion(string root)
+    {
+        lock (_lock)
+        {
+            if (_conversion is not null) return _conversion;
+        }
+        var conversion = GitFiles.Conversion(root);
+        lock (_lock) return _conversion ??= conversion;
     }
 
     /// <summary>The full path, in the project's own spelling when the project was opened through a link.</summary>

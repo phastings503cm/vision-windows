@@ -355,11 +355,228 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.NotNull(new FileInfo(link).LinkTarget);
     }
 
+    /// <summary>Until what is there is older than the command that comes next.</summary>
+    private static void Wait() => Thread.Sleep(250);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FilesGitOnlyComparesInAnotherWayStayAsTheyAre(bool inTwoCommands)
+    {
+        File_(".gitattributes", "*.txt text eol=crlf\n");
+        Repository("");
+        var file = File_("notes.txt", "one\r\ntwo\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "notes"); // git has it with \n alone
+        Wait();
+        void Attributes() => File_(".gitattributes", "* -text\n");
+        if (inTwoCommands)
+        {
+            var before = _recorder.BeforeShell(Root, Line("echo '* -text' > .gitattributes"));
+            Attributes();
+            _recorder.AfterShell(before, "run_shell_command");
+        }
+        var turn = GitTurn("./lines.sh", () =>
+        {
+            if (!inTwoCommands) Attributes();
+            Git("add", "--renormalize", ".");
+        })!;
+        Assert.Equal(".gitattributes", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void AFileGitWasToldNotToLookAtKeepsWhatThePersonPutInIt()
+    {
+        Repository("");
+        var settings = File_("appsettings.json", "shared\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "settings");
+        Git("update-index", "--assume-unchanged", "appsettings.json");
+        File.WriteAllText(settings, "mine\n");
+        Wait();
+        // (What is usually done to make a changed .gitignore count: git forgets what it was told.)
+        Assert.Null(GitTurn("git rm -r -q --cached . && git add .", () =>
+        {
+            Git("rm", "-r", "-q", "--cached", ".");
+            Git("add", ".");
+        }));
+        Assert.Equal("mine\n", File.ReadAllText(settings));
+    }
+
+    [Theory]
+    [InlineData("rm -rf win")] // the folder takes its own .gitattributes along
+    [InlineData("git config core.eol lf && rm win/run.bat")]
+    [InlineData("git config core.eol lf && rm win/run.bat", true)]
+    public void ADeletedFileComesBackWithTheLineEndingsItHad(string command, bool inTwoCommands = false)
+    {
+        var byAttributes = command == "rm -rf win";
+        File_("win/.gitattributes", byAttributes ? "* text eol=crlf\n" : "* text\n");
+        Repository("");
+        if (!byAttributes) Git("config", "core.eol", "crlf");
+        var file = File_("win/run.bat", "one\r\ntwo\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        if (inTwoCommands)
+        {
+            var before = _recorder.BeforeShell(Root, Line("git config core.eol lf"));
+            Git("config", "core.eol", "lf");
+            _recorder.AfterShell(before, "run_shell_command");
+        }
+        GitTurn("./tidy.sh", () =>
+        {
+            if (byAttributes) DeleteFolder("win");
+            else
+            {
+                Git("config", "core.eol", "lf");
+                File.Delete(file);
+            }
+        });
+        Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void AFilterTurnedOffDoesntPutItsPointerInAFilesPlace()
+    {
+        // (What Git LFS does: git keeps another text than the one on disk.)
+        File_(".gitattributes", "*.bin filter=fake\n");
+        Repository("");
+        Git("config", "filter.fake.clean", "sed s/picture/pointer/");
+        Git("config", "filter.fake.smudge", "sed s/pointer/picture/");
+        var file = File_("a.bin", "picture\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "picture");
+        GitTurn("./drop-lfs.sh", () =>
+        {
+            Git("config", "--remove-section", "filter.fake");
+            File_(".gitattributes", "");
+            File.Delete(file);
+        });
+        Assert.Equal("picture\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void ACleanFileReplacedByAnOlderOneGoesBack()
+    {
+        if (!OperatingSystem.IsWindows()) return; // (nothing else tells that such a file changed)
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        var other = Path.GetFullPath(_data.Write("other.cs", "class Other;\n"));
+        File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddYears(-1));
+        Wait();
+        GitTurn("./copy.ps1", () => File.Copy(other, app, overwrite: true)); // (keeps the date, as Copy-Item does)
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+    }
+
+    [Fact]
+    public void ALinkToAFolderThatGitListsIsntDeletedByEveryCommand()
+    {
+        Repository("node_modules/\n"); // (which a link by that name isn't, to git)
+        File_("out/a.js", "x");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "out");
+        try
+        {
+            Directory.CreateSymbolicLink(_tools.Root["node_modules"], _tools.Root["out"]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the right to make links.
+        }
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("./build.sh"));
+        var app = File_("src/app.cs", "class Other;\n");
+        Assert.Equal(new FileChange(app, FileChangeKind.Modified), Assert.Single(_recorder.AfterShell(before, "run_shell_command")));
+    }
+
     private void DeleteFolder(string name)
     {
         var folder = new DirectoryInfo(_tools.Root[name]);
         foreach (var file in folder.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal; // (git's objects are read-only)
         folder.Delete(recursive: true);
+    }
+
+    [Fact]
+    public void AFileMovedFromWhereNobodyKeptItIsntDeleted()
+    {
+        Repository("/assets/local.env\n"); // ignored there, not where it goes
+        var logo = File_("assets/logo.txt", "logo\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "assets");
+        var env = File_("assets/local.env", "KEY=1\n");
+        Wait();
+        var recorder = new TurnRecorder(_store, "chat-1", "turn-2", Root, "Rename it");
+        var before = recorder.BeforeShell(Root, Line("./rename.sh"));
+        File_("made.txt", "made\n");
+        Directory.Move(_tools.Root["assets"], _tools.Root["public"]);
+        recorder.AfterShell(before, "run_shell_command");
+        Wait();
+        // (One the turn made itself may be moved about: it still goes.)
+        before = recorder.BeforeShell(Root, Line("./rename.sh"));
+        File.Move(_tools.Root["made.txt"], _tools.Root["public/made.txt"]);
+        recorder.AfterShell(before, "run_shell_command");
+        var turn = recorder.Finish()!;
+        Rewind(turn);
+        Assert.Equal("logo\n", File.ReadAllText(logo));
+        Assert.False(File.Exists(env));
+        Assert.Equal(["local.env"], Directory.EnumerateFiles(_tools.Root["public"]).Select(Path.GetFileName));
+        Assert.Equal(TurnRecorder.WasElsewhere, turn.Files.Single(f => f.Path == Path.GetFullPath(_tools.Root["public/local.env"])).Skipped);
+    }
+
+    // MARK: Links
+
+    /// <summary>.env is a link to a file several folders share. False on Windows without the right to make links.</summary>
+    private bool LinkedEnv(out string env, out string shared)
+    {
+        (env, shared) = (_tools.Root[".env"], File_("shared/real.env", "KEY=1\n"));
+        try
+        {
+            File.CreateSymbolicLink(env, Path.Combine("shared", "real.env"));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    [Theory]
+    [InlineData("echo KEY=2 > .env")]
+    [InlineData("rm .env")]
+    [InlineData("rm .env shared/real.env")]
+    [InlineData("mv .env other.env")]
+    public void ALinkStaysOneAndTheFileItLeadsToGoesBack(string command)
+    {
+        if (!LinkedEnv(out var env, out var shared)) return;
+        var turn = Turn(command, () =>
+        {
+            if (command.StartsWith("echo", StringComparison.Ordinal)) File.WriteAllText(env, "KEY=2\n");
+            else if (command.StartsWith("mv", StringComparison.Ordinal)) File.Move(env, _tools.Root["other.env"]);
+            else File.Delete(env);
+            if (command.EndsWith("real.env", StringComparison.Ordinal)) File.Delete(shared);
+        })!;
+        Rewind(turn);
+        Assert.Equal(Path.Combine("shared", "real.env"), new FileInfo(env).LinkTarget);
+        Assert.Null(new FileInfo(shared).LinkTarget);
+        Assert.Equal("KEY=1\n", File.ReadAllText(shared));
+        Assert.Equal([".env", "shared"], new DirectoryInfo(Root).EnumerateFileSystemInfos().Select(f => f.Name).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ALinkGitHasIsNeverPutBackAsAFileThatSaysWhereItLed()
+    {
+        if (!LinkedEnv(out var env, out _)) return;
+        Repository("");
+        Git("config", "core.symlinks", "true");
+        Git("rm", "-q", "--cached", ".env");
+        Git("add", ".env");
+        Git("commit", "-q", "--allow-empty", "-m", "link");
+        GitTurn("./tidy.sh", () =>
+        {
+            File.Delete(env);
+            File_("made.txt", "x");
+        });
+        Assert.False(File.Exists(env));
     }
 
     // MARK: Folders git won't be asked about
