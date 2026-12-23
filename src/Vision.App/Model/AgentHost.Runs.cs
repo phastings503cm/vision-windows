@@ -640,6 +640,8 @@ public sealed partial class AgentHost
             vm.Note($"📋 Added to this chat's tasks (#{position}) — the list is paused; Resume (Ctrl+Shift+Q) carries on.{carries}");
         else if (!IsQueueRunning(chatId) && next is { AsPrompt: false })
             vm.Note($"📋 Added to this chat's tasks (#{position}) — after “{next.Title}”, which waits for Start (Ctrl+Shift+Q).{carries}");
+        else if (vm.WorktreeSetup is WorktreeSetup.Failed)
+            vm.Note(ChatTaskRules.AfterFirstMessageNotice(position) + carries);
         else if (vm.Running || _runs.ContainsKey(chatId) || IsQueueRunning(chatId) || next?.Id != task.Id)
             vm.Note(ChatTaskRules.AddedNotice(position, startsNow: false) + carries);
         PumpChatTasks(chatId);

@@ -374,21 +374,32 @@ public sealed partial class AgentHost
     /// rather than run two things in one chat.</summary>
     private bool IsBusy(SessionVM vm) => vm.Running || _runs.ContainsKey(vm.Id);
 
+    /// <summary>The list may not start <paramref name="taskId"/> yet: the chat is busy, its first message still waits on its worktree
+    /// (AgentHost.AutoWorktree.cs), or what its last turn finished is still to be merged (AgentHost.AutoMerge.cs).</summary>
+    private bool ListWaits(SessionVM vm, string taskId) => IsBusy(vm) || FirstMessageWaits(vm, taskId) || MergePending(vm);
+
     /// <summary>Wait for the chat to be free, then run one prompt task (see <see cref="WorkPromptAsync"/>).</summary>
     private async Task<(WorkOutcome, string?)> WorkPromptTaskAsync(string chatId, string taskId, ChatQueueRun run)
     {
         if (Session(chatId) is not { } vm) return (WorkOutcome.Stopped, null);
         // A long chat that was let go is read off the UI thread first (while its list runs it isn't let go again).
         await HydrateAwaitedAsync(vm);
-        // Free means: no turn, no permission question waiting, no background agent still working, and the chat's own model server
-        // not switching models (another box switching holds nothing back; this chat's box switching would refuse the prompt).
-        while (IsBusy(vm) || vm.PendingGates.Count > 0 || vm.RunningBackgroundJobs.Count > 0 || ChatServerSwitching(vm))
+        // Free means: no turn, no first message still waiting on its worktree, no finished work still to be merged, no permission
+        // question waiting, no background agent still working, and the chat's own model server not switching models (another box
+        // switching holds nothing back; this chat's box switching would refuse the prompt).
+        while (ListWaits(vm, taskId) || vm.PendingGates.Count > 0 || vm.RunningBackgroundJobs.Count > 0 || ChatServerSwitching(vm))
         {
             if (!QueueActive(chatId, run) || !Sessions.Contains(vm) || _chatTasksPaused.ContainsKey(chatId)) return (WorkOutcome.Stopped, null);
             await Task.Delay(QueueBusyPoll);
         }
         if (!QueueActive(chatId, run) || !Sessions.Contains(vm) || _chatTasksPaused.ContainsKey(chatId)) return (WorkOutcome.Stopped, null);
         if (Queue.Find(taskId) is not { Status: QueueTaskStatus.Queued } task) return (WorkOutcome.Finished, null);
+        // The task's own message, still waiting above the composer from the try before: this one takes its place.
+        if (vm.WorktreeSetup is not null)
+        {
+            vm.WorktreeSetup = null;
+            ForgetWaitingSend(chatId);
+        }
         Hydrate(vm);
         return await WorkPromptAsync(vm, task, run);
     }
@@ -399,8 +410,9 @@ public sealed partial class AgentHost
         if (Session(chatId) is not { } vm) return WorkOutcome.Stopped;
         // A long chat that was let go is read off the UI thread first (while its list runs it isn't let go again).
         await HydrateAwaitedAsync(vm);
-        // The user may be mid-turn in the chat: their turn finishes first.
-        while (IsBusy(vm))
+        // The user may be mid-turn in the chat, or have a first message waiting on its worktree: theirs goes first. So does the merge
+        // of what the last turn finished.
+        while (ListWaits(vm, taskId))
         {
             if (!QueueActive(chatId, run) || !Sessions.Contains(vm)) return WorkOutcome.Stopped;
             await Task.Delay(QueueBusyPoll);
@@ -967,6 +979,8 @@ public sealed partial class AgentHost
         Log.RecordItem(sessionId, "notice", text);
         // A Stop never wakes the chat back up.
         if (job.Status != BackgroundAgentStatus.Stopped) ContinueAfterBackgroundAgents(vm);
+        // The last of them is done, however it ended, and the chat doesn't carry on by itself: a merge that waited comes now.
+        MergeWhenReady(sessionId);
     }
 
     /// <summary>An idle chat whose background agents have all finished picks the work back up by

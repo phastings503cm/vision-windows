@@ -1970,7 +1970,8 @@ of the branch your checkout is on — then the chat moves in and the message run
 checkout don't stop it. A chat that already began in your checkout stays there; Chat-mode conversations, Agent threads
 and chats without a project never get a worktree. **Ctrl+.** while it is being made puts the message back in the box.
 If git can't make it (a detached HEAD, a repository with no commits), the message waits with the reason and **Send in
-My Checkout**, **Try Again** or **Edit Message** — nothing runs anywhere you didn't choose.
+My Checkout**, **Try Again** or **Edit Message** — nothing runs anywhere you didn't choose, and what you put on the
+chat's task list runs after it, never in its place.
 
 **File › New Chat in a Worktree…** makes one up front instead, named after a title you give it, on a `dsh/<name>`
 branch, so the two kinds are easy to tell apart in `git branch`.
@@ -1978,8 +1979,11 @@ branch, so the two kinds are easy to tell apart in `git branch`.
 **The worktree bar** above a worktree chat's composer shows the branch, what the worktree holds (*· 2 commits, 1
 uncommitted*, *· no changes yet*, *· the folder is gone*), an **Auto-merge** checkbox, and **Merge Back…** while there
 is work to merge (otherwise **Finish…**). In the sidebar worktree chats carry a ⎇ mark and file under their
-repository; opening one moves the open project, file tree, editor and terminal into its worktree. They reopen as
-worktree chats after a restart.
+repository; opening one moves the open project, file tree, editor and terminal into its worktree. They follow a new
+chat into the worktree its first message makes too, and a new chat started from a worktree chat back to the repository
+— unless a terminal is open or a file has unsaved changes: then they stay where they are, a line above the box says
+which folder they show, and its **Show This Chat's Files** moves them, asking first. Worktree chats reopen as worktree
+chats after a restart.
 
 **Finishing.** The bar's button, **Merge or Discard Worktree…** on the chat's right-click menu, or **Session › Merge
 This Chat's Worktree…** / **Discard This Chat's Worktree…** offer: **Merge into <base>** (uncommitted changes are
@@ -1993,13 +1997,16 @@ merge commit when it has — and the chat says what happened (*🔀 Auto-merge: 
 “vision/fix-login-bug” (2 commits). Nothing was pushed.*). Untracked files don't hold it up; uncommitted edits to
 tracked files wait until they're committed; a conflict is aborted and reported, leaving the base branch unchanged. It
 never forces and never pushes, and stopped, failed or blocked turns, a turn paused at the turn cap or stopped short, a
-turn stopped for repeating itself and one whose checks failed don't merge. Merges into a checkout run one at a time.
+turn stopped for repeating itself and a turn or goal whose checks failed don't merge. While the chat's background agents
+still work, the merge waits for them and the chat says so; what is on its task list starts after the merge. Merges into a
+checkout run one at a time.
 The agent is told that Vision merges for it, so it commits its work and leaves merging and pushing alone. A new
 worktree chat's Auto-merge starts as its project's switch has it: the **Auto-merge** checkbox on Code mode's project
-status bar. For chats that aren't in a worktree, that project switch tells the agent to finish code work by merging it
-— turning on auto-merge for a pull request it opens, or merging its local branch once the tests pass — with pushing
-and merging still asking your permission like any outward action. On a worktree chat the status bar's checkbox shows
-and changes the chat's own Auto-merge.
+status bar, kept for the whole repository also when the open project is a folder inside it. For chats that aren't in a
+worktree, that project switch tells the agent to finish code work by merging it — turning on auto-merge for a pull
+request it opens, or merging its local branch once the tests pass — with pushing and merging still asking your
+permission like any outward action. On a worktree chat the status bar's checkbox shows and changes the chat's own
+Auto-merge.
 
 **Archiving a worktree chat** (**Settings › General › Git › Clean up a worktree when its chat is archived**, on by
 default) removes its worktree and branch with it — but only when they hold nothing unmerged and no files `.gitignore`

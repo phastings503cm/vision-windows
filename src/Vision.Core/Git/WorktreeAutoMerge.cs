@@ -70,6 +70,27 @@ public static class WorktreeAutoMerge
         "After every turn or goal that finishes, merge this branch's commits into {0} — fast-forward when possible, otherwise a " +
         "merge commit. Conflicts are aborted and reported; nothing is forced or pushed.";
 
+    /// <summary>What the chat says when a turn finished while its background agents still work.</summary>
+    public const string WaitsForBackgroundAgents = "🔀 Auto-merge waits until this chat's background agents are done.";
+
+    /// <summary>What the chat says when Stop came while its merge was waiting.</summary>
+    public const string StoppedWhileWaiting =
+        "🔀 Auto-merge didn't run: the chat was stopped while it waited. The next finished turn merges what is committed.";
+
+    /// <summary>What the chat says when it carried on by itself and its reply reports an error.</summary>
+    public const string ReplyReportsAnError =
+        "🔀 Auto-merge didn't run: the reply reports an error. The next finished turn merges what is committed.";
+
+    /// <summary>Whether a turn or goal that ended this way is merged: it finished by itself (not stopped, blocked, paused at the turn
+    /// cap, going in circles or stopped short) and no check of it failed. A goal accepted with a check still failing isn't.</summary>
+    /// <param name="uncheckedReply">The closing words of a turn nothing checked (the chat carrying on after its background agents),
+    /// checked here as a prompt's are; null for any other turn.</param>
+    public static bool MergesAfter(bool finished, PromptOutcome outcome, string? uncheckedReply = null) =>
+        finished && outcome == PromptOutcome.Completed && !ReportsAnError(uncheckedReply);
+
+    /// <summary>The closing words of a turn nothing checked report an error.</summary>
+    public static bool ReportsAnError(string? uncheckedReply) => uncheckedReply is not null && TurnValidation.ReportedError(uncheckedReply) is not null;
+
     public static string HelpFor(WorktreeRef reference) => string.Format(System.Globalization.CultureInfo.InvariantCulture, Help, reference.BaseBranch);
 
     /// <summary>What a worktree chat with Auto-merge on is told in its system prompt (in place of the project's Auto-merge

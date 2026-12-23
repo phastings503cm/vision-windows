@@ -691,7 +691,7 @@ public sealed partial class AgentHost : ObservableObject
 
     /// <summary>The chat's project has Auto-merge on (a chat without a project never does). A worktree chat has a switch of its
     /// own instead, and the app merges for it (AgentHost.AutoMerge.cs).</summary>
-    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && WorktreeFor(vm.Id) is null && Config.AutoMerges(project);
+    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && WorktreeFor(vm.Id) is null && AutoMergesFolder(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -922,6 +922,8 @@ public sealed partial class AgentHost : ObservableObject
             cts.Dispose();
             // The run is over, so is its use of the machine (the glow lingers a moment) — unless the chat has a newer run by now.
             if (!_runs.ContainsKey(sessionId)) Vision.Windows.MachineControl.Activity.EndRun(sessionId);
+            // What the chat's last finished turn left to merge, now that nothing runs (AgentHost.AutoMerge.cs).
+            MergeWhenReady(sessionId);
         }
         // A background agent that finished while this run was still going had nobody to report to (its event was ignored
         // because the chat was busy): now that the chat is idle, hand it over. Not after a Stop (which never wakes the chat
@@ -1255,6 +1257,8 @@ public sealed partial class AgentHost : ObservableObject
         // What the turn has to do with the plan the last turn worked on. Anything else the user asks is new work, and a list left over
         // from before is none of its business, unless the agent takes it up again (AgentHost.Plan.cs).
         var takesPicture = _shotRuns.ContainsKey(sessionId);
+        // Work still waiting to be merged goes with this turn: how it ends decides. (Taking a picture of it changes nothing.)
+        if (!takesPicture) _mergesDue.Remove(sessionId);
         var planWasCurrent = vm.PlanIsCurrent;
         var planPart = PlanPartFor(vm, text, goal is not null, resumingGoal, automatic);
         vm.BeginPlan(planPart);
@@ -1284,6 +1288,8 @@ public sealed partial class AgentHost : ObservableObject
             await TakeCheckpointStockAsync(vm);
             if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         }
+        // The closing words of a turn that nothing below checks (the chat carrying on by itself), for Auto-merge.
+        string? uncheckedReply = null;
         try
         {
             if (goal is not null)
@@ -1299,9 +1305,11 @@ public sealed partial class AgentHost : ObservableObject
             }
             else
             {
-                cutShort = CutShort(await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null,
-                                                    planPart: planPart, automatic: automatic));
+                var result = await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null,
+                                             planPart: planPart, automatic: automatic);
                 await TakeStockAsync();
+                cutShort = CutShort(result);
+                if (automatic) uncheckedReply = result.LastReplyText;
                 finished = cutShort is null;
                 // A turn that changed something to see, and showed no picture of it, offers one (a goal does this where it finishes, and
                 // the run that takes the picture has its own end: AgentHost.GoalScreenshot.cs).
@@ -1332,7 +1340,12 @@ public sealed partial class AgentHost : ObservableObject
             // A worktree chat with Auto-merge on merges what the turn committed (AgentHost.AutoMerge.cs).
             // (Not after a Stop, also when only the picture was missing; and taking that picture later doesn't make up for a Stop, nor
             // for a check that failed.)
-            if (FinishedForAutoMerge(finished, goal, outcome) && !takesPicture && !ct.IsCancellationRequested) AutoMergeAfterTurn(vm);
+            if (!takesPicture && !ct.IsCancellationRequested)
+            {
+                if (WorktreeAutoMerge.MergesAfter(finished, outcome, uncheckedReply)) AutoMergeAfterTurn(vm);
+                else if (finished && WorktreeAutoMerge.ReportsAnError(uncheckedReply) && WorktreeFor(sessionId) is { AutoMerge: true })
+                    RecordWorktreeNote(vm, WorktreeAutoMerge.ReplyReportsAnError);
+            }
         }
         catch (Exception) when (!IsCurrentRun(vm, generation))
         {
@@ -1475,6 +1488,7 @@ public sealed partial class AgentHost : ObservableObject
         // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
         // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
         await GitSyncBeforeTurnAsync(vm, displayText, ct);
+        await KnowAutoMergeProjectAsync(vm);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         // What this turn runs on, for its timeline row and the activity menu.
@@ -2103,6 +2117,7 @@ public sealed partial class AgentHost : ObservableObject
         if (pauseTasks && Queue.Tasks.Any(t => t.SessionId == id && t.AsPrompt && t.Status == QueueTaskStatus.Queued))
             _chatTasksPaused.TryAdd(id, ChatTaskRules.PauseReason(PromptOutcome.Stopped));
         _stoppedChats.Add(id);
+        DropDueMerge(id);
         if (Session(id) is { } vm && vm.Running)
         {
             // When Stop was first pressed: Force Stop is offered a while after (AgentHost.RunControl.cs).

@@ -34,6 +34,9 @@ public sealed partial class AgentHost
         // AgentHost.TurnCap.cs).
         ForgetGoalScreenshotState(id);
         ForgetLongRunState(id);
+        // Work still to be merged stays on its branch (AgentHost.AutoMerge.cs).
+        _mergesDue.Remove(id);
+        _merging.Remove(id);
     }
 
     /// <summary>A chat that still exists (not deleted meanwhile).</summary>

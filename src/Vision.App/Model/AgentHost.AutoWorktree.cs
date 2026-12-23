@@ -153,6 +153,35 @@ public sealed partial class AgentHost
         }
     }
 
+    /// <summary>The chat's first message still waits on its worktree — being made, or failed and waiting for the user's choice — so
+    /// nothing on the chat's task list runs in front of it or takes its place. The task that sent it may run again
+    /// (<paramref name="taskId"/>): that is its next try.</summary>
+    private static bool FirstMessageWaits(SessionVM vm, string? taskId = null) => vm.WorktreeSetup switch
+    {
+        null => false,
+        WorktreeSetup.Failed { Pending.TaskId: { } sentBy } => sentBy != taskId,
+        _ => true,
+    };
+
+    /// <summary>The first message went back to the box instead of running. What the chat has queued was to come after it, so its
+    /// list waits until the user carries on with it.</summary>
+    private void HoldTasksForFirstMessage(SessionVM vm)
+    {
+        if (Queue.NextTaskFor(vm.Id) is not { } next) return;
+        // (A list that is working the very task this message came from ends with that task.)
+        var waiting = IsQueueRunning(vm.Id) && QueueActiveTask(vm.Id) is null;
+        if (waiting) StopQueue(vm.Id);
+        if (next.AsPrompt)
+        {
+            _chatTasksPaused.TryAdd(vm.Id, ChatTaskRules.PausedForFirstMessage);
+            QueueStateChanged();
+        }
+        else if (waiting)
+        {
+            ChatNote(vm, "Task list paused — your first message went back to the box. Press Start to continue.");
+        }
+    }
+
     /// <summary>Make the chat's worktree in the background ("Creating worktree…" above the composer), move the chat into it, then
     /// run the message there. When git can't make one the message waits, with the reason, for the user to send it in the main
     /// checkout, try again, or take it back to edit: it never runs anywhere unasked. Stop while git works gives the message back.</summary>
@@ -184,7 +213,7 @@ public sealed partial class AgentHost
                 // Vision is quitting: the chat reopens in its worktree, and the message — still kept on disk — goes back in its box
                 // at the next launch (forgetting it now could race the quit and lose it).
                 Log.SetCwd(sessionId, reference.WorktreePath);
-                Log.SetWorktree(sessionId, Config.AutoMerges(reference.RepoPath) ? reference with { AutoMerge = true } : reference);
+                Log.SetWorktree(sessionId, WithProjectAutoMerge(reference, project));
                 return;
             }
             vm.WorktreeSetup = null;
@@ -219,10 +248,10 @@ public sealed partial class AgentHost
     }
 
     /// <summary>The chat now works in <paramref name="reference"/>: its folder, the stored record, and an engine made afresh for the
-    /// new folder. Its Auto-merge starts as its repository's switch (Code mode's project status bar) has it.</summary>
+    /// new folder. Its Auto-merge starts as its project's switch (Code mode's project status bar) has it.</summary>
     private void AttachWorktree(SessionVM vm, WorktreeRef reference)
     {
-        if (Config.AutoMerges(reference.RepoPath)) reference = reference with { AutoMerge = true };
+        reference = WithProjectAutoMerge(reference, vm.WorkspacePath);
         vm.Cwd = reference.WorktreePath;
         Log.SetCwd(vm.Id, reference.WorktreePath);
         SetChatWorktree(vm, reference);
@@ -244,6 +273,8 @@ public sealed partial class AgentHost
             ForgetWaitingSend(vm.Id);
             return;
         }
+        if (_pendingPromptSource.TryGetValue(vm.Id, out var source) && source.Source == PromptSource.Task)
+            pending = pending with { TaskId = source.TaskId };
         vm.WorktreeSetup = new WorktreeSetup.Failed(reason, pending);
         if (SelectedId != vm.Id)
             Banner = $"“{vm.Title}” hasn't started: couldn't create its worktree. {reason} Open the chat to send it in your checkout, try again, or edit it.";
@@ -257,6 +288,7 @@ public sealed partial class AgentHost
         SettleWorktreeTask(vm, pending, PromptOutcome.Stopped, "Stopped before it finished.");
         if (IsAutomationChat(vm.Id)) EndAutomationRun(vm, "stopped", "Stopped.");
         ReturnToBox(vm, pending.Draft, pending.Attachments);
+        HoldTasksForFirstMessage(vm);
     }
 
     /// <summary>A task from the chat's list sent this first message and it never ran: its row in the Prompts timeline says how it
@@ -287,18 +319,19 @@ public sealed partial class AgentHost
     }
 
     /// <summary>Edit Message: the waiting message goes back to the composer — its words, its linked files and folders, and its
-    /// pictures and files — once.</summary>
+    /// pictures and files — once. What the chat has queued behind it keeps waiting.</summary>
     public void CancelWorktreeSend(SessionVM vm)
     {
         if (vm.WorktreeSetup is not WorktreeSetup.Failed failed) return;
         vm.WorktreeSetup = null;
         ForgetWaitingSend(vm.Id);
         ReturnToBox(vm, failed.Pending.Draft, failed.Pending.Attachments);
+        HoldTasksForFirstMessage(vm);
     }
 
     /// <summary>A line in the chat's transcript and its log. A chat whose timeline isn't in memory shows it from its log when it is
     /// opened (adding it here as well would keep the rest of its history from loading).</summary>
-    private void RecordWorktreeNote(SessionVM vm, string text, bool error = false)
+    internal void RecordWorktreeNote(SessionVM vm, string text, bool error = false)
     {
         if (vm.Entries.Count > 0 || SelectedId == vm.Id) vm.Note(text, error ? MessageRole.Error : MessageRole.Notice);
         Log.RecordItem(vm.Id, error ? "error" : "notice", text, isError: error);
@@ -395,8 +428,15 @@ public sealed partial class AgentHost
                     ReturnToBox(vm, text, attachments);
                     // Said in the chat, which is then a used one: it stays, with its message, rather than going as an empty chat does.
                     // (Not shown in a timeline that hasn't been read yet: it comes from the log when the chat is opened.)
-                    if (vm.Loaded) vm.Note(WaitingSendNotice);
-                    Log.RecordItem(vm.Id, "notice", WaitingSendNotice);
+                    var notice = WaitingSendNotice;
+                    // A task list that was running behind it would start again by itself now, in front of it: it waits for Start.
+                    if (Config.QueueResumeChats.Contains(id))
+                    {
+                        Config.SetQueueResume(id, false);
+                        notice += " This chat's task list waits for it: press Start to carry on once it has run.";
+                    }
+                    if (vm.Loaded) vm.Note(notice);
+                    Log.RecordItem(vm.Id, "notice", notice);
                     if (queued.Count > 0) store.RemoveQueued(queued);
                 }
                 File.Delete(file);

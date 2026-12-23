@@ -30,6 +30,14 @@ public sealed class RunActivityTests
     }
 
     [Fact]
+    public void WhatIsQueuedBehindAWaitingFirstMessageSaysSo()
+    {
+        Assert.Equal("Paused — your first message went back to the box. Send it, then resume.", ChatTaskRules.PausedForFirstMessage);
+        Assert.Equal("📋 Added to this chat's tasks (#2) — it runs after your first message, which is still waiting above the box.",
+            ChatTaskRules.AfterFirstMessageNotice(2));
+    }
+
+    [Fact]
     public void ATasksTitleIsItsPromptsFirstLine()
     {
         Assert.Equal("Fix the parser", ChatTaskRules.TitleFor("\n  Fix the parser  \nand the tests"));

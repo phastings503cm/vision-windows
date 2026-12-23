@@ -101,6 +101,21 @@ public sealed class WorktreeAutoMergeTests : IDisposable
         Assert.StartsWith("🔀 Auto-merge didn't run: ", new WorktreeAutoMergeResult.Refused(dirty.Why).Notice(reference));
     }
 
+    [Theory]
+    [InlineData(true, PromptOutcome.Completed, null, true)]
+    [InlineData(true, PromptOutcome.Issues, null, false)] // a check failed, also when a goal was accepted with it
+    [InlineData(true, PromptOutcome.NeedsYou, null, false)]
+    [InlineData(true, PromptOutcome.Failed, null, false)]
+    [InlineData(true, PromptOutcome.Stopped, null, false)]
+    [InlineData(false, PromptOutcome.Completed, null, false)] // paused at the turn cap, going in circles, stopped short
+    [InlineData(true, PromptOutcome.Completed, "All in: the tests pass.", true)] // the chat carried on by itself
+    [InlineData(true, PromptOutcome.Completed, "", true)]
+    [InlineData(true, PromptOutcome.Completed, "I looked.\nError: 3 tests still fail", false)]
+    [InlineData(true, PromptOutcome.Completed, "- Build FAILED", false)]
+    [InlineData(true, PromptOutcome.Completed, "It used to print this:\n```\nError: no config\n```\nNot any more.", true)]
+    public void OnlyWorkThatFinishedWithoutAFailureMerges(bool finished, PromptOutcome outcome, string? uncheckedReply, bool merges) =>
+        Assert.Equal(merges, WorktreeAutoMerge.MergesAfter(finished, outcome, uncheckedReply));
+
     [Fact]
     public void TheNoticesSayWhatHappened()
     {
