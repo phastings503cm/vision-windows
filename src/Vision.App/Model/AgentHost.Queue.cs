@@ -702,7 +702,8 @@ public sealed partial class AgentHost
                 {
                     // The first round looks up notes about the goal (or the user's answer); later ones don't.
                     var result = await TurnAsync(vm, generation, modelText, displayText, kickedOff ? [] : attachments ?? [], ct,
-                        kickedOff ? null : reply ?? goal, circles);
+                        kickedOff ? null : reply ?? goal, circles,
+                        planPart: kickedOff || resuming ? SessionVM.PlanPart.CarriesOn : SessionVM.PlanPart.SetsAside);
                     circles = result.HitIterationLimit ? result.Circles : null;
                     if (auto && _queueSessions.TryGetValue(vm.Id, out var taskId))
                         Queue.RecordRound(taskId, round, result.Usage?.PromptTokens ?? 0, result.Usage?.CompletionTokens ?? 0);

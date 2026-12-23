@@ -1,3 +1,4 @@
+using System.IO;
 using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -15,41 +16,62 @@ namespace Vision.App.Model;
 // (AttachmentStore images\<hash>\<name>), so the popup shows the real thing and the chat still has them after a relaunch. A click
 // on one opens it as large as the picture and the screen allow (ImageViewerWindow). Vision for macOS: WorkShots, WorkShotsCard.
 
-/// <summary>The offer above the prompt box after a goal that finished with something to look at. Gone when the user answers it or
-/// asks the chat for something else; it stays while the chat only carries on by itself. Not kept across launches.</summary>
-public sealed record ScreenshotOffer(string Goal, VisualWork.Reason Reason)
+/// <summary>The offer above the prompt box after a goal or a turn that left something to look at and no picture of it. Gone when the
+/// user answers it or asks the chat for something else; it stays while the chat only carries on by itself. Not kept across launches.
+/// <paramref name="Goal"/>: what was asked for, the goal or the message; <paramref name="Moves"/>: it has to be seen moving, so the
+/// offer is a video (Vision for macOS 0.26).</summary>
+public sealed record ScreenshotOffer(string Goal, VisualWork.Reason Reason, bool Moves = false)
 {
-    /// <summary>Why there is something to see, as one line ("This goal changed index.html.").</summary>
+    /// <summary>Why there is something to see, as one line ("The agent changed index.html.").</summary>
     public string Line => Reason.Line;
+
+    /// <summary>What its button says.</summary>
+    public string Button => Moves ? "Record Video" : "Take Screenshot";
+
+    /// <summary>What the button does, when hovered.</summary>
+    public string ButtonHelp => Moves
+        ? "The agent opens the work, records a few seconds of it and shows the video here. Some frames of it go to the chat's model."
+        : "The agent opens the work, takes a picture of it and shows it here. The picture goes to the chat's model.";
 }
 
 /// <summary>One picture of finished work: its name, and where it is kept, relative to the chat's folder
-/// (<see cref="AttachmentStore.ImagesFolder"/>/&lt;hash&gt;/&lt;name&gt;, forward slashes).</summary>
+/// (<see cref="AttachmentStore.ImagesFolder"/>/&lt;hash&gt;/&lt;name&gt;, or clips/&lt;file&gt; for a clip, forward slashes).</summary>
 public sealed record ShotPicture(string Name, string Path)
 {
-    /// <summary>"image" (the only kind so far; a later kind, such as a clip, is shown only by a build that knows it).</summary>
+    /// <summary>"image", or "clip" for a video (Vision for macOS 0.26); a kind a build doesn't know isn't shown by it.</summary>
     [JsonPropertyName("kind")]
     public string Kind { get; init; } = "image";
+
+    public const string ClipKind = "clip";
+
+    public bool IsClip => Kind == ClipKind;
 }
 
-/// <summary>Pictures of a goal's finished work, taken when the user asked to see it (see <see cref="GoalScreenshot"/>). Kept on a
-/// "shots" row of the chat's log: the goal is the row's text, the pictures its output (as JSON).</summary>
+/// <summary>Pictures of the work: how it looked after a turn or a round of a goal, or when the user asked to see it (see
+/// <see cref="GoalScreenshot"/>). Kept on a "shots" row of the chat's log: the goal (or message) is the row's text, what they are of its
+/// summary, the pictures its output (as JSON). A clip is one of them (<see cref="ShotPicture.IsClip"/>).</summary>
 public sealed record WorkShots(string Goal, IReadOnlyList<ShotPicture> Pictures)
 {
+    /// <summary>What they are of: a page's address, a window, a file. (Null on cards from before 0.26.)</summary>
+    public string? Subject { get; init; }
+
+    /// <summary>What they are of, for the end of "Screenshot of …".</summary>
+    public string What => Subject ?? "the finished work";
+
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     /// <summary>The pictures as they are kept in the chat's log.</summary>
     public string Stored => JsonSerializer.Serialize(Pictures, Json);
 
     /// <summary>Read back from a log row; null when it holds no pictures this build can show.</summary>
-    public static WorkShots? FromStored(string? goal, string? stored)
+    public static WorkShots? FromStored(string? goal, string? stored, string? subject = null)
     {
         if (string.IsNullOrWhiteSpace(stored)) return null;
         try
         {
             var pictures = (JsonSerializer.Deserialize<List<ShotPicture>>(stored, Json) ?? [])
-                .Where(p => p.Kind == "image" && p.Path.Length > 0).ToList();
-            return pictures.Count == 0 ? null : new WorkShots(goal ?? "", pictures);
+                .Where(p => p.Kind is "image" or ShotPicture.ClipKind && p.Path.Length > 0).ToList();
+            return pictures.Count == 0 ? null : new WorkShots(goal ?? "", pictures) { Subject = string.IsNullOrWhiteSpace(subject) ? null : subject };
         }
         catch (JsonException)
         {
@@ -70,7 +92,7 @@ public sealed partial class ShotsEntryVM : ChatEntryVM
         foreach (var picture in shots.Pictures)
         {
             index++;
-            Pictures.Add(new ShotThumbnailVM(one ? "Finished work" : $"Finished work {index}", resolve(picture.Path), one ? 300 : 200));
+            Pictures.Add(new ShotThumbnailVM(one ? "Finished work" : $"Finished work {index}", resolve(picture.Path), one ? 300 : 200) { IsClip = picture.IsClip });
         }
     }
 
@@ -79,8 +101,28 @@ public sealed partial class ShotsEntryVM : ChatEntryVM
     /// <summary>The goal they show the result of (the card's tooltip).</summary>
     public string Goal => Shots.Goal;
 
-    /// <summary>"Screenshot of the finished work", or "Screenshots …" for several.</summary>
-    public string Title => Shots.Pictures.Count == 1 ? "Screenshot of the finished work" : "Screenshots of the finished work";
+    private int Clips => Shots.Pictures.Count(p => p.IsClip);
+
+    /// <summary>What the card holds: "Screenshot of localhost:3000", "Videos of …", "Screenshots and video of …".</summary>
+    public string Title => TitleFor(Shots.Pictures.Count - Clips, Clips, Shots.What);
+
+    public static string TitleFor(int pictures, int clips, string what)
+    {
+        var parts = new List<string>();
+        if (pictures > 0) parts.Add(pictures == 1 ? "Screenshot" : "Screenshots");
+        if (clips > 0)
+        {
+            var word = clips == 1 ? "video" : "videos";
+            parts.Add(parts.Count == 0 ? char.ToUpperInvariant(word[0]) + word[1..] : word);
+        }
+        return string.Join(" and ", parts) + " of " + what;
+    }
+
+    /// <summary>What a click does.</summary>
+    public string Hint => Clips == 0 ? "Click to enlarge" : Clips == Shots.Pictures.Count ? "Click to play" : "Click to enlarge or play";
+
+    /// <summary>A camera, or a film when the card holds only clips.</summary>
+    public string Glyph => Clips > 0 && Clips == Shots.Pictures.Count ? Infrastructure.Icons.Video : Infrastructure.Icons.Camera;
 
     public ObservableCollection<ShotThumbnailVM> Pictures { get; } = [];
 }
@@ -101,7 +143,19 @@ public sealed partial class ShotThumbnailVM(string name, string? path, double he
     [ObservableProperty] private bool _missing;
 
     public bool HasThumbnail => Thumbnail is not null;
-    public string MissingText => "This picture is no longer on this PC.";
+    public string MissingText => IsClip ? "This video is no longer on this PC." : "This picture is no longer on this PC.";
+
+    /// <summary>A video (record_video): its first frame shows, with a play mark and its length, and a click plays it.</summary>
+    public bool IsClip { get; init; }
+
+    /// <summary>"4.5 s", once the clip was read.</summary>
+    [ObservableProperty] private string _length = "";
+
+    /// <summary>A GIF: it plays in the popup.</summary>
+    [ObservableProperty] private bool _plays;
+
+    /// <summary>"Click to play, right-click to save" for a clip.</summary>
+    public string ClickHelp => IsClip ? "Click to play, right-click to save" : "Click to enlarge, right-click to copy or save";
 
     private bool _loading;
 
@@ -116,9 +170,31 @@ public sealed partial class ShotThumbnailVM(string name, string? path, double he
             Missing = true;
             return;
         }
+        if (IsClip)
+        {
+            // The first frame and the length, read off the UI thread (Media Foundation's reader: Vision.Windows.ClipReader).
+            var edge = (int)(Height * 2 * 2);
+            var path = Path;
+            var poster = await Task.Run(() =>
+            {
+                try
+                {
+                    return Vision.Windows.ClipReader.Poster(path, edge) is { } read ? (Image: Vision.Windows.ClipReader.Bitmap(read.Frame), read.Info.Length) : default;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or IOException)
+                {
+                    return default;
+                }
+            });
+            Thumbnail = poster.Image;
+            Length = poster.Length ?? "";
+            Missing = poster.Image is null;
+            return;
+        }
         var image = await ImageThumbnails.LoadAsync(Path, (int)(Height * 2 * 2));
         Thumbnail = image;
         Missing = image is null;
+        Plays = image is not null && await Task.Run(() => ClipFiles.IsAnimatedGif(Path));
     }
 }
 
@@ -128,7 +204,7 @@ public sealed partial class SessionVM
     /// (see <see cref="AgentHost.OfferGoalScreenshot"/>).</summary>
     [ObservableProperty] private ScreenshotOffer? _screenshotOffer;
 
-    /// <summary>Show the pictures of a goal's finished work.</summary>
+    /// <summary>Show pictures of the work.</summary>
     public ShotsEntryVM AppendShots(WorkShots shots, Func<string, string?> resolve)
     {
         var entry = new ShotsEntryVM(shots, resolve);

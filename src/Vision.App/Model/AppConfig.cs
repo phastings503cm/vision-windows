@@ -718,6 +718,8 @@ public sealed partial class AppConfig : ObservableObject
         public int? TurnStepCap { get; set; }
         /// <summary>Settings › General › Offer a screenshot when a goal is done; only a "no" is written.</summary>
         public bool? OffersGoalScreenshots { get; set; }
+        /// <summary>Settings › General › Show the work after each iteration (AppConfig.ShowWork.cs); absent while it is Automatically.</summary>
+        public string? WorkPictures { get; set; }
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
         public int? PicturesPerRequest { get; set; }
@@ -815,6 +817,7 @@ public sealed partial class AppConfig : ObservableObject
             ValidationRetryCap = stored?.ValidationRetryCap is > 0 and var cap ? cap : null;
             TurnStepCap = ClampTurnStepCap(stored?.TurnStepCap);
             OffersGoalScreenshots = stored?.OffersGoalScreenshots ?? true;
+            WorkPictures = StoredWorkPictures(stored?.WorkPictures, OffersGoalScreenshots);
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
@@ -1020,6 +1023,7 @@ public sealed partial class AppConfig : ObservableObject
             ValidationRetryCap = ValidationRetryCap,
             TurnStepCap = TurnStepCap,
             OffersGoalScreenshots = OffersGoalScreenshots ? null : false,
+            WorkPictures = WorkPicturesToStore,
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
             Voice = WriteVoice(),

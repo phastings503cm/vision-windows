@@ -17,18 +17,17 @@ namespace Vision.App.Model;
 
 public sealed partial class AgentHost
 {
-    /// <summary>A run that is taking a picture of a finished goal: what it has captured so far.</summary>
-    private sealed class ShotRun(int generation, bool lent)
+    /// <summary>A run that is taking the picture the user asked for: what it has captured so far (AgentHost.WorkPictures.cs).</summary>
+    private sealed class ShotRun(int generation, bool lent) : CapturingRun(generation)
     {
-        /// <summary>The run's own token (<see cref="SessionVM.RunGeneration"/>): captures of any other run aren't its.</summary>
-        public int Generation { get; } = generation;
         /// <summary>Screen access was lent to the chat for this run.</summary>
         public bool Lent { get; } = lent;
-        public List<GoalScreenshot.Capture> Captures { get; set; } = [];
+        public DateTimeOffset Start { get; } = DateTimeOffset.UtcNow;
     }
 
-    /// <summary>A goal the model called finished, for when what it left to look at comes later.</summary>
-    private sealed record FinishedGoal(string Goal, DateTimeOffset Start, int Generation);
+    /// <summary>A goal the model called finished, or a turn that ended (<paramref name="IsGoal"/> false), for when what it left to look
+    /// at comes later.</summary>
+    private sealed record FinishedGoal(string Goal, DateTimeOffset Start, int Generation, bool IsGoal = true);
 
     /// <summary>The runs taking a picture of a finished goal, by chat.</summary>
     private readonly Dictionary<string, ShotRun> _shotRuns = new(StringComparer.Ordinal);
@@ -49,7 +48,7 @@ public sealed partial class AgentHost
     public GoalScreenshot.Means CaptureMeans(SessionVM vm)
     {
         if (ClaudeCodeRoutes.IsClaudeCode(ChatRoute(vm))) return GoalScreenshot.Means.None;
-        return new GoalScreenshot.Means(Screen: Config.ComputerToolsEnabled, Browser: BrowserOn, Device: false);
+        return new GoalScreenshot.Means(screen: Config.ComputerToolsEnabled, browser: BrowserOn, device: false);
     }
 
     // MARK: Who asked for the last run
@@ -80,10 +79,12 @@ public sealed partial class AgentHost
 
     /// <summary>A goal finished: offer a picture of the result when there is something to look at. What it changed is read from
     /// disk off the UI thread, and the offer is dropped if the user has asked the chat for something else by then. (The chat
-    /// carrying on by itself, with what its background agents found, is no reason to drop it.)</summary>
-    internal void OfferGoalScreenshot(SessionVM vm, string goal, DateTimeOffset since, int generation)
+    /// carrying on by itself, with what its background agents found, is no reason to drop it.) <paramref name="isGoal"/> false: a turn
+    /// finished (Vision for macOS 0.26). That happens all the time, so it takes a change that can be seen (VisualWork.ChangeOf), and
+    /// nothing it only looked at or talked about.</summary>
+    internal void OfferGoalScreenshot(SessionVM vm, string goal, DateTimeOffset since, int generation, bool isGoal = true)
     {
-        var finished = new FinishedGoal(goal, since, generation);
+        var finished = new FinishedGoal(goal, since, generation, isGoal);
         _plainGoals[vm.Id] = finished;
         OfferPicture(finished, vm, since);
     }
@@ -105,54 +106,56 @@ public sealed partial class AgentHost
 
     private void OfferPicture(FinishedGoal finished, SessionVM vm, DateTimeOffset? searchSince)
     {
-        if (!Config.OffersGoalScreenshots || !CaptureMeans(vm).Any) return;
+        var means = CaptureMeans(vm);
+        if (Config.WorkPictures == WorkPictures.Off || !means.Any) return;
         var (goal, start, generation) = (finished.Goal, finished.Start, finished.Generation);
-        var folder = vm.WorkingFolder;
-        // The files it changed last, each once. (From the newest back, and only as far as the goal goes: a long chat isn't walked
-        // whole.) What was done to a file last is what counts: one it made and then deleted is nothing to look at.
-        var changed = new List<string>();
-        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var i = vm.EditRecords.Count - 1; i >= 0 && vm.EditRecords[i].At >= start; i--)
+        // The chat has shown the work since: only what was changed after that is left to see.
+        var shown = LastShotsAt(vm, start);
+        var trace = WorkTraceOf(vm, goal, shown ?? start);
+        if (shown is null) trace = trace with { Start = start };
+        if (searchSince is { } date && (finished.IsGoal || VisualWork.MayLeaveFiles(trace.Tools)))
         {
-            if (changed.Count == 300) break;
-            var record = vm.EditRecords[i];
-            var path = Resolve(record.Edit.Path, folder);
-            if (!known.Add(path) || record.Edit.Operation == FileEditOperation.Deleted) continue;
-            changed.Add(path);
+            trace.SearchingSince = shown is { } seen && seen > date ? seen : date;
+            foreach (var other in Sessions.Where(s => !ReferenceEquals(s, vm)))
+            {
+                var folder = other.WorkingFolder;
+                for (var i = other.EditRecords.Count - 1; i >= 0 && other.EditRecords[i].At >= trace.SearchingSince; i--)
+                    trace.Others.Add(Resolve(other.EditRecords[i].Edit.Path, folder));
+            }
         }
-        changed.Reverse();
-        var calls = new List<ToolEntryVM>();
-        for (var i = vm.Entries.Count - 1; i >= 0 && vm.Entries[i].At >= start; i--)
-        {
-            if (vm.Entries[i] is ToolEntryVM tool) calls.Add(tool);
-        }
-        calls.Reverse();
-        var tools = calls.Select(c => c.Name).ToList();
-        var viewed = calls.Where(c => c.Name == "view_image" && c.IsOk == true).Select(c => Resolve(c.Preview, folder)).ToList();
-        var roots = new List<string> { folder };
-        roots.AddRange(vm.ExtraFolders);
+        var mustHaveChanged = shown is not null || !finished.IsGoal;
         _ = OfferWhenThereIsSomethingAsync();
 
         async Task OfferWhenThereIsSomethingAsync()
         {
-            VisualWork.Reason? reason;
+            ScreenshotOffer? offer;
             try
             {
-                reason = await Task.Run(() =>
-                {
-                    var made = searchSince is { } date ? VisualWork.Made(date, folder) : [];
-                    var files = GoalResults(changed, viewed, made, start);
-                    return VisualWork.ReasonFor(goal, files, tools, roots, StartOfFile);
-                });
+                offer = await Task.Run(() => OfferOfAsync(trace, mustHaveChanged));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 return; // only an offer: nothing is lost without it
             }
             // Back on the UI thread. Dropped if the user has asked the chat for something else meanwhile.
-            if (reason is null || !IsLive(vm.Id) || !IsLastAskedRun(vm, generation) || !_plainGoals.Remove(vm.Id)) return;
-            vm.ScreenshotOffer = new ScreenshotOffer(goal, reason);
+            if (offer is null || !IsLive(vm.Id) || !IsLastAskedRun(vm, generation) || !_plainGoals.Remove(vm.Id)) return;
+            vm.ScreenshotOffer = offer with { Moves = offer.Moves && means.Records };
         }
+    }
+
+    /// <summary>The offer for a stretch of work, or null when it left nothing to look at. A goal is finished work, and is offered too when
+    /// it only looked at something or was about something visible; anything else must have changed it. Reads the disk.</summary>
+    internal static async Task<ScreenshotOffer?> OfferOfAsync(WorkTrace work, bool mustHaveChanged)
+    {
+        if (mustHaveChanged)
+        {
+            if (await WorkDoneOfAsync(work) is not { } done) return null;
+            return new ScreenshotOffer(work.Request, done.Change.Reason, done.Change.Moves);
+        }
+        var files = await ResultsOfAsync(work);
+        if (VisualWork.ReasonFor(work.Request, files, work.Tools, work.Roots, StartOfFile) is not { } reason) return null;
+        var moves = VisualWork.MovementMatters(work.Request, files, work.Roots, StartOfFile);
+        return new ScreenshotOffer(work.Request, reason, moves);
     }
 
     /// <summary>What a goal left on disk to look at: the files its tools edited, then the pictures it opened that are its own work
@@ -210,14 +213,21 @@ public sealed partial class AgentHost
 
     // MARK: Taking it
 
-    /// <summary>Take Screenshot: a turn in which the agent shows and captures the finished work, then the pictures in the chat. The
+    /// <summary>Take Screenshot (or Record Video): a turn in which the agent shows and captures the work, then the card in the chat. The
     /// work it started; null when it didn't start.</summary>
     public Task? TakeGoalScreenshot(SessionVM vm)
     {
         if (vm.ScreenshotOffer is not { } offer || vm.Running || _runs.ContainsKey(vm.Id)) return null;
+        // (What the chat's background agents report goes to the run at work. This one is to change nothing, so the chat would never go on
+        // with it.)
+        if (vm.RunningBackgroundJobs.Count > 0)
+        {
+            vm.Note($"Background agents are still working in this chat. **{offer.Button}** is there again once they are done.");
+            return null;
+        }
         if (ChatServerSwitching(vm))
         {
-            vm.Note("The main model's server is switching models right now. Take the screenshot once the chat says the model is ready.");
+            vm.Note($"The main model's server is switching models right now. Click **{offer.Button}** once the chat says the model is ready.");
             return null;
         }
         var means = CaptureMeans(vm);
@@ -232,44 +242,67 @@ public sealed partial class AgentHost
         if (lent) grants.Grant(ComputerAccess.Observe);
         var run = new ShotRun(vm.RunGeneration + 1, lent);
         _shotRuns[vm.Id] = run;
-        var request = GoalScreenshot.Request(offer.Goal, means);
+        var profile = ChatRoute(vm);
+        var sees = profile is null || VisionOn(profile);
+        var request = GoalScreenshot.Request(offer.Goal, means, offer.Moves, MayAct(vm), sees);
         vm.ScreenshotOffer = null; // taken up (it comes back if nothing is captured)
         UserSpoke(vm.Id);
         return StartRun(vm, async ct =>
         {
-            await RunTurnAsync(vm, GoalScreenshot.Prompt, [], goal: null, modelText: request, ct, recall: false);
+            await RunTurnAsync(vm, GoalScreenshot.Bubble(offer.Moves), [], goal: null, modelText: request, ct, recall: false);
             await FinishShotRunAsync(run, offer, vm, stopped: ct.IsCancellationRequested);
         });
     }
 
-    /// <summary>Keep what the capturing run's tools captured, at full size (Apply hands every tool's pictures here).</summary>
-    private void CollectShots(SessionVM vm, string toolId, IEnumerable<byte[]?> images)
+    /// <summary>Keep what the capturing run's tools captured, as it is (Apply hands every tool's pictures here, with the address of the
+    /// page each shows when the browser said).</summary>
+    private void CollectShots(SessionVM vm, string toolId, IEnumerable<byte[]?> images, IReadOnlyList<string?>? pages = null)
     {
-        if (!_shotRuns.TryGetValue(vm.Id, out var run) || run.Generation != vm.RunGeneration) return;
+        if (Capturing(vm) is not { } run) return;
         if (vm.Entries.LastOrDefault(e => e.Id == toolId) is not ToolEntryVM tool) return;
-        var pictures = images.OfType<byte[]>().Where(data => data.Length > 0).ToList();
-        var target = tool.Preview;
-        if (tool.Name.StartsWith("browser_", StringComparison.Ordinal))
-        {
-            // A page is told from another by its address: the last one the browser was sent to. (Loading a page again stays on it;
-            // which page going back or forward leads to isn't known here, so each time counts as another one.)
-            if (vm.Entries.LastOrDefault(e => e is ToolEntryVM { Name: BrowserCatalog.Navigate } t && t.Preview != "reload") is ToolEntryVM opened)
-                target = opened.Preview is "back" or "forward" ? $"{opened.Preview}#{opened.Id}" : opened.Preview;
-        }
+        var all = images.ToList();
+        var pictures = all.Select((data, i) => (Data: data, Page: pages is not null && i < pages.Count ? pages[i] : null))
+            .Where(p => p.Data is { Length: > 0 }).Select(p => (Data: p.Data!, p.Page)).ToList();
+        // A page is told from another by its address: the one the browser gave with the picture, else the one it was last sent to.
+        var target = (tool.Name.StartsWith("browser_", StringComparison.Ordinal) ? PageOpened(vm) : null) ?? tool.Preview;
         if (tool.Name == "browser_batch")
         {
             // Several steps in one call: each picture is a view of its own.
             for (var i = 0; i < pictures.Count; i++)
-                run.Captures.Add(new GoalScreenshot.Capture(tool.Name, $"{target}#{i}", Picture(pictures[i])));
+                run.Captures.Add(new GoalScreenshot.Capture(tool.Name, $"{pictures[i].Page ?? target}#{i}", Picture(pictures[i].Data)));
         }
         else if (pictures.Count > 0)
         {
             // (Watching the screen gives several frames: the last is how it ended up.)
-            run.Captures.Add(new GoalScreenshot.Capture(tool.Name, target, Picture(pictures[^1])));
+            run.Captures.Add(new GoalScreenshot.Capture(tool.Name, pictures[^1].Page ?? target, Picture(pictures[^1].Data)));
         }
         // Full-size pictures: what an earlier try showed isn't held on to.
         run.Captures = GoalScreenshot.Newest(run.Captures, 3 * GoalScreenshot.Limit).ToList();
     }
+
+    /// <summary>The page the browser was last sent to in this chat: its address. Which page going back or forward leads to, or another
+    /// tab, isn't known here: each time counts as another one. (Loading a page again stays on it.) Null: it was sent nowhere.</summary>
+    private static string? PageOpened(SessionVM vm)
+    {
+        for (var i = vm.Entries.Count - 1; i >= 0; i--)
+        {
+            if (vm.Entries[i] is not ToolEntryVM tool) continue;
+            var place = tool.Preview;
+            switch (tool.Name)
+            {
+                case BrowserCatalog.Navigate or BrowserCatalog.Batch:
+                    if (place is "back" or "forward") return $"{place}#{tool.Id}";
+                    if (place != "reload" && (tool.Name == BrowserCatalog.Navigate || IsAddress(place))) return place;
+                    break;
+                case BrowserCatalog.Tabs:
+                    if (place != "list") return IsAddress(place) ? place : $"tab#{tool.Id}";
+                    break;
+            }
+        }
+        return null;
+    }
+
+    private static bool IsAddress(string text) => text.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) || text.Any(c => c is ':' or '.' or '/');
 
     /// <summary>A capture as an attachment, named for what it is ("finished-work.png").</summary>
     private static MessageAttachment Picture(byte[] data)
@@ -305,19 +338,20 @@ public sealed partial class AgentHost
         EndShotRun(run, vm.Id);
         if (!IsLive(vm.Id)) return;
         // Stopped by the user: what it had so far may be a blank window, and they didn't want to wait for the rest.
-        var pictures = stopped ? [] : GoalScreenshot.Keep(run.Captures);
-        var store = AttachmentStoreFor(vm.Id);
-        var kept = pictures.Count == 0 ? [] : await Task.Run(() => pictures.Select(picture =>
+        var taken = stopped ? [] : run.Captures.ToList();
+        // What the user wrote meanwhile may have changed the work: a picture from before that doesn't show it any more.
+        DateTimeOffset? wrote = null;
+        for (var i = vm.Entries.Count - 1; i >= 0 && vm.Entries[i].At >= run.Start; i--)
         {
-            try
-            {
-                return new ShotPicture(picture.Name, store.SaveImage(picture));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-        }).OfType<ShotPicture>().ToList());
+            if (vm.Entries[i] is MessageEntryVM { Steering: "read" } steered) wrote = steered.At;
+        }
+        if (wrote is { } since && taken.Count > 0)
+        {
+            var trace = WorkTraceOf(vm, offer.Goal, since);
+            if (await Task.Run(() => WorkDoneOfAsync(trace)) is { } changed) taken.RemoveAll(c => c.At < changed.At);
+        }
+        var captures = GoalScreenshot.Kept(taken);
+        var kept = await ReferencesAsync(captures, vm, asCaptured: true);
         if (!IsLive(vm.Id)) return;
         if (kept.Count == 0)
         {
@@ -328,22 +362,21 @@ public sealed partial class AgentHost
             // (After an error or a Stop the chat already says what happened.)
             if (!stopped && !vm.Running && vm.Entries.LastOrDefault() is MessageEntryVM { Role: MessageRole.Assistant })
             {
-                const string note = "No picture was taken. **Take Screenshot** tries again.";
+                var note = $"No {(offer.Moves ? "video" : "picture")} was taken. **{offer.Button}** tries again.";
                 vm.Note(note);
                 Log.RecordItem(vm.Id, "notice", note);
             }
             return;
         }
-        var shots = new WorkShots(offer.Goal, kept);
-        if (vm.Loaded) vm.AppendShots(shots, ShotResolver(vm.Id));
-        Log.RecordItem(vm.Id, "shots", shots.Goal, output: shots.Stored);
+        AddShots(kept, captures, offer.Goal, vm);
     }
 
-    /// <summary>Where a chat's kept pictures are on this PC (no disk is touched: safe off the UI thread).</summary>
+    /// <summary>Where a chat's kept pictures and clips are on this PC (no disk is touched: safe off the UI thread).</summary>
     internal Func<string, string?> ShotResolver(string chatId)
     {
         var store = AttachmentStoreFor(chatId);
-        return store.ImagePathUnchecked;
+        var files = WorkFiles;
+        return path => path.StartsWith(WorkFiles.ClipsName + "/", StringComparison.Ordinal) ? files.ClipPath(chatId, path) : store.ImagePathUnchecked(path);
     }
 
     // MARK: Around the chat
@@ -378,5 +411,6 @@ public sealed partial class AgentHost
         _shotRuns.Remove(id);
         _plainGoals.Remove(id);
         _askedRuns.Remove(id);
+        ForgetWorkPictures(id);
     }
 }

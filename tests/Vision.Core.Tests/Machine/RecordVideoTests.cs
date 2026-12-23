@@ -89,7 +89,7 @@ public sealed class ClipScriptTests
     {
         Assert.Single(ClipScript.Presses("ctrl+s", Keys).Presses!); // a shortcut is one press
         Assert.True(ClipScript.Presses("ctrl+s", Keys).Presses![0].Ctrl);
-        Assert.Equal([Keys("w"), Keys("d")], ClipScript.Presses("w+d", Keys).Presses!); // two letters are held together
+        Assert.Equal([Keys("w")!, Keys("d")!], ClipScript.Presses("w+d", Keys).Presses!); // two letters are held together
         Assert.True(ClipScript.Presses("shift", Keys).Presses![0].IsModifier);
         Assert.True(ClipScript.Presses("cmd", Keys).Presses![0].Ctrl); // Ctrl is the Windows counterpart of the Mac's Command
         Assert.Null(ClipScript.Presses("bogus", Keys).Presses);

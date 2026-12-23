@@ -15,19 +15,28 @@ namespace Vision.App.Views.Chat;
 
 public partial class ChatView
 {
-    /// <summary>The bar follows the open chat's offer, and steps aside while it works.</summary>
+    /// <summary>The bar follows the open chat's offer, and steps aside while it works (or its background agents do), and while the
+    /// work isn't to be shown at all (Settings › General › Show the work after each iteration: Off).</summary>
     private void OnScreenshotOfferChanged(string? property)
     {
-        if (property is nameof(SessionVM.ScreenshotOffer) or nameof(SessionVM.Running)) UpdateScreenshotOffer();
+        if (property is nameof(SessionVM.ScreenshotOffer) or nameof(SessionVM.Running) or nameof(SessionVM.RunningBackgroundJobs)) UpdateScreenshotOffer();
+        // The plan's line above the prompt box follows the same chat (ChatView.Plan.cs).
+        OnPlanStripChanged(property);
     }
 
     private void UpdateScreenshotOffer()
     {
-        var offer = _session is { Running: false } session ? session.ScreenshotOffer : null;
+        var offer = _session is { Running: false } session && session.RunningBackgroundJobs.Count == 0 && _model.Config.WorkPictures != WorkPictures.Off
+            ? session.ScreenshotOffer
+            : null;
         ScreenshotOfferBanner.Visibility = offer is null ? Visibility.Collapsed : Visibility.Visible;
         if (offer is null) return;
         ScreenshotOfferText.Text = offer.Line;
         ScreenshotOfferBanner.ToolTip = offer.Goal;
+        // Take Screenshot, or Record Video for what has to be seen moving.
+        TakeScreenshotButton.Content = offer.Button;
+        TakeScreenshotButton.ToolTip = offer.ButtonHelp;
+        ScreenshotOfferGlyph.Text = offer.Moves ? Icons.Video : Icons.Camera;
     }
 
     private void TakeScreenshot_Click(object sender, RoutedEventArgs e)
@@ -62,11 +71,33 @@ public partial class ChatView
 
     private void SaveShotPicture_Click(object sender, RoutedEventArgs e)
     {
-        if (ShotOf(sender) is { Path: { } path } picture && File.Exists(path))
-            _ = ImageClipboard.SaveAsync(Window.GetWindow(this), picture.Name + Path.GetExtension(path), path);
+        if (ShotOf(sender) is not { Path: { } path } picture || !File.Exists(path)) return;
+        if (picture.IsClip) SaveClip(path, picture.Name);
+        else _ = ImageClipboard.SaveAsync(Window.GetWindow(this), picture.Name + Path.GetExtension(path), path);
     }
 
-    /// <summary>The picture whole, at the size it was captured, in a popup of its own.</summary>
+    private void RevealShotPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (ShotOf(sender) is { Path: { } path } && File.Exists(path)) ShellIntegration.RevealInExplorer(path);
+    }
+
+    /// <summary>Save Video…: where, then the file copied there off the UI thread.</summary>
+    private void SaveClip(string path, string name)
+    {
+        var extension = Path.GetExtension(path);
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = (name.Length == 0 ? "Video" : name) + extension,
+            Filter = $"Video (*{extension})|*{extension}",
+            DefaultExt = extension,
+        };
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        var target = dialog.FileName;
+        _ = Task.Run(() => ClipFiles.Copy(path, target));
+    }
+
+    /// <summary>The picture whole, at the size it was captured, in a popup of its own; a clip playing round and round in one
+    /// (ClipWindow).</summary>
     private void EnlargeShot(object sender)
     {
         if (ShotOf(sender) is not { Path: { } path } picture) return;
@@ -75,7 +106,8 @@ public partial class ChatView
             picture.Missing = true;
             return;
         }
-        ImageViewerWindow.Show(Window.GetWindow(this), path, picture.Name);
+        if (picture.IsClip) ClipWindow.Show(Window.GetWindow(this), path, picture.Name);
+        else ImageViewerWindow.Show(Window.GetWindow(this), path, picture.Name);
     }
 
     /// <summary>The picture a row or its menu item belongs to.</summary>

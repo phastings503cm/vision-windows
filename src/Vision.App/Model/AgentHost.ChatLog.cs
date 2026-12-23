@@ -126,6 +126,8 @@ public sealed partial class AgentHost
         if (replayed.Count > 0) vm.ReplaceEntries(added.Count == 0 ? replayed : replayed.Concat(NotReplayed(added, replayed, vm.UnloadedAt)));
         vm.UpdatedAt = updated;
         RebuildFileEdits(vm);
+        // The plan as it was left: still the latest turn's when nothing was asked after it (AgentHost.Plan.cs).
+        RestorePlanOnLoad(vm);
         // A goal that paused for an answer before the app closed is still waiting for it.
         if (vm.BlockedGoal is null && PausedGoalIn(vm.Entries) is { } paused) vm.BlockedGoal = paused;
         // An unfinished goal is offered again (the Resume Goal bar, the plan panel: AgentHost.GoalResume.cs).

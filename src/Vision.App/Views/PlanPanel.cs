@@ -155,7 +155,7 @@ public sealed class PlanPanel : UserControl
         // Streaming text changes constantly; the plan only cares about these.
         if (e.PropertyName is nameof(SessionVM.Todos) or nameof(SessionVM.Goal) or nameof(SessionVM.RunningTool) or nameof(SessionVM.Running)
             or nameof(SessionVM.Activity) or nameof(SessionVM.Outline) or nameof(SessionVM.ProposedPlan) or nameof(SessionVM.Retry)
-            or nameof(SessionVM.Title) or nameof(SessionVM.ResumableGoal))
+            or nameof(SessionVM.Title) or nameof(SessionVM.ResumableGoal) or nameof(SessionVM.PlanIsLive))
             QueueRefresh();
     }
 
@@ -207,7 +207,8 @@ public sealed class PlanPanel : UserControl
         var running = vm.Agents.Where(a => a.IsRunning).ToList();
         var done = steps.Count(s => s.Status == TodoStatus.Completed);
         SetSummary(vm.Title,
-            steps.Count > 0 ? (isOutline ? $"{steps.Count} step{(steps.Count == 1 ? "" : "s")} · outline" : $"{done} of {steps.Count} done")
+            // How the plan stands, and how it ended once its work is over (Vision for macOS 0.26: WorkPlan.Headline).
+            steps.Count > 0 ? (isOutline ? $"{steps.Count} step{(steps.Count == 1 ? "" : "s")} · outline" : WorkPlan.Headline(vm.Todos, vm.PlanIsLive))
             : vm.ProposedPlan is not null ? "Plan proposed"
             : vm.Running ? "Working…" : "",
             steps.Count > 0 && !isOutline ? done / (double)steps.Count : null);
