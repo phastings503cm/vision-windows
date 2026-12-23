@@ -142,7 +142,9 @@ public sealed class AgentRoster
         Listeners.Raise(Changed, updated);
     }
 
-    public void SetServer(string id, string label) => Update(id, r => r with { Server = label });
+    public void SetServer(string id, string label) =>
+        // (Given a server, it no longer waits for one.)
+        Update(id, r => r with { Server = label, Activity = r.IsWaiting ? "thinking" : r.Activity });
 
     /// <summary>Where it runs now: the route, the model, how it was chosen (a <see cref="Core.PlacementReason"/> code) and — when
     /// that isn't where it was asked to run — why.</summary>
@@ -159,6 +161,8 @@ public sealed class AgentRoster
             {
                 Route = route,
                 Model = model,
+                // It has its place: whatever it waited for (a server, files), it doesn't any more.
+                Activity = r.IsWaiting ? "thinking" : r.Activity,
                 PlacementReason = reason ?? r.PlacementReason,
                 Placement = reason is not null ? note : note ?? r.Placement,
                 Log = Appending(r.Log, new AgentRunLine(at, line)),
