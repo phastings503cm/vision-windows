@@ -328,7 +328,8 @@ public sealed partial class ProviderEditorWindow
             var typed = _subagentModel.Text;
             var served = _model.Host.KnownModels(_original).Concat(_modelName.Items.OfType<string>()).Distinct(StringComparer.Ordinal).ToList();
             _subagentModel.Items.Clear();
-            foreach (var name in ProviderSubagents.ModelChoices(Draft(), served)) _subagentModel.Items.Add(name);
+            var typedRoute = _original with { Model = _modelName.Text.Trim(), SubagentModel = typed.Trim() };
+            foreach (var name in ProviderSubagents.ModelChoices(typedRoute, served)) _subagentModel.Items.Add(name);
             _subagentModel.Text = typed;
         };
         var explain = Ui.Secondary("The chat hands parts of a job to subagents, which run side by side. While a chat runs on this model they work next " +
@@ -340,6 +341,11 @@ public sealed partial class ProviderEditorWindow
             "not the one set above. A server of your own that serves a single model keeps using that one."));
         _subagentCost.Margin = new Thickness(0, 6, 0, 0);
         _subagentRows.Children.Add(_subagentCost);
+        // What more at once costs follows the address, the kind and the plan's terms as they are changed.
+        _url.TextChanged += (_, _) => ShowSubagentRows();
+        _name.TextChanged += (_, _) => ShowSubagentRows();
+        _kind.SelectionChanged += (_, _) => ShowSubagentRows();
+        _interactiveOnly.Click += (_, _) => ShowSubagentRows();
         ShowSubagentRows();
         return Ui.Stack(_allowSubagents, explain, _subagentRows);
     }
@@ -348,7 +354,12 @@ public sealed partial class ProviderEditorWindow
     {
         var allowed = _allowSubagents.IsChecked == true;
         _subagentRows.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
-        var cost = ProviderSubagents.Cost([Draft()]);
+        // (Not the whole draft: what is half typed elsewhere, such as two headers of one name, mustn't matter here.)
+        var cost = ProviderSubagents.Cost([_original with
+        {
+            Kind = SelectedKind, Name = _name.Text.Trim(), BaseUrl = _url.Text.Trim(), Model = _modelName.Text.Trim(),
+            InteractiveOnly = _interactiveOnly.IsChecked == true ? true : null,
+        }]);
         _subagentCost.Text = cost ?? "";
         _subagentCost.Visibility = cost is null ? Visibility.Collapsed : Visibility.Visible;
     }
