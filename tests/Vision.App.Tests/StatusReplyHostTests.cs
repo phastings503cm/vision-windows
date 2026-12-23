@@ -87,8 +87,9 @@ public sealed class StatusReplyHostTests : RunControlHarness
         vm.AddFinishedTool("t2", "run_shell_command", "pytest", "", null, false, DateTimeOffset.Now);
         vm.AppendMessage(MessageRole.Assistant, "Found the table.");
         vm.AppendReadSteering("keep the old columns", DateTimeOffset.Now);
-        vm.SetTodos([new TodoItem("1", "Read report.py", TodoStatus.Completed), new TodoItem("2", "Add the row", TodoStatus.InProgress),
-                     new TodoItem("3", "Run the tests")]);
+        // The agent wrote its plan (as todo_write does, AgentHost.PlanArrived): it is this turn's.
+        vm.ApplyPlan([new TodoItem("1", "Read report.py", TodoStatus.Completed), new TodoItem("2", "Add the row", TodoStatus.InProgress),
+                      new TodoItem("3", "Run the tests")]);
         vm.StartTool("t3", "run_shell_command", "dotnet test", DateTimeOffset.Now.AddSeconds(-95));
 
         var context = AgentHost.StatusContext(vm, "how is it going?", canRelay: true);
@@ -101,6 +102,10 @@ public sealed class StatusReplyHostTests : RunControlHarness
         Assert.InRange(context.Running.Value.Seconds, 94, 120);
         Assert.Equal("how is it going?", context.Message);
         Assert.True(context.CanRelay);
+
+        // A list left over from an earlier request isn't what the run is doing now (Vision for macOS 0.26, currentPlan).
+        vm.BeginPlan(SessionVM.PlanPart.SetsAside);
+        Assert.Empty(AgentHost.StatusContext(vm, "how is it going?", canRelay: true).Todos);
     }
 
     // MARK: A run that takes messages
