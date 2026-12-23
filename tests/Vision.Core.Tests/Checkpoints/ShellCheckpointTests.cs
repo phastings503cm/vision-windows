@@ -765,6 +765,40 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.All(files, file => Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file)));
     }
 
+    [Theory]
+    [InlineData("* text=auto eol=lf\n", "false")]
+    [InlineData("", "input")] // ("checkout as-is, commit Unix-style")
+    public void FilesWithCrLfGoBackWithItWhereGitWouldWriteLineFeeds(string attributes, string autoCrLf)
+    {
+        File_(".gitattributes", attributes);
+        Repository("");
+        Git("config", "core.autocrlf", autoCrLf);
+        Git("config", "core.safecrlf", "false");
+        var files = new[] { "a.cs", "b.cs", "c.cs" }.Select(name => File_(name, "one\r\n\r\ntwo\r\nlast")).ToArray();
+        Git("add", ".");
+        Git("commit", "-q", "-m", "made with CRLF");
+        var turn = GitTurn("dotnet format", () =>
+        {
+            File.WriteAllText(files[0], "other\n");
+            File.WriteAllText(files[1], "one\n\ntwo\nlast"); // (to git the same)
+            File.Delete(files[2]);
+        })!;
+        Assert.Equal(files, turn.Files.Select(f => f.Path));
+        Assert.All(files, file => Assert.Equal("one\r\n\r\ntwo\r\nlast", File.ReadAllText(file)));
+    }
+
+    [Fact]
+    public void AFileAFilterLeavesPartOfOutIsntTakenForOneWithOtherLineEndings()
+    {
+        Notebook();
+        var other = File_("other.ipynb", "1\n2\n3\n4\n5\n6\n7\noutput\n"); // (what git leaves out is as long as the lines it keeps are many)
+        Git("add", ".");
+        Git("commit", "-q", "-m", "other");
+        var turn = GitTurn("./script.sh", () => File.WriteAllText(other, "now\n"))!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, Assert.Single(turn.Files).Skipped);
+        Assert.Equal("now\n", File.ReadAllText(other));
+    }
+
     // MARK: What a command commits itself
 
     [Fact]

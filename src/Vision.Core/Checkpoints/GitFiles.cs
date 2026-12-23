@@ -209,7 +209,8 @@ public sealed class GitCommit
     /// <summary>What the commit has for each of <paramref name="files"/>, in their order, as it was on disk then (smudge filters and line
     /// endings applied), or null when git can't say. It took them for unchanged, but that only means it would keep the same of them: a
     /// script made with LF stays so where git writes CRLF, and of a notebook without its outputs (nbstripout), or an LFS file fetched
-    /// later, git has less than there was. What isn't as long as the file was isn't what it held.</summary>
+    /// later, git has less than there was. What isn't as long as the file was isn't what it held; but where git only leaves out line
+    /// endings, a file that is longer by one byte for each line had CRLF in all of them.</summary>
     /// <param name="changed">Whether the command may have changed, made or deleted a file.</param>
     public IEnumerable<(string File, byte[]? Content)> Contents(IEnumerable<string> files, Func<string, bool> changed)
     {
@@ -218,9 +219,14 @@ public sealed class GitCommit
             var written = _asThen is null ? [] : Read([.. asked.Where(f => Has(f) && (_attributesAsThen || !AttributesChanged(f, changed)))], _asThen);
             var others = written.Where(w => Size(w.Key) is > 0 and var size && size != (uint)w.Value.LongLength).Select(w => w.Key).ToList();
             var kept = Read(others, null);
+            var plain = OtherwiseAsTheyAre([.. others.Where(f => kept.GetValueOrDefault(f) is { } blob && blob.LongLength < Size(f))]);
             foreach (var file in others)
-                if (kept.GetValueOrDefault(file) is { } blob && (uint)blob.LongLength == Size(file)) written[file] = blob;
+            {
+                var (blob, size) = (kept.GetValueOrDefault(file), Size(file));
+                if (blob is not null && plain.Contains(file) && size - blob.LongLength == blob.AsSpan().Count((byte)'\n')) blob = WithCrLf(blob);
+                if (blob is not null && (uint)blob.LongLength == size) written[file] = blob;
                 else written.Remove(file);
+            }
             foreach (var file in asked) yield return (file, written.GetValueOrDefault(file));
         }
     }
@@ -264,6 +270,29 @@ public sealed class GitCommit
             if (GitFiles.Run(_root, asThen is null ? ["cat-file", "blob", _files[file].Blob] : [.. asThen, "cat-file", "--filters", "--path=" + _files[file].Relative, _files[file].Blob]) is { } content)
                 read[file] = content;
         return read;
+    }
+
+    /// <summary>Those that git keeps as they are but for their line endings: no filter or encoding makes something else of them.</summary>
+    private HashSet<string> OtherwiseAsTheyAre(IReadOnlyList<string> files)
+    {
+        string[] attributes = ["filter", "ident", "working-tree-encoding"];
+        if (files.Count == 0 || GitFiles.Run(_root, [.. _asThen ?? [], "check-attr", "-z", "--stdin", .. attributes],
+                string.Concat(files.Select(f => _files[f].Relative + "\0"))) is not { } output) return [];
+        // ("name\0attribute\0value\0", for each file in turn.)
+        var said = Encoding.UTF8.GetString(output).Split('\0').Chunk(3).Where(entry => entry.Length == 3).Chunk(attributes.Length).ToList();
+        return said.Count != files.Count ? []
+            : files.Where((_, i) => said[i].All(entry => entry[2] is "unspecified" or "unset")).ToHashSet(TurnRecorder.PathComparer);
+    }
+
+    private static byte[] WithCrLf(byte[] text)
+    {
+        using var output = new MemoryStream();
+        foreach (var b in text)
+        {
+            if (b == '\n') output.WriteByte((byte)'\r');
+            output.WriteByte(b);
+        }
+        return output.ToArray();
     }
 
     /// <summary>What follows each <paramref name="mark"/>, without the line end git puts after it.</summary>
