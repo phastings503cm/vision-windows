@@ -38,7 +38,7 @@ public static class ChatTaskRules
     public const string PausedAtLaunch = "Paused — Vision was restarted. Resume to carry on.";
 
     /// <summary>The banner after a new chat's first message went back to the box instead of running (its worktree couldn't be made,
-    /// or it was stopped): what was queued behind it doesn't run in front of it.</summary>
+    /// it was stopped, or Vision was restarted while it waited): what was queued behind it doesn't run in front of it.</summary>
     public const string PausedForFirstMessage = "Paused — your first message went back to the box. Send it, then resume.";
 
     /// <summary>What the chat says when a prompt goes on its list while its first message still waits for the user (its worktree

@@ -433,6 +433,9 @@ public sealed partial class AgentHost
                     if (Config.QueueResumeChats.Contains(id))
                     {
                         Config.SetQueueResume(id, false);
+                        // (Its prompts would also start when another is added: they are paused, as at any launch.)
+                        if (Queue.Tasks.Any(t => t is { AsPrompt: true, Status: QueueTaskStatus.Queued } && t.SessionId == id))
+                            _chatTasksPaused[id] = ChatTaskRules.PausedForFirstMessage;
                         notice += " This chat's task list waits for it: press Start to carry on once it has run.";
                     }
                     if (vm.Loaded) vm.Note(notice);

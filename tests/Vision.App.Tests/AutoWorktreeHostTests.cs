@@ -543,6 +543,48 @@ public sealed class AutoWorktreeHostTests : RunControlHarness
         }
     });
 
+    [Fact]
+    public void AfterARestartAddingToTheTasksDoesntStartThemInFrontOfIt() => UiThread.Run(async () =>
+    {
+        var host = MakeHost(NoGitSync);
+        var (vm, _) = await WaitingFirstMessage(host);
+        host.AddToTasks(vm.Id, "and the tests");
+        host.StopQueue(vm.Id);
+        host.StartQueue(vm.Id); // the user pressed Start: a list that would resume at the next launch
+        host.WaitForWaitingSendWrites();
+        host.FlushGatheredWrites();
+        host.Log.Flush(wait: true);
+        host.Config.SaveNow();
+        Assert.Contains(vm.Id, new AppConfig(Path.Combine(Dir, "settings.json")).QueueResumeChats);
+
+        var next = MakeHost(NoGitSync);
+        try
+        {
+            next.Worktrees = new ScriptedGit(Path.Combine(Dir, "app")).Make();
+            next.ResumeQueueIfNeeded();
+            Assert.Equal(ChatTaskRules.PausedForFirstMessage, next.ChatTasksPaused(vm.Id));
+            next.AddToTasks(vm.Id, "then the docs");
+            Assert.False(next.IsQueueRunning(vm.Id));
+            await Task.Delay(400);
+            Assert.Empty(Server.Seen); // the prompt queued behind the message didn't become the chat's first
+            Assert.Equal(2, next.Queue.QueuedCountFor(vm.Id));
+
+            var chat = next.Session(vm.Id)!;
+            next.Send(next.TakeReturnedDraft(vm.Id)!.Text, vm.Id);
+            await WaitUntil("the first message's reply", () => Replied(chat));
+            next.StartQueue(vm.Id);
+            await WaitUntil("the tasks", () => Replied(chat, 3) && next.Queue.QueuedCountFor(vm.Id) == 0);
+            Assert.Equal(["Fix the login bug", "and the tests", "then the docs"], Texts(chat, MessageRole.User));
+            Assert.Equal("vision/fix-login-bug", chat.Worktree?.Branch);
+        }
+        finally
+        {
+            host.StopAll();
+            next.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
     // MARK: Stored with the chat
 
     [Fact]
