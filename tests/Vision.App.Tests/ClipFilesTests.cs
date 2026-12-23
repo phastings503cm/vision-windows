@@ -99,6 +99,9 @@ public sealed class ClipFilesTests : IDisposable
         var other = Assert.IsType<ToolEntryVM>(chat.Entries[^1]);
         other.AttachKeptClip();
         Assert.Empty(other.Clips);
+        // A call with a clip stands on its own, as one with pictures does: it isn't folded away into a line of calls.
+        Assert.Equal(TranscriptFolding.Fold.Tool, Vision.App.Views.Chat.ToolRunFolder.FoldOf(card));
+        Assert.Equal(TranscriptFolding.Fold.Folds, Vision.App.Views.Chat.ToolRunFolder.FoldOf(other));
         return Task.CompletedTask;
     });
 
