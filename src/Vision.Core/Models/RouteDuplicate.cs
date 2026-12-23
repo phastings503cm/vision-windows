@@ -16,7 +16,12 @@ public static partial class RouteDuplicate
     /// <summary>A copy of <paramref name="route"/> to sit beside it in <paramref name="routes"/>: every setting carried over,
     /// under a name no route there has. It starts out like a route that was just added — switched on, with no role (not a
     /// subagent server, not a backup; never the primary, which isn't stored on the route) — and without the key, which lives
-    /// in Credential Manager, not on the route.</summary>
+    /// in Credential Manager, not on the route.
+    ///
+    /// Two things about subagents need a choice. A "no" to them is kept: like the plan's terms it says what may be done with
+    /// this account, and a copy that quietly allowed it again (as a chat's own model with nothing chosen does) would undo it.
+    /// The separate model for subagents is not: a copy is made to try another model, and its subagents should use that one
+    /// until the user picks something else.</summary>
     public static ProviderProfile Duplicate(this ProviderProfile route, IEnumerable<ProviderProfile> routes)
     {
         var copy = route.DeepCopy();
@@ -24,6 +29,8 @@ public static partial class RouteDuplicate
         copy.ApiKey = null;
         copy.Enabled = null;
         copy.SubagentWorker = false;
+        copy.SubagentsOff = route.SubagentChoice() == false ? true : null;
+        copy.SubagentModel = null;
         copy.Backup = null;
         return copy;
     }

@@ -61,7 +61,7 @@ public abstract record SlashCommand
         new("/queue", "Work this chat's task list — its tasks one at a time, unattended"),
         new("/remember <note>", "Save a note to long-term memory (searched automatically when it's relevant)"),
         new("/memory [search]", "Open the memory manager, or search what is remembered"),
-        new("/agents", "Show the subagent types, the model servers they run on, and what is running now"),
+        new("/agents", "Show the subagent types, where subagents run (or that they are off), how busy each server is, and what is running now"),
         new("/rewind [n]", "List the recent turns that changed files, or undo turn n's file changes"),
         new("/mcp [reload]", "Show the MCP servers and their tools, or reconnect them"),
         new("/git-sync [on|off]", "Fetch, fast-forward, push or rebase the branch before turns — show or set it for this chat"),

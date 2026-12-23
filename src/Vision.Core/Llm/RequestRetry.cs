@@ -38,6 +38,9 @@ public sealed record RetryPolicy
     /// keep retrying transient failures for as long as it takes. A subagent on a multi-server fleet sets
     /// this so a dead server hands its task to another instead of being waited on for ever.</summary>
     public int? MaxFailures { get; init; }
+    /// <summary>Give up (surface the error) rather than wait longer than this before another try: a server can ask for an hour,
+    /// a used-up plan for days. Null = wait as long as it takes. A subagent that can move to another server sets this.</summary>
+    public TimeSpan? LongestWait { get; init; }
 
     /// <summary>Retry transient failures indefinitely with the standard backoff.</summary>
     public static RetryPolicy Standard { get; } = new();

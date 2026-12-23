@@ -76,6 +76,14 @@ public sealed record ToolContext
     /// <summary>The chat whose background processes these tools may see and start (its subagents share it). Another
     /// chat's processes read as unknown. Null = the chat of the run's async flow (<see cref="ChatProcesses.Current"/>).</summary>
     public string? ProcessOwner { get; init; }
+    /// <summary>Which files other agents are changing right now, in this chat and in the others: a tool that is about to change
+    /// one asks first (see <see cref="ClaimGate"/>). Null = nobody keeps track.</summary>
+    public WorkspaceClaims? Claims { get; init; }
+    /// <summary>Who this run is to the claims: one subagent's task, or the chat's own agent.</summary>
+    public Claimant? Claimant { get; init; }
+    /// <summary>The files this run has read or written (a whole file written over one it never opened, that a subagent worked
+    /// on, is refused). Null = not tracked.</summary>
+    public SeenFiles? Seen { get; init; }
 }
 
 public enum FileChangeKind { Created, Modified, Deleted }
@@ -102,6 +110,9 @@ public sealed record ToolResult(string Output)
     public GoalStatus? Goal { get; init; }
     /// <summary>The plan a planning run is proposing (exit_plan_mode); the UI shows it in the plan panel.</summary>
     public string? Plan { get; init; }
+    /// <summary>The files the call did not change because another agent has them (the output says so): whoever started the
+    /// agent that asked is told which, and can finish them.</summary>
+    public IReadOnlyList<RefusedFile> Refused { get; init; } = [];
 
     public static implicit operator ToolResult(string output) => new(output);
 }

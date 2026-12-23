@@ -53,7 +53,8 @@ public sealed class SubagentPlacementTests : IDisposable
         Assert.Null(run.Placement);
         Assert.Equal((1_200L, 300L), (run.PromptTokens, run.CompletionTokens));
         Assert.Equal("review the diff", run.Prompt);
-        Assert.Equal(["Started (general)", "waiting for a free server", "Running on kimi-k2 · kimi — least busy", "writing the report", "Finished — report delivered"],
+        // (It has its place: until its first tool call, it is thinking.)
+        Assert.Equal(["Started (general)", "waiting for a free server", "Running on kimi-k2 · kimi — least busy", "thinking", "writing the report", "Finished — report delivered"],
             run.Log.Select(l => l.Text));
     }
 

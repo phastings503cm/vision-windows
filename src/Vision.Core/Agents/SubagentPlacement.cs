@@ -14,6 +14,8 @@ namespace Vision.Core;
 //      note says why;
 //   3. the server an agent file asks for, as a preference;
 //   4. the least busy subagent server, then the chat's own model as overflow — else wait.
+//
+// A server that said to slow down rests (RestingUntil): it gets nothing until then, and a task with nowhere else to go waits.
 
 /// <summary>Why a task runs where it does (the codes both apps and their logs share).</summary>
 public enum PlacementReason { Picked, AgentFile, LeastBusy, Fallback }
@@ -72,6 +74,9 @@ public static class SubagentPlacement
         public DateTimeOffset? HealthyAt { get; init; }
         /// <summary>Its last failure, for the note.</summary>
         public string? Error { get; init; }
+        /// <summary>Until when it rests because it said to slow down (null: it doesn't). One that rests is not used at all, not
+        /// even when it is the only one: it asked for that.</summary>
+        public DateTimeOffset? RestingUntil { get; init; }
     }
 
     /// <summary>One task asking for a server.</summary>
@@ -160,6 +165,8 @@ public static class SubagentPlacement
         }
         bool Healthy(Candidate c) => c.HealthyAt is not { } at || at <= now;
         bool HasRoom(Candidate c) => c.InFlight < Math.Max(1, c.Parallel);
+        bool Resting(Candidate c) => c.RestingUntil is { } until && until > now;
+        static DateTimeOffset? Soonest(params DateTimeOffset?[] dates) => dates.Where(d => d is not null).Min();
         var order = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < candidates.Count; i++) order.TryAdd(candidates[i].Id, i);
         Candidate? LeastBusy(IEnumerable<Candidate> list)
@@ -178,6 +185,8 @@ public static class SubagentPlacement
         }
         // A blacklisted server comes back by itself when its time is up, with nothing else to wake the waiter.
         DateTimeOffset? recovery = open.Select(c => c.HealthyAt).Where(at => at is { } t && t > now).Min();
+        // So does one that rested.
+        DateTimeOffset? rested = open.Select(c => c.RestingUntil).Where(at => at is { } t && t > now).Min();
 
         PlacementReason? forced = null;
         string? note = null;
@@ -187,10 +196,10 @@ public static class SubagentPlacement
         {
             if (Eligible(pin) && Healthy(pin) && !request.Tried.Contains(pin.Id))
             {
-                if (HasRoom(pin)) return new Decision.Run(pin.Id, PlacementReason.Picked, null);
+                if (HasRoom(pin) && !Resting(pin)) return new Decision.Run(pin.Id, PlacementReason.Picked, null);
                 if (request.PinDeadline is { } deadline && now < deadline)
-                    return new Decision.Wait(recovery is { } back && back < deadline ? back : deadline);
-                note = $"{pin.Handle} stayed busy for {WaitWords(request.PinWait)}";
+                    return new Decision.Wait(Soonest(recovery, Resting(pin) ? pin.RestingUntil : null, deadline));
+                note = Resting(pin) ? $"{pin.Handle} asked to slow down" : $"{pin.Handle} stayed busy for {WaitWords(request.PinWait)}";
             }
             else if (request.Sensitive && !pin.IsPrivate)
             {
@@ -207,9 +216,12 @@ public static class SubagentPlacement
             forced = PlacementReason.Fallback;
         }
 
-        // Skip servers that just failed — unless that would leave none.
-        var fit = open.Where(Healthy).ToList();
-        var usable = fit.Count == 0 ? open : fit;
+        // Skip servers that just failed — unless that would leave none. One that only rests is not down: it is worth waiting for,
+        // and by then the ones that failed may be trusted again.
+        var awake = open.Where(c => !Resting(c)).ToList();
+        var fit = awake.Where(Healthy).ToList();
+        if (fit.Count == 0 && (awake.Count == 0 || open.Any(c => Resting(c) && Healthy(c)))) return new Decision.Wait(Soonest(recovery, rested));
+        var usable = fit.Count == 0 ? awake : fit;
         Decision Finish(Candidate chosen, PlacementReason reason)
         {
             if (chosen.Id == request.Pinned) return new Decision.Run(chosen.Id, PlacementReason.Picked, null);
@@ -232,8 +244,9 @@ public static class SubagentPlacement
         // 4. The least busy subagent server, then the chat's own model as overflow.
         var workers = usable.Where(c => !c.IsPrimary).ToList();
         if (LeastBusy(workers) is { } worker) return Finish(worker, fallbackReason);
+        // No workers to be had (none at all, or each one down or resting), or the primary may take overflow: use it.
         if ((request.Sensitive || workers.Count == 0 || request.Overflow) && LeastBusy(usable.Where(c => c.IsPrimary)) is { } primary)
             return Finish(primary, fallbackReason);
-        return new Decision.Wait(recovery);
+        return new Decision.Wait(Soonest(recovery, rested));
     }
 }

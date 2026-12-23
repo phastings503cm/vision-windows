@@ -12,16 +12,26 @@ public sealed class ReadFileTool : IToolExecutor
 
     public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
+        var result = Read(arguments, context);
+        // What it has seen it may write over (see ClaimGate.UnseenWork).
+        if (context.Seen is { } seen && !result.Output.StartsWith("Error:", StringComparison.Ordinal)
+            && JsonArgs.String(arguments, "file_path") is { Length: > 0 } file)
+            seen.Note(context.Policy.Resolve(file).Path);
+        return Task.FromResult(result);
+    }
+
+    private static ToolResult Read(string arguments, ToolContext context)
+    {
         var args = JsonArgs.Object(arguments);
         var raw = JsonArgs.String(args, "file_path");
-        if (string.IsNullOrEmpty(raw)) return Task.FromResult<ToolResult>("Error: file_path is required.");
+        if (string.IsNullOrEmpty(raw)) return ("Error: file_path is required.");
         var (path, _) = context.Policy.Resolve(raw);
         var name = Path.GetFileName(path);
         if (Directory.Exists(path))
-            return Task.FromResult<ToolResult>($"Error: {name} is a directory. Use list_directory to see what is in it.");
+            return ($"Error: {name} is a directory. Use list_directory to see what is in it.");
         var read = FileText.Read(path);
         if (read is null)
-            return Task.FromResult<ToolResult>($"Error: cannot read {name}: not a readable text file (binary or missing).");
+            return ($"Error: cannot read {name}: not a readable text file (binary or missing).");
 
         // CRLF and lone CR become LF so line math is sane.
         var lines = TextUtil.Lines(TextUtil.NormalizeNewlines(read.Value.Text));
@@ -29,10 +39,10 @@ public sealed class ReadFileTool : IToolExecutor
         var start = Math.Max(1, JsonArgs.Int(args, "start_line", 1));
         var end = Math.Min(total, Math.Max(start, JsonArgs.Int(args, "end_line", Math.Min(total, start + 999))));
         if (start > end || start > total)
-            return Task.FromResult<ToolResult>($"Error: no such line range (file has {total} lines).");
+            return ($"Error: no such line range (file has {total} lines).");
         var output = string.Join("\n", Enumerable.Range(start, end - start + 1).Select(n => $"{n} | {lines[n - 1]}"));
         var more = end < total ? $"\n\n(File has {total} lines total; showing {start}-{end}.)" : "";
-        return Task.FromResult<ToolResult>(output + more);
+        return (output + more);
     }
 }
 
@@ -46,7 +56,23 @@ public sealed class WriteFileTool : IToolExecutor
         "Create or overwrite a file with the given contents. Parent directories are created as needed.",
         """{"type":"object","properties":{"file_path":{"type":"string"},"content":{"type":"string","description":"Full file contents"},"description":{"type":"string"}},"required":["file_path","content"]}""");
 
-    public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    {
+        if (JsonArgs.String(arguments, "file_path") is { } file && JsonArgs.String(arguments, "content") is not null)
+        {
+            var path = context.Policy.Resolve(file).Path;
+            // Another agent may be changing this file right now.
+            if (await context.RefusalAsync([path], cancellationToken).ConfigureAwait(false) is { } refusal) return refusal;
+            // Replacing a whole file a finished subagent worked on, unseen, would throw that work away without a word.
+            if (File.Exists(path) && context.UnseenWork(path) is { } unseen) return unseen;
+            var result = await Write(arguments, context).ConfigureAwait(false);
+            if (result.Files.Count > 0) context.Seen?.Note(path);
+            return result;
+        }
+        return await Write(arguments, context).ConfigureAwait(false);
+    }
+
+    private static Task<ToolResult> Write(string arguments, ToolContext context)
     {
         var args = JsonArgs.Object(arguments);
         var raw = JsonArgs.String(args, "file_path");
@@ -82,7 +108,23 @@ public sealed class EditTool : IToolExecutor
         "Replace an exact block of text in a file. old_string must match exactly (including whitespace) and must be unique in the file unless replace_all is true. Creates the file with just new_string when the file does not exist.",
         """{"type":"object","properties":{"file_path":{"type":"string"},"old_string":{"type":"string","description":"Exact text to find"},"new_string":{"type":"string","description":"Replacement text"},"replace_all":{"type":"boolean","description":"Replace every occurrence"},"description":{"type":"string"}},"required":["file_path","old_string","new_string"]}""");
 
-    public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    {
+        var args = JsonArgs.Object(arguments);
+        if (JsonArgs.String(args, "file_path") is { } file && JsonArgs.String(args, "old_string") is { } before
+            && JsonArgs.String(args, "new_string") is { } after && before != after)
+        {
+            var path = context.Policy.Resolve(file).Path;
+            // Another agent may be changing this file right now.
+            if (await context.RefusalAsync([path], cancellationToken).ConfigureAwait(false) is { } refusal) return refusal;
+            var result = await Edit(arguments, context).ConfigureAwait(false);
+            if (result.Files.Count > 0) context.Seen?.Note(path);
+            return result;
+        }
+        return await Edit(arguments, context).ConfigureAwait(false);
+    }
+
+    private static Task<ToolResult> Edit(string arguments, ToolContext context)
     {
         var args = JsonArgs.Object(arguments);
         var raw = JsonArgs.String(args, "file_path");

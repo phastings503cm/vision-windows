@@ -274,6 +274,8 @@ public sealed class ReadManyFilesTool : IToolExecutor
             var (path, _) = context.Policy.Resolve(raw);
             if (FileText.Read(path) is { } read)
             {
+                // What it has seen it may write over (see ClaimGate.UnseenWork).
+                context.Seen?.Note(path);
                 var all = TextUtil.Lines(TextUtil.NormalizeNewlines(read.Text));
                 var shown = string.Join("\n", all.Take(500));
                 chunks.Add($"=== {Path.GetFileName(path)} ===\n{shown}" +
