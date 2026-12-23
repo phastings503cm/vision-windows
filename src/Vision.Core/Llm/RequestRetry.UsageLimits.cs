@@ -250,7 +250,9 @@ public static partial class RequestRetry
     {
         if (Number(value) is { } number)
         {
-            if (number <= 0) return null;
+            // Past the last millisecond a date can hold (a stamp in micro- or nanoseconds, a mistake): no date Vision can read,
+            // so the window's own probe applies — never an exception out of the retry path.
+            if (number <= 0 || !double.IsFinite(number) || number > LastEpochMillisecond) return null;
             DateTimeOffset date;
             if (number > 100_000_000_000) date = DateTimeOffset.FromUnixTimeMilliseconds((long)number);
             else if (number > 1_000_000_000) date = DateTimeOffset.FromUnixTimeMilliseconds((long)(number * 1000));
@@ -261,6 +263,9 @@ public static partial class RequestRetry
             return parsed > now ? parsed - now : TimeSpan.Zero;
         return null;
     }
+
+    /// <summary>The last moment <see cref="DateTimeOffset"/> can hold, in epoch milliseconds (the end of the year 9999).</summary>
+    private static readonly double LastEpochMillisecond = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
 
     private static double? Number(JsonNode? value)
     {

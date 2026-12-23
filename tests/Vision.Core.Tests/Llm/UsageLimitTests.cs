@@ -92,6 +92,26 @@ public sealed class UsageLimitTests
         Assert.Null(RequestRetry.ResetTime("Your quota will reset when the current 5-hour window ends.", Now)); // "5-hour" is the window's length, not the time left
     }
 
+    /// <summary>A reset stamp no date can hold (microseconds, nanoseconds, a nonsense number) is no reset time: the window's own
+    /// probe applies, and nothing throws out of the retry path (the turn used to end on an ArgumentOutOfRangeException).</summary>
+    [Theory]
+    [InlineData("1797810800000000")] // microseconds
+    [InlineData("1797810800000000000")] // nanoseconds
+    [InlineData("1e300")]
+    [InlineData("\"Infinity\"")]
+    public void AResetStampNoDateCanHoldFallsBackToTheProbe(string stamp)
+    {
+        var body = $$$"""{"error":{"message":"You've reached your 5-hour usage limit.","reset_at":{{{stamp}}}}}""";
+        Assert.Null(RequestRetry.ResetTime(body, Now));
+        var limit = RequestRetry.UsageLimitIn(body, Now);
+        Assert.Equal(new UsageLimit(UsageWindow.FiveHour), limit);
+        var error = OpenAiClient.Throttle(429, NoHeaders(), body, Now)!;
+        Assert.Equal(RequestRetry.FiveHourProbe, error.RetryAfter);
+        Assert.IsType<RetryDisposition.UntilAvailable>(RequestRetry.Disposition(LlmException.Http(403, body)));
+        Assert.Equal(RequestRetry.FiveHourProbe, RequestRetry.Hint(LlmException.Http(403, body)));
+        Assert.True(RequestRetry.IsUsageReason(RequestRetry.Reason(error)));
+    }
+
     [Fact]
     public void AMonthOffResetIsCappedAtAWeek() =>
         Assert.Equal(RequestRetry.LongestUsageWait, new UsageLimit(UsageWindow.Weekly, TimeSpan.FromDays(40)).Wait);
