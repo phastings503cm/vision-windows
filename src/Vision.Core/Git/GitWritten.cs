@@ -93,7 +93,7 @@ public static class GitWritten
                 .Where(name => name.Length > 0)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
-        var since = start.AddSeconds(-1).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        var since = (start < DateTimeOffset.MinValue.AddSeconds(1) ? start : start.AddSeconds(-1)).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         if (await Ask("ls-files").ConfigureAwait(false) is not { Count: > 0 } kept) return [];
         if (await Ask("diff", "--name-only", "HEAD").ConfigureAwait(false) is not { } changed) return [];
         if (await Ask("log", "--since=" + since, "--name-only", "--pretty=format:").ConfigureAwait(false) is not { } committed) return [];

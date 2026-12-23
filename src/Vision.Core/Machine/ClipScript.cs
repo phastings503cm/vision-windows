@@ -399,7 +399,7 @@ public sealed record ClipScript
         var held = new List<Press>();
         (double X, double Y, Button Button)? button = null;
         string? stopped = null;
-        var looked = TimeSpan.MinValue;
+        var looked = double.NegativeInfinity;
         foreach (var cue in cues)
         {
             var wait = TimeSpan.FromSeconds(cue.At) - elapsed();
@@ -419,12 +419,12 @@ public sealed record ClipScript
             {
                 Event.KeyUp or Event.MouseUp => false,
                 // (A drag moves sixty times a second: ten looks are enough.)
-                Event.MouseDrag when elapsed() - looked < TimeSpan.FromSeconds(0.1) => false,
+                Event.MouseDrag when elapsed().TotalSeconds - looked < 0.1 => false,
                 _ => true,
             };
             if (check)
             {
-                looked = elapsed();
+                looked = elapsed().TotalSeconds;
                 if (!inFront())
                 {
                     stopped = $"another app came to the front {RecordVideo.Number(Math.Max(0, elapsed().TotalSeconds), 1)} s in, so the rest of the actions weren't played";

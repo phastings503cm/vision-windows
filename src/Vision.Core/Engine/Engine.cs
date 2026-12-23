@@ -1159,8 +1159,9 @@ public sealed class Engine
                         continue;
                     }
                 }
-                // Asked at its end and only seeing to that: its closing reply and its verdict stay the last word.
-                if (closing is { Worked: false } only && !stalled) return SettledResult(only);
+                // Asked at its end and only seeing to that: its closing reply and its verdict stay the last word, also when it went in
+                // circles meanwhile.
+                if (closing is { Worked: false } only) return SettledResult(only);
                 var last = LastWords();
                 sink(new EngineEvent.Finished(usage));
                 return new RunResult(messages, usage, denied, last.FinalText, lastPromptTokens, LastReply: last.LastReplyText,

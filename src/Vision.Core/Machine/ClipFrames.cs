@@ -39,7 +39,7 @@ public static class ClipSize
     {
         if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0) return (64, 64);
         var scale = Math.Min(1, longEdge / Math.Max(width, height));
-        int Even(double value) => Math.Max(64, (int)Math.Round(value * scale / 2) * 2);
+        int Even(double value) => Math.Max(64, (int)Math.Round(value * scale / 2, MidpointRounding.AwayFromZero) * 2);
         return (Even(width), Even(height));
     }
 }
