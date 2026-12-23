@@ -508,9 +508,11 @@ keys start with `sk-sp-` but work only on their own plan's address.
   words. A Claude Pro or Max subscription isn't an API key — the guide says so if you paste a subscription token.
 
 **Routes on retired models move when Vision starts.** A saved route at a plan's own address whose model the service
-has retired moves to the replacement, with the new model's context window. It keeps its key, stays the primary if
-it was, and its projects' next chats and the chats already on it follow it. If a route with the same name is
-already on the replacement, the old one is left for you to remove.
+has retired moves to the replacement. It keeps its key, stays the primary if it was, and its projects' next chats and
+the chats already on it follow it. A context window that was set stays as it was (a `k3-256k` route keeps its 256K); a
+route without one gets the new model's — except on Kimi Code, where that depends on your membership, so the server's
+own figure counts. If a route with the same name is already on the replacement, the moved one gets a number ("Kimi
+Code (subscription) 2"). The banner says which routes moved, once: until you have seen it, it comes back at the next start.
 
 | Plan | Retired model | Moves to |
 |---|---|---|

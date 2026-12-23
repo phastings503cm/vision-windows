@@ -694,6 +694,8 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, CodeState>? CodeStates { get; set; }
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
         public Dictionary<string, string>? MovedRoutes { get; set; }
+        /// <summary>What to say about routes that moved off retired models (AppConfig.RetiredModels.cs); absent once shown.</summary>
+        public string? PendingRouteNotice { get; set; }
         public List<string>? AutoMergeProjects { get; set; }
         /// <summary>Main checkouts whose new code chats each get a worktree (Use worktree); absent while none is on.</summary>
         public List<string>? WorktreeProjects { get; set; }
@@ -797,6 +799,7 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.CodeStates ?? []) CodeStates[k] = v;
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
             foreach (var (k, v) in stored?.MovedRoutes ?? []) if (!string.IsNullOrEmpty(v)) MovedRoutes[k] = v;
+            PendingRouteNotice = string.IsNullOrWhiteSpace(stored?.PendingRouteNotice) ? null : stored.PendingRouteNotice;
             foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
             LoadWorktreeProjects(stored?.WorktreeProjects);
             CleanUpWorktreeWhenArchived = stored?.CleanUpWorktreeWhenArchived ?? true;
@@ -1003,6 +1006,7 @@ public sealed partial class AppConfig : ObservableObject
             CodeStates = new Dictionary<string, CodeState>(CodeStates),
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
             MovedRoutes = MovedRoutes.Count == 0 ? null : new Dictionary<string, string>(MovedRoutes),
+            PendingRouteNotice = PendingRouteNotice,
             AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             WorktreeProjects = WorktreeProjectsToStore,
             CleanUpWorktreeWhenArchived = CleanUpWorktreeWhenArchived ? null : false,
