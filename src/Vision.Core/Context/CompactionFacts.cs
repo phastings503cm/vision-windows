@@ -32,7 +32,8 @@ public static partial class CompactionFacts
     /// at most <see cref="MaxFacts"/>.</summary>
     public static IReadOnlyList<string> KeyFacts(string summary)
     {
-        var lines = TextUtil.NormalizeNewlines(summary).Split('\n');
+        // (In the model's note only: the user's request carried under it is no summary.)
+        var lines = TextUtil.NormalizeNewlines(Compaction.Parts(summary).Note).Split('\n');
         var facts = new List<string>();
         var start = -1;
         var inline = false;
