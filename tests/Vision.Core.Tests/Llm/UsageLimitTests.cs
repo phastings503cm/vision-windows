@@ -92,6 +92,38 @@ public sealed class UsageLimitTests
         Assert.Null(RequestRetry.ResetTime("Your quota will reset when the current 5-hour window ends.", Now)); // "5-hour" is the window's length, not the time left
     }
 
+    /// <summary>A reset time that doesn't say its zone could be in any of them (Z.ai's is most likely Beijing time): it isn't taken
+    /// as UTC, which could be hours late — the window's probe applies, so the chat carries on within minutes of the real reset.</summary>
+    [Fact]
+    public void AResetTimeWithoutAZoneIsCheckedOnTheWindowsProbe()
+    {
+        var at = Now.AddHours(3).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        Assert.Null(RequestRetry.ResetTime($"Your limit will reset at {at}", Now));
+        Assert.Null(RequestRetry.ResetTime($$"""{"reset_at":"{{at}}"}""", Now));
+        // With its zone it is waited for.
+        Assert.Equal(3 * 3_600, RequestRetry.ResetTime($"Your limit will reset at {at} UTC", Now)?.TotalSeconds ?? 0, 0);
+        Assert.Equal(3 * 3_600, RequestRetry.ResetTime($$"""{"reset_at":"{{at}}Z"}""", Now)?.TotalSeconds ?? 0, 0);
+    }
+
+    /// <summary>Z.ai's GLM Coding Plan: its usage-limit codes are waited out, even after its explanation marked them permanent and
+    /// whatever the message beside them says. Its "no balance" code is not one.</summary>
+    [Fact]
+    public void ZaisUsageLimitCodesAreWaitedOut()
+    {
+        var at = Now.AddHours(3).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        var fiveHour = $$$"""{"error":{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at {{{at}}}"}}""";
+        var explained = LlmException.Rejected(429, ZaiErrors.Explain(429, fiveHour, ZaiEndpoint.Coding, "glm-5.4")!.Message, fiveHour, permanent: true);
+        Assert.IsType<RetryDisposition.UntilAvailable>(RequestRetry.Disposition(explained));
+        Assert.Equal(new UsageLimit(UsageWindow.FiveHour), RequestRetry.UsageLimitOf(explained, Now));
+        Assert.Equal(RequestRetry.FiveHourProbe, RequestRetry.Hint(explained));
+        Assert.StartsWith("the 5-hour usage limit is used up (HTTP 429)", RequestRetry.Reason(explained));
+
+        var weekly = $$$"""{"error":{"code":1310,"message":"Weekly/Monthly Limit Exhausted. Your limit will reset at {{{at}}}"}}""";
+        Assert.Equal(new UsageLimit(UsageWindow.Weekly), RequestRetry.UsageLimitOf(LlmException.Http(429, weekly), Now));
+        Assert.Null(RequestRetry.UsageLimitOf(LlmException.Http(429,
+            """{"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}""")));
+    }
+
     /// <summary>A reset stamp no date can hold (microseconds, nanoseconds, a nonsense number) is no reset time: the window's own
     /// probe applies, and nothing throws out of the retry path (the turn used to end on an ArgumentOutOfRangeException).</summary>
     [Theory]

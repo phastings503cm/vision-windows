@@ -123,11 +123,19 @@ public static partial class RequestRetry
         "usage limit reached", "reached your usage limit", "usage limit has been reached",
     ];
 
+    /// <summary>Z.ai's business codes for a used-up GLM Coding Plan window (the ones <see cref="ZaiErrors.Explain"/> words as "the
+    /// Z.ai plan's usage limit is used up"): waited out like any other plan's, whatever the message beside them says.</summary>
+    private static readonly HashSet<string> ZaiUsageCodes = new(StringComparer.Ordinal)
+    {
+        "1308", "1310", "1316", "1317", "1318", "1319", "1320", "1321",
+    };
+
     /// <summary>The used-up plan window a refusal's body describes, with its reset time when it names one.</summary>
     public static UsageLimit? UsageLimitIn(string body, DateTimeOffset? now = null)
     {
         var text = body.ToLowerInvariant();
-        if (!MentionsPlanWindow(text) && !UsageMarkers.Any(m => text.Contains(m, StringComparison.Ordinal)) && !IsQuotaExhausted(body))
+        if (!MentionsPlanWindow(text) && !UsageMarkers.Any(m => text.Contains(m, StringComparison.Ordinal)) && !IsQuotaExhausted(body)
+            && !(text.Contains("\"code\"", StringComparison.Ordinal) && ParameterRejection.BusinessCode(body) is { } code && ZaiUsageCodes.Contains(code)))
             return null;
         bool Has(params string[] words) => words.Any(w => text.Contains(w, StringComparison.Ordinal));
         var window = Has("5-hour", "5 hour", "five-hour", "five hour", "5h window", "5-hour window") ? UsageWindow.FiveHour
@@ -279,16 +287,18 @@ public static partial class RequestRetry
     private static TimeSpan? Seconds(double seconds) =>
         double.IsFinite(seconds) && seconds >= 0 && seconds < LongestUsageWait.TotalSeconds * 100 ? TimeSpan.FromSeconds(seconds) : null;
 
-    /// <summary>The first ISO-8601-ish date in a text: "2026-12-20T18:00:00Z", "2026-12-20T18:00:00+08:00", "2026-12-20 18:00:00
-    /// UTC", "2026-12-20 18:00" (UTC when no zone is given).</summary>
+    /// <summary>The first ISO-8601-ish date in a text that says its zone: "2026-12-20T18:00:00Z", "2026-12-20T18:00:00+08:00",
+    /// "2026-12-20 18:00:00 UTC". Null for one that doesn't ("2026-12-20 18:00"): it could be in any zone — Z.ai's "Your limit will
+    /// reset at 2026-10-19 03:00:00" is most likely Beijing time, which read as UTC is eight hours late — so the window's own probe
+    /// applies instead, and the chat carries on within minutes of the real reset whichever zone it meant.</summary>
     internal static DateTimeOffset? FirstDate(string text)
     {
         var match = DatePattern().Match(text);
-        if (!match.Success) return null;
+        if (!match.Success || !match.Groups[5].Success) return null;
         var day = match.Groups[1].Value;
         var minute = match.Groups[2].Value;
         var seconds = match.Groups[3].Success ? match.Groups[3].Value : ":00";
-        var zone = match.Groups[5].Success ? match.Groups[5].Value.ToUpperInvariant() : "Z";
+        var zone = match.Groups[5].Value.ToUpperInvariant();
         if (zone is "UTC" or "GMT") zone = "Z";
         if (zone.Length == 5 && !zone.Contains(':')) zone = zone[..3] + ":" + zone[3..];
         return DateTimeOffset.TryParseExact($"{day}T{minute}{seconds}{zone}", "yyyy-MM-dd'T'HH:mm:ssK", CultureInfo.InvariantCulture,
