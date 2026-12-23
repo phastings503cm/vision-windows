@@ -13,6 +13,8 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
     private readonly TempDirectory _root = new("vision-claude-work");
     private readonly CheckpointStore _store;
     private readonly TurnRecorder _recorder;
+    /// <summary>The recorder of a run in a folder opened through a link.</summary>
+    private TurnRecorder? _linked;
     private readonly List<EngineEvent> _events = [];
 
     public ClaudeCodeCheckpointTests()
@@ -49,7 +51,7 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
         ["parent_tool_use_id"] = parent,
     });
 
-    private string Hook(string id, string tool, JsonObject input) => Line(new JsonObject
+    private string Hook(string id, string tool, JsonObject input, string? folder = null) => Line(new JsonObject
     {
         ["type"] = "control_request",
         ["request_id"] = "hook-" + id,
@@ -58,7 +60,7 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
             ["subtype"] = "hook_callback",
             ["callback_id"] = "vision-before-change",
             ["tool_use_id"] = id,
-            ["input"] = new JsonObject { ["hook_event_name"] = "PreToolUse", ["tool_name"] = tool, ["tool_input"] = input, ["tool_use_id"] = id, ["cwd"] = _root.Path },
+            ["input"] = new JsonObject { ["hook_event_name"] = "PreToolUse", ["tool_name"] = tool, ["tool_input"] = input, ["tool_use_id"] = id, ["cwd"] = folder ?? _root.Path },
         },
     });
 
@@ -91,15 +93,17 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
     private static ScriptedClaudeProcess.Step Then(string line, Action? does = null, Func<IReadOnlyList<string>, bool>? waitFor = null) => new(line, waitFor) { Does = does };
 
     private Task<ClaudeCodeTurnResult> Run(ScriptedClaudeProcess process, Func<ClaudeCodePermissionRequest, Task<ClaudeCodePermissionDecision>>? decide = null,
-        CancellationToken ct = default, bool recorded = true, Func<string, string>? mapPath = null)
+        CancellationToken ct = default, bool recorded = true, Func<string, string>? mapPath = null, string? opened = null)
     {
+        var folder = opened ?? _root.Path;
+        var recorder = opened is null ? _recorder : _linked = new TurnRecorder(_store, "chat-1", "turn-1", opened, "Fix it");
         var stream = new ClaudeCodeStream(e =>
         {
             lock (_events) _events.Add(e);
-        }, _root.Path, mapPath: mapPath);
-        return ClaudeCodeRunner.RunAsync(ClaudeCodeLaunch.Direct("claude"), new ClaudeCodeTurnOptions { Model = "sonnet", Preset = PermissionPreset.FullAccess }, _root.Path,
+        }, folder, mapPath: mapPath);
+        return ClaudeCodeRunner.RunAsync(ClaudeCodeLaunch.Direct("claude"), new ClaudeCodeTurnOptions { Model = "sonnet", Preset = PermissionPreset.FullAccess }, folder,
             ClaudeCodeCommand.UserMessage("go"), stream, (q, _) => decide?.Invoke(q) ?? Task.FromResult<ClaudeCodePermissionDecision>(new ClaudeCodePermissionDecision.Allow()), ct,
-            ScriptedClaudeProcess.Starter(process), checkpoints: recorded ? new ClaudeCodeCheckpoints(_recorder, _root.Path, mapPath) : null);
+            ScriptedClaudeProcess.Starter(process), checkpoints: recorded ? new ClaudeCodeCheckpoints(recorder, folder, mapPath) : null);
     }
 
     private void Rewind(TurnCheckpoint turn) => CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, turn), includeConflicts: false);
@@ -189,6 +193,54 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
             Then(Hook("t1", "Edit", Edit("/mnt/proj/a.txt"))), Then(Done("t1"), () => File.WriteAllText(file, "b")), Then(Result()),
         ]), mapPath: p => p.Replace("/mnt/proj", _root.Path, StringComparison.Ordinal));
         Assert.Equal(Path.GetFullPath(file), Assert.Single(_recorder.Finish()!.Files).Path);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("app")]
+    public async Task AProjectOpenedThroughALinkHasOneNameForEachFile(string sub)
+    {
+        // The project is the link, or a folder below it (the repository is above the project then).
+        var file = _root.Write(Path.Combine(sub, "a.txt"), "one\n");
+        var old = _root.Write(Path.Combine(sub, "old.txt"), "old\n");
+        Git("init", "-q");
+        Git("config", "core.autocrlf", "false");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "start");
+        using var links = new TempDirectory("vision-links");
+        var link = links["project"];
+        try
+        {
+            Directory.CreateSymbolicLink(link, _root.Path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the right to make links.
+        }
+        // Claude Code works in the folder the link leads to, and names its files there.
+        var real = ClaudeCodePaths.Real(Path.Combine(_root.Path, sub));
+        var edited = Path.Combine(real, "a.txt");
+        await Run(new ScriptedClaudeProcess(
+        [
+            Then(Init()), Then(Use("t1", "Edit", Edit(edited))), Then(Hook("t1", "Edit", Edit(edited), real)),
+            Then(Done("t1", result: new JsonObject { ["filePath"] = edited }), () => File.WriteAllText(file, "two\n")),
+            Then(Use("t2", "Bash", Command("./rewrite.sh; rm old.txt"))), Then(Hook("t2", "Bash", Command("./rewrite.sh; rm old.txt"), real)),
+            Then(Done("t2"), () =>
+            {
+                File.WriteAllText(file, "three\n");
+                File.Delete(old);
+            }),
+            Then(Result()),
+        ]), opened: Path.Combine(link, sub));
+
+        var opened = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(link, sub)));
+        var names = new[] { Path.Combine(opened, "a.txt"), Path.Combine(opened, "old.txt") };
+        var turn = _linked!.Finish()!;
+        Assert.Equal(names, turn.Files.Select(f => f.Path));
+        Assert.Equal(names, _events.OfType<EngineEvent.FilesChanged>().SelectMany(e => e.Changes).Select(c => c.Path).Distinct().Order(StringComparer.Ordinal));
+        Rewind(turn);
+        Assert.Equal("one\n", File.ReadAllText(file));
+        Assert.Equal("old\n", File.ReadAllText(old));
     }
 
     // MARK: Questions

@@ -264,6 +264,8 @@ public sealed class ClaudeCodeStream
     private readonly Action<string?>? _activity;
     private readonly Action<string>? _notice;
     private readonly Func<string, string> _mapPath;
+    /// <summary>For a project opened through a link: its files under the names the project has them by.</summary>
+    private readonly Lazy<Func<string, string>?> _asOpened;
     private readonly string? _workingDirectory;
 
     private sealed record PendingTool(string Name, JsonNode? Input);
@@ -288,7 +290,12 @@ public sealed class ClaudeCodeStream
         _workingDirectory = workingDirectory;
         _activity = activity;
         _notice = notice;
-        _mapPath = mapPath ?? (p => p);
+        _asOpened = new Lazy<Func<string, string>?>(() => ClaudeCodePaths.AsOpened(workingDirectory));
+        _mapPath = path =>
+        {
+            var mapped = mapPath?.Invoke(path) ?? path;
+            return _asOpened.Value?.Invoke(mapped) ?? mapped;
+        };
     }
 
     public string? SessionId { get; private set; }

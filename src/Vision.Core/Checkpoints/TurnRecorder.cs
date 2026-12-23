@@ -37,6 +37,8 @@ public sealed class TurnRecorder
     /// <summary>One reading of the files' state at a time (taken before <see cref="_lock"/>, never after).</summary>
     private readonly Lock _reading = new();
     private bool _finished;
+    /// <summary>One spelling for the files of a project opened through a link (<see cref="ClaudeCodePaths.AsOpened"/>).</summary>
+    private readonly Lazy<Func<string, string>?> _asOpened;
     private string? _repoRoot;
     private bool _repoLooked;
 
@@ -50,6 +52,7 @@ public sealed class TurnRecorder
         _read = new Dictionary<string, (long, DateTime, bool)>(PathComparer);
         var started = at ?? DateTimeOffset.Now;
         _turn = new TurnCheckpoint { Id = turnId, ChatId = chatId, Workspace = workspace, Title = title, StartedAt = started, UpdatedAt = started };
+        _asOpened = new Lazy<Func<string, string>?>(() => ClaudeCodePaths.AsOpened(workspace));
         store.Track(this, live: true);
     }
 
@@ -78,7 +81,7 @@ public sealed class TurnRecorder
     /// <summary>A tool is about to change <paramref name="path"/>: keep it as it is now, unless this turn already did.</summary>
     public void BeforeChange(string path, string by)
     {
-        if (FullPath(path) is not { } full) return;
+        if (Spelled(path) is not { } full) return;
         lock (_lock)
         {
             if (_files.ContainsKey(full)) return;
@@ -102,7 +105,7 @@ public sealed class TurnRecorder
         // Whether git finds what the command changes. Where it can't, the folders it names are kept file by file as well.
         var git = command is { Background: true } || listing.Value is not { } all || all.Changed.Count > GitFiles.MaxDirtyFiles ? null : all;
         var by = command?.By ?? "";
-        var named = Held(command is null ? [] : ShellTargets.Of(command, () => listing.Value, git is not null));
+        var named = Held(command is null ? [] : ShellTargets.Of(command with { Folder = Spelled(command.Folder) ?? command.Folder }, () => listing.Value, git is not null));
         if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var full in git.Changed) dirty[full] = named.GetValueOrDefault(full) ?? Keep(full);
@@ -210,7 +213,7 @@ public sealed class TurnRecorder
     /// <paramref name="was"/> is the text the tool says it held: enough to show the change, not to put the file back byte for byte.</summary>
     public void Reported(string path, string by, bool created, string? was = null)
     {
-        if (FullPath(path) is not { } full) return;
+        if (Spelled(path) is not { } full) return;
         lock (_lock)
         {
             if (_files.ContainsKey(full)) return;
@@ -300,7 +303,7 @@ public sealed class TurnRecorder
     {
         var held = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var path in paths)
-            if (FullPath(path) is { } full && !Directory.Exists(full)) held[full] = Keep(full);
+            if (Spelled(path) is { } full && !Directory.Exists(full)) held[full] = Keep(full);
         return held;
     }
 
@@ -490,6 +493,9 @@ public sealed class TurnRecorder
         }
         return root;
     }
+
+    /// <summary>The full path, in the project's own spelling when the project was opened through a link.</summary>
+    private string? Spelled(string path) => FullPath(path) is { } full ? _asOpened.Value?.Invoke(full) ?? full : null;
 
     internal static string? FullPath(string path)
     {
