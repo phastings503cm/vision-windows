@@ -85,6 +85,10 @@ public sealed class McpTool : IToolExecutor
         {
             return $"Error: MCP server “{server.Name}”: {error.Message}";
         }
+        finally
+        {
+            if (baseline is not null) checkpoint!.Release(baseline);
+        }
     }
 
     /// <summary>What the model is told: the text content (a resource's text, a link's address), pictures as images, the

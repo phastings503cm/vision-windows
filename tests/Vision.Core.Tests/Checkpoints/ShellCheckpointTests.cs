@@ -994,6 +994,35 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(5, other.Finish()!.Files.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatAnotherChatsScriptCommitsWhileACommandRunsIsntTheCommands(bool itIsDoneFirst)
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Release it");
+        ShellSnapshot? script = null;
+        Assert.Null(GitTurn("npm test", () =>
+        {
+            script = other.BeforeShell(Root, Line("./release.sh"));
+            File.WriteAllText(app, "class App2;\n");
+            File_("VERSION", "2\n");
+            Git("add", ".");
+            Git("commit", "-q", "-m", "release");
+            if (itIsDoneFirst) other.AfterShell(script, "run_shell_command");
+        }));
+        if (!itIsDoneFirst) other.AfterShell(script, "run_shell_command");
+        Assert.Equal("class App2;\n", File.ReadAllText(app));
+        Assert.True(File.Exists(_tools.Root["VERSION"]));
+        // Once it is alone, what a command commits is its own again.
+        var turn = new TurnRecorder(_store, "chat-1", "turn-3", Root, "Release it again");
+        var before = turn.BeforeShell(Root, Line("./release.sh"));
+        File_("VERSION", "3 of more\n");
+        Git("commit", "-q", "-a", "-m", "release");
+        Assert.Single(turn.AfterShell(before, "run_shell_command"));
+    }
+
     // MARK: Many files
 
     [Fact]

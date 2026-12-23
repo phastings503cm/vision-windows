@@ -135,13 +135,17 @@ public sealed class TurnRecorder
         if (before is null) return [];
         var found = NamedChanges(before, by);
         foreach (var change in found) _store.NoteWriter(this, change.Path);
-        if (!stillRunning) Release(before);
-        if (before.Git is not { } git || GitFiles.Status(git.Root) is not { } changed) return found;
+        if (!stillRunning) Close(before);
+        var changed = before.Git is null ? null : GitFiles.Status(before.Git.Root);
+        // (A command can't commit without git writing a new index.)
+        var committed = changed is not null && IndexFile(before.Git!.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc
+            ? GitFiles.Committed(before, _firstHead) : [];
+        if (_store.CommandEnds(before)) committed = []; // (another turn's ran there too: nobody can say whose they are)
+        if (before.Git is not { } git || changed is null) return found;
         var candidates = new HashSet<string>(before.Dirty.Keys, PathComparer);
         foreach (var (_, relative) in changed)
             if (!relative.EndsWith('/') && GitFiles.Full(git.Root, relative) is { } full) candidates.Add(full); // (a folder is a repository of its own)
-        // (A command can't commit without git writing a new index.)
-        if (IndexFile(git.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc) candidates.UnionWith(GitFiles.Committed(before, _firstHead));
+        candidates.UnionWith(committed);
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
         candidates.RemoveWhere(full => _store.WroteSince(full, before.TakenAtUtc, except: this));
@@ -270,12 +274,19 @@ public sealed class TurnRecorder
     /// isn't its doing.</summary>
     public void Release(ShellSnapshot before)
     {
+        Close(before);
+        _store.CommandEnds(before);
+    }
+
+    private void Close(ShellSnapshot before)
+    {
         lock (_lock) _open.Remove(before);
     }
 
     /// <summary>A call that was let go of runs now, its files still as they were kept.</summary>
     public void Resume(ShellSnapshot before)
     {
+        if (before.Git is not null) _store.CommandBegins(this, before);
         lock (_lock)
             if (before.Named.Count > 0 && !_open.Contains(before)) _open.Add(before);
     }

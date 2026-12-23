@@ -37,6 +37,9 @@ public sealed partial class CheckpointStore
     private readonly HashSet<TurnRecorder> _live = [];
     /// <summary>Full path → the turn whose file tools last wrote there, or whose command named it and changed it, and when.</summary>
     private readonly Dictionary<string, (string Turn, DateTime AtUtc)> _writers = new(TurnRecorder.PathComparer);
+    /// <summary>The commands at work now whose repository git is asked about, each with its turn, and whether another turn's has been at
+    /// work there too meanwhile.</summary>
+    private readonly Dictionary<ShellSnapshot, (string Turn, bool Shared)> _commands = [];
     /// <summary>Chats deleted while Vision runs: what still works for them (a program that takes a while to end) leaves nothing behind.</summary>
     private readonly HashSet<string> _deleted = new(StringComparer.Ordinal);
 
@@ -102,6 +105,23 @@ public sealed partial class CheckpointStore
     internal bool WroteSince(string full, DateTime atUtc, TurnRecorder except)
     {
         lock (_lock) return _writers.TryGetValue(full, out var writer) && writer.AtUtc >= atUtc && writer.Turn != except.Key;
+    }
+
+    /// <summary>A command is about to run.</summary>
+    internal void CommandBegins(TurnRecorder recorder, ShellSnapshot command)
+    {
+        lock (_lock)
+        {
+            var beside = _commands.Where(c => c.Value.Turn != recorder.Key && TurnRecorder.PathComparer.Equals(c.Key.RepoRoot, command.RepoRoot)).ToList();
+            foreach (var (other, known) in beside) _commands[other] = known with { Shared = true };
+            _commands[command] = (recorder.Key, beside.Count > 0);
+        }
+    }
+
+    /// <summary>It is done, or won't run. Whether another turn's command was at work in its repository meanwhile.</summary>
+    internal bool CommandEnds(ShellSnapshot command)
+    {
+        lock (_lock) return _commands.Remove(command, out var known) && known.Shared;
     }
 
     // MARK: Records
