@@ -369,12 +369,10 @@ public sealed class WorkshopSkillsTests : IDisposable
         }) { JobPoll = TimeSpan.FromMilliseconds(20) };
     }
 
-    /// <summary>The questions go through the chat's gate: under full access every question is answered yes without reaching
-    /// the user (what Full access never asks does), otherwise the user is asked.</summary>
+    /// <summary>The questions go through <see cref="PermissionPolicy.Gate"/>, as in a chat: under full access every question is
+    /// answered yes without reaching the user, otherwise the user is asked.</summary>
     private static PermissionGate Gate(ScriptedAsker asker, PermissionPreset preset = PermissionPreset.WorkspaceWrite) =>
-        preset == PermissionPreset.FullAccess
-            ? (_, _, _) => Task.FromResult(true)
-            : (_, _, detail) => Task.FromResult(asker.Ask(detail));
+        PermissionPolicy.Gate((_, _, detail) => Task.FromResult(asker.Ask(detail)), preset);
 
     /// <summary>An engine "found" on a port nothing answers on: calls that get past the questions fail to connect.</summary>
     private static readonly PeriscopeTool Unreachable = new(() => new PeriscopeEngine.Info(9, 0, null),
@@ -811,6 +809,43 @@ public sealed class WorkshopSkillsTests : IDisposable
         Assert.Null(PeriscopeEngine.HandlesSecrets("POST", "/lora/cloud/submit",
             Obj("""{"provider":"together","consent":{"provider":"together","uploads_ok":true,"private_data_ok":false,"binding":{"options_sha256":"ab"}}}"""))); // a plan's consent block isn't mistaken for a credential
         Assert.Null(PeriscopeEngine.HandlesSecrets("POST", "/godot/bench", Obj("""{"max_tokens":3000}"""))); // only cloud calls are scanned
+    }
+
+    [Fact]
+    public async Task SpellingsTheRequestTidiesUpAreCheckedAsTheRouteTheyBecome()
+    {
+        // On Windows the request goes out through System.Uri, which turns "\" into "/" and drops "." and ".." segments (also
+        // written %2E) before Periscope sees the path: these spellings arrive as the route itself, so the checks read them as it.
+        foreach (var path in new[] { "/lora/cloud/./submit", @"/lora/cloud\submit", "/lora/cloud/x/%2E%2E/submit", "/lora/cloud/%2e/submit", @"/lora/cloud/.\submit" })
+            Assert.Equal("/lora/cloud/submit", PeriscopeEngine.RoutePath(path));
+        Assert.Equal("/export", PeriscopeEngine.RoutePath("/./export"));
+        // Everything else reads as on a Mac.
+        Assert.Equal("/lora/cloud/submit", PeriscopeEngine.RoutePath("/lora/cloud//%73ubmit/?x=1"));
+        Assert.Equal("/lora/cloud/login%", PeriscopeEngine.RoutePath("/lora/cloud/%6Cogin%"));
+        Assert.Equal("/packs/café/facts", PeriscopeEngine.RoutePath("/packs/caf%C3%A9/facts"));
+        Assert.Equal("/lora/cloud/submit", PeriscopeEngine.RoutePath("lora/cloud/submit"));
+
+        var periscope = Plan(Together);
+        Assert.NotNull(PeriscopeEngine.SendsDataOffMachine("POST", "/lora/cloud/./submit", SubmitBody(periscope)));
+        Assert.NotNull(PeriscopeEngine.DeletesCloudResults("POST", @"/lora/cloud/jobs/fireworks-j1\forget", Obj("""{"forget_model":true}""")));
+        Assert.NotNull(PeriscopeEngine.HandlesSecrets("POST", @"/lora/cloud\login", Obj("""{"provider":"together","value":"tgp_v1_secret123"}""")));
+
+        // Through the tool: an upload spelled with "./" is planned and asked about like any other, and a no sends nothing.
+        var fake = Engine(periscope);
+        var no = new ScriptedAsker(false);
+        var declined = await Run(fake.Tool, Args("POST", "/lora/cloud/./submit", SubmitBody(periscope)), no);
+        Assert.Single(no.Questions);
+        Assert.StartsWith("Error: the user declined uploading", declined);
+        Assert.Equal(["/lora/cloud/plan"], fake.Paths);
+        // A key sent to the login route behind a backslash is refused, and a weight change behind "./" asks first.
+        var asker = new ScriptedAsker(false);
+        var refused = await Run(Unreachable, Args("POST", @"/lora/cloud\login", Obj("""{"provider":"together","value":"tgp_v1_secret123"}""")), asker);
+        Assert.StartsWith("Error: refused", refused);
+        Assert.DoesNotContain("tgp_v1_secret123", refused);
+        var export = new FakePeriscope(new() { ["/./export"] = (200, Obj("""{"ok":true}""")) });
+        Assert.StartsWith("Error: the user declined.", await Run(export.Tool, Args("POST", "/./export", Obj("""{"name":"mine"}""")), asker));
+        Assert.Contains("changes a model's weights", Assert.Single(asker.Questions));
+        Assert.Empty(export.Paths);
     }
 
     [Fact]
