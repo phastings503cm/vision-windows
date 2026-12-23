@@ -141,6 +141,68 @@ public sealed class PlanUpkeepHostTests : IDisposable
         await Task.Delay(50);
     });
 
+    // MARK: - Ended with steps open (Vision for macOS PlanUpkeepHostTests)
+
+    /// <summary>The run was about to end and is asked to settle its plan.</summary>
+    private static bool AsksAboutThePlan(SeenRequest request) =>
+        request.Fresh && request.LastUser.Contains("Your plan still has open steps", StringComparison.Ordinal);
+
+    /// <summary>Writes its plan, makes the page, ticks the first step and says it is done; <paramref name="settling"/> is what it does
+    /// when asked about the two steps left.</summary>
+    private void BuildAPage(FakeReply settling) => _server.Reset((request, _) =>
+    {
+        if (AsksAboutThePlan(request)) return settling;
+        return request.Messages.Count(m => m.Role == "tool") switch
+        {
+            0 => new FakeReply.ToolCall("todo_write", Plan(("Read the code", "in_progress"), ("Build the page", "pending"), ("Write it up", "pending"))),
+            1 => new FakeReply.ToolCall("write_file", JsonSerializer.Serialize(new { file_path = Path.Combine(Project, "page.html"), content = "<h1>Hello</h1>" })),
+            2 => new FakeReply.ToolCall("todo_write", """{"done":[1],"current":2}"""),
+            _ => new FakeReply.Text("The page is built."),
+        };
+    });
+
+    private static List<string> Replies(SessionVM vm) =>
+        vm.Entries.OfType<MessageEntryVM>().Where(m => m.Role == MessageRole.Assistant).Select(m => m.Text).ToList();
+
+    [Fact]
+    public void ARunThatEndsWithStepsOpenSaysSo() => UiThread.Run(async () =>
+    {
+        const string why = "Step 2 stays open: there is no browser on this PC to look at the page.";
+        var host = MakeHost();
+        host.AdoptProject(Project);
+        BuildAPage(new FakeReply.Text(why));
+        var vm = host.NewSession(Project);
+        host.Send("build a page", vm.Id);
+        await WaitUntil("the settling reply", () => !vm.Running && Replies(vm).Contains(why) && vm.TurnPhase is { IsOver: true });
+        await Task.Delay(60);
+
+        Assert.Equal(1, _server.Seen.Count(AsksAboutThePlan));
+        Assert.Equal(["The page is built.", why], Replies(vm));
+        Assert.Equal([TodoStatus.Completed, TodoStatus.InProgress, TodoStatus.Pending], vm.Todos.Select(t => t.Status)); // never ticked by the app
+        Assert.False(vm.PlanIsLive); // so nothing spins
+        Assert.Null(vm.PlanLine);
+        Assert.Equal("Ended with 2 of 3 steps open", WorkPlan.Headline(vm.Todos, vm.PlanIsLive));
+
+        var state = vm.TurnPhase!;
+        Assert.Equal(TurnPhase.Results, state.Phase);
+        Assert.Equal(2, state.StepsOpen);
+        Assert.Equal("Ended with 2 of 3 steps open.", state.Steps[^1].Text);
+        Assert.Equal("Ended with 2 steps open", state.Headline);
+        Assert.Equal("2. Build the page\n3. Write it up", state.Evidence.Last(e => e.Title == "Open in the plan").Detail);
+
+        // The next request is something else: that turn isn't measured by the old list, and isn't asked about it.
+        _server.Reset((_, _) => new FakeReply.Text("Blue."));
+        host.Send("what is the header's colour?", vm.Id);
+        await WaitUntil("the answer", () => !vm.Running && Replies(vm).LastOrDefault() == "Blue.");
+        await Task.Delay(60);
+        Assert.DoesNotContain(_server.Seen, AsksAboutThePlan);
+        Assert.False(vm.PlanIsCurrent);
+        Assert.Equal(3, vm.Todos.Count); // the list itself stays
+        Assert.Null(vm.TurnPhase?.StepsOpen);
+        host.StopAll();
+        await Task.Delay(50);
+    });
+
     // MARK: - On screen, and read back (Vision for macOS PlanUpkeepHostTests)
 
     /// <summary>Three steps called "Part 1".."Part 3": <paramref name="done"/> of them done, the next one started.</summary>
