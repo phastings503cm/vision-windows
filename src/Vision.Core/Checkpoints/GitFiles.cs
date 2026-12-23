@@ -32,6 +32,8 @@ public sealed record HeldFile(string? Hash, string? Skipped)
 {
     /// <summary>It was there but couldn't be read (another program had it open): whether it changed since can't be told.</summary>
     public bool IsUnknown => Hash is null && Skipped is not null;
+    /// <summary>When it was looked at.</summary>
+    public DateTimeOffset At { get; } = DateTimeOffset.Now;
 }
 
 /// <summary>The git commands checkpoints need, with a short timeout each. Every method answers null when git isn't installed,

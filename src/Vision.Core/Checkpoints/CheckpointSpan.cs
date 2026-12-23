@@ -49,22 +49,23 @@ public static class CheckpointSpan
     public static IReadOnlyList<SpanChange> Changes(CheckpointStore store, IReadOnlyList<TurnCheckpoint> turns)
     {
         var rows = new Dictionary<string, Road>(TurnRecorder.PathComparer);
-        foreach (var turn in turns)
+        // A file's steps follow each other as they were made: a background agent of an early turn may have come to it after a later
+        // turn had. (In whole seconds, as times are saved; within one, what was changed after its turn comes last.)
+        var steps = turns.SelectMany(turn => turn.Changed.Select(file => (Turn: turn, File: file)))
+            .OrderBy(s => (s.File.KeptAt ?? (s.File.IsLate ? s.Turn.UpdatedAt : s.Turn.StartedAt)).ToUnixTimeSeconds()).ThenBy(s => s.File.IsLate);
+        foreach (var (turn, file) in steps)
         {
-            foreach (var file in turn.Changed)
+            if (!rows.TryGetValue(file.Path, out var road))
             {
-                if (!rows.TryGetValue(file.Path, out var road))
-                {
-                    if (turn.IsRewind) continue; // it put back what a turn before this span had done
-                    rows[file.Path] = road = new Road(file);
-                }
-                road.Last = file;
-                road.Rewound |= turn.IsRewound;
-                if (turn.IsRewind) continue;
-                road.By = file.By;
-                road.At = turn.UpdatedAt;
-                road.Turns++;
+                if (turn.IsRewind) continue; // it put back what a turn before this span had done
+                rows[file.Path] = road = new Road(file);
             }
+            road.Last = file;
+            road.Rewound |= turn.IsRewound;
+            if (turn.IsRewind) continue;
+            road.By = file.By;
+            road.At = turn.UpdatedAt;
+            road.Turns++;
         }
         return rows.Values.Select(road => Change(store, road)).OfType<SpanChange>().OrderByDescending(c => c.At).ThenBy(c => c.File.Path, TurnRecorder.PathComparer).ToList();
     }

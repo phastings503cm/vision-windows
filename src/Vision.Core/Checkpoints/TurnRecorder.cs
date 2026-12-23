@@ -85,7 +85,7 @@ public sealed class TurnRecorder
         }
         if (Directory.Exists(full)) return;
         var was = EarliestHeld(full) ?? Keep(full);
-        Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped });
+        Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At });
     }
 
     /// <summary>A call is about to run that may change these files: keep them as they are now. They join the turn only once they
@@ -209,7 +209,7 @@ public sealed class TurnRecorder
             if (_files.ContainsKey(full)) return;
         }
         if (!File.Exists(full)) return;
-        var file = EarliestHeld(full) is { } held ? new CheckpointFile { Path = full, Before = held.Hash, Skipped = held.Skipped }
+        var file = EarliestHeld(full) is { } held ? new CheckpointFile { Path = full, Before = held.Hash, Skipped = held.Skipped, KeptAt = held.At }
             : created ? new CheckpointFile { Path = full }
             : new CheckpointFile { Path = full, Before = was is null ? null : Put(TextUtil.Utf8NoBom.GetBytes(was)), Skipped = HeardLate };
         file.By = by;
@@ -323,7 +323,7 @@ public sealed class TurnRecorder
             var now = Look(full);
             if (now.Hash == held.Hash || held.IsUnknown) continue;
             var was = EarliestHeld(full) ?? held;
-            Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped });
+            Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At });
             // (One that can't be read just now is still there.)
             found.Add(new FileChange(full, held.Hash is null ? FileChangeKind.Created
                 : now is { Hash: null, Skipped: null } ? FileChangeKind.Deleted : FileChangeKind.Modified));
@@ -342,6 +342,7 @@ public sealed class TurnRecorder
     private void Add(CheckpointFile file)
     {
         bool late;
+        file.KeptAt ??= DateTimeOffset.Now;
         lock (_lock)
         {
             if (!_files.TryAdd(file.Path, file)) return;
