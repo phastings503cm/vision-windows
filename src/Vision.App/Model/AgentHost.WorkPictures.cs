@@ -143,28 +143,9 @@ public sealed partial class AgentHost
         if (await JudgeAsync(vm, watch) is not { } work || !_watches.TryGetValue(vm.Id, out var current) || !ReferenceEquals(current, watch)) return null;
         if (!means.CanShow(work.Change) || CurrentCaptures(watch, work, vm).Count > 0) return null;
         watch.Asked = true;
-        // A goal whose verdict is in and that only shows its work now isn't offered for resuming after a quit (GoalRecall.VerdictKind).
-        if (IsCurrentRun(vm, generation)) NoteGoalVerdict(vm);
+        // (A goal whose verdict is in and that only shows its work now isn't offered for resuming after a quit: GoalRecall.Find reads the
+        // verdict from the timeline.)
         return new ShowWork(work.Change.Reason.What, means, work.Change.Moves && means.Records, MayAct(vm));
-    }
-
-    /// <summary>The goal's verdict is in and its run only shows the work now, which can take minutes: a quit or a crash meanwhile leaves
-    /// nothing unfinished to come back to. (The user writing to it then makes it a goal at work again: GoalRecall.Find.)</summary>
-    private void NoteGoalVerdict(SessionVM vm)
-    {
-        if (vm.Goal is null) return;
-        var done = false;
-        for (var i = vm.Entries.Count - 1; i >= 0; i--)
-        {
-            if (vm.Entries[i] is ToolEntryVM { Name: GoalCompleteTool.ToolName, IsOk: true }) { done = true; break; }
-            if (vm.Entries[i] is MessageEntryVM { Role: MessageRole.Assistant } reply)
-            {
-                done = GoalProtocol.Status(reply.Text) is GoalStatus.Complete;
-                break;
-            }
-            if (vm.Entries[i] is MessageEntryVM { Role: MessageRole.User }) break;
-        }
-        if (done) Log.RecordItem(vm.Id, GoalRecall.VerdictKind, null);
     }
 
     /// <summary>The run has ended by itself: put what it captured of the work as it is now on a card.</summary>

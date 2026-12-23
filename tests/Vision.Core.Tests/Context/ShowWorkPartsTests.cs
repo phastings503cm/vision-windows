@@ -360,12 +360,18 @@ public sealed class ShowWorkPartsTests : IDisposable
     [Fact]
     public void AGoalWhoseVerdictWasInIsNotResumed()
     {
-        static LogItemRow Row(string kind, string? text = null, bool steered = false) =>
-            new("c", 0, kind, text, null, null, null, false, DateTimeOffset.UtcNow) { Steered = steered };
-        List<LogItemRow> rows = [Row("user", "🎯 /goal build it"), Row("assistant", "Working."), Row(GoalRecall.VerdictKind)];
+        static LogItemRow Row(string kind, string? text = null, bool steered = false, string? tool = null, string? output = null) =>
+            new("c", 0, kind, text, tool, null, output, false, DateTimeOffset.UtcNow) { Steered = steered };
+        List<LogItemRow> rows = [Row("user", "🎯 /goal build it"), Row("assistant", "Working."),
+                                 Row("tool", "Goal marked complete.", tool: GoalCompleteTool.ToolName, output: "Goal marked complete. The harness will stop the loop."),
+                                 Row("tool", "Captured", tool: "browser_screenshot", output: "Captured")];
         Assert.Null(GoalRecall.Find(rows)); // quit while it only showed its work
         Assert.NotNull(GoalRecall.Find([.. rows, Row("user", "make it red", steered: true)])); // the user wrote to it then: it went on
         Assert.NotNull(GoalRecall.Find(rows.Take(2).ToList()));
+        // The same with the marker in its reply.
+        Assert.Null(GoalRecall.Find([Row("user", "🎯 /goal build it"), Row("assistant", "All built.\n" + GoalProtocol.CompleteMarker)]));
+        // A verdict that wasn't recorded (not alone in its turn) is none.
+        Assert.NotNull(GoalRecall.Find([Row("user", "🎯 /goal build it"), Row("tool", "Not recorded", tool: GoalCompleteTool.ToolName, output: "Not recorded: goal_complete counts only when…")]));
     }
 
     [Fact]

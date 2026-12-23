@@ -50,9 +50,6 @@ public static class GoalRecall
     public const string ForgottenPrefix = "Goal forgotten";
     /// <summary>What comes before the agent's question in a paused goal's notice.</summary>
     private const string NeedsYouMarker = "the agent needs you: ";
-    /// <summary>A row the chat's timeline keeps (and never shows) when a goal's verdict is in and its run goes on only to show its work
-    /// (Vision for macOS 0.26, 9113db1): a quit or a crash meanwhile leaves nothing unfinished to come back to.</summary>
-    public const string VerdictKind = "goal-verdict";
     /// <summary>How much of the error a failed goal ended on goes back to the model.</summary>
     public const int ReasonChars = 300;
 
@@ -93,12 +90,8 @@ public static class GoalRecall
         // The newest kickoff, unless a completion came after it.
         var last = -1;
         string? goal = null;
-        // (A goal whose verdict was in, and whose run only showed its work after that, is finished: unless the user wrote to it then.)
-        var wroteSince = false;
         for (var i = rows.Count - 1; i >= 0; i--)
         {
-            if (rows[i].Kind == "user" && rows[i].Steered) wroteSince = true;
-            if (rows[i].Kind == VerdictKind && !wroteSince) return null;
             if (IsNotice(rows[i]) && Ends(rows[i])) return null;
             if (rows[i].Kind == "user" && KickoffGoal(rows[i].Text ?? "") is { } found)
             {
@@ -134,6 +127,9 @@ public static class GoalRecall
         string? reason = null;
         var inRun = false;
         var closed = false; // an ordinary message came after the last run: later notices are not about the goal
+        // The run's verdict was in (goal_complete, or the marker) and nothing but showing its work came after it: a quit or a crash then
+        // leaves nothing unfinished to come back to — unless the user wrote to it meanwhile (Vision for macOS 0.26, 9113db1).
+        var verdict = false;
         for (var i = start; i < rows.Count; i++)
         {
             var row = rows[i];
@@ -145,6 +141,7 @@ public static class GoalRecall
                 // A message the agent read mid-run, or a "how's it going?" question answered while it worked, belongs to
                 // that run: it neither starts a round nor ends the run.
                 case "user" when row.Steered:
+                    verdict = false;
                     break;
                 case "user" when KickoffGoal(text) == goal:
                 case "user" when !closed && (text.StartsWith("↻ round ", StringComparison.Ordinal)
@@ -152,7 +149,7 @@ public static class GoalRecall
                 // The answer to a pause carries the goal on: it is a round of its own.
                 case "user" when !inRun && !closed && end == GoalEnd.Paused:
                     rounds++;
-                    (inRun, closed, end, reason) = (true, false, GoalEnd.Interrupted, null);
+                    (inRun, closed, end, reason, verdict) = (true, false, GoalEnd.Interrupted, null, false);
                     break;
                 case "user":
                     inRun = false;
@@ -181,14 +178,20 @@ public static class GoalRecall
                 case "tool" when inRun && row.ToolName == TodoWriteTool.ToolName && ParseTaskList(row.Output) is { } list:
                     steps = list;
                     break;
+                case "tool" when inRun && row.ToolName == GoalCompleteTool.ToolName && !row.IsError
+                                 && (row.Output ?? "").StartsWith("Goal marked complete", StringComparison.Ordinal):
+                    verdict = true;
+                    break;
                 case "assistant" when inRun && GoalProtocol.StripThinking(text).Trim() is { Length: > 0 } reply:
                     lastReply = reply;
+                    if (GoalProtocol.Status(reply) is GoalStatus.Complete) verdict = true;
                     // The run went on after an error: that error did not end it.
                     if (end == GoalEnd.Failed) (end, reason) = (GoalEnd.Interrupted, null);
                     break;
             }
         }
 
+        if (verdict && end == GoalEnd.Interrupted) return null;
         return new GoalProgress(goal, Math.Max(rounds, 1), steps,
             lastReply is null ? null : TextUtil.Suffix(lastReply, LastReplyChars), end, reason);
     }
