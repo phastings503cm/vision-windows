@@ -170,6 +170,42 @@ public sealed class RouteDuplicationTests : IDisposable
         Assert.Equal("", c.ApiKey(c.Providers[1]));
     }
 
+    /// <summary>A store that, like Windows Credential Manager, doesn't tell names apart by case.</summary>
+    private sealed class CaseBlindStore : ICredentialStore
+    {
+        private readonly Dictionary<string, CredentialEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
+        public CredentialEntry? Read(string target) => _entries.GetValueOrDefault(target);
+        public void Write(string target, string secret, string userName) => _entries[target] = new CredentialEntry(secret, userName);
+        public void Delete(string target) => _entries.Remove(target);
+    }
+
+    /// <summary>"Spark" renamed to "SPARK": Credential Manager has one entry for both names, so the old one isn't removed after
+    /// the new one is written. (The key was gone at the next start.)</summary>
+    [Fact]
+    public void ARouteRenamedOnlyInCaseKeepsItsKey()
+    {
+        var before = SecretStore.StoreOverride;
+        SecretStore.StoreOverride = new CaseBlindStore();
+        try
+        {
+            var c = Config(Route("Spark"));
+            c.SetApiKey("sk-spark", c.Providers[0]);
+            var renamed = c.ReplaceProvider(c.Providers[0].RouteId, c.Providers[0] with { Name = $"SPARK {_tag}" });
+            c.SaveNow();
+            var again = new AppConfig(SettingsPath);
+            Assert.Equal($"SPARK {_tag}", Assert.Single(again.Providers).Name);
+            Assert.Equal("sk-spark", again.ApiKey(renamed));
+            // Any other name is another entry, and the old one goes.
+            again.ReplaceProvider(renamed.RouteId, renamed with { Name = $"Box {_tag}" });
+            Assert.Null(SecretStore.Read(SecretStore.ProviderTarget(renamed.RouteId)));
+            Assert.Equal("sk-spark", SecretStore.Read(SecretStore.ProviderTarget($"Box {_tag}|glm-5.3")));
+        }
+        finally
+        {
+            SecretStore.StoreOverride = before;
+        }
+    }
+
     [Fact]
     public void ARouteNotInTheListIsNotDuplicated()
     {

@@ -352,7 +352,11 @@ public sealed partial class AppConfig : ObservableObject
                 _keyCache.Remove(old.RouteId);
                 ForgetSecretFailureLocked(SecretStore.ProviderTarget(old.RouteId));
             }
-            try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
+            // (Credential Manager ignores case: renamed from "Spark" to "spark", the old entry is the one just written.)
+            if (!old.RouteId.Equals(copy.RouteId, StringComparison.OrdinalIgnoreCase))
+            {
+                try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
+            }
         }
         if (wasPrimary) ActiveRoute = copy.RouteId;
         OnPropertyChanged(nameof(ActiveProvider));
