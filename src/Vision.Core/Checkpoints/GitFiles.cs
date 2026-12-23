@@ -321,16 +321,17 @@ public static class GitFiles
     /// <summary>The files git had that something replaced, wrote to or deleted since <paramref name="before"/>: those that no longer look
     /// (size, times) as its index from then says, whatever their own date claims (a copy often keeps its source's). A file git was told
     /// not to look at (`git update-index --assume-unchanged`) is never among them. Null when git can't say.</summary>
-    public static IReadOnlySet<string>? Touched(ShellSnapshot before)
+    /// <param name="compare">What is as old as the index, so that size and times can't tell, counts when it holds something else. Git goes
+    /// by the .gitattributes there are now for that: only of use with a second look (<see cref="GitCommit.Unchanged"/>).</param>
+    public static IReadOnlySet<string>? Touched(ShellSnapshot before, bool compare)
     {
         if (before is not { Git.Root: var root, Index: { } index }) return null;
         var file = Path.Combine(Path.GetTempPath(), $"vision-index-{Guid.NewGuid():N}");
         try
         {
             File.WriteAllBytes(file, index.Bytes);
-            // (Or git would take what is as old as the index for older. One that only goes by the .gitattributes on disk can't compare it as
-            // before the command, though.)
-            if (KnowsAttributeSource) File.SetLastWriteTimeUtc(file, index.WrittenUtc);
+            // (Git compares what isn't older than the index.)
+            File.SetLastWriteTimeUtc(file, compare ? index.WrittenUtc : DateTime.UtcNow.AddDays(1));
             IReadOnlyList<string> asThen = before.Conversion?.Options ?? [];
             if (Run(root, [.. asThen, "-c", "core.fsmonitor=false", "diff-files", "--name-only", "-z", "--ignore-submodules=all"], index: file) is not { } output) return null;
             return Encoding.UTF8.GetString(output).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()

@@ -163,10 +163,11 @@ public sealed class TurnRecorder
         // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
         // taken out of the index, or git compares it in another way (line endings, LFS), or was told to look at it after all
         // (`git update-index --assume-unchanged`: it may hold something else than the commit).
-        var touched = commit is null ? null : GitFiles.Touched(before);
+        var touched = GitFiles.Touched(before, compare: commit is not null && GitFiles.KnowsAttributeSource);
         // (Without git's word on it, the file's own times: on a share they may be minutes off.)
         bool HeldTheCommits(string full) => commit?.Has(full) == true && (touched?.Contains(full) ?? WrittenSince(full, began));
-        candidates.RemoveWhere(full => WasThere(full) && !HeldTheCommits(full) && !WrittenSince(full, before.TakenAtUtc - ClockStep));
+        // (The index also knows what is another file now when the commit is gone: the repository was made anew.)
+        candidates.RemoveWhere(full => WasThere(full) && !HeldTheCommits(full) && touched?.Contains(full) != true && !WrittenSince(full, before.TakenAtUtc - ClockStep));
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
         // (New ones last: what the command took away is known by then.)
         foreach (var full in candidates.OrderBy(full => !WasThere(full)).ToList())
@@ -222,7 +223,7 @@ public sealed class TurnRecorder
     }
 
     /// <summary>Made or written to since <paramref name="at"/> by the file's own times, or gone. (A copy, or a file unpacked, may have
-    /// kept an older date.)</summary>
+    /// kept an older date; only Windows says all the same that it is new there.)</summary>
     internal static bool WrittenSince(string full, DateTime at)
     {
         try
@@ -230,7 +231,7 @@ public sealed class TurnRecorder
             var file = new FileInfo(full);
             // (No file, but there all the same: a link to a folder. git lists it like a file.)
             var isFolder = !file.Exists && new DirectoryInfo(full).LinkTarget is not null;
-            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at;
+            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at || (!isFolder && FileChangeTime.Utc(full) >= at);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

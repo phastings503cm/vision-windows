@@ -264,6 +264,30 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Fact]
+    public void AnIgnoredFileReplacedByAnOlderOneIsListedToo()
+    {
+        if (!OperatingSystem.IsWindows()) return; // (nothing else tells that such a file changed)
+        Repository("local.json\n");
+        var local = File_("local.json", "mine\n");
+        var other = OlderFile("the template's\n");
+        var turn = GitTurn("./lay-template.ps1", () =>
+        {
+            File_(".gitignore", "");
+            File.Copy(other, local, overwrite: true); // (keeps the date, as Copy-Item does)
+        })!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == local).Skipped);
+        Assert.Equal("the template's\n", File.ReadAllText(local));
+    }
+
+    /// <summary>A file from last year, outside the project.</summary>
+    private string OlderFile(string text)
+    {
+        var file = Path.GetFullPath(_data.Write("older", text));
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddYears(-1));
+        return file;
+    }
+
+    [Fact]
     public void AFileWrittenAsTheCommandBeganCountsAlsoWhenItsTimeIsTheClocksLastStep()
     {
         Repository(".env.local\n");
@@ -308,6 +332,29 @@ public sealed class ShellCheckpointTests : IDisposable
             Git("init", "-q");
         }));
         Assert.True(File.Exists(_tools.Root["src/app.cs"]));
+    }
+
+    [Fact]
+    public void AFileReplacedByAnOlderOneIsListedAlsoWhenItsRepositoryIsMadeAnew()
+    {
+        File_(".gitattributes", "*.md text eol=crlf\n");
+        Repository("");
+        File_("readme.md", "hi\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "readme");
+        var app = _tools.Root["src/app.cs"];
+        var other = OlderFile("class Template;\n");
+        var turn = GitTurn("./restart.sh", () =>
+        {
+            DeleteFolder(".git");
+            File.Copy(other, app, overwrite: true);
+            File_(".gitattributes", "* -text\n"); // (git compares readme.md in another way now)
+            Git("init", "-q");
+            Git("add", ".");
+        })!;
+        Assert.Equal([".gitattributes", "app.cs"], turn.Files.Select(f => Path.GetFileName(f.Path)));
+        Assert.All(turn.Files, f => Assert.Equal(TurnRecorder.GitCouldntSay, f.Skipped));
+        Assert.Equal("class Template;\n", File.ReadAllText(app));
     }
 
     [Fact]
@@ -515,8 +562,7 @@ public sealed class ShellCheckpointTests : IDisposable
         Repository("");
         if (gitElsewhere) Git("init", "-q", "--separate-git-dir", Path.Combine(Path.GetFullPath(_data.Path), "git"));
         var app = _tools.Root["src/app.cs"];
-        var other = Path.GetFullPath(_data.Write("other.cs", "class Other;\n"));
-        File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddYears(-1));
+        var other = OlderFile("class Other;\n");
         Wait();
         GitTurn("./copy.ps1", () => File.Copy(other, app, overwrite: true)); // (keeps the date, as Copy-Item does)
         Assert.Equal("class App;\n", File.ReadAllText(app));
