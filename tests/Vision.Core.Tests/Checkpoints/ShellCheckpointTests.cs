@@ -191,7 +191,7 @@ public sealed class ShellCheckpointTests : IDisposable
     /// <summary>Run git's own commands as one shell call, end the turn and rewind it.</summary>
     private TurnCheckpoint? GitTurn(string command, Action work)
     {
-        Thread.Sleep(150); // what the test made so far was there before, also by a clock that moves in steps
+        Wait();
         var turn = Turn(command, work);
         if (turn is not null) Rewind(turn);
         return turn;
@@ -268,7 +268,7 @@ public sealed class ShellCheckpointTests : IDisposable
     {
         Repository(".env.local\n");
         var env = File_(".env.local", "KEY=1\n");
-        Thread.Sleep(150);
+        Wait();
         var before = _recorder.BeforeShell(Root, Line("./setup.sh"))!;
         File_(".gitignore", "");
         File.WriteAllText(env, "KEY=2\n");

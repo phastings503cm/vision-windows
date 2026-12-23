@@ -162,7 +162,8 @@ public sealed class TurnRecorder
         // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
         // taken out of the index, or git compares it in another way (line endings, LFS), or was told to look at it after all
         // (`git update-index --assume-unchanged`: it may hold something else than the commit).
-        candidates.RemoveWhere(full => WasThere(full) && !WrittenSince(full, commit?.Has(full) == true ? began : before.TakenAtUtc));
+        // (On a share, only one the commit has gets the minutes too: it is compared, where any other would just be listed.)
+        candidates.RemoveWhere(full => WasThere(full) && !WrittenSince(full, commit?.Has(full) == true ? began : before.TakenAtUtc - ClockStep));
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
         // (New ones last: what the command took away is known by then.)
         foreach (var full in candidates.OrderBy(full => !WasThere(full)).ToList())
