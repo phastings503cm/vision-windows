@@ -481,6 +481,33 @@ public sealed class ShellCheckpointTests : IDisposable
         folder.Delete(recursive: true);
     }
 
+    [Fact]
+    public void AFileMovedFromWhereNobodyKeptItIsntDeleted()
+    {
+        Repository("/assets/local.env\n"); // ignored there, not where it goes
+        var logo = File_("assets/logo.txt", "logo\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "assets");
+        var env = File_("assets/local.env", "KEY=1\n");
+        Wait();
+        var recorder = new TurnRecorder(_store, "chat-1", "turn-2", Root, "Rename it");
+        var before = recorder.BeforeShell(Root, Line("./rename.sh"));
+        File_("made.txt", "made\n");
+        Directory.Move(_tools.Root["assets"], _tools.Root["public"]);
+        recorder.AfterShell(before, "run_shell_command");
+        Wait();
+        // (One the turn made itself may be moved about: it still goes.)
+        before = recorder.BeforeShell(Root, Line("./rename.sh"));
+        File.Move(_tools.Root["made.txt"], _tools.Root["public/made.txt"]);
+        recorder.AfterShell(before, "run_shell_command");
+        var turn = recorder.Finish()!;
+        Rewind(turn);
+        Assert.Equal("logo\n", File.ReadAllText(logo));
+        Assert.False(File.Exists(env));
+        Assert.Equal(["local.env"], Directory.EnumerateFiles(_tools.Root["public"]).Select(Path.GetFileName));
+        Assert.Equal(TurnRecorder.WasElsewhere, turn.Files.Single(f => f.Path == Path.GetFullPath(_tools.Root["public/local.env"])).Skipped);
+    }
+
     // MARK: Links
 
     /// <summary>.env is a link to a file several folders share. False on Windows without the right to make links.</summary>

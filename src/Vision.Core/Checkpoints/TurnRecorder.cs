@@ -156,7 +156,7 @@ public sealed class TurnRecorder
         if (candidates.Count == 0) return found;
 
         // Not listed before the command: a clean file then, which held what the commit has — or one git left out — or none at all.
-        var began = Began(before);
+        var began = FileTimeOf(before.TakenAtUtc, git.Root);
         var commit = GitFiles.Commit(before, began);
         bool WasThere(string full) => commit is null || commit.Has(full) || git.LeftOut(full) || commit.InSubmodule(full);
         // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
@@ -164,10 +164,11 @@ public sealed class TurnRecorder
         // (`git update-index --assume-unchanged`: it may hold something else than the commit).
         candidates.RemoveWhere(full => WasThere(full) && !WrittenSince(full, commit?.Has(full) == true ? began : before.TakenAtUtc));
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
-        foreach (var full in candidates)
+        // (New ones last: what the command took away is known by then.)
+        foreach (var full in candidates.OrderBy(full => !WasThere(full)).ToList())
         {
             if (unchanged.Contains(full)) continue; // the command only made git list it
-            if (!WasThere(full)) Changed(full, null, null, before.TakenAtUtc);
+            if (!WasThere(full)) Changed(full, null, MovedHere(full, git.Root) ? WasElsewhere : null, before.TakenAtUtc);
             else if (commit?.Has(full) != true) Unknown(full); // (it may have held anything)
             else if (commit.IsLink(full))
             {
@@ -180,9 +181,27 @@ public sealed class TurnRecorder
         return found;
     }
 
-    /// <summary>From when on a file's time may be the command's: a moment before the snapshot, or minutes on a share, where it is the
-    /// server's clock that says when.</summary>
-    private static DateTime Began(ShellSnapshot before) => before.TakenAtUtc - (IsOnShare(before.RepoRoot!) ? ServerClock : ClockStep);
+    /// <summary>A file that is new to git, but older than the turn: it was moved here (a copy, or a file unpacked, is made anew). When
+    /// the turn doesn't put it back where it was — git ignored it there, or it came from outside the project — it is the only one there
+    /// is, and a rewind mustn't delete it.</summary>
+    private bool MovedHere(string full, string root)
+    {
+        try
+        {
+            var file = new FileInfo(full);
+            var began = FileTimeOf(_turn.StartedAt.UtcDateTime, root);
+            if (!file.Exists || file.CreationTimeUtc >= began || file.LastWriteTimeUtc >= began || Look(full).Hash is not { } hash) return false;
+            lock (_lock) return !_files.Values.Any(f => f.Before == hash && f.Skipped is null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>What was written after <paramref name="at"/> has a time from this on: a moment earlier, or minutes on a share, where it is
+    /// the server's clock that says when.</summary>
+    private static DateTime FileTimeOf(DateTime at, string root) => at - (IsOnShare(root) ? ServerClock : ClockStep);
 
     private static bool IsOnShare(string folder)
     {
@@ -530,6 +549,9 @@ public sealed class TurnRecorder
 
     /// <summary>A shell command changed a file git couldn't give the earlier content of (the Mac's words).</summary>
     public const string GitCouldntSay = "git couldn't say what it held before";
+
+    /// <summary>A command moved a file here from where git didn't know of it.</summary>
+    public const string WasElsewhere = "it was moved here from a place that wasn't kept";
 
     /// <summary>A tool of Claude Code's changed it before Vision could keep it.</summary>
     public const string HeardLate = "Vision heard of the change only once it was made";
