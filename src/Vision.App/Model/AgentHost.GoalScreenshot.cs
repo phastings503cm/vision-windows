@@ -40,6 +40,10 @@ public sealed partial class AgentHost
     /// <summary>The chat is taking a picture of a finished goal right now.</summary>
     public bool IsTakingScreenshot(string sessionId) => _shotRuns.ContainsKey(sessionId);
 
+    /// <summary>Whether the chat may look at the screen now without asking: the user said so, or Take Screenshot lent it for the
+    /// run that is taking the picture.</summary>
+    internal bool MayObserve(string sessionId) => _grants.TryGetValue(sessionId, out var grants) && grants.Has(ComputerAccess.Observe);
+
     /// <summary>Which ways of taking a picture this chat's agent has. A chat on Claude Code runs its own tools, none of which
     /// capture this PC.</summary>
     public GoalScreenshot.Means CaptureMeans(SessionVM vm)

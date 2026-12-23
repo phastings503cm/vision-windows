@@ -157,6 +157,158 @@ public sealed class TurnCapHostTests : IDisposable
         Assert.Contains("The model stopped answering in the middle of the work. Say “continue” to carry on.", Notes(vm));
     });
 
+    // MARK: - Background agents that finished
+
+    private static bool IsSubagent(SeenRequest request) => request.System.StartsWith("You are a focused subagent", StringComparison.Ordinal);
+
+    private static int ToolResults(SeenRequest request) => request.Messages.Count(m => m.Role == "tool");
+
+    private const string StartInBackground = """{"description":"look","prompt":"Look around","run_in_background":true}""";
+    private const string AskToReply = "Background agents finished — reply to continue.";
+
+    /// <summary>How often the chat has carried on by itself after its background agents.</summary>
+    private int AutomaticTurns() => _server.Seen.Count(r => r.Fresh && r.LastUser.Contains("Your background agents finished"));
+
+    /// <summary>How often the chat has asked the user to reply instead.</summary>
+    private static int AskedToReply(SessionVM vm) => Notes(vm).Count(n => n == AskToReply);
+
+    /// <summary>The chat hands out one background agent after another until <paramref name="waves"/> have been started, then says
+    /// it is done. Each brings something new (another number alone wouldn't be), unless <paramref name="agents"/> says how they end.
+    /// An agent takes a second, so that the chat is idle by then.</summary>
+    private void HandOut(int waves, Func<int, FakeReply>? agents = null)
+    {
+        _server.Reset((request, n) =>
+        {
+            if (IsSubagent(request)) return agents?.Invoke(n) ?? new FakeReply.Slow(TimeSpan.FromSeconds(1), "Nothing in room " + new string('I', n) + ".");
+            // (Not fresh: it answers the call that has just started one.)
+            if (!request.Fresh) return new FakeReply.Text("Started one.");
+            return ToolResults(request) < waves ? new FakeReply.ToolCall("agent", StartInBackground) : new FakeReply.Text("All in.");
+        });
+    }
+
+    private static bool Replied(SessionVM vm, string text) =>
+        !vm.Running && vm.Entries.OfType<MessageEntryVM>().Any(m => m.Role == MessageRole.Assistant && m.Text == text);
+
+    [Fact]
+    public void WithoutACapAChatCarriesOnUntilItIsDone() => Run(async host =>
+    {
+        HandOut(6);
+        var vm = host.NewSession(Project);
+        host.Send("look everywhere", vm.Id);
+        await WaitUntil("the last report", () => Replied(vm, "All in."), 60);
+        Assert.True(AutomaticTurns() > AgentHost.MaxAutoContinuations, $"{AutomaticTurns()} automatic turns");
+        Assert.Equal(0, AskedToReply(vm));
+    });
+
+    [Fact]
+    public void WithACapItCarriesOnAFewTimesAndThenAsks() => Run(async host =>
+    {
+        host.Config.TurnStepCap = 50;
+        HandOut(20);
+        var vm = host.NewSession(Project);
+        host.Send("look everywhere", vm.Id);
+        await WaitUntil("the question", () => !vm.Running && AskedToReply(vm) > 0, 60);
+        Assert.Equal(AgentHost.MaxAutoContinuations, AutomaticTurns());
+        await Task.Delay(300);
+        Assert.Equal(1, AskedToReply(vm));
+        Assert.False(vm.Running);
+    });
+
+    [Fact]
+    public void APausedChatWaitsForTheUserWhenItsAgentsFinish() => Run(async host =>
+    {
+        host.Config.TurnStepCap = 5;
+        var found = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.Reset((request, _) =>
+        {
+            if (IsSubagent(request)) return new FakeReply.Gated(found.Task, "The leak is in the parser.");
+            var done = ToolResults(request);
+            return done == 0 ? new FakeReply.ToolCall("agent", StartInBackground)
+                : done < 5 ? Step(done)
+                : new FakeReply.Text("Fixed the leak.");
+        });
+        var vm = host.NewSession(Project);
+        host.Send("find the leak", vm.Id);
+        await WaitUntil("the pause", () => !vm.Running && Notes(vm).Any(n => n.StartsWith("Paused after 5 steps", StringComparison.Ordinal)));
+        found.SetResult();
+        await WaitUntil("the question", () => AskedToReply(vm) > 0);
+        await Task.Delay(300);
+        Assert.False(vm.Running); // how to go on is the user's to say
+        Assert.Equal(0, AutomaticTurns());
+        Assert.Equal(1, AskedToReply(vm));
+
+        // The report goes with the user's next message.
+        host.Send("continue", vm.Id);
+        await WaitUntil("the rest", () => Replied(vm, "Fixed the leak."));
+        Assert.Contains("The leak is in the parser.", _server.Seen.Last(r => !IsSubagent(r)).AllUserText);
+    });
+
+    [Fact]
+    public void ATurnThatOnlyAnnouncedItsNextStepWaitsWhenItsAgentsFinish() => Run(async host =>
+    {
+        var found = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.Reset((request, _) =>
+        {
+            if (IsSubagent(request)) return new FakeReply.Gated(found.Task, "Found it.");
+            return ToolResults(request) == 0 ? new FakeReply.ToolCall("agent", StartInBackground) : new FakeReply.Text("Now let me run the tests.");
+        });
+        var vm = host.NewSession(Project);
+        host.Send("tidy the notes", vm.Id);
+        await WaitUntil("the end", () => !vm.Running && Notes(vm).Any(n => n.Contains("didn't do it", StringComparison.Ordinal)));
+        found.SetResult();
+        await WaitUntil("the question", () => AskedToReply(vm) > 0);
+        await Task.Delay(300);
+        Assert.False(vm.Running);
+        Assert.Equal(0, AutomaticTurns());
+        Assert.Equal(1, AskedToReply(vm));
+    });
+
+    [Fact]
+    public void CompactingAfterAStopDoesNotStartTheWorkAgain() => Run(async host =>
+    {
+        // The agent finishes while the chat is writing, which the user then stops: its report is still waiting.
+        var never = new TaskCompletionSource();
+        _server.Reset((request, _) =>
+        {
+            if (IsSubagent(request)) return new FakeReply.Text("Found it.");
+            return ToolResults(request) == 0 ? new FakeReply.ToolCall("agent", StartInBackground) : new FakeReply.Gated(never.Task, "Started one.");
+        });
+        var vm = host.NewSession(Project);
+        host.Send("look for it", vm.Id);
+        await WaitUntil("the agent", () => vm.BackgroundJobs.FirstOrDefault()?.Status == BackgroundAgentStatus.Done
+                                           && _server.Seen.Any(r => !IsSubagent(r) && ToolResults(r) == 1));
+        host.StopSession(vm.Id);
+        await WaitUntil("the stop", () => !vm.Running);
+        _server.Reset((_, _) => new FakeReply.Text("Still to be found."));
+        host.Send("/compact", vm.Id);
+        // (There may be too little to fold yet, which it says.)
+        await WaitUntil("the end of it", () => !vm.Running && Notes(vm).Any(n => n.Contains("ompact", StringComparison.Ordinal)));
+        await Task.Delay(300);
+        Assert.False(vm.Running); // compacting isn't an answer
+        Assert.Equal(0, AutomaticTurns());
+    });
+
+    [Fact]
+    public void AnInteractiveOnlyPlanDoesNotCarryOnWithoutTheUser() => Run(async host =>
+    {
+        host.Config.Activate(new ProviderProfile(ProviderKind.OpenAICompat, "stub", "http://stub.test/v1", "stub-model") { InteractiveOnly = true });
+        var found = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _server.Reset((request, _) =>
+        {
+            if (IsSubagent(request)) return new FakeReply.Gated(found.Task, "Found it.");
+            return ToolResults(request) == 0 ? new FakeReply.ToolCall("agent", StartInBackground) : new FakeReply.Text("Started one.");
+        });
+        var vm = host.NewSession(Project);
+        host.Send("look for it", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm, "Started one."));
+        found.SetResult();
+        await WaitUntil("the question", () => AskedToReply(vm) > 0);
+        await Task.Delay(300);
+        Assert.False(vm.Running);
+        Assert.Equal(0, AutomaticTurns());
+        Assert.Equal(1, AskedToReply(vm));
+    });
+
     [Fact]
     public void TheCapAndTheOfferAreKeptAndOldSettingsStillLoad()
     {

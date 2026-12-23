@@ -194,7 +194,156 @@ public sealed class GoalScreenshotHostTests : IDisposable
         Assert.Null(again.ScreenshotOffer);
     });
 
+    [Fact]
+    public void ATaskListTaskOffersOneInItsChat() => Run(async host =>
+    {
+        ScriptAGoalThatWrites("page.html");
+        var chat = host.NewSession(Project);
+        host.QueueAdd(chat.Id, "Say hello on the front page");
+        host.StartQueue(chat.Id);
+        await WaitUntil("the task list", () => !host.QueueRunning && !chat.Running);
+        await WaitUntil("the offer", () => chat.ScreenshotOffer is not null);
+        Assert.Equal("This goal changed page.html.", chat.ScreenshotOffer!.Line);
+    }, PermissionPreset.FullAccess);
+
+    [Fact]
+    public void AResumedGoalCountsWhatItDidBeforeItWasStopped() => Run(async host =>
+    {
+        var never = new TaskCompletionSource();
+        _server.Reset((request, _) => request.Messages.Any(m => m.Role == "tool")
+            ? new FakeReply.Gated(never.Task, "too late")
+            : new FakeReply.ToolCall("write_file", Json(new { file_path = Path.Combine(Project, "index.html"), content = "<h1>Hi</h1>" })));
+        var vm = host.NewSession(Project);
+        host.Send("/goal say hello on the front page", vm.Id);
+        await WaitUntil("the page", () => _server.Seen.Count >= 2 && vm.EditRecords.Count > 0);
+        host.StopSession(vm.Id);
+        await WaitUntil("the stop", () => !vm.Running);
+        await Task.Delay(300);
+        Assert.Null(vm.ScreenshotOffer); // not finished yet
+
+        _server.Reset((_, _) => new FakeReply.ToolCall("goal_complete", """{"summary":"It was all there already."}"""));
+        host.Send("/goal-resume", vm.Id);
+        await WaitUntil("the offer", () => !vm.Running && vm.ScreenshotOffer is not null);
+        Assert.Equal("This goal changed index.html.", vm.ScreenshotOffer!.Line);
+    });
+
+    /// <summary>A goal that writes the page and starts a background agent, which reports <paramref name="report"/> after a second,
+    /// and is then done. The chat carrying on with the report answers <paramref name="noted"/> (after <paramref name="noting"/>).</summary>
+    private void ScriptAGoalWithABackgroundAgent(string noted, TimeSpan noting = default, Func<SeenRequest, FakeReply?>? first = null)
+    {
+        _server.Reset((request, _) =>
+        {
+            if (IsSubagent(request)) return new FakeReply.Slow(TimeSpan.FromSeconds(1), "Three places.");
+            if (first?.Invoke(request) is { } reply) return reply;
+            if (request.LastUser.Contains("Your background agents finished")) return new FakeReply.Slow(noting, noted);
+            return request.Messages.Count(m => m.Role == "tool") switch
+            {
+                0 => new FakeReply.ToolCall("write_file", Json(new { file_path = Path.Combine(Project, "index.html"), content = "<h1>Hi</h1>" })),
+                1 => new FakeReply.ToolCall("agent", """{"description":"look","prompt":"Look around","run_in_background":true}"""),
+                _ => new FakeReply.ToolCall("goal_complete", """{"summary":"Built it."}"""),
+            };
+        });
+    }
+
+    [Fact]
+    public void TheOfferOutlivesTheChatCarryingOnByItself() => Run(async host =>
+    {
+        ScriptAGoalWithABackgroundAgent("Noted the three places.");
+        var began = DateTimeOffset.Now;
+        var vm = host.NewSession(Project);
+        host.Send("/goal say hello on the front page", vm.Id);
+        await WaitUntil("the chat to carry on", () => !vm.Running && vm.Entries.OfType<MessageEntryVM>().Any(m => m.Text == "Noted the three places."));
+        await WaitUntil("the offer", () => vm.ScreenshotOffer is not null);
+
+        // Also when it is worked out only after the chat has begun to carry on.
+        var goalRun = vm.RunGeneration - 1;
+        host.DismissScreenshotOffer(vm);
+        host.OfferGoalScreenshot(vm, "say hello on the front page", began, goalRun);
+        await WaitUntil("the late offer", () => vm.ScreenshotOffer is not null);
+
+        // Once the user has asked for something else it has passed.
+        _server.Reset((_, _) => new FakeReply.Text("Sure."));
+        host.Send("thanks, now the footer", vm.Id);
+        await WaitUntil("the reply", () => !vm.Running && vm.Entries.OfType<MessageEntryVM>().Any(m => m.Text == "Sure."));
+        Assert.Null(vm.ScreenshotOffer);
+        host.OfferGoalScreenshot(vm, "say hello on the front page", began, goalRun);
+        await Task.Delay(300);
+        Assert.Null(vm.ScreenshotOffer);
+    }, PermissionPreset.FullAccess);
+
+    [Fact]
+    public void AMessageSentWhileTheChatCarriesOnByItselfDropsTheOffer() => Run(async host =>
+    {
+        ScriptAGoalWithABackgroundAgent("Noted the three places.", TimeSpan.FromSeconds(2),
+            first: request => request.AllUserText.Contains("now the footer") ? new FakeReply.Text("The footer too.") : null);
+        var began = DateTimeOffset.Now;
+        var vm = host.NewSession(Project);
+        host.Send("/goal say hello on the front page", vm.Id);
+        await WaitUntil("the chat to carry on", () => vm.Running && vm.ScreenshotOffer is not null
+            && _server.Seen.Any(r => r.Fresh && r.LastUser.Contains("Your background agents finished")));
+        var goalRun = vm.RunGeneration - 1;
+        Assert.NotNull(host.Steer(vm.Id, "thanks, now the footer"));
+        Assert.Null(vm.ScreenshotOffer);
+        await WaitUntil("the reply", () => !vm.Running && vm.Entries.OfType<MessageEntryVM>().Any(m => m.Text == "The footer too."));
+        Assert.Null(vm.ScreenshotOffer);
+        // Nor when it is worked out only now.
+        host.OfferGoalScreenshot(vm, "say hello on the front page", began, goalRun);
+        await Task.Delay(300);
+        Assert.Null(vm.ScreenshotOffer);
+    }, PermissionPreset.FullAccess);
+
+    [Fact]
+    public void CompactingKeepsTheOffer() => Run(async host =>
+    {
+        var vm = await FinishAGoalWithAPage(host);
+        _server.Reset((_, _) => new FakeReply.Text("The front page says hello."));
+        host.Send("/compact", vm.Id);
+        // (There may be too little to fold yet, which it says.)
+        await WaitUntil("the end of it", () => !vm.Running && Notes(vm).Any(n => n.Contains("ompact", StringComparison.Ordinal)));
+        Assert.Equal("This goal changed index.html.", vm.ScreenshotOffer?.Line);
+    });
+
+    [Fact]
+    public void ForceStopDropsALateOffer() => Run(async host =>
+    {
+        var never = new TaskCompletionSource();
+        _server.Reset((request, _) => request.Messages.Any(m => m.Role == "tool")
+            ? new FakeReply.Gated(never.Task, "too late")
+            : new FakeReply.ToolCall("write_file", Json(new { file_path = Path.Combine(Project, "index.html"), content = "<h1>Hi</h1>" })));
+        var began = DateTimeOffset.Now;
+        var vm = host.NewSession(Project);
+        host.Send("/goal say hello on the front page", vm.Id);
+        await WaitUntil("the page", () => _server.Seen.Count >= 2 && vm.EditRecords.Count > 0);
+        var letGo = vm.RunGeneration;
+        host.ForceStopSession(vm.Id);
+        Assert.False(vm.Running);
+        host.OfferGoalScreenshot(vm, "say hello on the front page", began, letGo);
+        await Task.Delay(300);
+        Assert.Null(vm.ScreenshotOffer);
+        // (Only because of the run it is for: the page itself is something to offer.)
+        host.OfferGoalScreenshot(vm, "say hello on the front page", began, vm.RunGeneration);
+        await WaitUntil("the offer", () => vm.ScreenshotOffer is not null);
+    });
+
     // MARK: - Taking it
+
+    [Fact]
+    public void StoppingTheRunKeepsTheOfferAndTakesBackScreenAccess() => Run(async host =>
+    {
+        var vm = await FinishAGoalWithAPage(host);
+        var never = new TaskCompletionSource();
+        _server.Reset((_, _) => new FakeReply.Gated(never.Task, "too late"));
+        Assert.False(host.MayObserve(vm.Id));
+        Assert.NotNull(host.TakeGoalScreenshot(vm));
+        await WaitUntil("the request", () => _server.Seen.Count > 0);
+        Assert.True(host.MayObserve(vm.Id)); // lent for this run
+        host.StopSession(vm.Id);
+        await WaitUntil("the stop", () => !vm.Running && vm.ScreenshotOffer is not null);
+        Assert.False(host.MayObserve(vm.Id));
+        // The chat already says it was stopped.
+        Assert.DoesNotContain(Notes(vm), n => n.Contains("No picture was taken", StringComparison.Ordinal));
+        Assert.Empty(vm.Entries.OfType<ShotsEntryVM>());
+    });
 
     [Fact]
     public void TakeScreenshotShowsThePictureInTheChatAndKeepsItWithTheChat() => Run(async host =>
