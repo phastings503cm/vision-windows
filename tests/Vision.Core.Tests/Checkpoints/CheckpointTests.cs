@@ -197,6 +197,25 @@ public sealed class CheckpointTests : IDisposable
     }
 
     [Fact]
+    public void AFileTheTurnPutBackAndChangedOnceItWasOverJoinsItToo()
+    {
+        var file = _tools.Root.Write("a.txt", "before");
+        var (recorder, _) = Open();
+        recorder.BeforeChange(file, "edit");
+        File.WriteAllText(file, "tried");
+        File.WriteAllText(file, "before");
+        Assert.Null(recorder.Finish());
+        // Its background agent comes back to the file.
+        recorder.BeforeChange(file, "edit");
+        File.WriteAllText(file, "after");
+
+        var plan = CheckpointRewind.Plan(Store, Assert.Single(Store.List("chat-1")));
+        Assert.Equal(file, Assert.Single(plan.Conflicts).Path);
+        CheckpointRewind.Apply(Store, plan, includeConflicts: true);
+        Assert.Equal("before", File.ReadAllText(file));
+    }
+
+    [Fact]
     public async Task AFileChangedJustAsTheTurnEndsIsInItsRecordAllTheSame()
     {
         var store = Store;

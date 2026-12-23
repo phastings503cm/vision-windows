@@ -90,7 +90,7 @@ public sealed class TurnRecorder
         if (Spelled(path) is not { } full) return;
         lock (_lock)
         {
-            if (_files.ContainsKey(full)) return;
+            if (_files.TryGetValue(full, out var known) && !LeftAsItWas(known)) return;
         }
         if (Directory.Exists(full)) return;
         var was = EarliestHeld(full) ?? Keep(full);
@@ -384,7 +384,12 @@ public sealed class TurnRecorder
         file.KeptAt ??= DateTimeOffset.Now;
         lock (_lock)
         {
-            if (!_files.TryAdd(file.Path, file)) return;
+            if (!_files.TryAdd(file.Path, file))
+            {
+                var known = _files[file.Path];
+                if (!LeftAsItWas(known)) return;
+                (known.KeptAt, file) = (file.KeptAt, known);
+            }
             // A background agent of a turn that is already over: it joins the turn, what it leaves unknown.
             if (late = _finished) file.Late = true;
         }
@@ -396,6 +401,10 @@ public sealed class TurnRecorder
             return true;
         });
     }
+
+    /// <summary>The turn is over and had left the file as it found it (changed and put back, or not changed yet): what changes it now
+    /// changes it after all.</summary>
+    private bool LeftAsItWas(CheckpointFile file) => _finished && file is { Unchanged: true, Skipped: null };
 
     /// <param name="save">Says whether it wrote anything.</param>
     private void TrySave(Func<bool> save)

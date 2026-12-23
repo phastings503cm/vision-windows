@@ -135,6 +135,7 @@ public sealed partial class CheckpointStore
         lock (_lock)
         {
             var record = Load(turn.ChatId, turn.Id) ?? turn;
+            record.Files.RemoveAll(f => f.Unchanged && TurnRecorder.PathComparer.Equals(f.Path, file.Path)); // (it changed after all)
             if (record.Files.All(f => !TurnRecorder.PathComparer.Equals(f.Path, file.Path))) record.Files.Add(file.Clone());
             record.Files = [.. record.Files.OrderBy(f => f.Path, TurnRecorder.PathComparer)];
             record.UpdatedAt = at;
