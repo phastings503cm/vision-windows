@@ -446,6 +446,28 @@ public static class GitFiles
         }
     }
 
+    /// <summary>The files that are others in the commits the command itself made on top of the one from before: git no longer lists them.
+    /// None when it also brought in other commits (a pull, a merge) or checked something else out: that isn't work of the turn's, and with
+    /// the files alone put back, the project would undo it.</summary>
+    public static IReadOnlyList<string> Committed(ShellSnapshot before)
+    {
+        if (before is not { Git.Root: var root, Head: { } head }
+            || Run(root, ["rev-list", "--timestamp", "--parents", "--max-count=100", "HEAD"]) is not { } output) return [];
+        var began = new DateTimeOffset(before.TakenAtUtc).ToUnixTimeSeconds();
+        string? now = null;
+        // ("date commit parent…", the newest first: each made since then, on the one before it.)
+        foreach (var line in Encoding.UTF8.GetString(output).Split('\n'))
+        {
+            if (line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not [var date, var commit, .. var parents]) break;
+            if (commit == head)
+                return now is not null && Run(root, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", head, now]) is { } names
+                    ? [.. Encoding.UTF8.GetString(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()] : [];
+            if (parents.Length != 1 || !long.TryParse(date, out var made) || made < began) break;
+            now ??= commit;
+        }
+        return [];
+    }
+
     /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
     /// read any more.</summary>
     public static GitCommit? Commit(ShellSnapshot before) =>

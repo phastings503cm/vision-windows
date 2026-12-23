@@ -765,6 +765,53 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.All(files, file => Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file)));
     }
 
+    // MARK: What a command commits itself
+
+    [Fact]
+    public void WhatACommandChangesAndCommitsGoesBackToBeforeTheTurn()
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        var old = File_("old.txt", "old\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "old");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("./release.sh"));
+        File.WriteAllText(app, "class App2;\n");
+        File.Delete(old);
+        var made = File_("made.txt", "made\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "release");
+        Assert.Equal(3, _recorder.AfterShell(before, "run_shell_command").Count);
+        // Another command of the turn changes them again: what the first one committed isn't how they were before the turn.
+        var turn = GitTurn("./again.sh", () =>
+        {
+            File.WriteAllText(app, "class App3;\n");
+            File.WriteAllText(made, "more\n");
+        })!;
+        Assert.Equal(3, turn.Files.Count);
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+        Assert.Equal("old\n", File.ReadAllText(old));
+        Assert.False(File.Exists(made));
+    }
+
+    [Theory]
+    [InlineData("git merge -q --ff-only theirs")]
+    [InlineData("git checkout -q theirs")]
+    public void WhatOthersCommittedIsNotTheTurns(string command)
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        Git("checkout", "-q", "-b", "mine");
+        Git("checkout", "-q", "-b", "theirs");
+        File.WriteAllText(app, "class Theirs;\n");
+        Git("commit", "-q", "-a", "-m", "theirs");
+        Git("checkout", "-q", "mine");
+        Thread.Sleep(1100); // (a commit's date is in whole seconds)
+        Assert.Null(GitTurn(command, () => Git(command.Split(' ')[1..])));
+        Assert.Equal("class Theirs;\n", File.ReadAllText(app));
+    }
+
     // MARK: Many files
 
     [Fact]

@@ -132,6 +132,8 @@ public sealed class TurnRecorder
         var candidates = new HashSet<string>(before.Dirty.Keys, PathComparer);
         foreach (var (_, relative) in changed)
             if (!relative.EndsWith('/') && GitFiles.Full(git.Root, relative) is { } full) candidates.Add(full); // (a folder is a repository of its own)
+        // (A command can't commit without git writing a new index.)
+        if (IndexFile(git.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc) candidates.UnionWith(GitFiles.Committed(before));
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
 
