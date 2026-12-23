@@ -511,7 +511,7 @@ public sealed class AutoContinueTests : IDisposable
         host.Send("/agents", onSpark2.Id);
         var said = Notes(onSpark2).Last();
         Assert.Contains("**This chat's model (primary):** Spark 2", said);
-        Assert.Contains("- `stub` OpenAI-compatible server · stub-model · ", said);
+        Assert.Contains("- ⚙ subagents **stub** `stub` · OpenAI-compatible server · stub-model · ", said);
         Assert.Contains("Not for this chat: Spark 2 (this chat's own machine)", said);
         return Task.CompletedTask;
     });
