@@ -166,6 +166,39 @@ public sealed class SessionHealthTests : IDisposable
         }
     });
 
+    [Fact]
+    public void AChatDeletedWhileItsMergeWaitsLeavesNothingBehind() => UiThread.Run(async () =>
+    {
+        var never = new TaskCompletionSource();
+        _server.Reset((request, _) =>
+            request.System.StartsWith("You are a focused subagent", StringComparison.Ordinal) ? new FakeReply.Gated(never.Task, "Nothing.")
+            : request.Fresh ? new FakeReply.ToolCall("agent", """{"description":"look","prompt":"Look around","run_in_background":true}""")
+            : new FakeReply.Text("Started one."));
+        var host = MakeHost();
+        host.Config.GitSyncEnabled = false;
+        var git = new ScriptedGit(Path.Combine(_dir, "app"));
+        host.Worktrees = git.Make();
+        try
+        {
+            var vm = (await host.NewWorktreeChatAsync(git.Repo, "Feature"))!;
+            host.SetWorktreeAutoMerge(vm, true);
+            host.Send("look around", vm.Id);
+            // Its turn is over, and the merge waits for the agent it started.
+            await WaitUntil("the merge to wait", () => !vm.Running
+                && vm.Entries.OfType<MessageEntryVM>().Any(m => m.Text == WorktreeAutoMerge.WaitsForBackgroundAgents));
+            Assert.Contains("_mergesDue", FieldsMentioning(host, vm.Id));
+            host.DeleteSession(vm.Id);
+            await Task.Delay(300);
+            Assert.Empty(FieldsMentioning(host, vm.Id));
+            Assert.DoesNotContain(git.Calls, c => c.StartsWith("merge", StringComparison.Ordinal));
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
     // MARK: Memory pressure
 
     [Fact]

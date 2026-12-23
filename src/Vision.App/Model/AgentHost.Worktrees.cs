@@ -48,6 +48,8 @@ public sealed partial class AgentHost
         }
         vm.Worktree = reference;
         if (reference is null) vm.WorktreeStatus = null;
+        // Switched off, or no worktree any more: nothing is to be merged by itself now.
+        if (reference is not { AutoMerge: true }) _mergesDue.Remove(vm.Id);
         Log.SetWorktree(vm.Id, reference);
         _engineKeys.Remove(vm.Id);
         WorktreesChanged?.Invoke();

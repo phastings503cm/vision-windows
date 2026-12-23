@@ -97,6 +97,148 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
     });
 
     [Fact]
+    public void AGoalAcceptedWithACheckStillFailingDoesNotMerge() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        host.SetWorktreeAutoMerge(vm, true);
+        Server.Reset((_, _) => new FakeReply.ToolCall("goal_complete", """{"summary":"Error: 3 tests still fail"}"""));
+        host.Send("/goal ship it", vm.Id);
+        await WaitUntil("accepted with the failure", () => !vm.Running && Said(vm, "but validation still found a problem"));
+        await Task.Delay(300);
+        Assert.False(File.Exists(Path.Combine(repo, "feature.txt")));
+        Assert.False(Said(vm, "Auto-merge"));
+
+        // The next turn that finishes merges it.
+        Server.Reset((_, _) => new FakeReply.Text("Fixed them."));
+        host.Send("fix them", vm.Id);
+        await WaitUntil("the merge", () => Said(vm, "🔀 Auto-merge: fast-forwarded “main”"));
+        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
+    });
+
+    // MARK: Background agents
+
+    private static bool IsSubagent(SeenRequest request) => request.System.StartsWith("You are a focused subagent", StringComparison.Ordinal);
+
+    /// <summary>A worktree chat with Auto-merge on and a commit to merge, whose turn has finished while the background agent it
+    /// started still works (until <paramref name="found"/>). <paramref name="afterwards"/> is what the chat says when it carries on
+    /// with the agent's report.</summary>
+    private async Task<SessionVM> FinishedWithAnAgentAtWork(AgentHost host, string repo, Task found, string afterwards = "All in.")
+    {
+        Server.Reset((request, _) =>
+            IsSubagent(request) ? new FakeReply.Gated(found, "Nothing wrong in the parser.")
+            : request.LastUser.Contains("Your background agents finished", StringComparison.Ordinal) ? new FakeReply.Text(afterwards)
+            : request.Fresh ? new FakeReply.ToolCall("agent", """{"description":"look","prompt":"Look around","run_in_background":true}""")
+            : new FakeReply.Text("Started one."));
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        host.SetWorktreeAutoMerge(vm, true);
+        host.Send("look everywhere", vm.Id);
+        await WaitUntil("the turn", () => Replied(vm) && Said(vm, WorktreeAutoMerge.WaitsForBackgroundAgents));
+        await WaitUntil("the agent", () => Server.Seen.Any(IsSubagent));
+        await Task.Delay(300);
+        Assert.False(File.Exists(Path.Combine(repo, "feature.txt"))); // the agent is still changing the worktree
+        return vm;
+    }
+
+    [Fact]
+    public void TheMergeWaitsForTheChatsBackgroundAgents() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var found = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = await FinishedWithAnAgentAtWork(host, repo, found.Task);
+        found.SetResult();
+        // The chat carries on with the report, and that turn's ending merges.
+        await WaitUntil("the merge", () => Said(vm, "🔀 Auto-merge: fast-forwarded “main”"));
+        Assert.Contains("All in.", Texts(vm, MessageRole.Assistant));
+        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
+    });
+
+    [Fact]
+    public void AWaitingMergeComesAlsoWhenTheChatDoesNotCarryOn() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = await FinishedWithAnAgentAtWork(host, repo, never.Task);
+        // The agent is stopped by hand: nothing wakes the chat, and the finished turn's work still goes in.
+        host.StopBackgroundAgents(vm.Id);
+        await WaitUntil("the merge", () => Said(vm, "🔀 Auto-merge: fast-forwarded “main”"));
+        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
+        Assert.DoesNotContain(Server.Seen, r => r.LastUser.Contains("Your background agents finished", StringComparison.Ordinal));
+    });
+
+    [Fact]
+    public void StopDropsAWaitingMergeAndTheNextTurnMakesUpForIt() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = await FinishedWithAnAgentAtWork(host, repo, never.Task);
+        host.StopSession(vm.Id);
+        Assert.True(Said(vm, WorktreeAutoMerge.StoppedWhileWaiting));
+        await WaitUntil("the agent's stop", () => vm.RunningBackgroundJobs.Count == 0);
+        await Task.Delay(300);
+        Assert.False(File.Exists(Path.Combine(repo, "feature.txt")));
+
+        Server.Reset((_, _) => new FakeReply.Text("Done."));
+        host.Send("go on", vm.Id);
+        await WaitUntil("the merge", () => Said(vm, "🔀 Auto-merge: fast-forwarded “main”"));
+        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
+    });
+
+    [Fact]
+    public void CarryingOnWithAnErrorDoesNotMerge() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var found = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = await FinishedWithAnAgentAtWork(host, repo, found.Task, afterwards: "Error: the build doesn't pass.");
+        found.SetResult();
+        await WaitUntil("what the chat says", () => !vm.Running && Said(vm, WorktreeAutoMerge.ReplyReportsAnError));
+        await Task.Delay(300);
+        Assert.False(File.Exists(Path.Combine(repo, "feature.txt")));
+        Assert.False(Said(vm, "🔀 Auto-merge: "));
+    });
+
+    // MARK: The chat's task list
+
+    [Fact]
+    public void ATasksWorkIsMergedBeforeTheNextTaskStarts() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        host.SetWorktreeAutoMerge(vm, true);
+        // The second task fails: only the merge between the two gets the first one's work in.
+        Server.Reset((request, _) => request.LastUser.Contains("the second", StringComparison.Ordinal)
+            ? new FakeReply.Http(400, """{"error":{"message":"bad request"}}""")
+            : new FakeReply.Text("Done."));
+        host.AddToTasks(vm.Id, "do the first");
+        var second = host.AddToTasks(vm.Id, "do the second")!;
+        await WaitUntil("the second task", () => !vm.Running && host.Queue.Find(second.Id)?.Status == QueueTaskStatus.Failed);
+        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
+        var messages = vm.Entries.OfType<MessageEntryVM>().Select(m => m.Text).ToList();
+        var merged = messages.FindIndex(t => t.StartsWith("🔀 Auto-merge: fast-forwarded “main”", StringComparison.Ordinal));
+        Assert.InRange(merged, 0, messages.FindIndex(t => t.Contains("do the second", StringComparison.Ordinal) && !t.StartsWith("📋", StringComparison.Ordinal)));
+    });
+
+    [Fact]
+    public void AMergeThatCannotRunDoesNotHoldTheTaskList() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        host.SetWorktreeAutoMerge(vm, true);
+        // The checkout has edits of the user's own: nothing is merged into it.
+        File.WriteAllText(Path.Combine(repo, "README.md"), "mine\n");
+        Server.Reset((_, _) => new FakeReply.Text("Done."));
+        host.AddToTasks(vm.Id, "do the first");
+        var second = host.AddToTasks(vm.Id, "do the second")!;
+        await WaitUntil("the second task", () => host.Queue.Find(second.Id)?.Status == QueueTaskStatus.Complete);
+        Assert.True(Said(vm, "🔀 Auto-merge didn't run: The main checkout has uncommitted changes."));
+        Assert.Equal("mine\n", File.ReadAllText(Path.Combine(repo, "README.md")));
+    });
+
+    [Fact]
     public void TwoChatsFinishingTogetherMergeOneAtATime() => Run(async host =>
     {
         if (Repo() is not { } repo) return;

@@ -150,6 +150,7 @@ public sealed partial class AgentHost
         ResolveAllGates(id, false);
         if (_runs.Remove(id, out var cts)) cts.Cancel();
         if (_backgroundPools.TryGetValue(id, out var pool)) pool.StopAll();
+        DropDueMerge(id);
         // Unattended work ends here, so the servers and watchers it started go too, as when it ends by itself (FinishTaskSession,
         // EndAutomationRun) — whose clean-up a let-go run no longer reaches.
         if (_queueSessions.ContainsKey(id)) StopTaskProcesses(id);
