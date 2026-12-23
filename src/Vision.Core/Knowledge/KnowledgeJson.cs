@@ -13,7 +13,7 @@ namespace Vision.Core;
 // so a pack edited from Vision, from Periscope (Python) or by hand diffs cleanly. Records are kept as JSON objects, not
 // classes, so fields another program added round-trip untouched.
 
-internal static class KnowledgeJson
+public static class KnowledgeJson
 {
     private static readonly JsonWriterOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly JsonWriterOptions Pretty = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Indented = true };

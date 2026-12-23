@@ -74,7 +74,7 @@ public sealed partial class AgentHost : ObservableObject
     private sealed record EngineKey(string Profile, int Window, ThinkingLevel? Thinking, PermissionPreset Preset,
                                     int Skills, bool ComputerTools, bool Vision, string Shell, long Vault,
                                     bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge,
-                                    string Integrations);
+                                    string Integrations, bool Periscope);
 
     /// <summary>Everything about skills one turn needs: what exists, what's on, and the prompt text.</summary>
     private sealed record SkillState(IReadOnlyList<Skill> All, IReadOnlyList<Skill> Active, SkillPromptResult Result, int Signature);
@@ -575,6 +575,9 @@ public sealed partial class AgentHost : ObservableObject
         // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
         // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault
         // or this PC's memory is not something Plan only mode does.
+        // Knowledge packs: the model reads them, adds to them (proposing unless the user confirmed), and — when Periscope is
+        // running — tests and compiles them into the user's private models (AgentHost.Knowledge.cs).
+        extra.AddRange(KnowledgeToolsFor(vm, sessionId, profile.Model));
         extra.Add(new ChatSearchTool(Log));
         extra.Add(new HarnessInfoTool(Vault, HarnessMemory, PromptCount, HarnessExtrasHook is null ? null : HarnessExtras));
         if (vm.Preset != PermissionPreset.Plan)
@@ -787,6 +790,8 @@ public sealed partial class AgentHost : ObservableObject
             Hydrate(vm);
             return RunCommand(command, vm);
         }
+        // What the person writes after an answer tells Periscope how they took it (AgentHost.Periscope.cs).
+        PeriscopeHeard(text, vm);
         // "/deploy staging": a skill or command invoked by name.
         if (attachments.Count == 0 && MatchSkillCommand(text, vm) is var (skill, args) && InvocationText(skill, args) is { } expanded)
         {
@@ -968,6 +973,18 @@ public sealed partial class AgentHost : ObservableObject
 
             case SlashCommand.Memory memory:
                 MemoryCommand(memory.Query, vm);
+                break;
+
+            case SlashCommand.Periscope periscope:
+                work = PeriscopeCommand(periscope.Argument, vm);
+                break;
+
+            case SlashCommand.Teach teach:
+                work = TeachCommand(teach.Argument, vm);
+                break;
+
+            case SlashCommand.Packs packs:
+                work = PacksCommand(packs.Argument, vm);
                 break;
 
             case SlashCommand.Agents:
@@ -1221,6 +1238,8 @@ public sealed partial class AgentHost : ObservableObject
             }
             // The chat's name may want to follow what the turn did (AgentHost.ChatNaming.cs).
             ChatTurnFinished(vm, naming, goal, goalCompleted: goal is not null && outcome != PromptOutcome.NeedsYou);
+            // A goal that ended complete accepts its last answer for Periscope (AgentHost.Periscope.cs).
+            if (goal is not null && finished) PeriscopeGoalCompleted(vm);
             // A worktree chat with Auto-merge on merges what the turn committed (AgentHost.AutoMerge.cs).
             if (FinishedForAutoMerge(finished, goal, outcome)) AutoMergeAfterTurn(vm);
         }
@@ -1352,6 +1371,8 @@ public sealed partial class AgentHost : ObservableObject
         }
         // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
         // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
+        // The confirmed facts from the user's knowledge packs that match the message ride in front of it (AgentHost.Knowledge.cs).
+        if (recallQuery is not null) modelText = await KnowledgeContextAsync(recallQuery) + modelText;
         await GitSyncBeforeTurnAsync(vm, displayText, ct);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
@@ -1375,7 +1396,7 @@ public sealed partial class AgentHost : ObservableObject
         var key = new EngineKey(ProfileKey(profile), window, thinking, vm.Preset, skillState.Signature,
                                 Config.ComputerToolsEnabled, VisionOn(profile) && !WithholdsPictures(vm, profile), shell.Executable, Vault.Revision,
                                 vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool, vm.PinnedRoute is not null, vm), IsUnattended(sessionId),
-                                AutoMergeOn(vm), IntegrationsStamp());
+                                AutoMergeOn(vm), IntegrationsStamp(), PeriscopeRunning());
         if (_engineKeys.TryGetValue(sessionId, out var previous))
         {
             // The chat was moved to another model (its model menu): say which one answers from here on.
@@ -1445,6 +1466,7 @@ public sealed partial class AgentHost : ObservableObject
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         vm.Retry = null;
         _transcripts[sessionId] = result.Messages.ToList();
+        PeriscopeRecord(vm, profile, result);
         vm.LastUsage = result.Usage;
         ApplyGenerationStats(vm, sessionId, result);
         if (result.Usage is { } used)
@@ -1861,8 +1883,9 @@ public sealed partial class AgentHost : ObservableObject
         var word = trimmed[1..headLength];
         if (word.Length == 0 || word.Contains('/') || word.Contains('\\')) return null;
         var args = trimmed[headLength..].Trim();
-        var key = SkillNaming.Slug(word);
         var live = SkillPrompt.Active(Skills(vm), Selection(vm.Id));
+        // "/workshop" runs model-workshop, unless a skill of the user's own is called workshop.
+        var key = BuiltinSkills.Resolve(SkillNaming.Slug(word), live.Where(s => s.UserInvocable).Select(s => s.Slug).ToHashSet(StringComparer.Ordinal));
         var skill = live.FirstOrDefault(s => s.UserInvocable && (s.Slug == key || string.Equals(s.Name, word, StringComparison.OrdinalIgnoreCase)));
         return skill is null ? null : (skill, args);
     }
