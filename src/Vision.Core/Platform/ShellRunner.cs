@@ -140,12 +140,12 @@ public static class ShellRunner
             }
             catch (OperationCanceledException)
             {
-                KillTree(process);
+                EndCommand(process, job);
                 ChildProcess.Release(process);
                 throw;
             }
 
-            if (timedOut) KillTree(process);
+            if (timedOut) EndCommand(process, job);
 
             // Let the readers drain what the process printed last. A background child that inherited
             // the pipes can keep them open indefinitely, so this is bounded.
@@ -183,6 +183,18 @@ public static class ShellRunner
         {
             // Pipe closed.
         }
+    }
+
+    /// <summary>A cancelled or timed-out command, and everything it started. The tree by parent ids first, while the shell is
+    /// still there to start from: it also reaches a child the shell started in the moment before it was put in the job. Then
+    /// the job, which holds whatever the command started from then on, wherever it is now: a part whose parent has already
+    /// gone (cmd's <c>start</c>, a script that launches something and returns) or one being created as the first kill landed,
+    /// which the tree walk can't reach. The job keeps at it behind the caller until all of it has gone (see
+    /// <see cref="ProcessJob.EndAndRelease"/>), as the Mac kills the shell's whole session, and again when the shell exits.</summary>
+    private static void EndCommand(Process process, CommandJob job)
+    {
+        KillTree(process);
+        job.End();
     }
 
     private static void KillTree(Process process)

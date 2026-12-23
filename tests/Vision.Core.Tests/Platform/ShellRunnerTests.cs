@@ -115,6 +115,44 @@ public sealed class ShellRunnerTests : IDisposable
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), $"cancellation took {clock.Elapsed}");
     }
 
+    /// <summary>Ported from testCancellingACommandStopsEveryGroupInItsSession: a part of the command out of reach of a kill
+    /// sent to the shell alone is ended too. On the Mac that part put itself in a process group of its own (job control, or
+    /// GNU timeout); here it is a program whose parent has already gone (a script that launched it and returned), which a
+    /// walk down the shell's tree never finds. Off Windows the runner's tree walk reaches the job-control case already.</summary>
+    [Fact]
+    public async Task CancellingACommandStopsEverythingItStarted()
+    {
+        var (marker, ready) = Strays.Marked(_cwd, "session");
+        var pidFile = _cwd[$"{marker}.pid"];
+        var command = OperatingSystem.IsWindows()
+            ? string.Join(Environment.NewLine, Strays.StartOrphan(pidFile), Strays.Touch(ready), "Start-Sleep -Seconds 60")
+            : $"set -m; sh -c 'sleep 30; : {marker}' & touch '{ready}'; wait";
+        Stray? stray = null;
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            var call = Run(command, timeoutSeconds: 120, cancellationToken: cts.Token);
+            // Two cold PowerShells on a busy runner take a while.
+            Assert.True(await Strays.WaitUntil(() => File.Exists(ready), 60), "the command started");
+            if (OperatingSystem.IsWindows())
+            {
+                stray = Stray.Track(await Strays.WaitForPid(pidFile, 10));
+                Assert.True(stray is not null, "the program whose parent has gone is running");
+            }
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+            var stopped = OperatingSystem.IsWindows()
+                ? await Strays.WaitUntil(() => !stray!.Running, 6)
+                : await Strays.WaitUntil(() => !Strays.Running(marker), 6);
+            Assert.True(stopped, $"everything the command started is stopped; left: {(OperatingSystem.IsWindows() ? stray!.Describe() : Strays.Leftovers(marker))}");
+        }
+        finally
+        {
+            stray?.Kill();
+            if (!OperatingSystem.IsWindows()) Strays.Reap(marker);
+        }
+    }
+
     [Fact]
     public void IdleLimitIsNinetyPercentCappedAt45Seconds()
     {

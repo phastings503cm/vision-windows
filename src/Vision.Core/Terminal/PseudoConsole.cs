@@ -54,10 +54,13 @@ public sealed class PseudoConsoleSession : IDisposable
     /// <summary>Launch <paramref name="commandLine"/> on a new pseudo console of the given size.
     /// <paramref name="output"/> and <paramref name="exited"/> are attached before the first byte is
     /// read: a quick command (<c>echo hi</c>) can print everything and exit before a caller that
-    /// subscribes after Start returns gets the chance.</summary>
+    /// subscribes after Start returns gets the chance. With <paramref name="job"/>, the shell is put in
+    /// it before it runs at all (it starts suspended), so everything it ever starts is in the job too;
+    /// <see cref="ProcessJob.Holds"/> says afterwards whether that worked.</summary>
     public static PseudoConsoleSession Start(string commandLine, string workingDirectory, int cols, int rows,
                                              IReadOnlyDictionary<string, string>? environment = null,
-                                             Action<byte[], int>? output = null, Action<int>? exited = null)
+                                             Action<byte[], int>? output = null, Action<int>? exited = null,
+                                             ProcessJob? job = null)
     {
         if (!Native.CreatePipe(out var inputRead, out var inputWrite, IntPtr.Zero, 0)) throw new Win32Exception();
         if (!Native.CreatePipe(out var outputRead, out var outputWrite, IntPtr.Zero, 0)) throw new Win32Exception();
@@ -98,11 +101,26 @@ public sealed class PseudoConsoleSession : IDisposable
                 ? workingDirectory
                 : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var mutableCommandLine = new StringBuilder(commandLine);
-            if (!Native.CreateProcessW(null, mutableCommandLine, IntPtr.Zero, IntPtr.Zero, false,
-                                       Native.EXTENDED_STARTUPINFO_PRESENT | Native.CREATE_UNICODE_ENVIRONMENT,
+            var flags = Native.EXTENDED_STARTUPINFO_PRESENT | Native.CREATE_UNICODE_ENVIRONMENT;
+            // Suspended until it is in the job: a child it started in its first instant would otherwise be outside it.
+            if (job is not null) flags |= Native.CREATE_SUSPENDED;
+            if (!Native.CreateProcessW(null, mutableCommandLine, IntPtr.Zero, IntPtr.Zero, false, flags,
                                        environmentBlock, directory, ref startup, out var info))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error(), $"Could not start {commandLine}");
+            }
+            if (job is not null)
+            {
+                // Not in the job is still a running shell (the caller falls back to walking its tree); not resumed is none.
+                job.Assign(info.hProcess);
+                if (Native.ResumeThread(info.hThread) == uint.MaxValue)
+                {
+                    var error = Marshal.GetLastWin32Error();
+                    Native.TerminateProcess(info.hProcess, 1);
+                    Native.CloseHandle(info.hThread);
+                    Native.CloseHandle(info.hProcess);
+                    throw new Win32Exception(error, $"Could not start {commandLine}");
+                }
             }
 
             var session = new PseudoConsoleSession(console, attributeList, environmentBlock, info, inputWrite, outputRead);
@@ -306,6 +324,7 @@ public sealed class PseudoConsoleSession : IDisposable
     {
         public const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
         public const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+        public const uint CREATE_SUSPENDED = 0x00000004;
         public const int STARTF_USESTDHANDLES = 0x00000100;
         public const uint STILL_ACTIVE = 259;
         public static readonly IntPtr PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
@@ -389,6 +408,9 @@ public sealed class PseudoConsoleSession : IDisposable
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern uint ResumeThread(IntPtr hThread);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr handle);
