@@ -610,9 +610,97 @@ public sealed class AutoWorktreeHostTests : RunControlHarness
         Assert.Equal(vm.Worktree!.WorktreePath, model.Project);
         Assert.DoesNotContain(model.Config.RecentProjects, p => string.Equals(p, vm.Worktree.WorktreePath, StringComparison.OrdinalIgnoreCase));
 
+        // Nothing is open there that would be lost: the file tree, editor and terminal go back to the repository with it.
         var next = model.NewChat();
         Assert.Equal(git.Repo, next.WorkspacePath, ignoreCase: true);
         Assert.True(host.NeedsNewWorktree(next));
+        Assert.Equal(git.Repo, model.Project, ignoreCase: true);
+        Assert.Equal(git.Repo, model.Code.Root, ignoreCase: true);
+        Assert.Null(model.FilesShownElsewhere(next));
+        model.Code.Close();
+    });
+
+    /// <summary>Code mode at a repository whose new code chats get worktrees.</summary>
+    private (AppModel Model, ScriptedGit Git) CodeMode(AgentHost host)
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app"));
+        host.Worktrees = git.Make();
+        var model = new AppModel(host.Config, host.Log, Dispatcher.CurrentDispatcher, host);
+        model.OpenProject(git.Repo, activateSession: false);
+        model.Mode = WorkspaceMode.Code;
+        host.SetUsesWorktrees(git.Repo, true);
+        return (model, git);
+    }
+
+    [Fact]
+    public void AnOpenTerminalKeepsTheFilesWhereTheyAreWhenTheChatMoves() => Run(async host =>
+    {
+        var (model, git) = CodeMode(host);
+        var terminal = model.Code.NewTerminal()!; // a dev server, say
+        var vm = model.NewChat();
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.Equal(vm.Worktree!.WorktreePath, vm.Cwd); // the chat moved
+        Assert.Same(terminal, Assert.Single(model.Code.Terminals)); // and nothing was closed
+        Assert.Equal(git.Repo, model.Project, ignoreCase: true);
+        Assert.Equal(git.Repo, model.Code.Root, ignoreCase: true);
+        Assert.Contains(AutoWorktree.FilesStayedNotice("app", terminals: true, unsaved: false), Texts(vm, MessageRole.Notice));
+        Assert.Equal("app", model.FilesShownElsewhere(vm)); // the bar with the button that moves them
+        // Going to Chat mode and back doesn't end it either.
+        model.Mode = WorkspaceMode.Chat;
+        Assert.Null(model.FilesShownElsewhere(vm));
+        model.Mode = WorkspaceMode.Code;
+        Assert.Same(terminal, Assert.Single(model.Code.Terminals));
+
+        // With it closed, the button has nothing to ask about.
+        model.Code.CloseTerminal(terminal);
+        model.ShowChatFiles(vm);
+        Assert.Equal(vm.Worktree.WorktreePath, model.Code.Root, ignoreCase: true);
+        Assert.Equal(vm.Worktree.WorktreePath, model.Project, ignoreCase: true);
+        Assert.Null(model.FilesShownElsewhere(vm));
+        Assert.DoesNotContain(model.Config.RecentProjects, p => string.Equals(p, vm.Worktree.WorktreePath, StringComparison.OrdinalIgnoreCase));
+        model.Code.Close();
+    });
+
+    [Fact]
+    public void UnsavedChangesKeepTheFilesWhereTheyAreWhenTheChatMoves() => Run(async host =>
+    {
+        var (model, git) = CodeMode(host);
+        var file = Path.Combine(git.Repo, "login.cs");
+        File.WriteAllText(file, "// before\n");
+        model.Code.OpenFile(file);
+        var editor = Assert.Single(model.Code.Buffers);
+        editor.Text = "// mine\n";
+        Assert.True(model.Code.HasUnsavedChanges);
+        var vm = model.NewChat();
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.NotNull(vm.Worktree);
+        Assert.Same(editor, Assert.Single(model.Code.Buffers));
+        Assert.Equal("// mine\n", editor.Text);
+        Assert.Equal(git.Repo, model.Code.Root, ignoreCase: true);
+        Assert.Contains(AutoWorktree.FilesStayedNotice("app", terminals: false, unsaved: true), Texts(vm, MessageRole.Notice));
+        model.Code.Close();
+    });
+
+    [Fact]
+    public void ANewCodeChatLeavesATerminalInTheOtherChatsWorktreeRunning() => Run(async host =>
+    {
+        var (model, git) = CodeMode(host);
+        var vm = model.NewChat();
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        var worktree = vm.Worktree!.WorktreePath;
+        Assert.Equal(worktree, model.Code.Root, ignoreCase: true);
+        var terminal = model.Code.NewTerminal()!;
+
+        var next = model.NewChat();
+        Assert.Equal(git.Repo, next.WorkspacePath, ignoreCase: true);
+        Assert.Same(terminal, Assert.Single(model.Code.Terminals));
+        Assert.Equal(worktree, model.Code.Root, ignoreCase: true);
+        Assert.Equal("fix-login-bug", model.FilesShownElsewhere(next));
+        Assert.True(host.IsUnused(next)); // the bar says it; the chat itself stays a new one
+        model.Code.Close();
     });
 
     // MARK: Git sync

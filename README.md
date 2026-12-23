@@ -1947,8 +1947,11 @@ branch, so the two kinds are easy to tell apart in `git branch`.
 **The worktree bar** above a worktree chat's composer shows the branch, what the worktree holds (*· 2 commits, 1
 uncommitted*, *· no changes yet*, *· the folder is gone*), an **Auto-merge** checkbox, and **Merge Back…** while there
 is work to merge (otherwise **Finish…**). In the sidebar worktree chats carry a ⎇ mark and file under their
-repository; opening one moves the open project, file tree, editor and terminal into its worktree. They reopen as
-worktree chats after a restart.
+repository; opening one moves the open project, file tree, editor and terminal into its worktree. They follow a new
+chat into the worktree its first message makes too, and a new chat started from a worktree chat back to the repository
+— unless a terminal is open or a file has unsaved changes: then they stay where they are, a line above the box says
+which folder they show, and its **Show This Chat's Files** moves them, asking first. Worktree chats reopen as worktree
+chats after a restart.
 
 **Finishing.** The bar's button, **Merge or Discard Worktree…** on the chat's right-click menu, or **Session › Merge
 This Chat's Worktree…** / **Discard This Chat's Worktree…** offer: **Merge into <base>** (uncommitted changes are

@@ -331,7 +331,7 @@ public sealed partial class AgentHost
 
     /// <summary>A line in the chat's transcript and its log. A chat whose timeline isn't in memory shows it from its log when it is
     /// opened (adding it here as well would keep the rest of its history from loading).</summary>
-    private void RecordWorktreeNote(SessionVM vm, string text, bool error = false)
+    internal void RecordWorktreeNote(SessionVM vm, string text, bool error = false)
     {
         if (vm.Entries.Count > 0 || SelectedId == vm.Id) vm.Note(text, error ? MessageRole.Error : MessageRole.Notice);
         Log.RecordItem(vm.Id, error ? "error" : "notice", text, isError: error);
