@@ -156,7 +156,8 @@ public static partial class BuiltinSkills
         `Godot_v4.x-stable_win64_console.exe` (the `godot-debugging` skill lists where
         to look). Use the `_console.exe`: the plain `.exe` prints nothing, so a parse
         error or a FAIL line would never reach you. In PowerShell a quoted path needs
-        the call operator: `& '<godot>_console.exe' --headless --path <project> ...`.
+        the call operator, so `<godot>` above becomes, for example,
+        `& 'C:\Tools\Godot\Godot_v4.4-stable_win64_console.exe' --headless ...`.
         For running the game interactively, follow the `godot-debugging` skill.
 
         # Art and style

@@ -263,7 +263,9 @@ public sealed class GameplaySkillsTests : IDisposable
         var godot = Read("godot-4-gameplay/SKILL.md");
         Assert.Contains("Godot_v4.x-stable_win64_console.exe", godot);
         Assert.Contains("the plain `.exe` prints nothing", godot);
-        Assert.Contains("& '<godot>_console.exe' --headless", godot);
+        // In PowerShell the <godot> of the commands is a quoted path run with the call operator.
+        Assert.Contains("`<godot>` above becomes", godot);
+        Assert.Contains(@"`& 'C:\Tools\Godot\Godot_v4.4-stable_win64_console.exe' --headless ...`", godot);
         Assert.Contains("follow the `godot-debugging` skill", godot);
         var feel = Read("game-feel/SKILL.md");
         Assert.Contains("`<godot>` is the `_console.exe`", feel);
