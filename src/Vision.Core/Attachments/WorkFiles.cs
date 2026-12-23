@@ -73,7 +73,7 @@ public sealed class ClipStore(string folder)
         }
     }
 
-    internal static void TryDelete(string path)
+    public static void TryDelete(string path)
     {
         try
         {

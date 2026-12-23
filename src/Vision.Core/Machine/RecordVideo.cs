@@ -194,7 +194,7 @@ public static class RecordVideo
     public static string Question(string question, int frames) =>
         $"{question} (The picture is {frames} frames of one short video in order, left to right and top to bottom, each under its number and time.)";
 
-    internal static string Number(double value, int places = 0)
+    public static string Number(double value, int places = 0)
     {
         if (places == 0 || value == Math.Round(value)) return ((long)Math.Round(value)).ToString(CultureInfo.InvariantCulture);
         return value.ToString("0." + new string('#', places), CultureInfo.InvariantCulture);

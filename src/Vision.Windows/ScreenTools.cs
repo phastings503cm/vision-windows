@@ -297,6 +297,8 @@ public sealed class ViewImageTool : IToolExecutor
     {
         var name = Path.GetFileName(path);
         var ext = Path.GetExtension(path).TrimStart('.');
+        if (RecordVideo.Playable.Contains(ext.ToLowerInvariant()) || RecordVideo.Convertible.Contains(ext.ToLowerInvariant()))
+            return $"Error: {name} is a video, not an image. record_video with \"file\" shows it to the user and gives you frames of it.";
         if (!Extensions.Contains(ext))
             return $"Error: {name} doesn't look like an image ({(ext.Length == 0 ? "no extension" : ext.ToLowerInvariant())}).";
         byte[] data;
