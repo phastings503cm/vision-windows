@@ -206,6 +206,101 @@ public sealed class RouteDuplicationTests : IDisposable
         }
     }
 
+    // MARK: - The setup wizard's plain steps
+
+    /// <summary>What the wizard's steps make: their answers on the route they are given, or on a new one of the usual name.</summary>
+    private static Func<ProviderProfile?, ProviderProfile> Steps(ProviderKind kind, string name, string baseUrl, string model, int? window = null) => from =>
+    {
+        var route = from?.DeepCopy() ?? new ProviderProfile(kind, name, baseUrl, model);
+        route.BaseUrl = baseUrl;
+        route.Model = model;
+        route.ContextWindow = window;
+        return route;
+    };
+
+    /// <summary>A fresh install's list holds presets nobody has filled in: setting up OpenAI (or OpenRouter) as the wizard
+    /// suggests it fills that one in, instead of adding an "OpenAI 2" beside a keyless "OpenAI".</summary>
+    [Theory]
+    [InlineData(ProviderKind.OpenAI, "OpenAI", "https://api.openai.com/v1", "gpt-4o")]
+    [InlineData(ProviderKind.OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1", "qwen/qwen3-32b")]
+    [InlineData(ProviderKind.OpenAI, "OpenAI", "https://proxy.example.com/v1", "gpt-4o")] // an address of one's own
+    public void AFirstRunFillsInThePresetOfThatName(ProviderKind kind, string name, string baseUrl, string model)
+    {
+        var before = SecretStore.StoreOverride;
+        SecretStore.StoreOverride = new CaseBlindStore();
+        try
+        {
+            var c = new AppConfig(SettingsPath);
+            var names = c.Providers.Select(p => p.RouteId).ToList();
+            Assert.Contains($"{name}|{model}", names);
+            var (route, key) = c.SetUpRoute(Steps(kind, name, baseUrl, model), "sk-mine", null);
+            Assert.Equal($"{name}|{model}", route.RouteId);
+            Assert.Equal("sk-mine", key);
+            // The steps after it save the route again.
+            c.SetUpRoute(from => (from ?? route) with { ContextWindow = 128_000 }, key, route);
+            Assert.Equal(names, c.Providers.Select(p => p.RouteId));
+            Assert.Equal(route.RouteId, c.ActiveRoute);
+            Assert.Equal("sk-mine", c.ActiveProvider!.ApiKey);
+            Assert.Equal(baseUrl, c.ActiveProvider.BaseUrl);
+            Assert.Equal(128_000, c.ActiveProvider.ContextWindow);
+        }
+        finally
+        {
+            SecretStore.StoreOverride = before;
+        }
+    }
+
+    /// <summary>The wizard run again for a server and model that is there but isn't the primary: the same route, with its other
+    /// settings, the new key when one was typed and its own when not.</summary>
+    [Theory]
+    [InlineData("sk-new", "sk-new")]
+    [InlineData("", "sk-there")]
+    public void SettingUpTheSameServerAgainUpdatesItsRoute(string typed, string kept)
+    {
+        var there = Route("Spark", backup: true) with { CustomHeaders = new() { ["X-Team"] = "blue" } };
+        var c = Config(Route("Main"), there);
+        c.SetApiKey("sk-there", there);
+        var (route, key) = c.SetUpRoute(Steps(there.Kind, there.Name, there.BaseUrl + "/", there.Model, 200_000), typed, null);
+        Assert.Equal((there.RouteId, kept), (route.RouteId, key));
+        Assert.Equal([$"Main {_tag}", $"Spark {_tag}"], c.Providers.Select(p => p.Name));
+        Assert.Equal(there.RouteId, c.ActiveRoute);
+        Assert.Equal(kept, c.ApiKey(there));
+        Assert.Equal("blue", c.Providers[1].CustomHeaders!["X-Team"]);
+        Assert.True(c.Providers[1].IsBackup);
+        Assert.Equal(200_000, c.Providers[1].ContextWindow);
+    }
+
+    /// <summary>Another server's route of the same name and model is left alone, with its key: the new one gets a number. So is a
+    /// preset the user has put a key in.</summary>
+    [Fact]
+    public void TheWizardNeverTakesAnotherServersRoute()
+    {
+        var there = Route("Spark");
+        var c = Config(Route("Main"), there);
+        c.SetApiKey("sk-there", there);
+        var (route, _) = c.SetUpRoute(Steps(there.Kind, there.Name, "http://10.0.0.9:8000/v1", there.Model), "sk-new", null);
+        Assert.Equal($"Spark {_tag} 2", route.Name);
+        Assert.Equal(there.BaseUrl, c.Providers[1].BaseUrl);
+        Assert.Equal("sk-there", c.ApiKey(there));
+        Assert.Equal("sk-new", c.ApiKey(route));
+        Assert.Equal(route.RouteId, c.ActiveRoute);
+
+        var before = SecretStore.StoreOverride;
+        SecretStore.StoreOverride = new CaseBlindStore();
+        try
+        {
+            var fresh = new AppConfig(Path.Combine(_dir, "fresh.json"));
+            var preset = fresh.Providers.Single(p => p.Name == "OpenAI");
+            fresh.SetApiKey("sk-mine", preset);
+            Assert.Equal("OpenAI 2", fresh.SetUpRoute(Steps(ProviderKind.OpenAI, "OpenAI", "https://proxy.example.com/v1", preset.Model), "sk-proxy", null).Route.Name);
+            Assert.Equal("sk-mine", fresh.ApiKey(preset));
+        }
+        finally
+        {
+            SecretStore.StoreOverride = before;
+        }
+    }
+
     [Fact]
     public void ARouteNotInTheListIsNotDuplicated()
     {

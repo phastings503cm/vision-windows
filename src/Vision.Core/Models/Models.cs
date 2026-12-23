@@ -195,6 +195,10 @@ public sealed record ProviderProfile
         new(ProviderKind.OpenRouter, "OpenRouter", "https://openrouter.ai/api/v1", "qwen/qwen3-32b"),
     ];
 
+    /// <summary>One of <see cref="Presets"/>, which a fresh install's list starts with, exactly as Vision made it: a place to fill
+    /// in, not a route the user set up. (A key is kept elsewhere: ask for it too.)</summary>
+    [JsonIgnore] public bool IsUntouchedPreset => Presets.Contains(this with { ApiKey = null });
+
     public string Endpoint(string path) => BaseUrl.EndsWith('/') ? BaseUrl + path : BaseUrl + "/" + path;
 
     /// <summary>The route's default thinking level (null = leave it to the server).</summary>

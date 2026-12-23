@@ -328,6 +328,37 @@ public sealed partial class AppConfig : ObservableObject
         return null;
     }
 
+    /// <summary>The saved route that <paramref name="route"/>, as the setup wizard has it, sets up again: one of its name and model
+    /// at the same server, or a preset of a fresh install nobody has filled in. Null when there is none — also when the one of
+    /// that name and model is another server's.</summary>
+    private ProviderProfile? SetUpAgain(ProviderProfile route, string? exceptRouteId) =>
+        Providers.FirstOrDefault(p => p.RouteId == route.RouteId && p.RouteId != exceptRouteId
+                                      && ((p.Kind == route.Kind && SwapperConnection.SameBase(p.BaseUrl, route.BaseUrl))
+                                          || (p.IsUntouchedPreset && ApiKey(p).Length == 0)));
+
+    /// <summary>Save the route the setup wizard's steps describe, with its key, and make it the primary.
+    /// <paramref name="draft"/> puts the steps' answers on the route it is given, or (null) on the one the wizard works on,
+    /// <paramref name="editing"/>, which the saved one replaces. A server and model set up again (a new key, say) stay the one
+    /// route they were, with what the steps don't show; so does a preset nobody has filled in. Another server's route of that
+    /// name and model is left as it is, with its key: the new one gets a name of its own. No <paramref name="key"/> leaves the
+    /// one there is. Returns the route as saved, and its key.</summary>
+    public (ProviderProfile Route, string Key) SetUpRoute(Func<ProviderProfile?, ProviderProfile> draft, string key, ProviderProfile? editing)
+    {
+        var route = draft(null);
+        if (SetUpAgain(route, editing?.RouteId) is { } again)
+        {
+            route = draft(again);
+            if (key.Length == 0) key = ApiKey(again);
+        }
+        else route.Name = UniqueRouteName(route.Name, route.Model, editing?.RouteId);
+        route.ApiKey = null;
+        if (editing is not null && editing.RouteId != route.RouteId && Providers.Any(p => p.RouteId == editing.RouteId))
+            RemoveProvider(editing);
+        Activate(route);
+        if (key.Length > 0) SetApiKey(key, route);
+        return (route, key);
+    }
+
     /// <summary>Put <paramref name="updated"/> where the route <paramref name="oldRouteId"/> was — the same place in the
     /// list, still the primary if it was — or add it when there was none. A route with the same id that isn't this one is
     /// never overwritten: the new one gets a name of its own. Its key is <paramref name="apiKey"/> when given, else the

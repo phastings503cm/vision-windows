@@ -221,7 +221,8 @@ rows have only **Remove…** (their **Edit…** opens **Settings › Claude Code
 or model keeps its place in the list (and the primary stays the primary); if another route already has that
 name and model, the saved one gets a number instead of replacing it. A route you add by hand with the name and
 model of one you have isn't saved: Vision says so, suggests a free name, and leaves the route you have, its key
-and the primary as they were. The model menu under the composer
+and the primary as they were. The setup wizard updates the route when it is the same server's, and gives the new one
+a number when it isn't. The model menu under the composer
 groups routes the same way (Primary, Subagents, Backups, Other), with a lock or a shield beside each, and —
 while you are signed in to Guardian — Guardian's models under **Guardian** (see *Guardian*).
 
