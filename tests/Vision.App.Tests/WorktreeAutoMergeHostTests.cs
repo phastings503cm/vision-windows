@@ -55,8 +55,9 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
         host.SetWorktreeAutoMerge(vm, true);
         // Reading what the turn left of its files takes a moment, and the merge gives up when the chat is still at work by then.
+        // (A file git has: a new one doesn't hold the merge back.)
         Server.Reset((seen, _) => seen.Fresh
-            ? new FakeReply.ToolCall("write_file", """{"file_path":"notes.txt","content":"draft\n"}""")
+            ? new FakeReply.ToolCall("write_file", """{"file_path":"README.md","content":"draft\n"}""")
             : new FakeReply.Text("Done."));
         host.Send("write a draft", vm.Id);
         await WaitUntil("the merge's word", () => Said(vm, "🔀 Auto-merge waited: 1 file has uncommitted changes in the worktree."));
