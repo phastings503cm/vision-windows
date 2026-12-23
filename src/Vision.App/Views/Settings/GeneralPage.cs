@@ -184,6 +184,9 @@ public sealed class GeneralPage : UserControl
         // Your browser (Ludworks Browser's browser_* tools)
         BrowserSettings.AddTo(page, _model);
 
+        // Knowledge packs and Periscope: teaching your own models (KnowledgeSettings.cs)
+        KnowledgeSettings.AddTo(page, _model);
+
         // The local API server
         page.Children.Add(Ui.Section("Local API server"));
         var apiPort = Ui.Field(config.ApiServerPort.ToString(System.Globalization.CultureInfo.InvariantCulture), placeholder: "8337", width: 90);
@@ -203,9 +206,9 @@ public sealed class GeneralPage : UserControl
         void ShowApiState()
         {
             apiState.Text = !config.ApiServerEnabled
-                ? "Off. Lets other programs use the primary model."
+                ? "Off. Lets other programs — Periscope's teacher, scripts — use your models."
                 : _model.Host.Api is { IsRunning: true, BoundPort: { } bound }
-                    ? $"Listening on http://127.0.0.1:{bound}/v1 — POST /v1/chat/completions, GET /v1/models, GET /health. It serves whatever the primary model is."
+                    ? $"Listening on http://127.0.0.1:{bound}/v1 — POST /v1/chat/completions, GET /v1/models, GET /health. A request with no model gets the primary; one naming a model you've set up gets that one."
                     : "Switched on but not listening" + (_model.Host.ApiError is { } why ? $": {why}" : ".");
         }
         var apiToggle = Ui.Toggle(config.ApiServerEnabled, on =>
@@ -215,10 +218,11 @@ public sealed class GeneralPage : UserControl
             ShowApiState();
         });
         var apiStack = Ui.Stack(
-            DockRow(Ui.Stack(Ui.Text("Serve the primary model to programs on this PC", 13.5)), apiToggle).WithHelp(
+            DockRow(Ui.Stack(Ui.Text("Serve your models to programs on this PC", 13.5)), apiToggle).WithHelp(
                 "An OpenAI-shaped endpoint on 127.0.0.1 only (nothing off this PC can reach it), for a script, an editor plugin or a " +
-                "scheduled job that wants your model without its own provider. It always serves whatever the model menu has as the " +
-                "primary: change it in the app and the next request follows."),
+                "scheduled job that wants your models without its own provider. A request with no model gets the primary: change it in " +
+                "the app and the next request follows. One naming any model you've set up (by name or model id) gets that model — so " +
+                "Periscope can use a big hosted model as its teacher. GET /v1/models lists them all, primary first."),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0),

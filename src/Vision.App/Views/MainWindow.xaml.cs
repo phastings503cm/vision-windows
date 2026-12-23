@@ -852,6 +852,7 @@ public partial class MainWindow : Window
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
         RegisterThemePickerShortcut(); // Ctrl+Alt+T: the Color Theme picker, from any window
         RegisterVoiceShortcut(); // Ctrl+Shift+Space: voice input
+        RegisterKnowledgeShortcut(); // Ctrl+Shift+J: Knowledge Packs (MainWindow.Knowledge.cs)
     }
 
     private void NewChat()
@@ -967,6 +968,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
+        "Ctrl+Shift+J\tKnowledge packs: what your private models should know, shared with Periscope",
         "Ctrl+,\tSettings",
         "Ctrl+Alt+Space\tFrom any app: the tray's New agent launcher (turn it on in Settings › General)",
         "",
