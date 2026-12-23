@@ -572,12 +572,12 @@ public sealed partial class AgentHost : ObservableObject
             if (AgentSavesSkills(vm))
                 extra.Add(new CreateSkillTool(SkillLocations, saved => NoteSkillSaved(vm)));
         }
-        // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
-        // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault
-        // or this PC's memory is not something Plan only mode does.
         // Knowledge packs: the model reads them, adds to them (proposing unless the user confirmed), and — when Periscope is
         // running — tests and compiles them into the user's private models (AgentHost.Knowledge.cs).
         extra.AddRange(KnowledgeToolsFor(vm, sessionId, profile.Model));
+        // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
+        // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault
+        // or this PC's memory is not something Plan only mode does.
         extra.Add(new ChatSearchTool(Log));
         extra.Add(new HarnessInfoTool(Vault, HarnessMemory, PromptCount, HarnessExtrasHook is null ? null : HarnessExtras));
         if (vm.Preset != PermissionPreset.Plan)
@@ -1369,10 +1369,10 @@ public sealed partial class AgentHost : ObservableObject
             MarkUndelivered(vm, userEntryId);
             throw new SensitivityRefusalException(refusal);
         }
-        // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
-        // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
         // The confirmed facts from the user's knowledge packs that match the message ride in front of it (AgentHost.Knowledge.cs).
         if (recallQuery is not null) modelText = await KnowledgeContextAsync(recallQuery) + modelText;
+        // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
+        // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
         await GitSyncBeforeTurnAsync(vm, displayText, ct);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
