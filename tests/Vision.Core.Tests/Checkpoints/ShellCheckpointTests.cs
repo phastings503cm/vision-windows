@@ -424,6 +424,38 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("the script's\n", File.ReadAllText(settings));
     }
 
+    [Fact]
+    public void WhatThePersonPutInAFileGitWasToldNotToLookAtStaysWhenACommandChecksOutLess()
+    {
+        File_("docs/guide.md", "guide\n");
+        Repository("");
+        var settings = File_("appsettings.json", "shared\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "settings");
+        Git("update-index", "--skip-worktree", "appsettings.json");
+        File.WriteAllText(settings, "mine, not the team's\n");
+        // (With only some folders checked out, git looks at such a file after all.)
+        Assert.Null(GitTurn("git sparse-checkout set src", () => Git("sparse-checkout", "set", "src")));
+        Assert.False(File.Exists(_tools.Root["docs/guide.md"]));
+        Assert.Equal("mine, not the team's\n", File.ReadAllText(settings));
+    }
+
+    [Fact]
+    public void AFileACommandCheckedOutAndChangedGoesBackToTheCommits()
+    {
+        var guide = File_("docs/guide.md", "guide\n");
+        Repository("");
+        Git("sparse-checkout", "set", "src");
+        Assert.False(File.Exists(guide));
+        var turn = GitTurn("./edit-docs.sh", () =>
+        {
+            Git("sparse-checkout", "disable");
+            File.WriteAllText(guide, "the script's\n");
+        })!;
+        Assert.Equal(guide, Assert.Single(turn.Files).Path);
+        Assert.Equal("guide\n", File.ReadAllText(guide));
+    }
+
     [Theory]
     [InlineData("rm -rf win")] // the folder takes its own .gitattributes along
     [InlineData("git config core.eol lf && rm win/run.bat")]

@@ -135,7 +135,9 @@ public sealed class GitListing
 public sealed record GitIndex(byte[] Bytes, DateTime WrittenUtc);
 
 /// <summary>How git turns what it has into files, apart from the .gitattributes files: its settings for line endings and for filters
-/// such as LFS, as options that make them hold for one git command (<c>-c name=value</c>).</summary>
+/// such as LFS, as options that make them hold for one git command (<c>-c name=value</c>). Whether only some folders are checked out
+/// is among them: a file git was told not to look at counts all the same once it is there, but only in such a repository
+/// (<see cref="GitFiles.Touched"/>).</summary>
 /// <param name="Links">It makes symbolic links; without the right to, on Windows, it writes a file that says where the link leads.</param>
 public sealed record GitConversion(IReadOnlyList<string> Options, bool Links = true);
 
@@ -278,14 +280,14 @@ public static class GitFiles
     {
         if (Run(root, ["config", "-z", "--list"]) is not { } output) return null;
         // (What isn't set is said as well: the command may set it.)
-        var options = new List<string> { "-c", "core.autocrlf=false", "-c", "core.eol=native" };
+        var options = new List<string> { "-c", "core.autocrlf=false", "-c", "core.eol=native", "-c", "core.sparseCheckout=false" };
         var links = true;
         foreach (var entry in Encoding.UTF8.GetString(output).Split('\0'))
         {
             var end = entry.IndexOf('\n'); // "name\nvalue", or the name alone (which means yes)
             var name = end < 0 ? entry : entry[..end];
             if (name == "core.symlinks") links = end < 0 || entry[(end + 1)..].ToLowerInvariant() is not ("false" or "no" or "off" or "0");
-            if (name is "core.autocrlf" or "core.eol" or "core.attributesfile" || name.StartsWith("filter.", StringComparison.Ordinal))
+            if (name is "core.autocrlf" or "core.eol" or "core.attributesfile" or "core.sparsecheckout" || name.StartsWith("filter.", StringComparison.Ordinal))
                 options.AddRange(["-c", end < 0 ? name : name + "=" + entry[(end + 1)..]]);
         }
         return new GitConversion(options, links);
