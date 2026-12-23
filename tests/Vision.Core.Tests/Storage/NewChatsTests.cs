@@ -133,6 +133,26 @@ public sealed class NewChatsTests : IDisposable
         Assert.Equal(StoredRows.Unknown, log.StoredRows("nobody"));
     }
 
+    /// <summary>A file damaged after the launch listed its chat reads as nothing: the chat isn't taken for a new one nobody used, also
+    /// once the damaged file has been set aside and an empty one written in its place.</summary>
+    [Fact]
+    public void AChatWhoseFileCouldntBeReadStaysUnknown()
+    {
+        var folder = _dir["log"];
+        var log = new ConversationLog(folder) { WriteDelay = TimeSpan.Zero };
+        log.Upsert("chat", null, "New chat", null);
+        log.RecordItem("chat", "user", "a year of work");
+        log.Flush(wait: true);
+
+        var next = new ConversationLog(folder) { WriteDelay = TimeSpan.Zero };
+        File.WriteAllText(next.StoredPath("chat"), "{ not a chat");
+        Assert.Empty(next.LoadItems("chat"));
+        Assert.Equal(StoredRows.Unknown, next.StoredRows("chat"));
+        next.SetTitleSource("chat", "user"); // its details change, so it is written: the damaged file goes aside first
+        next.Flush(wait: true);
+        Assert.Equal(StoredRows.Unknown, next.StoredRows("chat"));
+    }
+
     [Fact]
     public void AStoredTimelineIsAskedWithoutLoadingIt()
     {

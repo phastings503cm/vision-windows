@@ -23,6 +23,10 @@ public sealed partial class ConversationLog
     /// <summary>More than a chat's details and a line or two ever take.</summary>
     private const int EmptyFileLimit = 64 * 1024;
 
+    /// <summary>Chats whose file couldn't be read when it was asked for (with <see cref="_state"/> held): what they hold isn't known,
+    /// also after the file has been set aside and an empty one written in its place.</summary>
+    private readonly HashSet<string> _unread = new(StringComparer.Ordinal);
+
     /// <summary>Whether the chat has a stored timeline, without loading one: from memory when it is there (loaded, or on its way
     /// to the disk), else from a look at its file. A chat that isn't here, or whose file couldn't be read, is
     /// <see cref="StoredRows.Unknown"/>, never <see cref="StoredRows.Empty"/>. Rows <paramref name="ignored"/> says are the
@@ -32,7 +36,7 @@ public sealed partial class ConversationLog
         string path;
         lock (_state)
         {
-            if (!_rows.ContainsKey(id) || _setAsideNext.Contains(id)) return Core.StoredRows.Unknown;
+            if (!_rows.ContainsKey(id) || _setAsideNext.Contains(id) || _unread.Contains(id)) return Core.StoredRows.Unknown;
             if (_items.TryGetValue(id, out var loaded)) return Of(loaded, ignored);
             if (_unwritten.TryGetValue(id, out var pending)) return Of(pending.Items, ignored);
             path = FilePath(id);
