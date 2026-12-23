@@ -65,6 +65,8 @@ public sealed class TurnRecorder
 
     public string TurnId => _turn.Id;
     internal string ChatId => _turn.ChatId;
+    /// <summary>Tells the turn apart from every other one.</summary>
+    internal string Key => $"{_turn.ChatId}/{_turn.Id}";
     public CheckpointStore Store => _store;
 
     /// <summary>How many files the turn has touched so far.</summary>
@@ -89,6 +91,7 @@ public sealed class TurnRecorder
     public void BeforeChange(string path, string by)
     {
         if (Spelled(path) is not { } full) return;
+        _store.NoteWriter(this, full);
         lock (_lock)
         {
             if (_files.TryGetValue(full, out var known) && !LeftAsItWas(known)) return;
@@ -120,20 +123,24 @@ public sealed class TurnRecorder
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
-    /// named that did, is one it changed (unless this turn already kept it). Returns the changes found, for the editor and the
-    /// chat's file chips. <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the files
-    /// it names stay held.</summary>
+    /// named that did, is one it changed (unless this turn already kept it, or another turn is known to have written to it meanwhile:
+    /// two chats may work in one folder). Returns the changes found, for the editor and the chat's file chips.
+    /// <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the files it names stay held.</summary>
     public IReadOnlyList<FileChange> AfterShell(ShellSnapshot? before, string by, bool stillRunning = false)
     {
         if (before is null) return [];
         var found = NamedChanges(before, by);
+        foreach (var change in found) _store.NoteWriter(this, change.Path);
         if (!stillRunning) Release(before);
         if (before.Git is not { } git || GitFiles.Status(git.Root) is not { } changed) return found;
         var candidates = new HashSet<string>(before.Dirty.Keys, PathComparer);
         foreach (var (_, relative) in changed)
             if (!relative.EndsWith('/') && GitFiles.Full(git.Root, relative) is { } full) candidates.Add(full); // (a folder is a repository of its own)
+        // (A command can't commit without git writing a new index.)
+        if (IndexFile(git.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc) candidates.UnionWith(GitFiles.Committed(before));
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
+        candidates.RemoveWhere(full => _store.WroteSince(full, before.TakenAtUtc, except: this));
 
         void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt, string? link = null)
         {
@@ -172,20 +179,24 @@ public sealed class TurnRecorder
         bool MayBeAnother(string full) => WrittenSince(full, began) || (before.Dirty.TryGetValue(full, out var held) ? held.Hash != Look(full).Hash
             : !WasThere(full) || touched?.Contains(full) == true);
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
-        // (New ones last: what the command took away is known by then.)
-        foreach (var full in candidates.OrderBy(full => !WasThere(full)).ToList())
+        // (Git makes the same of a file with other line endings, or of a notebook with other outputs: its length tells.)
+        bool IsAnotherLength(string full) => HeldTheCommits(full) && commit!.Size(full) is > 0 and var size && (uint)Stamp(full).Length != size;
+        var asked = new List<string>();
+        foreach (var full in candidates.Where(WasThere))
         {
-            if (unchanged.Contains(full)) continue; // the command only made git list it
-            if (!WasThere(full)) Changed(full, null, MovedHere(full, git.Root) ? WasElsewhere : null, before.TakenAtUtc);
-            else if (commit is null || !HeldTheCommits(full)) Unknown(full); // (it may have held anything)
-            else if (commit.IsLink(full))
-            {
-                if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
-            }
-            else if (commit.Content(full, MayBeAnother) is not { } content) Unknown(full);
+            if (unchanged.Contains(full) && !IsAnotherLength(full)) continue; // the command only made git list it
+            if (commit is null || !HeldTheCommits(full)) Unknown(full); // (it may have held anything)
+            else if (!commit.IsLink(full)) asked.Add(full);
+            else if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
+        }
+        foreach (var (full, content) in commit?.Contents(asked, MayBeAnother) ?? [])
+        {
+            if (content is null) Unknown(full);
             else if (content.LongLength > CheckpointStore.MaxFileBytes) Changed(full, CheckpointStore.Hash(content), TooLarge(content.LongLength), before.TakenAtUtc);
             else Changed(full, Put(content), null, before.TakenAtUtc);
         }
+        // (New ones last: what the command took away is known by then.)
+        foreach (var full in candidates.Where(full => !WasThere(full))) Changed(full, null, MovedHere(full, git.Root) ? WasElsewhere : null, before.TakenAtUtc);
         return found;
     }
 
@@ -270,6 +281,7 @@ public sealed class TurnRecorder
     public void Reported(string path, string by, bool created, string? was = null)
     {
         if (Spelled(path) is not { } full) return;
+        _store.NoteWriter(this, full);
         lock (_lock)
         {
             if (_files.ContainsKey(full)) return;

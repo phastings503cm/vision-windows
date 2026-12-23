@@ -9,12 +9,12 @@ namespace Vision.Core;
 // every file `git status` lists (changed, and new files git doesn't ignore) is kept as it is; after it, every file listed
 // before or after whose content moved is one it changed, and its content before the command is what was kept, else — for a
 // file that was clean — the copy in the commit that was checked out then (GitChanges.swift on macOS asks the index, which the
-// command may have changed), written out as git would have before the command, else nothing (the command created it). Being
-// listed only afterwards doesn't make a file new, nor changed: the command may have taken it out of the index (`git rm
-// --cached`), or changed what git ignores or how it compares files, or removed a repository inside this one, so what git left
-// out before is noted too (GitListing), and a file nobody wrote to counts as untouched: one that still looks as git's index from
-// before the command says (Touched). Git says nothing of what ignored files hold, nor outside a repository: there only the files
-// the command line itself names are kept (ShellTargets).
+// command may have changed), written out as git would have before the command and only when that is as long as the file was,
+// else nothing (the command created it). Being listed only afterwards doesn't make a file new, nor changed: the command may have
+// taken it out of the index (`git rm --cached`), or changed what git ignores or how it compares files, or removed a repository
+// inside this one, so what git left out before is noted too (GitListing), and a file nobody wrote to counts as untouched: one that
+// still looks as git's index from before the command says (Touched). Git says nothing of what ignored files hold, nor outside a
+// repository: there only the files the command line itself names are kept (ShellTargets).
 
 /// <summary>What is known of the files a tool may be about to change, as they were before it ran.</summary>
 public sealed class ShellSnapshot
@@ -155,11 +155,14 @@ public sealed class GitCommit
     private readonly IReadOnlyList<string>? _asThen;
     /// <summary>It goes by the commit's own .gitattributes, whatever is on disk.</summary>
     private readonly bool _attributesAsThen;
+    private readonly Lazy<IReadOnlyDictionary<string, uint>?> _sizes;
 
     /// <param name="tree">`git ls-tree -r -z`: "mode type name\tpath\0" for each.</param>
-    public GitCommit(string root, string tree, string? commit = null, GitConversion? conversion = null)
+    /// <param name="sizes">How long the files were before the command (<see cref="GitFiles.Sizes"/>); asked for only when it matters.</param>
+    public GitCommit(string root, string tree, string? commit = null, GitConversion? conversion = null, Func<IReadOnlyDictionary<string, uint>?>? sizes = null)
     {
         _root = root;
+        _sizes = new Lazy<IReadOnlyDictionary<string, uint>?>(() => sizes?.Invoke());
         _attributesAsThen = conversion?.AttributeSource == true && commit is not null;
         if (conversion is not null) _asThen = _attributesAsThen ? ["--attr-source=" + commit, .. conversion.Options] : conversion.Options;
         foreach (var entry in tree.Split('\0'))
@@ -203,12 +206,81 @@ public sealed class GitCommit
         return same;
     }
 
-    /// <summary>What the commit has for a file, as checked out then (smudge filters and line endings applied), or null when git can't
-    /// say.</summary>
+    /// <summary>What the commit has for each of <paramref name="files"/>, in their order, as it was on disk then (smudge filters and line
+    /// endings applied), or null when git can't say. It took them for unchanged, but that only means it would keep the same of them: a
+    /// script made with LF stays so where git writes CRLF, and of a notebook without its outputs (nbstripout), or an LFS file fetched
+    /// later, git has less than there was. What isn't as long as the file was isn't what it held.</summary>
     /// <param name="changed">Whether the command may have changed, made or deleted a file.</param>
-    public byte[]? Content(string file, Func<string, bool> changed) =>
-        _asThen is not null && _files.TryGetValue(file, out var entry) && (_attributesAsThen || !AttributesChanged(file, changed))
-            ? GitFiles.Run(_root, [.. _asThen, "cat-file", "--filters", "--path=" + entry.Relative, entry.Blob]) : null;
+    public IEnumerable<(string File, byte[]? Content)> Contents(IEnumerable<string> files, Func<string, bool> changed)
+    {
+        foreach (var asked in Lots(files))
+        {
+            var written = _asThen is null ? [] : Read([.. asked.Where(f => Has(f) && (_attributesAsThen || !AttributesChanged(f, changed)))], _asThen);
+            var others = written.Where(w => Size(w.Key) is > 0 and var size && size != (uint)w.Value.LongLength).Select(w => w.Key).ToList();
+            var kept = Read(others, null);
+            foreach (var file in others)
+                if (kept.GetValueOrDefault(file) is { } blob && (uint)blob.LongLength == Size(file)) written[file] = blob;
+                else written.Remove(file);
+            foreach (var file in asked) yield return (file, written.GetValueOrDefault(file));
+        }
+    }
+
+    /// <summary>How long a file of the commit was before the command; 0 when that isn't known (or it was empty).</summary>
+    public uint Size(string file) => _files.TryGetValue(file, out var entry) && _sizes.Value is { } sizes ? sizes.GetValueOrDefault(entry.Relative) : 0;
+
+    /// <summary>As many files at a time as may be in memory together, and as git writes out in good time.</summary>
+    private IEnumerable<List<string>> Lots(IEnumerable<string> files)
+    {
+        var lot = new List<string>();
+        var bytes = 0L;
+        foreach (var file in files)
+        {
+            if (lot.Count > 0 && (lot.Count == 100 || bytes + Size(file) > 4 * CheckpointStore.MaxFileBytes))
+            {
+                yield return lot;
+                (lot, bytes) = ([], 0);
+            }
+            lot.Add(file);
+            bytes += Size(file);
+        }
+        if (lot.Count > 0) yield return lot;
+    }
+
+    /// <summary>What git writes out for each file, or without <paramref name="asThen"/> what it keeps of it. One question for them all:
+    /// starting git for each of a thousand files takes half a minute.</summary>
+    private Dictionary<string, byte[]> Read(IReadOnlyList<string> files, IReadOnlyList<string>? asThen)
+    {
+        var read = new Dictionary<string, byte[]>(TurnRecorder.PathComparer);
+        // (A name that can't be said in a line is asked for by itself.)
+        var plain = files.Where(f => _files[f].Relative is var name && name.AsSpan().IndexOfAny('\n', '\r') < 0 && !char.IsWhiteSpace(name[0])).ToList();
+        // (Git says how long the blob is, not what it makes of it: a line no file has says where each begins.)
+        var mark = Guid.NewGuid().ToString("N");
+        IReadOnlyList<string> batch = asThen is null ? ["cat-file", "--batch=" + mark] : [.. asThen, "cat-file", "--batch=" + mark, "--filters"];
+        if (plain.Count > 0 && GitFiles.Run(_root, batch, string.Concat(plain.Select(f => _files[f].Blob + (asThen is null ? "\n" : $" {_files[f].Relative}\n")))) is { } output
+            && Split(output, Encoding.ASCII.GetBytes(mark + "\n")) is { } parts && parts.Count == plain.Count)
+            for (var i = 0; i < parts.Count; i++) read[plain[i]] = parts[i];
+        // (One that git can't write out ends the whole answer: then each by itself too.)
+        foreach (var file in files.Where(f => !read.ContainsKey(f)))
+            if (GitFiles.Run(_root, asThen is null ? ["cat-file", "blob", _files[file].Blob] : [.. asThen, "cat-file", "--filters", "--path=" + _files[file].Relative, _files[file].Blob]) is { } content)
+                read[file] = content;
+        return read;
+    }
+
+    /// <summary>What follows each <paramref name="mark"/>, without the line end git puts after it.</summary>
+    private static List<byte[]> Split(ReadOnlySpan<byte> output, ReadOnlySpan<byte> mark)
+    {
+        var parts = new List<byte[]>();
+        while (output.StartsWith(mark))
+        {
+            output = output[mark.Length..];
+            var next = output.IndexOf(mark);
+            var part = next < 0 ? output : output[..next];
+            if (part.Length == 0) break;
+            parts.Add(part[..^1].ToArray());
+            output = output[part.Length..];
+        }
+        return parts;
+    }
 
     /// <summary>A .gitattributes file that counts for <paramref name="file"/> is gone, or another than before the command: a git that
     /// only goes by those on disk can't say how the file was written out.</summary>
@@ -326,17 +398,43 @@ public static class GitFiles
     /// by the .gitattributes there are now for that: only of use with a second look (<see cref="GitCommit.Unchanged"/>).</param>
     public static IReadOnlySet<string>? Touched(ShellSnapshot before, bool compare)
     {
+        IReadOnlyList<string> asThen = before.Conversion?.Options ?? [];
+        // (Git compares what isn't older than the index.)
+        if (RunOnIndex(before, compare ? null : DateTime.UtcNow.AddDays(1), [.. asThen, "diff-files", "--name-only", "-z", "--ignore-submodules=all"]) is not { } output) return null;
+        return Encoding.UTF8.GetString(output).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(before.Git!.Root, name)).OfType<string>()
+            .ToHashSet(TurnRecorder.PathComparer);
+    }
+
+    /// <summary>How long each file git had was when it last looked at it before the command, by git's own names (the last 32 bits; 0 also when
+    /// it never did). One it then took for unchanged was that long to the byte: git goes by it. Null when it can't say.</summary>
+    public static IReadOnlyDictionary<string, uint>? Sizes(ShellSnapshot before)
+    {
+        if (RunOnIndex(before, null, ["ls-files", "--debug", "-z"]) is not { } output) return null;
+        var sizes = new Dictionary<string, uint>(StringComparer.Ordinal);
+        string? name = null;
+        // (After each name come lines about it, the last one "  size: 20\tflags: 0", and then the next name.)
+        foreach (var part in Encoding.UTF8.GetString(output).Split('\0'))
+        {
+            var at = part.IndexOf(SizeIs, StringComparison.Ordinal);
+            var end = at < 0 ? -1 : part.IndexOf('\n', at);
+            if (name is not null && end > 0 && uint.TryParse(part[(at + SizeIs.Length)..end].Split('\t')[0], out var size)) sizes[name] = size;
+            name = part[(end + 1)..];
+        }
+        return sizes;
+    }
+
+    private const string SizeIs = "  size: ";
+
+    /// <summary>Ask git with its index as it was before the command, dated <paramref name="written"/> (null = as then).</summary>
+    private static byte[]? RunOnIndex(ShellSnapshot before, DateTime? written, IReadOnlyList<string> arguments)
+    {
         if (before is not { Git.Root: var root, Index: { } index }) return null;
         var file = Path.Combine(Path.GetTempPath(), $"vision-index-{Guid.NewGuid():N}");
         try
         {
             File.WriteAllBytes(file, index.Bytes);
-            // (Git compares what isn't older than the index.)
-            File.SetLastWriteTimeUtc(file, compare ? index.WrittenUtc : DateTime.UtcNow.AddDays(1));
-            IReadOnlyList<string> asThen = before.Conversion?.Options ?? [];
-            if (Run(root, [.. asThen, "-c", "core.fsmonitor=false", "diff-files", "--name-only", "-z", "--ignore-submodules=all"], index: file) is not { } output) return null;
-            return Encoding.UTF8.GetString(output).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()
-                .ToHashSet(TurnRecorder.PathComparer);
+            File.SetLastWriteTimeUtc(file, written ?? index.WrittenUtc);
+            return Run(root, ["-c", "core.fsmonitor=false", .. arguments], index: file);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -348,13 +446,35 @@ public static class GitFiles
         }
     }
 
+    /// <summary>The files that are others in the commits the command itself made on top of the one from before: git no longer lists them.
+    /// None when it also brought in other commits (a pull, a merge) or checked something else out: that isn't work of the turn's, and with
+    /// the files alone put back, the project would undo it.</summary>
+    public static IReadOnlyList<string> Committed(ShellSnapshot before)
+    {
+        if (before is not { Git.Root: var root, Head: { } head }
+            || Run(root, ["rev-list", "--timestamp", "--parents", "--max-count=100", "HEAD"]) is not { } output) return [];
+        var began = new DateTimeOffset(before.TakenAtUtc).ToUnixTimeSeconds();
+        string? now = null;
+        // ("date commit parent…", the newest first: each made since then, on the one before it.)
+        foreach (var line in Encoding.UTF8.GetString(output).Split('\n'))
+        {
+            if (line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not [var date, var commit, .. var parents]) break;
+            if (commit == head)
+                return now is not null && Run(root, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", head, now]) is { } names
+                    ? [.. Encoding.UTF8.GetString(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()] : [];
+            if (parents.Length != 1 || !long.TryParse(date, out var made) || made < began) break;
+            now ??= commit;
+        }
+        return [];
+    }
+
     /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
     /// read any more.</summary>
     public static GitCommit? Commit(ShellSnapshot before) =>
         before.Git is not { Root: var root } ? null
         : before.Head is not { } commit ? new GitCommit(root, "")
         : Run(root, ["ls-tree", "-r", "-z", commit]) is { } output
-            ? new GitCommit(root, Encoding.UTF8.GetString(output), commit, before.Conversion) : null;
+            ? new GitCommit(root, Encoding.UTF8.GetString(output), commit, before.Conversion, () => Sizes(before)) : null;
 
     /// <summary>A path as git writes it, made whole.</summary>
     internal static string? Full(string root, string relative) =>

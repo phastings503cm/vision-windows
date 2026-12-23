@@ -60,7 +60,7 @@ public static class CheckpointRewind
             var already = false;
             var (now, readable) = Current(file.Path);
             if (!readable) skipped ??= "it can't be read now";
-            else if (now == file.Before) already = true;
+            else if (now == file.Before && !file.IsUnknown) already = true;
             else if (file.IsLate || now != file.After) conflict = now is null ? "deleted since this turn" : "changed since this turn";
             items.Add(new RewindItem(file, file.Before, conflict, skipped, already, now));
         }

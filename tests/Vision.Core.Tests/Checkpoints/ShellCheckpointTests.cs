@@ -697,6 +697,196 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(TurnRecorder.WasElsewhere, turn.Files.Single(f => f.Path == Path.GetFullPath(_tools.Root["public/local.env"])).Skipped);
     }
 
+    // MARK: What git writes out isn't always what was there
+
+    /// <summary>A notebook whose outputs git never sees (nbstripout): it is clean, and git has it without them.</summary>
+    private string Notebook()
+    {
+        File_(".gitattributes", "*.ipynb filter=strip\n");
+        Repository("");
+        Git("config", "filter.strip.clean", "sed /output/d");
+        Git("config", "filter.strip.smudge", "cat");
+        var notebook = File_("train.ipynb", "source\noutput: 0.93 after 6 hours\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "notebook");
+        return notebook;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other source\noutput: 0.93 after 6 hours\n")]
+    [InlineData("source\noutput: none\n")] // (git has the same of it as before)
+    public void AFileGitHasOnlyInPartIsListedButNeverPutBackWithoutTheRest(string? now)
+    {
+        var notebook = Notebook();
+        Wait();
+        var turn = Turn("./script.sh", () =>
+        {
+            if (now is null) File.Delete(notebook);
+            else File.WriteAllText(notebook, now);
+        })!;
+        var file = Assert.Single(turn.Changed);
+        Assert.Equal((notebook, TurnRecorder.GitCouldntSay), (file.Path, file.Skipped));
+        Assert.Equal(now is null ? CheckpointChange.Deleted : CheckpointChange.Modified, file.Change);
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Contains("1 can't be rewound", CheckpointRewind.Confirmation(plan, Root));
+        Assert.Equal([notebook], CheckpointRewind.Apply(_store, plan, includeConflicts: true).Left);
+        Assert.Equal(now, File.Exists(notebook) ? File.ReadAllText(notebook) : null);
+    }
+
+    [Theory]
+    [InlineData("#!/bin/bash\necho hi\necho more\n")]
+    [InlineData("#!/bin/bash\r\necho hi\r\n")]
+    public void AScriptWithLineFeedsKeepsThemWhereGitWouldWriteOthers(string now)
+    {
+        Repository("");
+        Git("config", "core.autocrlf", "true");
+        Git("config", "core.safecrlf", "false");
+        var script = File_("run.sh", "#!/bin/bash\necho hi\n"); // (committed as it was made: git never wrote it out)
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        GitTurn("./script.sh", () => File.WriteAllText(script, now));
+        Assert.Equal("#!/bin/bash\necho hi\n", File.ReadAllText(script));
+    }
+
+    [Fact]
+    public void FilesACommandGaveOtherLineEndingsGoBack()
+    {
+        File_(".gitattributes", "*.js text eol=crlf\n");
+        Repository("");
+        var files = new[] { "a.js", "b.js", "c.js" }.Select(name => File_(name, "one\r\ntwo\r\n")).ToArray();
+        Git("add", ".");
+        Git("commit", "-q", "-m", "scripts");
+        var turn = GitTurn("npx prettier --write .", () =>
+        {
+            foreach (var file in files) File.WriteAllText(file, file == files[1] ? "one;\ntwo\n" : "one\ntwo\n"); // (to git only b.js is another)
+        })!;
+        Assert.Equal(files, turn.Files.Select(f => f.Path));
+        Assert.All(files, file => Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file)));
+    }
+
+    // MARK: What a command commits itself
+
+    [Fact]
+    public void WhatACommandChangesAndCommitsGoesBackToBeforeTheTurn()
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        var old = File_("old.txt", "old\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "old");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("./release.sh"));
+        File.WriteAllText(app, "class App2;\n");
+        File.Delete(old);
+        var made = File_("made.txt", "made\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "release");
+        Assert.Equal(3, _recorder.AfterShell(before, "run_shell_command").Count);
+        // Another command of the turn changes them again: what the first one committed isn't how they were before the turn.
+        var turn = GitTurn("./again.sh", () =>
+        {
+            File.WriteAllText(app, "class App3;\n");
+            File.WriteAllText(made, "more\n");
+        })!;
+        Assert.Equal(3, turn.Files.Count);
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+        Assert.Equal("old\n", File.ReadAllText(old));
+        Assert.False(File.Exists(made));
+    }
+
+    [Theory]
+    [InlineData("git merge -q --ff-only theirs")]
+    [InlineData("git checkout -q theirs")]
+    public void WhatOthersCommittedIsNotTheTurns(string command)
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        Git("checkout", "-q", "-b", "mine");
+        Git("checkout", "-q", "-b", "theirs");
+        File.WriteAllText(app, "class Theirs;\n");
+        Git("commit", "-q", "-a", "-m", "theirs");
+        Git("checkout", "-q", "mine");
+        Thread.Sleep(1100); // (a commit's date is in whole seconds)
+        Assert.Null(GitTurn(command, () => Git(command.Split(' ')[1..])));
+        Assert.Equal("class Theirs;\n", File.ReadAllText(app));
+    }
+
+    // MARK: Two chats in one folder
+
+    [Fact]
+    public void WhatAnotherChatsToolsWriteWhileACommandRunsIsntTheCommands()
+    {
+        Repository("");
+        var (app, notes) = (_tools.Root["src/app.cs"], File_("notes.md", "one\n"));
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Write the lexer");
+        other.BeforeChange(notes, "edit");
+        File.WriteAllText(notes, "two\n"); // before the command: git lists it
+        var (lexer, reported, held) = (_tools.Root["lexer.cs"], _tools.Root["reported.cs"], _tools.Root["held.cs"]);
+        var turn = GitTurn("npm test", () =>
+        {
+            foreach (var file in new[] { app, notes, lexer })
+            {
+                other.BeforeChange(file, "edit");
+                File.WriteAllText(file, "the other chat's\n");
+            }
+            // (As Claude Code's own tools are recorded.)
+            var call = other.Hold([held], "write_file");
+            File.WriteAllText(held, "the other chat's\n");
+            other.AfterShell(call, "write_file");
+            File.WriteAllText(reported, "the other chat's\n");
+            other.Reported(reported, "write_file", created: true);
+            File_("coverage.txt", "90 %\n");
+        })!;
+        Assert.Equal("coverage.txt", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.All(new[] { app, notes, lexer, reported, held }, file => Assert.Equal("the other chat's\n", File.ReadAllText(file)));
+        Assert.Equal(5, other.Finish()!.Files.Count);
+    }
+
+    // MARK: Many files
+
+    [Fact]
+    public void ManyFilesAreAskedForAtOnce()
+    {
+        File_(".gitattributes", "*.md filter=log\n");
+        Repository("");
+        // (A filter's parent is the git that runs it — but on Windows, where the shell can't say.)
+        var log = Path.Combine(Path.GetFullPath(_data.Path), "log").Replace('\\', '/');
+        Git("config", "filter.log.clean", "cat");
+        Git("config", "filter.log.smudge", $"echo $PPID >> '{log}'; cat");
+        for (var i = 0; i < 40; i++) File_($"docs/{i} é.md", $"page {i}\n" + new string('\n', i % 3));
+        File_("docs/empty.md", "");
+        File_("docs/open.md", "no end of line");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "docs");
+        GitTurn("./tidy.sh", () => DeleteFolder("docs"));
+        Assert.Equal(42, Directory.GetFiles(_tools.Root["docs"]).Length);
+        for (var i = 0; i < 40; i++) Assert.Equal($"page {i}\n" + new string('\n', i % 3), File.ReadAllText(_tools.Root[$"docs/{i} é.md"]));
+        Assert.Equal("", File.ReadAllText(_tools.Root["docs/empty.md"]));
+        Assert.Equal("no end of line", File.ReadAllText(_tools.Root["docs/open.md"]));
+        Assert.Single(File.ReadAllLines(log).Distinct());
+    }
+
+    [Fact]
+    public void AFileGitCantWriteOutDoesntKeepTheOthersFromGoingBack()
+    {
+        // (As with an LFS file whose picture isn't there.)
+        File_(".gitattributes", "*.bin filter=gone\n");
+        Repository("");
+        Git("config", "filter.gone.clean", "cat");
+        Git("config", "filter.gone.smudge", "false");
+        Git("config", "filter.gone.required", "true");
+        var names = OperatingSystem.IsWindows() ? new[] { "a.md", "z.md" } : ["a.md", "two\nlines.md", " space.md", "z.md"];
+        foreach (var name in names) File_("docs/" + name, name);
+        var picture = File_("docs/m.bin", "picture\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "docs");
+        var turn = GitTurn("./tidy.sh", () => DeleteFolder("docs"))!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Changed.Single(f => f.Path == picture).Skipped);
+        Assert.All(names, name => Assert.Equal(name, File.ReadAllText(_tools.Root["docs/" + name])));
+        Assert.False(File.Exists(picture));
+    }
+
     // MARK: Links
 
     /// <summary>.env is a link to a file several folders share. False on Windows without the right to make links.</summary>
