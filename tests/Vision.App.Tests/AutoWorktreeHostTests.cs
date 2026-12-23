@@ -731,6 +731,27 @@ public sealed class AutoWorktreeHostTests : RunControlHarness
     });
 
     [Fact]
+    public void AChatWhoseWorktreeIsGoneOffersNoFilesToShow() => Run(async host =>
+    {
+        var (model, git) = CodeMode(host);
+        var vm = model.NewChat();
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        model.OpenProject(git.Repo); // on to another chat, in the repository
+        Assert.NotEqual(vm.Id, host.SelectedId);
+        Assert.Equal("app", model.FilesShownElsewhere(vm));
+        await host.DiscardWorktreeAsync(vm);
+        Assert.Null(vm.Worktree);
+        Assert.False(Directory.Exists(vm.WorkspacePath));
+        Assert.Null(model.FilesShownElsewhere(vm));
+        // Opened again to read it: no bar with a button that could only fail.
+        model.Select(vm.Id);
+        Assert.Equal(git.Repo, model.Code.Root, ignoreCase: true);
+        Assert.Null(model.FilesShownElsewhere(vm));
+        model.Code.Close();
+    });
+
+    [Fact]
     public void UnsavedChangesKeepTheFilesWhereTheyAreWhenTheChatMoves() => Run(async host =>
     {
         var (model, git) = CodeMode(host);

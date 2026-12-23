@@ -28,12 +28,19 @@ public sealed partial class AppModel
     /// chat is on screen).</summary>
     private string? _filesStayedFor;
 
+    /// <summary>The last chat folder <see cref="FilesShownElsewhere"/> looked for on the disk, and whether it was there: looked for
+    /// when a chat comes on screen or a worktree changes, not each time the bar is updated.</summary>
+    private (string Path, bool Exists)? _chatFolder;
+
     private void InitWorktrees()
     {
         Host.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(AgentHost.SelectedId)) _filesStayedFor = null;
+            if (e.PropertyName != nameof(AgentHost.SelectedId)) return;
+            _filesStayedFor = null;
+            _chatFolder = null;
         };
+        Host.WorktreesChanged += () => _chatFolder = null;
         Host.WorktreeAttached += FollowIntoWorktree;
         Host.ChatArchived += (_, next) =>
         {
@@ -81,12 +88,19 @@ public sealed partial class AppModel
     private bool FilesStayFor(SessionVM session, string folder) => _filesStayedFor == session.Id && LeavingFilesLosesWork(folder);
 
     /// <summary>Code mode shows another folder than the one <paramref name="session"/> works in (null when it doesn't): the panes
-    /// stayed behind when the chat moved, or the user kept unsaved changes there. For the bar above the box.</summary>
+    /// stayed behind when the chat moved, or the user kept unsaved changes there. For the bar above the box. (Null too when the chat's
+    /// folder is gone, as after a merge or a discard: there is nothing to show of it.)</summary>
     public string? FilesShownElsewhere(SessionVM session) =>
         Mode == WorkspaceMode.Code && Code.Root is { } root && session.WorkspacePath is { } folder && !SamePath(root, folder)
-        && session.WorktreeStatus is not { Exists: false }
+        && session.WorktreeStatus is not { Exists: false } && ChatFolderExists(folder)
             ? Code.RootName
             : null;
+
+    private bool ChatFolderExists(string folder)
+    {
+        if (_chatFolder is not { } known || !SamePath(known.Path, folder)) _chatFolder = known = (folder, Directory.Exists(folder));
+        return known.Exists;
+    }
 
     /// <summary>The bar's <see cref="AutoWorktree.ShowFilesButton"/>: the file tree, editor and terminal move to the folder the chat
     /// works in, asking first about the terminals that ends and about unsaved changes. Cancel leaves everything as it is.</summary>
