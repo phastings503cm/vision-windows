@@ -697,6 +697,50 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(TurnRecorder.WasElsewhere, turn.Files.Single(f => f.Path == Path.GetFullPath(_tools.Root["public/local.env"])).Skipped);
     }
 
+    // MARK: Many files
+
+    [Fact]
+    public void ManyFilesAreAskedForAtOnce()
+    {
+        File_(".gitattributes", "*.md filter=log\n");
+        Repository("");
+        // (A filter's parent is the git that runs it — but on Windows, where the shell can't say.)
+        var log = Path.Combine(Path.GetFullPath(_data.Path), "log").Replace('\\', '/');
+        Git("config", "filter.log.clean", "cat");
+        Git("config", "filter.log.smudge", $"echo $PPID >> '{log}'; cat");
+        for (var i = 0; i < 40; i++) File_($"docs/{i} é.md", $"page {i}\n" + new string('\n', i % 3));
+        File_("docs/empty.md", "");
+        File_("docs/open.md", "no end of line");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "docs");
+        GitTurn("./tidy.sh", () => DeleteFolder("docs"));
+        Assert.Equal(42, Directory.GetFiles(_tools.Root["docs"]).Length);
+        for (var i = 0; i < 40; i++) Assert.Equal($"page {i}\n" + new string('\n', i % 3), File.ReadAllText(_tools.Root[$"docs/{i} é.md"]));
+        Assert.Equal("", File.ReadAllText(_tools.Root["docs/empty.md"]));
+        Assert.Equal("no end of line", File.ReadAllText(_tools.Root["docs/open.md"]));
+        Assert.Single(File.ReadAllLines(log).Distinct());
+    }
+
+    [Fact]
+    public void AFileGitCantWriteOutDoesntKeepTheOthersFromGoingBack()
+    {
+        // (As with an LFS file whose picture isn't there.)
+        File_(".gitattributes", "*.bin filter=gone\n");
+        Repository("");
+        Git("config", "filter.gone.clean", "cat");
+        Git("config", "filter.gone.smudge", "false");
+        Git("config", "filter.gone.required", "true");
+        var names = OperatingSystem.IsWindows() ? new[] { "a.md", "z.md" } : ["a.md", "two\nlines.md", " space.md", "z.md"];
+        foreach (var name in names) File_("docs/" + name, name);
+        var picture = File_("docs/m.bin", "picture\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "docs");
+        var turn = GitTurn("./tidy.sh", () => DeleteFolder("docs"))!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == picture).Skipped);
+        Assert.All(names, name => Assert.Equal(name, File.ReadAllText(_tools.Root["docs/" + name])));
+        Assert.False(File.Exists(picture));
+    }
+
     // MARK: Links
 
     /// <summary>.env is a link to a file several folders share. False on Windows without the right to make links.</summary>

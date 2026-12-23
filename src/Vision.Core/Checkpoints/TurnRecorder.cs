@@ -172,20 +172,22 @@ public sealed class TurnRecorder
         bool MayBeAnother(string full) => WrittenSince(full, began) || (before.Dirty.TryGetValue(full, out var held) ? held.Hash != Look(full).Hash
             : !WasThere(full) || touched?.Contains(full) == true);
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
-        // (New ones last: what the command took away is known by then.)
-        foreach (var full in candidates.OrderBy(full => !WasThere(full)).ToList())
+        var asked = new List<string>();
+        foreach (var full in candidates.Where(WasThere))
         {
             if (unchanged.Contains(full)) continue; // the command only made git list it
-            if (!WasThere(full)) Changed(full, null, MovedHere(full, git.Root) ? WasElsewhere : null, before.TakenAtUtc);
-            else if (commit is null || !HeldTheCommits(full)) Unknown(full); // (it may have held anything)
-            else if (commit.IsLink(full))
-            {
-                if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
-            }
-            else if (commit.Content(full, MayBeAnother) is not { } content) Unknown(full);
+            if (commit is null || !HeldTheCommits(full)) Unknown(full); // (it may have held anything)
+            else if (!commit.IsLink(full)) asked.Add(full);
+            else if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
+        }
+        foreach (var (full, content) in commit?.Contents(asked, MayBeAnother) ?? [])
+        {
+            if (content is null) Unknown(full);
             else if (content.LongLength > CheckpointStore.MaxFileBytes) Changed(full, CheckpointStore.Hash(content), TooLarge(content.LongLength), before.TakenAtUtc);
             else Changed(full, Put(content), null, before.TakenAtUtc);
         }
+        // (New ones last: what the command took away is known by then.)
+        foreach (var full in candidates.Where(full => !WasThere(full))) Changed(full, null, MovedHere(full, git.Root) ? WasElsewhere : null, before.TakenAtUtc);
         return found;
     }
 

@@ -203,12 +203,52 @@ public sealed class GitCommit
         return same;
     }
 
-    /// <summary>What the commit has for a file, as checked out then (smudge filters and line endings applied), or null when git can't
-    /// say.</summary>
+    /// <summary>What the commit has for each of <paramref name="files"/>, in their order, as checked out then (smudge filters and line endings
+    /// applied), or null when git can't say.</summary>
     /// <param name="changed">Whether the command may have changed, made or deleted a file.</param>
-    public byte[]? Content(string file, Func<string, bool> changed) =>
-        _asThen is not null && _files.TryGetValue(file, out var entry) && (_attributesAsThen || !AttributesChanged(file, changed))
-            ? GitFiles.Run(_root, [.. _asThen, "cat-file", "--filters", "--path=" + entry.Relative, entry.Blob]) : null;
+    public IEnumerable<(string File, byte[]? Content)> Contents(IReadOnlyList<string> files, Func<string, bool> changed)
+    {
+        // (In lots: what one comes to is all in memory.)
+        foreach (var asked in files.Chunk(100))
+        {
+            var written = _asThen is null ? [] : Read([.. asked.Where(f => Has(f) && (_attributesAsThen || !AttributesChanged(f, changed)))], _asThen);
+            foreach (var file in asked) yield return (file, written.GetValueOrDefault(file));
+        }
+    }
+
+    /// <summary>What git writes out for each file. One question for them all: starting git for each of a thousand files takes half a
+    /// minute.</summary>
+    private Dictionary<string, byte[]> Read(IReadOnlyList<string> files, IReadOnlyList<string> asThen)
+    {
+        var read = new Dictionary<string, byte[]>(TurnRecorder.PathComparer);
+        // (A name that can't be said in a line is asked for by itself.)
+        var plain = files.Where(f => _files[f].Relative is var name && name.AsSpan().IndexOfAny('\n', '\r') < 0 && !char.IsWhiteSpace(name[0])).ToList();
+        // (Git says how long the blob is, not what it makes of it: a line no file has says where each begins.)
+        var mark = Guid.NewGuid().ToString("N");
+        if (plain.Count > 0 && GitFiles.Run(_root, [.. asThen, "cat-file", "--batch=" + mark, "--filters"], string.Concat(plain.Select(f => $"{_files[f].Blob} {_files[f].Relative}\n"))) is { } output
+            && Split(output, Encoding.ASCII.GetBytes(mark + "\n")) is { } parts && parts.Count == plain.Count)
+            for (var i = 0; i < parts.Count; i++) read[plain[i]] = parts[i];
+        // (One that git can't write out ends the whole answer: then each by itself too.)
+        foreach (var file in files.Where(f => !read.ContainsKey(f)))
+            if (GitFiles.Run(_root, [.. asThen, "cat-file", "--filters", "--path=" + _files[file].Relative, _files[file].Blob]) is { } content) read[file] = content;
+        return read;
+    }
+
+    /// <summary>What follows each <paramref name="mark"/>, without the line end git puts after it.</summary>
+    private static List<byte[]> Split(ReadOnlySpan<byte> output, ReadOnlySpan<byte> mark)
+    {
+        var parts = new List<byte[]>();
+        while (output.StartsWith(mark))
+        {
+            output = output[mark.Length..];
+            var next = output.IndexOf(mark);
+            var part = next < 0 ? output : output[..next];
+            if (part.Length == 0) break;
+            parts.Add(part[..^1].ToArray());
+            output = output[part.Length..];
+        }
+        return parts;
+    }
 
     /// <summary>A .gitattributes file that counts for <paramref name="file"/> is gone, or another than before the command: a git that
     /// only goes by those on disk can't say how the file was written out.</summary>
