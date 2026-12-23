@@ -46,6 +46,7 @@ public sealed class TurnRecorder
     private readonly Lazy<Func<string, string>?> _asOpened;
     private string? _repoRoot;
     private bool _repoLooked;
+    private GitConversion? _conversion;
 
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -114,7 +115,7 @@ public sealed class TurnRecorder
         if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var full in git.Changed) dirty[full] = named.GetValueOrDefault(full) ?? Keep(full);
-        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Dirty = dirty, Named = named, By = by });
+        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Conversion = Conversion(git.Root), Dirty = dirty, Named = named, By = by });
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
@@ -155,12 +156,12 @@ public sealed class TurnRecorder
         if (candidates.Count == 0) return found;
 
         // Not listed before the command: a clean file then, which held what the commit has — or one git left out — or none at all.
-        var commit = GitFiles.Commit(git.Root, before.Head);
+        var began = Began(before);
+        var commit = GitFiles.Commit(before, began);
         bool WasThere(string full) => commit is null || commit.Has(full) || git.LeftOut(full) || commit.InSubmodule(full);
         // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
         // taken out of the index, or git compares it in another way (line endings, LFS), or was told to look at it after all
         // (`git update-index --assume-unchanged`: it may hold something else than the commit).
-        var began = Began(before);
         candidates.RemoveWhere(full => WasThere(full) && !WrittenSince(full, commit?.Has(full) == true ? began : before.TakenAtUtc));
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
         foreach (var full in candidates)
@@ -198,7 +199,7 @@ public sealed class TurnRecorder
     }
 
     /// <summary>Made, written to or moved there since <paramref name="at"/>, or gone.</summary>
-    private static bool WrittenSince(string full, DateTime at)
+    internal static bool WrittenSince(string full, DateTime at)
     {
         try
         {
@@ -520,6 +521,17 @@ public sealed class TurnRecorder
             _repoRoot = root;
         }
         return root;
+    }
+
+    /// <summary>Asked for once, before the turn's first command: one that changes git's settings leaves the files as they are.</summary>
+    private GitConversion? Conversion(string root)
+    {
+        lock (_lock)
+        {
+            if (_conversion is not null) return _conversion;
+        }
+        var conversion = GitFiles.Conversion(root);
+        lock (_lock) return _conversion ??= conversion;
     }
 
     /// <summary>The full path, in the project's own spelling when the project was opened through a link.</summary>

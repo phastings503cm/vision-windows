@@ -389,6 +389,57 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("mine\n", File.ReadAllText(settings));
     }
 
+    [Theory]
+    [InlineData("rm -rf win")] // the folder takes its own .gitattributes along
+    [InlineData("git config core.eol lf && rm win/run.bat")]
+    [InlineData("git config core.eol lf && rm win/run.bat", true)]
+    public void ADeletedFileComesBackWithTheLineEndingsItHad(string command, bool inTwoCommands = false)
+    {
+        var byAttributes = command == "rm -rf win";
+        File_("win/.gitattributes", byAttributes ? "* text eol=crlf\n" : "* text\n");
+        Repository("");
+        if (!byAttributes) Git("config", "core.eol", "crlf");
+        var file = File_("win/run.bat", "one\r\ntwo\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        if (inTwoCommands)
+        {
+            var before = _recorder.BeforeShell(Root, Line("git config core.eol lf"));
+            Git("config", "core.eol", "lf");
+            _recorder.AfterShell(before, "run_shell_command");
+        }
+        GitTurn("./tidy.sh", () =>
+        {
+            if (byAttributes) DeleteFolder("win");
+            else
+            {
+                Git("config", "core.eol", "lf");
+                File.Delete(file);
+            }
+        });
+        Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void AFilterTurnedOffDoesntPutItsPointerInAFilesPlace()
+    {
+        // (What Git LFS does: git keeps another text than the one on disk.)
+        File_(".gitattributes", "*.bin filter=fake\n");
+        Repository("");
+        Git("config", "filter.fake.clean", "sed s/picture/pointer/");
+        Git("config", "filter.fake.smudge", "sed s/pointer/picture/");
+        var file = File_("a.bin", "picture\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "picture");
+        GitTurn("./drop-lfs.sh", () =>
+        {
+            Git("config", "--remove-section", "filter.fake");
+            File_(".gitattributes", "");
+            File.Delete(file);
+        });
+        Assert.Equal("picture\n", File.ReadAllText(file));
+    }
+
     [Fact]
     public void ACleanFileReplacedByAnOlderOneGoesBack()
     {
