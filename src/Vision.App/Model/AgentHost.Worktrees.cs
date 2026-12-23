@@ -159,9 +159,10 @@ public sealed partial class AgentHost
     }
 
     /// <summary>The chat is still the one whose worktree was asked about: not deleted or archived, the same worktree, and not
-    /// working on a turn (a merge waiting behind another one checks again before it runs).</summary>
+    /// working on a turn, or about to with what its last one never read (a merge waiting behind another one checks again before it
+    /// runs).</summary>
     private bool StillReadyToMerge(SessionVM vm, WorktreeRef reference) =>
-        Sessions.Contains(vm) && SameWorktree(WorktreeFor(vm.Id), reference) && !vm.Running;
+        Sessions.Contains(vm) && SameWorktree(WorktreeFor(vm.Id), reference) && !vm.Running && !_leftoverAfterMerge.Contains(vm.Id);
 
     public const string ChangedWhileWaitingNotice = "Didn't merge: the chat changed while it waited for another merge to finish.";
 

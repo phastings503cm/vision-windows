@@ -37,6 +37,7 @@ public sealed partial class AgentHost
         // Work still to be merged stays on its branch (AgentHost.AutoMerge.cs).
         _mergesDue.Remove(id);
         _merging.Remove(id);
+        _leftoverAfterMerge.Remove(id);
     }
 
     /// <summary>A chat that still exists (not deleted meanwhile).</summary>

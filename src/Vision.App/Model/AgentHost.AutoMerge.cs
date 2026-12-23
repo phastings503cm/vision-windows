@@ -17,7 +17,8 @@ namespace Vision.App.Model;
 // worktree, and what the chat has queued waits for it — the next task would otherwise start first, and the work of a task that
 // finished could stay unmerged behind one that fails. Whatever ends such a wait looks again (a run ending, a background agent
 // ending), so a merge that is due comes as soon as the chat is idle. Only a new turn takes it over (its own ending decides), and
-// only Stop, switching Auto-merge off or the worktree going drops it.
+// only Stop, switching Auto-merge off or the worktree going drops it. What the user sent too late for the finished turn to read is
+// such a new turn, so it goes once the merge is done (AgentHost.SteeringKept.cs).
 //
 // A worktree chat's own switch replaces the project's Auto-merge switch (code mode's status bar, which only tells the agent to
 // merge): its prompt says the app merges, so the agent commits and leaves merging and pushing alone. A new worktree chat's switch

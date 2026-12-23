@@ -2134,7 +2134,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         CancelAllNaming();
         StopAllQueues();
-        foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Distinct().ToList()) StopSession(id);
+        // (A chat about to carry on once its last turn's work is merged is at work too: AgentHost.SteeringKept.cs.)
+        foreach (var id in _runs.Keys.Concat(_backgroundPools.Keys).Concat(_leftoverAfterMerge).Distinct().ToList()) StopSession(id);
         // Stop all means everything, so unlike one chat's Stop it ends the servers the chats started too.
         foreach (var vm in Sessions.ToList()) StopChatProcesses(vm.Id);
     }

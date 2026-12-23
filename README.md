@@ -1999,8 +1999,8 @@ merge commit when it has — and the chat says what happened (*🔀 Auto-merge: 
 tracked files wait until they're committed; a conflict is aborted and reported, leaving the base branch unchanged. It
 never forces and never pushes, and stopped, failed or blocked turns, a turn paused at the turn cap or stopped short, a
 turn stopped for repeating itself and a turn or goal whose checks failed don't merge. While the chat's background agents
-still work, the merge waits for them and the chat says so; what is on its task list starts after the merge. Merges into a
-checkout run one at a time.
+still work, the merge waits for them and the chat says so; what is on its task list, or was sent too late for the turn to
+read, starts after the merge. Merges into a checkout run one at a time.
 The agent is told that Vision merges for it, so it commits its work and leaves merging and pushing alone. A new
 worktree chat's Auto-merge starts as its project's switch has it: the **Auto-merge** checkbox on Code mode's project
 status bar, kept for the whole repository also when the open project is a folder inside it. For chats that aren't in a

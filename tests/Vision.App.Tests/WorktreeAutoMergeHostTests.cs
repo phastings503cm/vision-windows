@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using Vision.App.Model;
 using Vision.Core;
@@ -316,6 +317,123 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         await WaitUntil("the second task", () => host.Queue.Find(second.Id)?.Status == QueueTaskStatus.Complete);
         Assert.True(Said(vm, "🔀 Auto-merge didn't run: The main checkout has uncommitted changes."));
         Assert.Equal("mine\n", File.ReadAllText(Path.Combine(repo, "README.md")));
+    });
+
+    // MARK: What was sent too late for the turn to read
+
+    /// <summary>Sends "do the first" in a worktree chat with Auto-merge on, and <paramref name="text"/> into that turn once the agent
+    /// has said its last word: too late for it to read, so the message is to go as the next turn.</summary>
+    private static async Task SendTooLate(AgentHost host, SessionVM vm, string text)
+    {
+        host.SetWorktreeAutoMerge(vm, true);
+        string? sent = null;
+        vm.PropertyChanged += Late;
+        host.Send("do the first", vm.Id);
+        await WaitUntil("the last word", () => sent is not null);
+
+        void Late(object? sender, PropertyChangedEventArgs e)
+        {
+            // (The turn's results are in: its engine is done, and the run hasn't let go of the chat yet.)
+            if (e.PropertyName != nameof(SessionVM.TurnPhase) || vm is not { Running: true, TurnPhase.Phase: TurnPhase.Results }) return;
+            vm.PropertyChanged -= Late;
+            sent = host.Steer(vm.Id, text);
+        }
+    }
+
+    [Fact]
+    public void AFinishedTurnIsMergedBeforeAMessageItNeverReadIsSent() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        // The late message's own turn fails: only a merge before it gets the finished turn's work in.
+        Server.Reset((request, _) => request.LastUser.Contains("and the second", StringComparison.Ordinal)
+            ? new FakeReply.Http(400, """{"error":{"message":"bad request"}}""")
+            : new FakeReply.Text("Done."));
+        await SendTooLate(host, vm, "and the second");
+        await WaitUntil("the late message's failure", () => !vm.Running && Texts(vm, MessageRole.Error).Count > 0);
+        await Task.Delay(300);
+        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
+        Assert.True(Said(vm, "🔀 Auto-merge: fast-forwarded “main”"));
+        Assert.Equal(["do the first", "and the second"], Texts(vm, MessageRole.User));
+        Assert.Null(host.TakeReturnedDraft(vm.Id)); // sent, not put back in the box
+    });
+
+    [Fact]
+    public void AMessageTheTurnNeverReadGoesBeforeTheTaskList() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        Server.Reset((_, _) => new FakeReply.Text("Done."));
+        // (The checkout has edits of the user's own, so the merge can't run: that holds back neither of them.)
+        File.WriteAllText(Path.Combine(repo, "README.md"), "mine\n");
+        await SendTooLate(host, vm, "and the second");
+        var third = host.AddToTasks(vm.Id, "then the third")!;
+        await WaitUntil("the task", () => host.Queue.Find(third.Id)?.Status == QueueTaskStatus.Complete);
+        Assert.Equal(["do the first", "and the second", "then the third"], Texts(vm, MessageRole.User));
+        Assert.True(Said(vm, "🔀 Auto-merge didn't run: The main checkout has uncommitted changes."));
+        Assert.Null(host.TakeReturnedDraft(vm.Id));
+    });
+
+    /// <summary>A chat whose turn is over and whose late message waits for its merge, which waits behind another chat's git job (until
+    /// the git's RemoveGate opens).</summary>
+    private async Task<(SessionVM Chat, ScriptedGit Git, Task OtherJob)> WaitingBehindAMerge(AgentHost host)
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { RemoveGate = new TaskCompletionSource() };
+        host.Worktrees = git.Make();
+        Server.Reset((_, _) => new FakeReply.Text("Done."));
+        var other = (await host.NewWorktreeChatAsync(git.Repo, "Other"))!;
+        var vm = (await host.NewWorktreeChatAsync(git.Repo, "Feature"))!;
+        var job = host.DiscardWorktreeAsync(other);
+        await SendTooLate(host, vm, "and the second");
+        await WaitUntil("the end of the turn", () => !vm.Running);
+        await Task.Delay(300);
+        Assert.False(vm.Running);
+        Assert.Equal(["do the first"], Texts(vm, MessageRole.User));
+        // Meanwhile a quit loses nothing: the copy on disk is still there for the next launch.
+        host.WaitForSteerWrites();
+        Assert.Equal("and the second", File.ReadAllText(Path.Combine(Dir, "drafts", vm.Id + ".steer.txt")));
+        return (vm, git, job);
+    }
+
+    [Fact]
+    public void StopAllGivesBackAMessageThatWaitsForTheMerge() => Run(async host =>
+    {
+        var (vm, git, job) = await WaitingBehindAMerge(host);
+        host.StopAll();
+        git.RemoveGate!.SetResult();
+        await job;
+        await WaitUntil("the message in the box", () => Texts(vm, MessageRole.Notice).Contains(AgentHost.NotSentNotice));
+        Assert.Equal("and the second", host.TakeReturnedDraft(vm.Id)?.Text);
+        await Task.Delay(200);
+        Assert.Equal(["do the first"], Texts(vm, MessageRole.User));
+    });
+
+    [Fact]
+    public void AWorktreeIsNotRemovedFromUnderAMessageThatWaitsForTheMerge() => Run(async host =>
+    {
+        var (vm, git, job) = await WaitingBehindAMerge(host);
+        var discard = host.DiscardWorktreeAsync(vm);
+        git.RemoveGate!.SetResult();
+        await Task.WhenAll(job, discard);
+        await WaitUntil("the message's reply", () => Replied(vm, 2));
+        Assert.Equal(["do the first", "and the second"], Texts(vm, MessageRole.User));
+        Assert.NotNull(vm.Worktree);
+        Assert.True(Directory.Exists(vm.Worktree!.WorktreePath));
+    });
+
+    [Fact]
+    public void ArchivingAChatKeepsAMessageThatWaitsForTheMerge() => Run(async host =>
+    {
+        var (vm, git, job) = await WaitingBehindAMerge(host);
+        Assert.True(host.ArchiveSession(vm.Id, AgentHost.ArchivedFromSidebar));
+        host.WaitForSteerWrites();
+        Assert.Equal("and the second", host.ComposerDrafts.Load(vm.Id)); // its box, which a restore brings back
+        git.RemoveGate!.SetResult();
+        await job;
+        await Task.Delay(200);
+        Assert.DoesNotContain(Server.Seen, s => s.LastUser.Contains("and the second", StringComparison.Ordinal));
     });
 
     [Fact]
