@@ -83,6 +83,8 @@ public sealed class ClaimPath : IEquatable<ClaimPath>
     {
         var text = raw.Trim();
         if (text.Length == 0) return null;
+        // On a Windows drive, "/" (like "\") is the top of the drive the project is on.
+        if (FileEdits.IsWindowsRooted(workspace) && text.StartsWith('/') && !text.StartsWith("//", StringComparison.Ordinal)) text = "\\" + text[1..];
         if (!text.Any(IsWildcard))
         {
             var path = Literal(FileEdits.Resolve(text, workspace), workspace, text.EndsWith('/') || text.EndsWith('\\') ? true : null);

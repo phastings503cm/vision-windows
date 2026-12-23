@@ -106,6 +106,7 @@ public sealed record DelegatePlan(IReadOnlyList<IReadOnlyList<int>> After, IRead
                 foreach (var item in list)
                 {
                     if (item is JsonValue v && v.TryGetValue<string>(out var s)) given.Add(s);
+                    else if (item is JsonValue w && w.TryGetValue<long>(out var l)) given.Add(l);
                     else if (item is JsonValue n && n.TryGetValue<double>(out var d)) given.Add(d);
                     else if (item is not null) given.Add(item.ToJsonString());
                 }
@@ -121,6 +122,9 @@ public sealed record DelegatePlan(IReadOnlyList<IReadOnlyList<int>> After, IRead
                 else
                     given.AddRange(text.Split([',', ';', ' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries)
                         .Where(w => w.ToLowerInvariant() is not ("task" or "tasks" or "and")));
+                break;
+            case JsonValue whole when whole.TryGetValue<long>(out var l):
+                given.Add(l);
                 break;
             case JsonValue number when number.TryGetValue<double>(out var d):
                 given.Add(d);
@@ -151,6 +155,10 @@ public sealed record DelegatePlan(IReadOnlyList<IReadOnlyList<int>> After, IRead
                 else if (Position(trimmed, names) is { } place) number = place + 1;
                 else
                     return (null, $"task {task + 1}: `after` takes the numbers of other tasks in this list (1 to {names.Count}), not “{AgentTool.Clipped(text, 60)}”.");
+            }
+            else if (item is long l)
+            {
+                number = (int)Math.Clamp(l, int.MinValue, int.MaxValue);
             }
             else if (item is double d && Whole(d) is { } value2)
             {

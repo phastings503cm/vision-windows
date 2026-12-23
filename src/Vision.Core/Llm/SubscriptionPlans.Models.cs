@@ -75,7 +75,7 @@ public static partial class SubscriptionPlans
                 && retiredForSubagents.TryGetValue(forSubagents.Trim(), out var replacement))
             {
                 route = route.DeepCopy();
-                route.SubagentModel = replacement == route.Model ? null : replacement;
+                route.SubagentModel = replacement;
             }
             // (A route a hand-edited settings file left without a model is passed over, not a crash at launch.)
             if (string.IsNullOrEmpty(route.Model) || ForBaseUrl(route.BaseUrl) is not { } found
