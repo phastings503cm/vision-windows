@@ -112,6 +112,12 @@ public sealed record TodoItem(string Id, string Content, TodoStatus Status = Tod
 public sealed record ToolResult(string Output)
 {
     public IReadOnlyList<FileChange> Files { get; init; } = [];
+    /// <summary>The files a command names that were looked at before and after it (full paths): one that isn't among
+    /// <see cref="Files"/> too is one it left alone, whatever its command line says.</summary>
+    public IReadOnlyList<string> Looked { get; init; } = [];
+    /// <summary>The lines added and removed, from a tool that knows them better than its arguments do (a whole file written over
+    /// another). Null = the arguments say.</summary>
+    public (int Added, int Removed)? Lines { get; init; }
     /// <summary>null = this call did not manage todos.</summary>
     public IReadOnlyList<TodoItem>? Todos { get; init; }
     /// <summary>Images the tool produced. Chat-completion tool messages are text-only, so the engine

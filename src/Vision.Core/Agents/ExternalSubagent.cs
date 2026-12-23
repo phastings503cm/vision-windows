@@ -33,6 +33,10 @@ public sealed record ExternalSubagentJob
     public Action<string, bool> Activity { get; init; } = static (_, _) => { };
     /// <summary>It started something that changes the workspace (a retry elsewhere must look before it repeats a step).</summary>
     public Action NoteMutation { get; init; } = static () => { };
+    /// <summary>The checkpoint of the turn that started it: what it changes rewinds with that turn (null = nothing is recorded).</summary>
+    public TurnRecorder? Checkpoint { get; init; }
+    /// <summary>It changed these files.</summary>
+    public Action<IReadOnlyList<FileChange>> Changed { get; init; } = static _ => { };
     /// <summary>Ask the person (the chat's own permission card, which says no by itself for unattended work).</summary>
     public PermissionGate RequestPermission { get; init; } = static (_, _, _) => Task.FromResult(false);
 }

@@ -185,14 +185,17 @@ public static class CheckpointRewind
         return string.Join("\n\n", parts);
     }
 
-    /// <summary>The unified diff of one file across the turn, or a sentence saying why there is none.</summary>
-    public static string Diff(CheckpointStore store, CheckpointFile file, string? root = null)
+    /// <summary>The unified diff of one file across the turn, or a sentence saying why there is none. A file of more than
+    /// <paramref name="maxLines"/> lines isn't compared.</summary>
+    public static string Diff(CheckpointStore store, CheckpointFile file, string? root = null, int maxLines = MaxDiffLines)
     {
         var name = Display(file.Path, root);
         if (file.Skipped is { } skipped && (file.Before is null || file.After is null || !store.Has(file.Before) || !store.Has(file.After)))
             return $"No diff: {skipped}.";
+        var now = file.IsLate ? TurnRecorder.Look(file.Path) : default;
+        if (now.Skipped is { } unread) return $"No diff: {unread}.";
         var before = file.Before is { } b ? store.Get(b) : [];
-        var after = file.IsLate ? TurnRecorder.ReadOrNull(file.Path) ?? [] : file.After is { } a ? store.Get(a) : [];
+        var after = file.IsLate ? now.Bytes ?? [] : file.After is { } a ? store.Get(a) : [];
         if (before is null) return "The earlier content is no longer kept.";
         if (after is null) return "The turn's content is no longer kept.";
         var beforeText = FileText.Decode(before)?.Text;
@@ -200,7 +203,7 @@ public static class CheckpointRewind
         if (beforeText is null || afterText is null)
             return $"Binary file: {AttachmentFormat.Bytes(before.LongLength)} → {AttachmentFormat.Bytes(after.LongLength)}.";
         var (oldLines, newLines) = (LineDiff.Lines(beforeText).Length, LineDiff.Lines(afterText).Length);
-        if (Math.Max(oldLines, newLines) > MaxDiffLines)
+        if (Math.Max(oldLines, newLines) > maxLines)
             return $"Too large to compare line by line ({oldLines.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} → " +
                    $"{newLines.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} lines).";
         var diff = LineDiff.Unified(beforeText, afterText, file.Before is null ? "/dev/null" : "a/" + name,

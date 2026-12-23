@@ -342,7 +342,8 @@ marked *[The report was cut off here by the output-token limit.]*, and one that 
 is marked *[It ended here, without doing what it says last.]* The files a subagent changed show in the chat
 like the chat's own changes: in **Changed files**, in an open editor, and in the pictures of the work the chat
 shows or offers (see *Seeing the work after each iteration*). That includes the subtasks of `delegate`, a
-subagent that failed or was stopped half way, and a background agent, whose changes show once it ends.
+subagent that failed or was stopped half way, and a background agent, whose changes show once it ends (in
+**Changed files**, while it works).
 
 **`/agents`** shows where subagents run (or that they are off, and how to turn them on: tick **Subagent** in
 **Settings › AI Models** or under **Subagents** in the model menu); each server with how busy it is
@@ -917,13 +918,16 @@ double-click one to open it in its chat.
 *Files* tab beside *Tasks* and *Prompts*) — every file the chat's agent or its subagents created, edited or deleted
 (see *Subagent servers*), for the **Latest prompt** or the **Whole chat**. Each row shows **A**, **M** or **D**, the
 name, its folder and the lines added and removed, under a total (*4 files · +120 −35*), most recently touched first.
-It is worked out from the agent's tool calls (`write_file`, `edit`, a plugin's `apply_patch`, Claude Code's Write,
-Edit and MultiEdit) and from commands that plainly change files in the agent's shell — PowerShell's `Remove-Item`,
-`Move-Item`, `Set-Content`, `Out-File`, `>` and the like (not with `-WhatIf`), cmd's `del`, `move`, `copy`, Git Bash's
-`rm`, `mv`, `sed -i`, and `git rm` / `git mv`; paths with wildcards or variables, and what a script changes, are left
-out, and in a git repository the turn's checkpoint adds what git saw change. Click a row to open the file; **±** (or
-**Show Diff**) shows `git diff` against the last commit; right-click for **Reveal in Explorer** and **Copy Path**. The
-list is kept with the chat.
+It comes from the turns' checkpoints (what `/rewind` puts back), which hold each file as it was before and after,
+whichever tool, command or subagent changed it: a file that was changed and changed back isn't listed, nor is what you
+have rewound. For work no checkpoint has (they are kept for 30 days), the list is worked out from the agent's tool calls
+(`write_file`, `edit`, a plugin's `apply_patch`, Claude Code's Write, Edit and MultiEdit) and from commands that plainly
+change files in the agent's shell — PowerShell's `Remove-Item`, `Move-Item`, `Set-Content`, `Out-File`, `>` and the like
+(not with `-WhatIf`), cmd's `del`, `move`, `copy`, Git Bash's `rm`, `mv`, `sed -i`, and `git rm` / `git mv`; what a
+script changes, and paths with wildcards or variables, neither can always tell. Click a row (or press **Enter** on it) to
+open the file; **±** (or **Show Diff**) shows what the chat changed in it, in a git repository or not and committed or
+not — without a checkpoint, `git diff` against the last commit; right-click (or the menu key) for **Reveal in Explorer**
+and **Copy Path**. The list is kept with the chat.
 
 **Background activity** (Ctrl+Shift+A, or the bolt in the top bar, which counts what is working) — what
 every agent is doing, grouped by chat: each main agent, subagent, background agent and task list, what it
@@ -2201,8 +2205,8 @@ To produce the release files locally (installers need [Inno Setup](https://jrsof
 ./scripts/package.ps1 -Arch x64 -SkipInstaller # just a portable x64 build
 ```
 
-`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (5,514 on macOS, 47 of them skipped there: the
-Windows-only ones and the live tests that need a real CLI). The app tests (855, three of them the soak test, skipped
+`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (5,599 on macOS, 47 of them skipped there: the
+Windows-only ones and the live tests that need a real CLI). The app tests (862, three of them the soak test, skipped
 unless `VISION_SOAK=1`) and the computer-use tests (147) need Windows.
 
 `Vision.exe --self-test <folder> [--theme light|dark] [--color-theme <id>]` renders every main view and window to PNGs

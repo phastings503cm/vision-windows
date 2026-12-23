@@ -63,8 +63,15 @@ public sealed class SubagentOutcomeTests : IDisposable
         var file = Path.Combine(_root.Path, "made.txt");
         var write = new ToolCall("w1", WriteFileTool.ToolName, Args.Json(new { file_path = file, content = "hi" }));
         var client = new ScriptedClient(Turn.Calling(write), new Turn(""), new Turn(""), new Turn(""));
-        var result = await new AgentTool().ExecuteAsync("""{"description":"maker","prompt":"make a file"}""", Context(client),
+        var roster = new AgentRoster();
+        var seen = new List<bool>();
+        roster.Changed += run =>
+        {
+            if (run.Edits == 1) seen.Add(File.Exists(file));
+        };
+        var result = await new AgentTool().ExecuteAsync("""{"description":"maker","prompt":"make a file"}""", Context(client) with { Roster = roster },
             CancellationToken.None);
+        Assert.True(seen[0]); // its row says so as soon as the file is there, for the panel that lists it
 
         Assert.StartsWith("Subagent 'maker' failed: It stopped answering before it was done.", result.Output);
         var change = Assert.Single(result.Files);

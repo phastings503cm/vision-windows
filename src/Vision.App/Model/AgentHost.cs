@@ -1275,11 +1275,21 @@ public sealed partial class AgentHost : ObservableObject
         var finished = false;
         // What stopped a plain turn before its work was done (AgentHost.TurnCap.cs); null when it finished.
         string? cutShort = null;
+        // The turn's files as its work left them, read off the UI thread. A turn that ended by itself reads them right then: what it
+        // sets off afterwards (Auto-merge) waits for the chat to be free, and the end of the run follows without a pause.
+        var stockTaken = false;
+        async Task TakeStockAsync()
+        {
+            stockTaken = true;
+            await TakeCheckpointStockAsync(vm);
+            if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
+        }
         try
         {
             if (goal is not null)
             {
                 var goalOutcome = await RunGoalAsync(vm, generation, goal, resumingGoal, ct, reply, attachments, progress);
+                await TakeStockAsync();
                 finished = goalOutcome is GoalOutcome.Complete;
                 if (goalOutcome is GoalOutcome.Blocked blocked)
                 {
@@ -1291,6 +1301,7 @@ public sealed partial class AgentHost : ObservableObject
             {
                 cutShort = CutShort(await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null,
                                                     planPart: planPart, automatic: automatic));
+                await TakeStockAsync();
                 finished = cutShort is null;
                 // A turn that changed something to see, and showed no picture of it, offers one (a goal does this where it finishes, and
                 // the run that takes the picture has its own end: AgentHost.GoalScreenshot.cs).
@@ -1362,6 +1373,7 @@ public sealed partial class AgentHost : ObservableObject
         }
         finally
         {
+            if (!stockTaken && IsCurrentRun(vm, generation)) await TakeCheckpointStockAsync(vm);
             // A run Force Stop (or deleting the chat) let go of leaves the chat alone: it was reset then, and may be working again.
             if (IsCurrentRun(vm, generation))
             {

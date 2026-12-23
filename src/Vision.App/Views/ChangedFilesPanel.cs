@@ -14,9 +14,11 @@ namespace Vision.App.Views;
 
 // MARK: - The Files tab of the right column: every file the open chat's agent created, edited or deleted
 //
-// Vision for macOS's changed-files panel (ChatMeta.swift): worked out from the chat's tool calls — write_file, edit, a plugin's
-// apply_patch, and shell commands that plainly change files — for the latest prompt's turn or the whole chat. A row opens the
-// file in code mode (or shows it in Explorer when it is outside the project); its ± button shows what git says changed.
+// Vision for macOS's changed-files panel (ChatMeta.swift), for the latest prompt's turn or the whole chat: from the turns'
+// checkpoints, which hold each file before and after whoever changed it, and where there is none from the chat's tool calls —
+// write_file, edit, a plugin's apply_patch, and shell commands that plainly change files (Vision.Core's ChangedFiles puts the two
+// together). A row opens the file in code mode (or shows it in Explorer when it is outside the project); its ± button shows what
+// changed in it.
 
 public enum ChangedFilesScope { Latest, Whole }
 
@@ -45,7 +47,11 @@ public sealed class ChangedFilesPanel : UserControl
     private readonly Popup _diff = new() { StaysOpen = false, Placement = PlacementMode.Left, AllowsTransparency = true, HorizontalOffset = -6 };
     private SessionVM? _watched;
     private bool _queued;
-    /// <summary>Where the open diff goes once git has answered (a newer diff replaces it).</summary>
+    /// <summary>The chat and span whose rows were read from the checkpoints. Until they are, what its tool calls say will do.</summary>
+    private (SessionVM Chat, ChangedFilesScope Scope)? _readFor;
+    private Task _reading = Task.CompletedTask;
+    private bool _readAgain;
+    /// <summary>Where the open diff goes once it is loaded (a newer diff replaces it).</summary>
     private ContentControl? _diffBody;
 
     public ChangedFilesPanel(AppModel model)
@@ -79,6 +85,18 @@ public sealed class ChangedFilesPanel : UserControl
         VirtualizingPanel.SetVirtualizationMode(_list, VirtualizationMode.Recycling);
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
         System.Windows.Automation.AutomationProperties.SetName(_list, "Changed files");
+        // Enter opens the row the keyboard is on, as a click does.
+        _list.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || RowOf(e.OriginalSource) is not { } item) return;
+            e.Handled = true;
+            Open(item.File);
+        };
+        // The keyboard comes into the list: its row shows as the one it is on.
+        _list.GotKeyboardFocus += (_, e) =>
+        {
+            if (_list.SelectedItem is null && e.NewFocus is ListBoxItem row) row.IsSelected = true;
+        };
 
         var emptyIcon = Ui.Glyph(Icons.Search, 22, "TextFillColorTertiaryBrush");
         emptyIcon.HorizontalAlignment = HorizontalAlignment.Center;
@@ -102,6 +120,10 @@ public sealed class ChangedFilesPanel : UserControl
         Content = grid;
 
         Host.PropertyChanged += OnHostChanged;
+        Host.CheckpointsChanged += id =>
+        {
+            if (id == _watched?.Id) QueueRefresh();
+        };
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible) return;
@@ -123,8 +145,8 @@ public sealed class ChangedFilesPanel : UserControl
         Refresh();
     }
 
-    /// <summary>The panel's rows for <paramref name="scope"/>. Reads only the chat's file edits and its latest prompt, which
-    /// change when a tool call finishes or a prompt is sent — never per streamed token.</summary>
+    /// <summary>The rows for <paramref name="scope"/> as the chat's own tool calls tell them, without a look at the disk: what a chat
+    /// just opened shows until <see cref="AgentHost.ChangedFilesAsync"/> has answered.</summary>
     public static IReadOnlyList<ChangedFile> Rows(SessionVM vm, ChangedFilesScope scope) => scope switch
     {
         ChangedFilesScope.Whole => FileEdits.Summarize(vm.EditRecords, null),
@@ -158,6 +180,8 @@ public sealed class ChangedFilesPanel : UserControl
 
     public string ShownEmptyText => _empty.Visibility == Visibility.Visible ? _emptyTitle.Text : "";
 
+    /// <summary>Bring the panel up to date. While it is on screen its rows are read from the checkpoints, off the UI thread; what it
+    /// shows of the same chat stays until they are there.</summary>
     public void Refresh()
     {
         var vm = _watched;
@@ -166,16 +190,62 @@ public sealed class ChangedFilesPanel : UserControl
         _whole.IsOn = scope == ChangedFilesScope.Whole;
         _subtitle.Text = vm?.Title ?? "No chat open";
         _subtitle.ToolTip = vm?.Title;
-        var rows = vm is null ? [] : Rows(vm, scope);
+        if (vm is null || _readFor != (vm, scope))
+        {
+            _readFor = null;
+            Show(vm, scope, vm is null ? [] : Rows(vm, scope));
+        }
+        if (IsVisible) _ = ReadAsync();
+    }
+
+    /// <summary>Read the rows and show them, one reading at a time: what changes meanwhile is read right after it.</summary>
+    internal Task ReadAsync()
+    {
+        _readAgain = true;
+        return _reading.IsCompleted ? _reading = ReadAllAsync() : _reading;
+    }
+
+    private async Task ReadAllAsync()
+    {
+        while (_readAgain)
+        {
+            _readAgain = false;
+            var (vm, scope) = (_watched, Scope);
+            if (vm is null) return;
+            var rows = await Host.ChangedFilesAsync(vm, scope == ChangedFilesScope.Whole);
+            // (Another chat or span meanwhile: Refresh has asked for a reading of its own.)
+            if (!ReferenceEquals(vm, _watched) || scope != Scope) continue;
+            _readFor = (vm, scope);
+            Show(vm, scope, rows);
+        }
+    }
+
+    private void Show(SessionVM? vm, ChangedFilesScope scope, IReadOnlyList<ChangedFile> rows)
+    {
         Shown = rows;
-        var root = Root(vm);
-        _list.ItemsSource = rows.Select(r => new ChangedFileItem(r, FileEdits.DisplayPath(r.Path, root), this)).ToList();
         _totals.Text = rows.Count > 0 ? Totals(rows) : "";
         _totals.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _list.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _empty.Visibility = rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         _emptyTitle.Text = EmptyText(vm, scope);
+        var root = Root(vm);
+        var items = rows.Select(r => new ChangedFileItem(r, FileEdits.DisplayPath(r.Path, root), this)).ToList();
+        if (_list.ItemsSource is List<ChangedFileItem> now && now.Count == items.Count
+            && now.Zip(items).All(pair => pair.First.Shown == pair.Second.Shown && pair.First.File.Shows(pair.Second.File))) return;
+        // The row that was chosen stays so, and keeps the keyboard.
+        var chosen = (_list.SelectedItem as ChangedFileItem)?.File.Path;
+        var hasKeyboard = _list.IsKeyboardFocusWithin;
+        _list.ItemsSource = items;
+        if (chosen is null) return;
+        _list.SelectedItem = items.Find(i => FileEdits.SamePath(i.File.Path, chosen));
+        if (!hasKeyboard || items.Count == 0) return;
+        _list.UpdateLayout();
+        (_list.SelectedItem is { } item && _list.ItemContainerGenerator.ContainerFromItem(item) is ListBoxItem row ? row : (UIElement)_list).Focus();
     }
+
+    /// <summary>The row something in the list belongs to.</summary>
+    private ChangedFileItem? RowOf(object source) =>
+        source is DependencyObject element && ItemsControl.ContainerFromElement(_list, element) is ListBoxItem { DataContext: ChangedFileItem item } ? item : null;
 
     private void OnHostChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -191,6 +261,8 @@ public sealed class ChangedFilesPanel : UserControl
         {
             _watched.FileEditsChanged -= QueueRefresh;
             _watched.Entries.CollectionChanged -= OnEntriesChanged;
+            _watched.ChangedFiles.CollectionChanged -= OnWorkChanged;
+            _watched.Agents.CollectionChanged -= OnWorkChanged;
             _watched.PropertyChanged -= OnSessionChanged;
         }
         _watched = session;
@@ -198,9 +270,15 @@ public sealed class ChangedFilesPanel : UserControl
         {
             _watched.FileEditsChanged += QueueRefresh;
             _watched.Entries.CollectionChanged += OnEntriesChanged;
+            _watched.ChangedFiles.CollectionChanged += OnWorkChanged;
+            _watched.Agents.CollectionChanged += OnWorkChanged;
             _watched.PropertyChanged += OnSessionChanged;
         }
     }
+
+    /// <summary>A file changed (by one of Claude Code's subagents, say, whose calls have no row), or a subagent went on to its next step:
+    /// what it changed so far shows while it works.</summary>
+    private void OnWorkChanged(object? sender, NotifyCollectionChangedEventArgs e) => QueueRefresh();
 
     /// <summary>A new prompt starts a new "latest prompt"; nothing else added to the timeline changes the rows.</summary>
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -223,7 +301,7 @@ public sealed class ChangedFilesPanel : UserControl
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _queued = false;
-            if (IsVisible || !IsLoaded) Refresh();
+            if (IsVisible) Refresh(); // (it is brought up to date when it comes on screen)
         });
     }
 
@@ -274,7 +352,7 @@ public sealed class ChangedFilesPanel : UserControl
         return string.IsNullOrEmpty(folder) ? null : folder;
     }
 
-    /// <summary>What git says changed in the file, in a popup beside the row (560 × 420), loaded off the UI thread.</summary>
+    /// <summary>What changed in the file, in a popup beside the row (560 × 420), loaded off the UI thread.</summary>
     internal void ShowDiff(ChangedFile file, string shown, UIElement row)
     {
         var title = Ui.Text(shown, 12, FontWeights.SemiBold, wrap: false);
@@ -298,16 +376,16 @@ public sealed class ChangedFilesPanel : UserControl
         _diff.Child = frame;
         _diff.PlacementTarget = row;
         _diff.IsOpen = true;
-        var path = file.Path;
-        _ = LoadDiffAsync(path, body);
+        _ = LoadDiffAsync(file, Root(_watched), body);
     }
 
-    private async Task LoadDiffAsync(string path, ContentControl body)
+    private async Task LoadDiffAsync(ChangedFile file, string? root, ContentControl body)
     {
+        var store = Host.Checkpoints;
         FileDiffResult result;
         try
         {
-            result = await Task.Run(() => ChangedFileDiff.LoadAsync(path));
+            result = await Task.Run(() => ChangedFileDiff.LoadAsync(file, store, root));
         }
         catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException
                                           or System.ComponentModel.Win32Exception or ArgumentException)
@@ -377,7 +455,7 @@ public sealed class ChangedFileRow : Border
         Padding = new Thickness(10, 4, 8, 4);
         Background = Brushes.Transparent;
         Cursor = Cursors.Hand;
-        _diffButton = new Button { Content = "±", FontSize = 12, FontWeight = FontWeights.SemiBold, Opacity = 0, ToolTip = "Show what changed (git diff)" };
+        _diffButton = new Button { Content = "±", FontSize = 12, FontWeight = FontWeights.SemiBold, Opacity = 0, ToolTip = "Show what changed" };
         _diffButton.SetResourceReference(StyleProperty, "IconButton");
         _diffButton.Padding = new Thickness(5, 0, 5, 1);
         System.Windows.Automation.AutomationProperties.SetName(_diffButton, "Show what changed");
@@ -394,6 +472,16 @@ public sealed class ChangedFileRow : Border
             if (_item is { } item && !e.Handled) item.Panel.Open(item.File);
         };
         DataContextChanged += (_, _) => Build(DataContext as ChangedFileItem);
+        Loaded += (_, _) => Dress();
+    }
+
+    /// <summary>The list's own row around this one is what the keyboard is on: the menu goes there, where the menu key and Shift+F10
+    /// find it as a right-click does, and so does the name a screen reader says.</summary>
+    private void Dress()
+    {
+        if (_item is not { } item || ItemsControl.ContainerFromElement(null, this) is not ListBoxItem row) return;
+        row.ContextMenu = Menu(item);
+        System.Windows.Automation.AutomationProperties.SetName(row, $"{item.File.Operation.Label()} {item.Shown}");
     }
 
     private void Build(ChangedFileItem? item)
@@ -451,8 +539,7 @@ public sealed class ChangedFileRow : Border
         dock.Children.Add(lines);
         Child = dock;
         ToolTip = ChangedFilesPanel.RowTooltip(file);
-        System.Windows.Automation.AutomationProperties.SetName(this, $"{file.Operation.Label()} {item.Shown}");
-        ContextMenu = Menu(item);
+        Dress();
     }
 
     private static TextBlock Count(string text, string brush)
