@@ -63,6 +63,8 @@ public sealed record MessageAttachment(AttachmentKind Kind, string Name, byte[] 
     public string? Text { get; init; }
     /// <summary>How many parts the file's text was split into (1 = sent whole); null until the message is prepared.</summary>
     public int? Parts { get; init; }
+    /// <summary>The address of the web page it shows, when the browser took it (so a sign-in page isn't taken for the work).</summary>
+    public string? Page { get; init; }
 
     /// <summary>Best-effort MIME type from the filename extension.</summary>
     public string Mime => System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant() switch

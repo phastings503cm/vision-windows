@@ -20,7 +20,7 @@ namespace Vision.Core;
 //
 // The same rules and the same nudge texts as Vision for macOS (FollowThrough.swift).
 
-public static class FollowThrough
+public static partial class FollowThrough
 {
     /// <summary>How a reply without tool calls stopped short.</summary>
     public abstract record Gap
@@ -287,7 +287,7 @@ public static class FollowThrough
 // and <see cref="Screen"/> when the screen tools are on; a subagent's prompt the same. The same words as Vision for
 // macOS (WorkingRules.swift).
 
-public static class WorkingRules
+public static partial class WorkingRules
 {
     /// <summary>Keeping going until the work is done, and saying only what was checked.</summary>
     public const string Persistence =

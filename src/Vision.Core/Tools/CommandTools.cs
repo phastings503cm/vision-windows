@@ -174,41 +174,31 @@ public sealed class TodoWriteTool : IToolExecutor
 {
     public const string ToolName = "todo_write";
     public string Name => ToolName;
+    // Nothing is required: a call sends the plan, or only what changed in it.
     public ToolSpec Spec { get; } = new(ToolName,
-        "Create or replace the structured task list for the current session. Items: {content, status: pending|in_progress|completed}. Use for multi-step work so progress is visible to the user.",
-        """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}},"required":["content","status"]},"description":"The complete updated task list"}},"required":["todos"]}""");
+        "The plan the user follows a long job by. Write it once: todos = [{content, status: pending|in_progress|completed}]. After that send only what changed, by step number: current = the step you are starting (before you start it), done = steps that are finished and checked (right away, not at the end), drop = steps that aren't needed. {\"done\":[2],\"current\":3} ticks step 2 and starts step 3. Send todos again to add or reword steps, or for a new plan; an empty list clears it.",
+        """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","completed"]}},"required":["content","status"]},"description":"The plan's steps in order, to write or rewrite it. Leave it out to tick steps"},"done":{"type":"array","items":{"type":"integer"},"description":"Numbers of the steps that are finished and checked"},"current":{"type":"integer","description":"Number of the step you are starting now"},"drop":{"type":"array","items":{"type":"integer"},"description":"Numbers of steps that aren't needed any more"}}}""");
 
     public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
-        var args = JsonArgs.Object(arguments);
-        JsonArray? items = args["todos"] as JsonArray;
-        // Some models send the list as a JSON string.
-        if (items is null && JsonArgs.String(args, "todos") is { } encoded)
+        JsonObject sent;
+        try
         {
-            try { items = JsonNode.Parse(encoded) as JsonArray; } catch (System.Text.Json.JsonException) { }
-        }
-        if (items is null) return Task.FromResult<ToolResult>("Error: 'todos' array required.");
-
-        var parsed = new List<TodoItem>();
-        var index = 0;
-        foreach (var node in items)
-        {
-            index++;
-            if (node is not JsonObject item) continue;
-            var content = JsonArgs.String(item, "content");
-            if (string.IsNullOrEmpty(content)) continue;
-            var status = JsonArgs.String(item, "status")?.ToLowerInvariant() switch
+            sent = JsonNode.Parse(string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments) switch
             {
-                "in_progress" or "inprogress" => TodoStatus.InProgress,
-                "completed" or "done" => TodoStatus.Completed,
-                _ => TodoStatus.Pending,
+                JsonObject fields => fields,
+                // Some models send the list by itself.
+                JsonArray list => new JsonObject { ["todos"] = list.DeepClone() },
+                _ => new JsonObject(),
             };
-            parsed.Add(new TodoItem(index.ToString(), content, status));
         }
-        return Task.FromResult(new ToolResult(Describe(parsed))
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
         {
-            Todos = parsed,
-        });
+            sent = new JsonObject();
+        }
+        // (A context-less call, as a test makes one, works on no plan.)
+        var outcome = context is null ? WorkPlan.Apply(sent, []) : WorkPlan.Apply(sent, context.Todos, context.TodosAreCurrent, context.TodosAreAGuess);
+        return Task.FromResult(new ToolResult(outcome.Output) { Todos = outcome.Items });
     }
 
     /// <summary>How a task list reads as a tool result. The chat stores it, so /goal-resume reads the list back from it

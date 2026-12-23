@@ -50,6 +50,9 @@ public static class GoalRecall
     public const string ForgottenPrefix = "Goal forgotten";
     /// <summary>What comes before the agent's question in a paused goal's notice.</summary>
     private const string NeedsYouMarker = "the agent needs you: ";
+    /// <summary>A row the chat's timeline keeps (and never shows) when a goal's verdict is in and its run goes on only to show its work
+    /// (Vision for macOS 0.26, 9113db1): a quit or a crash meanwhile leaves nothing unfinished to come back to.</summary>
+    public const string VerdictKind = "goal-verdict";
     /// <summary>How much of the error a failed goal ended on goes back to the model.</summary>
     public const int ReasonChars = 300;
 
@@ -90,8 +93,12 @@ public static class GoalRecall
         // The newest kickoff, unless a completion came after it.
         var last = -1;
         string? goal = null;
+        // (A goal whose verdict was in, and whose run only showed its work after that, is finished: unless the user wrote to it then.)
+        var wroteSince = false;
         for (var i = rows.Count - 1; i >= 0; i--)
         {
+            if (rows[i].Kind == "user" && rows[i].Steered) wroteSince = true;
+            if (rows[i].Kind == VerdictKind && !wroteSince) return null;
             if (IsNotice(rows[i]) && Ends(rows[i])) return null;
             if (rows[i].Kind == "user" && KickoffGoal(rows[i].Text ?? "") is { } found)
             {
@@ -216,7 +223,8 @@ public static class GoalRecall
         return progress.Steps.Count > 0 ? line + $" · {progress.StepsDone} of {progress.Steps.Count} steps done" : line;
     }
 
-    /// <summary>The task list a todo_write result reports ("Task list updated:\n✓ …\n◐ …\n☐ …"); empty for "Task list
+    /// <summary>The task list a todo_write result reports ("Task list updated: 1 of 3 done.\n1. ✓ …\n2. ◐ …\n3. ☐ …", or before 0.26
+    /// "Task list updated:\n✓ …\n◐ …\n☐ …"); empty for "Task list
     /// cleared."; null for anything else (an error, or an older Claude Code row that kept the CLI's own wording).</summary>
     public static IReadOnlyList<TodoItem>? ParseTaskList(string? output)
     {
@@ -228,6 +236,9 @@ public static class GoalRecall
         foreach (var raw in TextUtil.Lines(TextUtil.NormalizeNewlines(text)).Skip(1))
         {
             var line = raw.TrimEnd();
+            // Since 0.26 the list is numbered ("2. ✓ Add the option", WorkPlan.Shown); before, it wasn't.
+            var dot = line.IndexOf(". ", StringComparison.Ordinal);
+            if (dot is > 0 and < 5 && line[..dot].All(char.IsAsciiDigit)) line = line[(dot + 2)..];
             TodoStatus? status = line.StartsWith("✓ ", StringComparison.Ordinal) ? TodoStatus.Completed
                 : line.StartsWith("◐ ", StringComparison.Ordinal) ? TodoStatus.InProgress
                 : line.StartsWith("☐ ", StringComparison.Ordinal) ? TodoStatus.Pending
@@ -263,7 +274,7 @@ public static class GoalRecall
                 TodoStatus.InProgress => "◐ ",
                 _ => "☐ ",
             } + s.Content));
-            lines.Add("Keep this list (update it with `todo_write`) and carry on from the first step that is not done — " +
+            lines.Add("Put the plan back with `todo_write` if it isn't there, and carry on from the first step that is not done — " +
                       "do not redo the finished ones.");
         }
         if (progress.LastReply is { } reply)

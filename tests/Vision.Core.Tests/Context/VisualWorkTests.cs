@@ -99,10 +99,12 @@ public sealed class VisualWorkTests : IDisposable
     [Fact]
     public void TheReasonReadsAsASentence()
     {
-        Assert.Equal("This goal changed a.css.", Files("a.css").Line);
-        Assert.Equal("This goal changed a.css and b.html.", Files("a.css", "b.html").Line);
-        Assert.Equal("This goal changed a and 3 other files that affect what you see.", Files("a", "b", "c", "d").Line);
-        Assert.Equal("This goal worked with a web page.", new VisualWork.Reason.Looked(VisualWork.Surface.Web).Line);
+        // (The offer comes after a plain message too, so it doesn't speak of a goal.)
+        Assert.Equal("The agent changed a.css.", Files("a.css").Line);
+        Assert.Equal("The agent changed a.css and b.html.", Files("a.css", "b.html").Line);
+        Assert.Equal("The agent changed a and 3 other files that affect what you see.", Files("a", "b", "c", "d").Line);
+        Assert.Equal("The agent worked with a web page.", new VisualWork.Reason.Looked(VisualWork.Surface.Web).Line);
+        Assert.Equal("a and 3 other files", Files("a", "b", "c", "d").What);
         Assert.Equal("This goal was about something you can see.", new VisualWork.Reason.Described().Line);
     }
 
