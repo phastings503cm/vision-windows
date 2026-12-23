@@ -697,6 +697,56 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(TurnRecorder.WasElsewhere, turn.Files.Single(f => f.Path == Path.GetFullPath(_tools.Root["public/local.env"])).Skipped);
     }
 
+    // MARK: What git writes out isn't always what was there
+
+    /// <summary>A notebook whose outputs git never sees (nbstripout): it is clean, and git has it without them.</summary>
+    private string Notebook()
+    {
+        File_(".gitattributes", "*.ipynb filter=strip\n");
+        Repository("");
+        Git("config", "filter.strip.clean", "sed /output/d");
+        Git("config", "filter.strip.smudge", "cat");
+        var notebook = File_("train.ipynb", "source\noutput: 0.93 after 6 hours\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "notebook");
+        return notebook;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other source\noutput: 0.93 after 6 hours\n")]
+    public void AFileGitHasOnlyInPartIsListedButNeverPutBackWithoutTheRest(string? now)
+    {
+        var notebook = Notebook();
+        Wait();
+        var turn = Turn("./script.sh", () =>
+        {
+            if (now is null) File.Delete(notebook);
+            else File.WriteAllText(notebook, now);
+        })!;
+        var file = Assert.Single(turn.Changed);
+        Assert.Equal((notebook, TurnRecorder.GitCouldntSay), (file.Path, file.Skipped));
+        Assert.Equal(now is null ? CheckpointChange.Deleted : CheckpointChange.Modified, file.Change);
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Contains("1 can't be rewound", CheckpointRewind.Confirmation(plan, Root));
+        Assert.Equal([notebook], CheckpointRewind.Apply(_store, plan, includeConflicts: true).Left);
+        Assert.Equal(now, File.Exists(notebook) ? File.ReadAllText(notebook) : null);
+    }
+
+    [Theory]
+    [InlineData("#!/bin/bash\necho hi\necho more\n")]
+    public void AScriptWithLineFeedsKeepsThemWhereGitWouldWriteOthers(string now)
+    {
+        Repository("");
+        Git("config", "core.autocrlf", "true");
+        Git("config", "core.safecrlf", "false");
+        var script = File_("run.sh", "#!/bin/bash\necho hi\n"); // (committed as it was made: git never wrote it out)
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        GitTurn("./script.sh", () => File.WriteAllText(script, now));
+        Assert.Equal("#!/bin/bash\necho hi\n", File.ReadAllText(script));
+    }
+
     // MARK: Many files
 
     [Fact]
@@ -736,7 +786,7 @@ public sealed class ShellCheckpointTests : IDisposable
         Git("add", ".");
         Git("commit", "-q", "-m", "docs");
         var turn = GitTurn("./tidy.sh", () => DeleteFolder("docs"))!;
-        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == picture).Skipped);
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Changed.Single(f => f.Path == picture).Skipped);
         Assert.All(names, name => Assert.Equal(name, File.ReadAllText(_tools.Root["docs/" + name])));
         Assert.False(File.Exists(picture));
     }

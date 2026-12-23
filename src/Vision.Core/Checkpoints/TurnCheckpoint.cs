@@ -47,13 +47,16 @@ public sealed class CheckpointFile
 
     [JsonIgnore] public bool IsLate => Late == true;
 
+    /// <summary>It was there before the turn, though nobody can say what it held (<see cref="Before"/> is null all the same).</summary>
+    [JsonIgnore] public bool IsUnknown => Before is null && Skipped == TurnRecorder.GitCouldntSay;
+
     [JsonIgnore]
-    public CheckpointChange Change => Before is null ? CheckpointChange.Created
+    public CheckpointChange Change => Before is null && !IsUnknown ? CheckpointChange.Created
         : After is null && !IsLate ? CheckpointChange.Deleted
         : CheckpointChange.Modified;
 
     /// <summary>The file ended the turn holding what it began it with (changed and put back): no change.</summary>
-    [JsonIgnore] public bool Unchanged => !IsLate && Before == After;
+    [JsonIgnore] public bool Unchanged => !IsLate && Before == After && !IsUnknown;
 
     public CheckpointFile Clone() => (CheckpointFile)MemberwiseClone();
 }
