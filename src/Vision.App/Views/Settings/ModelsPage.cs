@@ -66,12 +66,12 @@ public sealed partial class ModelsPage : UserControl
             menu.Items.Add(Menus.Item("Spark Swapper (connection code)…", () => model.ShowSwapperGuide(), Icons.Connect));
             menu.Items.Add(Menus.Item("Subscription plan…", () => model.ShowPlanGuide(), Icons.Key));
             menu.Items.Add(Menus.Item("Z.ai (GLM)…", () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, ZaiEndpoint.Coding.RouteName(),
-                ZaiEndpoint.Coding.BaseUrl(), "glm-5.4") { ContextWindow = 1_000_000 }), Icons.Key));
+                ZaiEndpoint.Coding.BaseUrl(), "glm-5.4") { ContextWindow = 1_000_000 }, isNew: true), Icons.Key));
             menu.Items.Add(Menus.Item("DeepSeek…", () => model.ShowPlanGuide(SubscriptionPlans.DeepSeek), Icons.Key));
             menu.Items.Add(Menus.Item("Anthropic API (key)…", () => model.ShowPlanGuide(SubscriptionPlans.Anthropic), Icons.Key));
             menu.Items.Add(Menus.Item("Amazon Bedrock…", () => model.ShowBedrockGuide(), Icons.Cloud));
             menu.Items.Add(Menus.Item("Other OpenAI-compatible server…",
-                () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, "New server", "http://127.0.0.1:8000/v1", "")), Icons.Add));
+                () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, "New server", "http://127.0.0.1:8000/v1", ""), isNew: true), Icons.Add));
             menu.Items.Add(new Separator());
             menu.Items.Add(Menus.Item("Setup Wizard…", model.ShowWizard, Icons.Play));
             Menus.Open(menu, add);
@@ -502,7 +502,8 @@ public sealed partial class ModelsPage : UserControl
 
     // MARK: - Actions
 
-    private void Edit(ProviderProfile provider)
+    /// <param name="isNew">The route is being added, not changed: Save never touches one that is already there.</param>
+    private void Edit(ProviderProfile provider, bool isNew = false)
     {
         // Claude Code has nothing to edit here (no address, no key): its own page has the CLI, its sign-in and WSL.
         if (ClaudeCodeRoutes.IsClaudeCode(provider))
@@ -510,7 +511,7 @@ public sealed partial class ModelsPage : UserControl
             _model.ShowClaudeCode();
             return;
         }
-        var editor = new ProviderEditorWindow(_model, provider) { Owner = Ui.Owner(this) };
+        var editor = new ProviderEditorWindow(_model, provider, isNew) { Owner = Ui.Owner(this) };
         if (editor.ShowDialog() == true) Rebuild();
     }
 
@@ -616,6 +617,8 @@ public sealed partial class ProviderEditorWindow : Window
 {
     private readonly AppModel _model;
     private readonly ProviderProfile _original;
+    /// <summary>The route is being added (Add ▾), not one of the list being edited — even if one has its name and model.</summary>
+    private readonly bool _isNew;
     private readonly ComboBox _kind = new();
     private readonly TextBox _name = Ui.Field();
     private readonly TextBox _url = Ui.Field(mono: true);
@@ -647,10 +650,12 @@ public sealed partial class ProviderEditorWindow : Window
     /// <summary>The kind picker's entry for Z.ai: an OpenAI-compatible route at one of Z.ai's endpoints.</summary>
     private const string ZaiKind = "zai";
 
-    public ProviderEditorWindow(AppModel model, ProviderProfile profile)
+    public ProviderEditorWindow(AppModel model, ProviderProfile profile, bool isNew = false)
     {
         _model = model;
         _original = profile;
+        // (Told apart by the caller: a new route starts with a usual name and model, which one in the list may have.)
+        _isNew = isNew || !model.Config.Providers.Any(p => p.RouteId == profile.RouteId);
         Title = "Model Server";
         Width = 620;
         Height = 760;
@@ -707,7 +712,7 @@ public sealed partial class ProviderEditorWindow : Window
         };
         _name.Text = profile.Name;
         _url.Text = profile.BaseUrl;
-        _key.Password = model.Config.ApiKey(profile);
+        _key.Password = _isNew ? "" : model.Config.ApiKey(profile); // a new route doesn't start with another's key
         _modelName.Text = profile.Model;
         _modelName.SetResourceReference(Control.FontFamilyProperty, "MonoFont");
         _temperature.Text = profile.Temperature?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
@@ -1111,11 +1116,18 @@ public sealed partial class ProviderEditorWindow : Window
             return;
         }
         var config = _model.Config;
-        // (Asked before a renamed route is replaced below.) A new route becomes the main model; editing an existing one leaves
-        // it the main model, a spare or a subagent server, as it was.
-        var existed = config.Providers.Any(p => p.RouteId == _original.RouteId);
-        var wasActive = _original.RouteId == config.ActiveRoute;
-        if (_original.RouteId != profile.RouteId && existed)
+        // A new route becomes the main model; editing an existing one leaves it the main model, a spare or a subagent server, as
+        // it was.
+        if (_isNew)
+        {
+            // Never over a route that is already there: say so, with the form as it was filled in.
+            if (config.AddRoute(profile, _key.Password) is { } taken)
+            {
+                _status.Text = taken;
+                return;
+            }
+        }
+        else if (_original.RouteId != profile.RouteId)
         {
             // Renamed, or another model: it stays where it was in the list (a duplicated route right below its original), the
             // primary if it was, with its key under its new identity (the old entry removed) — and the chats on it follow it.
@@ -1123,7 +1135,7 @@ public sealed partial class ProviderEditorWindow : Window
         }
         else
         {
-            if (!existed || wasActive) config.Activate(profile);
+            if (_original.RouteId == config.ActiveRoute) config.Activate(profile);
             else config.Store(profile);
             config.SetApiKey(_key.Password, profile);
         }

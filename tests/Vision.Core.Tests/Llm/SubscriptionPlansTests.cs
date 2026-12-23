@@ -360,7 +360,9 @@ public sealed class SubscriptionPlansTests
         var twins = SubscriptionPlans.MovingOffRetiredModels([Twin("Kimi", "k3"), Twin("Kimi", "k3-256k"), Twin("Kimi 2", "k3.1-pro")]);
         Assert.Equal(["k3", "k3-256k"], twins.Moves.Select(m => m.From.Model));
         Assert.Equal(["Kimi|k3.1-pro", "Kimi 3|k3.1-pro", "Kimi 2|k3.1-pro"], twins.Routes.Select(r => r.RouteId));
-        Assert.Equal(twins.Routes.Count, twins.Routes.Select(r => r.RouteId).Distinct().Count());
+        // Names that differ only in case share one key in Credential Manager, so they count as the same.
+        Assert.Equal(["Kimi|k3.1-pro", "kimi 2|k3.1-pro"],
+            SubscriptionPlans.MovingOffRetiredModels([Twin("Kimi", "k3"), Twin("kimi", "k3-256k")]).Routes.Select(r => r.RouteId));
         var gone = new ProviderProfile(ProviderKind.OpenAICompat, "Fireworks AI", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/gpt-oss-120b");
         Assert.Equal("accounts/fireworks/models/glm-5p3-flash", SubscriptionPlans.MovingOffRetiredModels([gone]).Routes[0].Model);
         // A hand-edited settings file with no model on a plan's route: passed over, never a crash at launch.

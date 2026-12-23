@@ -406,6 +406,8 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
         var key = _apiKey;
         profile.ApiKey = null;
         var config = _model.Config;
+        // Another route of that name and model is left as it is, with its key: this one gets a name of its own.
+        profile.Name = config.UniqueRouteName(profile.Name, profile.Model, _existing?.RouteId);
         if (_existing is { } existing && existing.RouteId != profile.RouteId && config.Providers.Any(p => p.RouteId == existing.RouteId))
             config.RemoveProvider(existing);
         config.Activate(profile);

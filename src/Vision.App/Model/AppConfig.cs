@@ -300,15 +300,31 @@ public sealed partial class AppConfig : ObservableObject
     }
 
     /// <summary>A name for a route serving <paramref name="model"/> that no other route has with that model (route ids are
-    /// "name|model"): <paramref name="name"/> itself, else "name 2", "name 3"…</summary>
+    /// "name|model"): <paramref name="name"/> itself, else "name 2", "name 3"… Case doesn't tell two apart: Windows Credential
+    /// Manager ignores it, so their keys would be one entry.</summary>
     public string UniqueRouteName(string name, string model, string? exceptRouteId = null)
     {
-        bool Taken(string candidate) => Providers.Any(p => p.RouteId != exceptRouteId && p.RouteId == $"{candidate}|{model}");
+        bool Taken(string candidate) => Providers.Any(p => p.RouteId != exceptRouteId
+                                                            && p.RouteId.Equals($"{candidate}|{model}", StringComparison.OrdinalIgnoreCase));
         if (!Taken(name)) return name;
         for (var n = 2; ; n++)
         {
             if (!Taken($"{name} {n}")) return $"{name} {n}";
         }
+    }
+
+    /// <summary>Add a route the user filled in by hand, with its key, and make it the primary. One that is already there with
+    /// that name and model would be the same route to Vision, so then nothing changes — not that route, its key or its roles, nor
+    /// the primary — and what to do about it is returned. Null: it was added.</summary>
+    public string? AddRoute(ProviderProfile route, string apiKey)
+    {
+        var free = UniqueRouteName(route.Name, route.Model);
+        if (free != route.Name)
+            return $"“{route.Name}” already serves {route.Model}. Give this route a different name (for example “{free}”), or cancel and choose Edit… on the one you have.";
+        Activate(route);
+        // An empty box is no key, whatever a removed route of this name left behind.
+        SetApiKey(apiKey, route);
+        return null;
     }
 
     /// <summary>Put <paramref name="updated"/> where the route <paramref name="oldRouteId"/> was — the same place in the

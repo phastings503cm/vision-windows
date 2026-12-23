@@ -299,8 +299,7 @@ public sealed partial class ProviderEditorWindow
 
     /// <summary>Whether this route leads, which decides what "never chosen" means for subagents: it is the primary, or a new route
     /// (saving one makes it the primary).</summary>
-    private bool Leads =>
-        _original.RouteId == _model.Config.ActiveRoute || !_model.Config.Providers.Any(p => p.RouteId == _original.RouteId);
+    private bool Leads => _isNew || _original.RouteId == _model.Config.ActiveRoute;
 
     /// <summary>Whether subagents may run here, how many at once, and which model they use.</summary>
     private UIElement SubagentsSection(ProviderProfile profile)

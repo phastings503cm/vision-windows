@@ -65,7 +65,8 @@ public static partial class SubscriptionPlans
         MovingOffRetiredModels(IReadOnlyList<ProviderProfile> routes)
     {
         var moves = new List<(ProviderProfile From, ProviderProfile To)>();
-        var taken = routes.Select(r => r.RouteId).ToHashSet(StringComparer.Ordinal);
+        // (Whatever the case: Credential Manager ignores it, so two such routes would share one key.)
+        var taken = routes.Select(r => r.RouteId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var moved = new List<ProviderProfile>(routes.Count);
         foreach (var original in routes)
         {
