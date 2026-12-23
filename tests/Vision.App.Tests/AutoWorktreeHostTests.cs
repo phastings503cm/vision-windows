@@ -416,6 +416,133 @@ public sealed class AutoWorktreeHostTests : RunControlHarness
         Assert.DoesNotContain("and the tests", Texts(vm, MessageRole.User));
     });
 
+    // MARK: A first message and the chat's task list
+
+    /// <summary>A code chat in a repository git can't make a worktree in (a detached HEAD), its first message sent and waiting.</summary>
+    private async Task<(SessionVM Chat, ScriptedGit Git)> WaitingFirstMessage(AgentHost host, string text = "Fix the login bug")
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { Detached = true };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        host.Send(text, vm.Id, [new MessageAttachment(AttachmentKind.File, "notes.txt", "remember this"u8.ToArray())]);
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        return (vm, git);
+    }
+
+    [Fact]
+    public void QueuedTasksWaitForAFirstMessageGitCouldntPlace() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { Detached = true };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        host.Send("Fix the login bug", vm.Id, [new MessageAttachment(AttachmentKind.File, "notes.txt", "remember this"u8.ToArray())]);
+        // One queued while "Creating worktree…" shows, and one once the message waits for the user.
+        host.AddToTasks(vm.Id, "and the tests");
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed);
+        host.AddToTasks(vm.Id, "then the docs");
+        Assert.Equal(ChatTaskRules.AfterFirstMessageNotice(2), Texts(vm, MessageRole.Notice).Last());
+        await Task.Delay(400); // several looks at the list
+        var waiting = Assert.IsType<WorktreeSetup.Failed>(vm.WorktreeSetup).Pending;
+        Assert.Equal("Fix the login bug", waiting.Text); // still the first message, not the task
+        Assert.Equal("notes.txt", Assert.Single(waiting.Attachments).Name);
+        Assert.Empty(Server.Seen);
+        Assert.Equal(2, host.Queue.QueuedCountFor(vm.Id));
+        Assert.False(host.NeedsToStayAwake); // it waits for the user, maybe for hours
+
+        host.SendInMainCheckout(vm);
+        await WaitUntil("everything", () => Replied(vm, 3) && host.Queue.QueuedCountFor(vm.Id) == 0);
+        Assert.Equal(["Fix the login bug", "and the tests", "then the docs"], Texts(vm, MessageRole.User));
+    });
+
+    [Fact]
+    public void AStartedTaskListWaitsForItToo() => Run(async host =>
+    {
+        var (vm, _) = await WaitingFirstMessage(host);
+        var task = host.QueueAdd(vm.Id, "Add tests");
+        host.StartQueue(vm.Id);
+        await Task.Delay(400);
+        Assert.Empty(Server.Seen);
+        Assert.Equal(QueueTaskStatus.Queued, host.Queue.Find(task.Id)!.Status);
+        Assert.False(host.NeedsToStayAwake);
+
+        host.SendInMainCheckout(vm);
+        await WaitUntil("the task", () => host.Queue.Find(task.Id)?.Status == QueueTaskStatus.Complete);
+        var asked = Server.Seen.Where(s => s.Fresh).Select(s => s.LastUser).ToList();
+        Assert.Contains("Fix the login bug", asked[0], StringComparison.Ordinal);
+        Assert.Contains("Add tests", asked[1], StringComparison.Ordinal);
+    });
+
+    [Fact]
+    public void EditMessageHoldsWhatWasQueuedBehindIt() => Run(async host =>
+    {
+        var (vm, git) = await WaitingFirstMessage(host);
+        host.AddToTasks(vm.Id, "and the tests");
+        host.CancelWorktreeSend(vm);
+        Assert.Equal(ChatTaskRules.PausedForFirstMessage, host.ChatTasksPaused(vm.Id));
+        Assert.Equal("Fix the login bug", host.TakeReturnedDraft(vm.Id)?.Text);
+        await Task.Delay(400);
+        Assert.Empty(Server.Seen); // the task didn't become the chat's first message
+        Assert.Null(vm.WorktreeSetup);
+        Assert.Equal(1, host.Queue.QueuedCountFor(vm.Id));
+
+        git.Detached = false;
+        host.Send("Fix the signup bug", vm.Id);
+        await WaitUntil("the edited message's reply", () => Replied(vm));
+        Assert.Equal("vision/fix-signup-bug", vm.Worktree?.Branch);
+        host.ResumeChatTasks(vm.Id);
+        await WaitUntil("the task's reply", () => Replied(vm, 2));
+        Assert.Equal(["Fix the signup bug", "and the tests"], Texts(vm, MessageRole.User));
+    });
+
+    [Fact]
+    public void ResumingTheTaskThatSentItIsAnotherTry() => Run(async host =>
+    {
+        var git = new ScriptedGit(Path.Combine(Dir, "app")) { Detached = true };
+        host.Worktrees = git.Make();
+        host.SetUsesWorktrees(git.Repo, true);
+        var vm = CodeChat(host, git.Repo);
+        var task = host.AddToTasks(vm.Id, "Fix the login bug")!;
+        await WaitUntil("the failure", () => vm.WorktreeSetup is WorktreeSetup.Failed && !host.IsQueueRunning(vm.Id));
+        Assert.Equal(QueueTaskStatus.Failed, host.Queue.Find(task.Id)!.Status);
+
+        git.Detached = false;
+        host.ResumeTask(task.Id);
+        await WaitUntil("the task", () => host.Queue.Find(task.Id)?.Status == QueueTaskStatus.Complete);
+        Assert.Null(vm.WorktreeSetup); // nothing is left waiting above the box to run it twice
+        Assert.Equal("vision/fix-login-bug", vm.Worktree?.Branch);
+        Assert.Equal(["Fix the login bug"], Texts(vm, MessageRole.User));
+    });
+
+    [Fact]
+    public void AfterARestartATaskListDoesntRunInFrontOfIt() => UiThread.Run(async () =>
+    {
+        var host = MakeHost(NoGitSync);
+        var (vm, _) = await WaitingFirstMessage(host);
+        host.QueueAdd(vm.Id, "Add tests");
+        host.StartQueue(vm.Id);
+        host.WaitForWaitingSendWrites();
+        host.FlushGatheredWrites();
+        host.Config.SaveNow();
+        Assert.Contains(vm.Id, new AppConfig(Path.Combine(Dir, "settings.json")).QueueResumeChats); // it was running
+
+        var next = MakeHost(NoGitSync);
+        try
+        {
+            Assert.NotNull(next.Queue.NextTaskFor(vm.Id));
+            next.ResumeQueueIfNeeded();
+            Assert.False(next.IsQueueRunning(vm.Id));
+            Assert.Equal("Fix the login bug", next.TakeReturnedDraft(vm.Id)?.Text);
+        }
+        finally
+        {
+            host.StopAll();
+            next.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
     // MARK: Stored with the chat
 
     [Fact]

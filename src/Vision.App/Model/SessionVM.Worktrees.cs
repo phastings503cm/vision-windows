@@ -18,6 +18,10 @@ namespace Vision.App.Model;
 public sealed record PendingWorktreeSend(string Text, string? ModelText, IReadOnlyList<MessageAttachment> Attachments, string Prompt,
                                          string? Goal)
 {
+    /// <summary>The task on the chat's list that sent it, once its worktree couldn't be made: running that task again is another
+    /// try at this message, not a second one.</summary>
+    public string? TaskId { get; init; }
+
     /// <summary>What goes back in the composer when the message is taken back.</summary>
     public string Draft => Goal is not null ? "/goal " + Prompt : Prompt;
 

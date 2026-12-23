@@ -1938,7 +1938,8 @@ of the branch your checkout is on — then the chat moves in and the message run
 checkout don't stop it. A chat that already began in your checkout stays there; Chat-mode conversations, Agent threads
 and chats without a project never get a worktree. **Ctrl+.** while it is being made puts the message back in the box.
 If git can't make it (a detached HEAD, a repository with no commits), the message waits with the reason and **Send in
-My Checkout**, **Try Again** or **Edit Message** — nothing runs anywhere you didn't choose.
+My Checkout**, **Try Again** or **Edit Message** — nothing runs anywhere you didn't choose, and what you put on the
+chat's task list runs after it, never in its place.
 
 **File › New Chat in a Worktree…** makes one up front instead, named after a title you give it, on a `dsh/<name>`
 branch, so the two kinds are easy to tell apart in `git branch`.
