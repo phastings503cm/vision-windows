@@ -29,7 +29,7 @@ public sealed class ShellSnapshot
     public GitConversion? Conversion { get; init; }
     /// <summary>Git's index as it was before the command: what each file it had checked looked like (<see cref="GitFiles.Touched"/>).
     /// Null when it couldn't be read.</summary>
-    public byte[]? Index { get; init; }
+    public GitIndex? Index { get; init; }
     /// <summary>When this was taken: the command had not begun.</summary>
     public DateTime TakenAtUtc { get; } = DateTime.UtcNow;
     /// <summary>Full path → what was there before the command, for files git listed as changed (and those that links among them lead to).</summary>
@@ -129,10 +129,18 @@ public sealed class GitListing
     }
 }
 
+/// <summary>Git's index at one moment.</summary>
+/// <param name="WrittenUtc">The index file's own date. A file from the same second (any of a fresh checkout) may have changed since
+/// and look no different, so git compares what it holds.</param>
+public sealed record GitIndex(byte[] Bytes, DateTime WrittenUtc);
+
 /// <summary>How git turns what it has into files, apart from the .gitattributes files: its settings for line endings and for filters
-/// such as LFS, as options that make them hold for one git command (<c>-c name=value</c>).</summary>
+/// such as LFS, as options that make them hold for one git command (<c>-c name=value</c>). Whether only some folders are checked out
+/// is among them: a file git was told not to look at counts all the same once it is there, but only in such a repository
+/// (<see cref="GitFiles.Touched"/>).</summary>
 /// <param name="Links">It makes symbolic links; without the right to, on Windows, it writes a file that says where the link leads.</param>
-public sealed record GitConversion(IReadOnlyList<string> Options, bool Links = true);
+/// <param name="AttributeSource">It can take the .gitattributes files of a commit instead of those on disk (2.41 and later).</param>
+public sealed record GitConversion(IReadOnlyList<string> Options, bool Links = true, bool AttributeSource = true);
 
 /// <summary>The files of one commit by their full paths, each with the name its content has in git. They are compared and read as git
 /// wrote them out before the command: by the commit's own .gitattributes and by the settings of then. The command may have changed
@@ -145,15 +153,15 @@ public sealed class GitCommit
     private readonly string _root;
     /// <summary>What makes git compare and write files as before the command; null when that isn't known.</summary>
     private readonly IReadOnlyList<string>? _asThen;
-    private readonly DateTime _began;
+    /// <summary>It goes by the commit's own .gitattributes, whatever is on disk.</summary>
+    private readonly bool _attributesAsThen;
 
     /// <param name="tree">`git ls-tree -r -z`: "mode type name\tpath\0" for each.</param>
-    /// <param name="began">From when on a file's time may be the command's.</param>
-    public GitCommit(string root, string tree, string? commit = null, GitConversion? conversion = null, DateTime began = default)
+    public GitCommit(string root, string tree, string? commit = null, GitConversion? conversion = null)
     {
         _root = root;
-        _began = began;
-        if (conversion is not null) _asThen = GitFiles.KnowsAttributeSource && commit is not null ? ["--attr-source=" + commit, .. conversion.Options] : conversion.Options;
+        _attributesAsThen = conversion?.AttributeSource == true && commit is not null;
+        if (conversion is not null) _asThen = _attributesAsThen ? ["--attr-source=" + commit, .. conversion.Options] : conversion.Options;
         foreach (var entry in tree.Split('\0'))
         {
             var tab = entry.IndexOf('\t');
@@ -197,18 +205,20 @@ public sealed class GitCommit
 
     /// <summary>What the commit has for a file, as checked out then (smudge filters and line endings applied), or null when git can't
     /// say.</summary>
-    public byte[]? Content(string file) =>
-        _asThen is not null && _files.TryGetValue(file, out var entry) && (GitFiles.KnowsAttributeSource || !AttributesChanged(file))
+    /// <param name="changed">Whether the command may have changed, made or deleted a file.</param>
+    public byte[]? Content(string file, Func<string, bool> changed) =>
+        _asThen is not null && _files.TryGetValue(file, out var entry) && (_attributesAsThen || !AttributesChanged(file, changed))
             ? GitFiles.Run(_root, [.. _asThen, "cat-file", "--filters", "--path=" + entry.Relative, entry.Blob]) : null;
 
-    /// <summary>A .gitattributes file that counts for <paramref name="file"/> is gone, or was written since: a git that only goes by those
-    /// on disk can't say how the file was written out.</summary>
-    private bool AttributesChanged(string file)
+    /// <summary>A .gitattributes file that counts for <paramref name="file"/> is gone, or another than before the command: a git that
+    /// only goes by those on disk can't say how the file was written out.</summary>
+    private bool AttributesChanged(string file, Func<string, bool> changed)
     {
         for (var folder = Path.GetDirectoryName(file); folder is not null && folder.Length >= _root.Length; folder = Path.GetDirectoryName(folder))
         {
             var attributes = Path.Combine(folder, ".gitattributes");
-            if ((Has(attributes) || File.Exists(attributes)) && TurnRecorder.WrittenSince(attributes, _began)) return true;
+            // (One that only looks changed, as in a copied project, still says what the commit's does.)
+            if ((Has(attributes) || File.Exists(attributes)) && changed(attributes) && !Unchanged([attributes]).Contains(attributes)) return true;
         }
         return false;
     }
@@ -240,8 +250,6 @@ public static class GitFiles
         }
     }
 
-    /// <summary>Whether git can take the .gitattributes files of a commit instead of those on disk (2.41 and later).</summary>
-    internal static bool KnowsAttributeSource => AttributeSource.Value;
     private static readonly Lazy<bool> AttributeSource = new(() => Run(AppContext.BaseDirectory, ["--attr-source=HEAD", "version"]) is not null);
 
     private static bool HasGitAbove(string folder)
@@ -273,17 +281,17 @@ public static class GitFiles
     {
         if (Run(root, ["config", "-z", "--list"]) is not { } output) return null;
         // (What isn't set is said as well: the command may set it.)
-        var options = new List<string> { "-c", "core.autocrlf=false", "-c", "core.eol=native" };
+        var options = new List<string> { "-c", "core.autocrlf=false", "-c", "core.eol=native", "-c", "core.sparseCheckout=false" };
         var links = true;
         foreach (var entry in Encoding.UTF8.GetString(output).Split('\0'))
         {
             var end = entry.IndexOf('\n'); // "name\nvalue", or the name alone (which means yes)
             var name = end < 0 ? entry : entry[..end];
             if (name == "core.symlinks") links = end < 0 || entry[(end + 1)..].ToLowerInvariant() is not ("false" or "no" or "off" or "0");
-            if (name is "core.autocrlf" or "core.eol" or "core.attributesfile" || name.StartsWith("filter.", StringComparison.Ordinal))
+            if (name is "core.autocrlf" or "core.eol" or "core.attributesfile" or "core.sparsecheckout" || name.StartsWith("filter.", StringComparison.Ordinal))
                 options.AddRange(["-c", end < 0 ? name : name + "=" + entry[(end + 1)..]]);
         }
-        return new GitConversion(options, links);
+        return new GitConversion(options, links, AttributeSource.Value);
     }
 
     /// <summary>Where git keeps the index of the repository checked out at <paramref name="root"/> (a linked worktree has its own).</summary>
@@ -292,7 +300,7 @@ public static class GitFiles
             ? Full(root, path) : null;
 
     /// <summary>What the index holds now, or null when there is none, or it is too large to keep for each command.</summary>
-    public static byte[]? ReadIndex(string? file)
+    public static GitIndex? ReadIndex(string? file)
     {
         try
         {
@@ -301,7 +309,7 @@ public static class GitFiles
             if (stream.Length is 0 or > MaxIndexBytes) return null;
             var bytes = new byte[stream.Length];
             stream.ReadExactly(bytes);
-            return bytes;
+            return new GitIndex(bytes, File.GetLastWriteTimeUtc(stream.SafeFileHandle)); // (this very file's: git puts a new one in its place)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -314,13 +322,17 @@ public static class GitFiles
     /// <summary>The files git had that something replaced, wrote to or deleted since <paramref name="before"/>: those that no longer look
     /// (size, times) as its index from then says, whatever their own date claims (a copy often keeps its source's). A file git was told
     /// not to look at (`git update-index --assume-unchanged`) is never among them. Null when git can't say.</summary>
-    public static IReadOnlySet<string>? Touched(ShellSnapshot before)
+    /// <param name="compare">What is as old as the index, so that size and times can't tell, counts when it holds something else. Git goes
+    /// by the .gitattributes there are now for that: only of use with a second look (<see cref="GitCommit.Unchanged"/>).</param>
+    public static IReadOnlySet<string>? Touched(ShellSnapshot before, bool compare)
     {
         if (before is not { Git.Root: var root, Index: { } index }) return null;
         var file = Path.Combine(Path.GetTempPath(), $"vision-index-{Guid.NewGuid():N}");
         try
         {
-            File.WriteAllBytes(file, index);
+            File.WriteAllBytes(file, index.Bytes);
+            // (Git compares what isn't older than the index.)
+            File.SetLastWriteTimeUtc(file, compare ? index.WrittenUtc : DateTime.UtcNow.AddDays(1));
             IReadOnlyList<string> asThen = before.Conversion?.Options ?? [];
             if (Run(root, [.. asThen, "-c", "core.fsmonitor=false", "diff-files", "--name-only", "-z", "--ignore-submodules=all"], index: file) is not { } output) return null;
             return Encoding.UTF8.GetString(output).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()
@@ -338,12 +350,11 @@ public static class GitFiles
 
     /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
     /// read any more.</summary>
-    /// <param name="began">From when on a file's time may be the command's.</param>
-    public static GitCommit? Commit(ShellSnapshot before, DateTime began) =>
+    public static GitCommit? Commit(ShellSnapshot before) =>
         before.Git is not { Root: var root } ? null
         : before.Head is not { } commit ? new GitCommit(root, "")
         : Run(root, ["ls-tree", "-r", "-z", commit]) is { } output
-            ? new GitCommit(root, Encoding.UTF8.GetString(output), commit, before.Conversion, began) : null;
+            ? new GitCommit(root, Encoding.UTF8.GetString(output), commit, before.Conversion) : null;
 
     /// <summary>A path as git writes it, made whole.</summary>
     internal static string? Full(string root, string relative) =>

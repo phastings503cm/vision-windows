@@ -264,6 +264,30 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Fact]
+    public void AnIgnoredFileReplacedByAnOlderOneIsListedToo()
+    {
+        if (!OperatingSystem.IsWindows()) return; // (nothing else tells that such a file changed)
+        Repository("local.json\n");
+        var local = File_("local.json", "mine\n");
+        var other = OlderFile("the template's\n");
+        var turn = GitTurn("./lay-template.ps1", () =>
+        {
+            File_(".gitignore", "");
+            File.Copy(other, local, overwrite: true); // (keeps the date, as Copy-Item does)
+        })!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == local).Skipped);
+        Assert.Equal("the template's\n", File.ReadAllText(local));
+    }
+
+    /// <summary>A file from last year, outside the project.</summary>
+    private string OlderFile(string text)
+    {
+        var file = Path.GetFullPath(_data.Write("older", text));
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddYears(-1));
+        return file;
+    }
+
+    [Fact]
     public void AFileWrittenAsTheCommandBeganCountsAlsoWhenItsTimeIsTheClocksLastStep()
     {
         Repository(".env.local\n");
@@ -308,6 +332,29 @@ public sealed class ShellCheckpointTests : IDisposable
             Git("init", "-q");
         }));
         Assert.True(File.Exists(_tools.Root["src/app.cs"]));
+    }
+
+    [Fact]
+    public void AFileReplacedByAnOlderOneIsListedAlsoWhenItsRepositoryIsMadeAnew()
+    {
+        File_(".gitattributes", "*.md text eol=crlf\n");
+        Repository("");
+        File_("readme.md", "hi\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "readme");
+        var app = _tools.Root["src/app.cs"];
+        var other = OlderFile("class Template;\n");
+        var turn = GitTurn("./restart.sh", () =>
+        {
+            DeleteFolder(".git");
+            File.Copy(other, app, overwrite: true);
+            File_(".gitattributes", "* -text\n"); // (git compares readme.md in another way now)
+            Git("init", "-q");
+            Git("add", ".");
+        })!;
+        Assert.Equal([".gitattributes", "app.cs"], turn.Files.Select(f => Path.GetFileName(f.Path)));
+        Assert.All(turn.Files, f => Assert.Equal(TurnRecorder.GitCouldntSay, f.Skipped));
+        Assert.Equal("class Template;\n", File.ReadAllText(app));
     }
 
     [Fact]
@@ -424,6 +471,38 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("the script's\n", File.ReadAllText(settings));
     }
 
+    [Fact]
+    public void WhatThePersonPutInAFileGitWasToldNotToLookAtStaysWhenACommandChecksOutLess()
+    {
+        File_("docs/guide.md", "guide\n");
+        Repository("");
+        var settings = File_("appsettings.json", "shared\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "settings");
+        Git("update-index", "--skip-worktree", "appsettings.json");
+        File.WriteAllText(settings, "mine, not the team's\n");
+        // (With only some folders checked out, git looks at such a file after all.)
+        Assert.Null(GitTurn("git sparse-checkout set src", () => Git("sparse-checkout", "set", "src")));
+        Assert.False(File.Exists(_tools.Root["docs/guide.md"]));
+        Assert.Equal("mine, not the team's\n", File.ReadAllText(settings));
+    }
+
+    [Fact]
+    public void AFileACommandCheckedOutAndChangedGoesBackToTheCommits()
+    {
+        var guide = File_("docs/guide.md", "guide\n");
+        Repository("");
+        Git("sparse-checkout", "set", "src");
+        Assert.False(File.Exists(guide));
+        var turn = GitTurn("./edit-docs.sh", () =>
+        {
+            Git("sparse-checkout", "disable");
+            File.WriteAllText(guide, "the script's\n");
+        })!;
+        Assert.Equal(guide, Assert.Single(turn.Files).Path);
+        Assert.Equal("guide\n", File.ReadAllText(guide));
+    }
+
     [Theory]
     [InlineData("rm -rf win")] // the folder takes its own .gitattributes along
     [InlineData("git config core.eol lf && rm win/run.bat")]
@@ -455,6 +534,74 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file));
     }
 
+    /// <summary>What a git before 2.41 makes of it: it only goes by the .gitattributes files on disk.</summary>
+    private TurnCheckpoint TurnWithAnOlderGit(Action work)
+    {
+        Wait();
+        var now = _recorder.BeforeShell(Root, Line("./script.sh"))!;
+        var before = new ShellSnapshot { Git = now.Git, Head = now.Head, Conversion = now.Conversion! with { AttributeSource = false }, Index = now.Index, Dirty = now.Dirty };
+        work();
+        _recorder.AfterShell(before, "run_shell_command");
+        var turn = _recorder.Finish()!;
+        Rewind(turn);
+        return turn;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // the template brings the project's first
+    public void AnOlderGitDoesntWriteAFileOutByTheAttributesOfATemplate(bool hadAttributes)
+    {
+        if (hadAttributes) File_("win/.gitattributes", "*.bat text eol=crlf\n");
+        Repository("");
+        var file = File_("win/run.bat", hadAttributes ? "mine\r\n" : "mine\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        var (script, attributes) = (OlderFile("the template's\n"), Path.GetFullPath(_data.Write("attributes", hadAttributes ? "# none\n" : "*.bat text eol=crlf\n")));
+        File.SetLastWriteTimeUtc(attributes, DateTime.UtcNow.AddYears(-1));
+        var turn = TurnWithAnOlderGit(() =>
+        {
+            File.Copy(script, file, overwrite: true); // (keeps the date)
+            File.Copy(attributes, _tools.Root["win/.gitattributes"], overwrite: true);
+        });
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == file).Skipped);
+        Assert.Equal("the template's\n", File.ReadAllText(file)); // (never "mine" with other line endings)
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the person had just changed them
+    public void AnOlderGitStillPutsAFileBackWhenTheAttributesAreAsTheyWere(bool changedBefore)
+    {
+        File_(".gitattributes", "*.bat text eol=crlf\n");
+        Repository("");
+        var file = File_("run.bat", "mine\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        // (Another date than git's index has, as in a copied project.)
+        if (changedBefore) File_(".gitattributes", "*.bat text eol=crlf\n*.png binary\n");
+        else File.SetLastWriteTimeUtc(_tools.Root[".gitattributes"], DateTime.UtcNow.AddDays(-1));
+        TurnWithAnOlderGit(() => File.Delete(file));
+        Assert.Equal("mine\r\n", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void AnOlderGitDoesntTakeAFileForChangedBecauseItsAttributesAre()
+    {
+        File_(".gitattributes", "*.bat text eol=crlf\n");
+        Repository("");
+        Git("config", "core.trustctime", "false");
+        // (As after a clone: as old as the index, so git compares what it holds.)
+        var (file, checkedOut) = (File_("run.bat", "mine\r\n"), new DateTime(2025, 12, 1, 9, 30, 15, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(file, checkedOut);
+        Git("add", ".");
+        Git("commit", "-q", "-m", "script");
+        File.SetLastWriteTimeUtc(_tools.Root[".git/index"], checkedOut);
+        var turn = TurnWithAnOlderGit(() => File_(".gitattributes", "* -text\n"));
+        Assert.Equal(".gitattributes", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.Equal("mine\r\n", File.ReadAllText(file));
+    }
+
     [Fact]
     public void AFilterTurnedOffDoesntPutItsPointerInAFilesPlace()
     {
@@ -483,11 +630,32 @@ public sealed class ShellCheckpointTests : IDisposable
         Repository("");
         if (gitElsewhere) Git("init", "-q", "--separate-git-dir", Path.Combine(Path.GetFullPath(_data.Path), "git"));
         var app = _tools.Root["src/app.cs"];
-        var other = Path.GetFullPath(_data.Write("other.cs", "class Other;\n"));
-        File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddYears(-1));
+        var other = OlderFile("class Other;\n");
         Wait();
         GitTurn("./copy.ps1", () => File.Copy(other, app, overwrite: true)); // (keeps the date, as Copy-Item does)
         Assert.Equal("class App;\n", File.ReadAllText(app));
+    }
+
+    [Fact]
+    public void AFileAsOldAsTheIndexGoesBackThoughItLooksTheSame()
+    {
+        // (As after a clone or a checkout: the files and the index are all from one second.)
+        var checkedOut = new DateTime(2025, 12, 1, 9, 30, 15, DateTimeKind.Utc);
+        Repository("");
+        Git("config", "core.trustctime", "false"); // (as good as off on Windows, where git has the time the file was made there)
+        var config = File_("config.json", "dev\n");
+        var production = File_("config.prd.json", "prd\n");
+        foreach (var file in new[] { config, production }) File.SetLastWriteTimeUtc(file, checkedOut);
+        Git("add", ".");
+        Git("commit", "-q", "-m", "settings");
+        File.SetLastWriteTimeUtc(_tools.Root[".git/index"], checkedOut);
+        var turn = GitTurn("./use-production.sh", () =>
+        {
+            File.WriteAllText(config, "prd\n");
+            File.SetLastWriteTimeUtc(config, checkedOut); // (a copy that keeps the date)
+        })!;
+        Assert.Equal(config, Assert.Single(turn.Files).Path);
+        Assert.Equal("dev\n", File.ReadAllText(config));
     }
 
     [Fact]
