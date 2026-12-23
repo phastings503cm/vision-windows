@@ -18,11 +18,11 @@ public static partial class SubscriptionPlans
     }
 
     /// <summary>The models to offer once the key works: what <c>/models</c> listed (for a plan that lists them; chat models
-    /// only), the plan's own models first in its order, then the rest by name — else the plan's own. OpenAI's are its gpt-*
-    /// chat models, newest first.</summary>
-    public static IReadOnlyList<string> Offered(SubscriptionPlan plan, IReadOnlyList<string>? listed)
+    /// only), the plan's own models first in its order, then the rest by name — else the plan's own, those
+    /// <paramref name="tier"/> includes when the plan has memberships. OpenAI's are its gpt-* chat models, newest first.</summary>
+    public static IReadOnlyList<string> Offered(SubscriptionPlan plan, IReadOnlyList<string>? listed, string? tier = null)
     {
-        var presets = plan.Models.Select(m => m.Id).ToList();
+        var presets = plan.ModelsFor(tier).Select(m => m.Id).ToList();
         if (listed is not { Count: > 0 } || !plan.ListsModels) return presets;
         if (plan.Id == OpenAi)
         {

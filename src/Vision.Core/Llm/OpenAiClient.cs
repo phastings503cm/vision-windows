@@ -265,6 +265,11 @@ public sealed partial class OpenAiClient : IProviderClient
         new(@"exceeded model token limit: (\d+)", RegexOptions.IgnoreCase),
     ];
 
+    /// <summary>Kimi Code's 403 when a chat outgrows the window the membership gets, which it says in K: "Your current plan
+    /// supports only k3.1-pro up to 256K context. 1M context is available on higher-tier Kimi Code plans."</summary>
+    [GeneratedRegex(@"supports only (?:\S+ up to )?([0-9]{2,4})K context", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MembershipLimit();
+
     /// <summary>The real context limit from an overflow error body, e.g. SGLang's "This model's
     /// maximum context length is 262144 tokens; however, you requested 270000 tokens". Null when the
     /// body carries no limit.</summary>
@@ -275,7 +280,7 @@ public sealed partial class OpenAiClient : IProviderClient
             var m = regex.Match(body);
             if (m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0) return n;
         }
-        return null;
+        return MembershipLimit().Match(body) is { Success: true } said ? int.Parse(said.Groups[1].Value) * 1024 : null;
     }
 
     /// <summary>A context-window figure from the assorted field names servers use.</summary>
