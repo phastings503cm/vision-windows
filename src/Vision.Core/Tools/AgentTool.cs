@@ -514,16 +514,29 @@ public sealed class AgentTool : IToolExecutor
         "Look at the current state of the workspace first and do not repeat steps that are already done.]\n\n";
 
     /// <summary>A tool as the subagent's registry holds it: it notes which files the call was refused because another agent had
-    /// them (the files it changed come with the engine's events).</summary>
+    /// them (the files it changed come with the engine's events), and what a program it started evidently changes.</summary>
     private sealed class TracingTool(IToolExecutor inner, SubagentTrace trace) : IToolExecutor
     {
         public string Name => inner.Name;
         public ToolSpec Spec => inner.Spec;
 
+        /// <summary>The tools of <paramref name="registry"/> traced. A browser tool is kept as it is: the engine gives its calls a
+        /// longer time limit by its type, and it changes no file another agent could have.</summary>
+        public static ToolRegistry Wrapping(ToolRegistry registry, SubagentTrace trace) =>
+            new(registry.Tools.Select(tool => tool is BrowserTool ? tool : new TracingTool(tool, trace)));
+
         public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
         {
             var result = await inner.ExecuteAsync(arguments, context, cancellationToken).ConfigureAwait(false);
             trace.NoteRefused(result.Refused);
+            // A started program keeps files from the other agents as a command does (it asks the same way), so what its command
+            // evidently changes is reported too. (The engine works that out for shell commands and patches.)
+            if (inner.Name == ProcessStartTool.ToolName && !result.Output.StartsWith("Error:", StringComparison.Ordinal)
+                && JsonArgs.String(arguments, "command") is { Length: > 0 } command)
+            {
+                var cwd = context.Policy.Resolve(JsonArgs.String(arguments, "cwd") is { Length: > 0 } raw ? raw : ".").Path;
+                trace.Note(Changes(ShellEdits.For(command, cwd, context.Shell.Kind), context));
+            }
             return result;
         }
     }
@@ -561,7 +574,7 @@ public sealed class AgentTool : IToolExecutor
             QueueAddTool.ToolName, GoalCompleteTool.ToolName, GoalBlockedTool.ToolName);
         if (definition.Tools is { Count: > 0 } allowed) registry = registry.Only(allowed);
         if (definition.DisallowedTools is { Count: > 0 } denied) registry = registry.Removing([.. denied]);
-        registry = new ToolRegistry(registry.Tools.Select(tool => (IToolExecutor)new TracingTool(tool, trace)));
+        registry = TracingTool.Wrapping(registry, trace);
 
         var window = target.ContextWindow ?? context.ContextWindow;
         var settings = Settings(target, context);

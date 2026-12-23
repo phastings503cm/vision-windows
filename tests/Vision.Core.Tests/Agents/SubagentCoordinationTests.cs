@@ -310,6 +310,27 @@ public sealed class SubagentCoordinationTests : IDisposable
         await run.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    /// <summary>A program a subagent starts keeps files from the others as a command does, so what its command changes is in the
+    /// report too.</summary>
+    [Fact]
+    public async Task WhatAProgramItStartedChangesIsInTheReport()
+    {
+        var start = new ToolCall("p", ProcessStartTool.ToolName, Args.Json(new { command = "echo hi > page.html" }));
+        var client = new TaskClient(new() { ["ONE"] = [new([start]), new(Text: "started it")] });
+        var result = await Run(new AgentTool(), """{"description":"one","prompt":"ONE"}""", Context(client, new WorkspaceClaims(), tools: [new StartedTool()]));
+        Assert.EndsWith("Files changed: page.html", result.Output);
+    }
+
+    /// <summary>process_start that starts nothing.</summary>
+    private sealed class StartedTool : IToolExecutor
+    {
+        public string Name => ProcessStartTool.ToolName;
+        public ToolSpec Spec => new(Name, "Start a program", """{"type":"object","properties":{"command":{"type":"string"}}}""");
+
+        public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken) =>
+            Task.FromResult(new ToolResult("Started p-1."));
+    }
+
     // MARK: However it ends
 
     [Fact]
