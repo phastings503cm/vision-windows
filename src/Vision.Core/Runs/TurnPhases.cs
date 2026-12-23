@@ -216,6 +216,9 @@ public sealed class TurnPhaseState
     public int? LoopbackCap { get; set; }
     public List<Evidence> Evidence { get; set; } = [];
     public string? LastValidationFailure { get; set; }
+    /// <summary>How many steps of its plan the turn left open, when it did (Vision for macOS 0.26): the results say so instead of a
+    /// plain "completed".</summary>
+    public int? StepsOpen { get; set; }
     /// <summary>When results began — or when the turn ended early (see <see cref="EndedReason"/>).</summary>
     public DateTimeOffset? FinishedAt { get; set; }
     /// <summary>The turn ended before results: stopped, failed, or the goal needs the person. The card stops animating and
@@ -231,6 +234,7 @@ public sealed class TurnPhaseState
         EtaSeconds = EtaSeconds, EtaBasis = EtaBasis, StartedAt = StartedAt, ExecutionStartedAt = ExecutionStartedAt,
         Steps = [.. Steps], FilesChanged = FilesChanged, Loopbacks = Loopbacks, LoopbackCap = LoopbackCap,
         Evidence = [.. Evidence], LastValidationFailure = LastValidationFailure, FinishedAt = FinishedAt, EndedReason = EndedReason,
+        StepsOpen = StepsOpen,
     };
 
     /// <summary>The turn is over, one way or the other.</summary>
@@ -309,6 +313,7 @@ public sealed class TurnPhaseState
     /// still found something, or why it ended early — the card's headline, the same words on every harness.</summary>
     public string Headline => EndedReason is { } ended ? ended
         : Phase != TurnPhase.Results ? Phase.Label()
+        : StepsOpen is { } open ? $"Ended with {open} step{(open == 1 ? "" : "s")} open"
         : LastValidationFailure is not null ? "Finished with issues"
         : Evidence.Count > 0 ? "Completed with results" : "Completed";
 }

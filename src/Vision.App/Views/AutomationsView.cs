@@ -406,8 +406,9 @@ public sealed class AutomationsView : UserControl
                 if (automation.SessionId is not { } id) return;
                 // A run that went to the Chat Archive comes back to the sidebar first.
                 if (Host.Session(id) is null && Host.Archive.Chats.Any(c => c.Id == id)) Host.RestoreArchived(id);
-                // Opened the way a click opens it, so its transcript loads.
-                if (Host.Session(id) is not null) _model.Select(id);
+                // Opened the way a click opens it, so its transcript loads, in the mode that lists it (the Automations screen
+                // would hide it).
+                if (Host.Session(id) is not null) _model.Reveal(id);
             }, tooltip: automation.SessionId is null ? "It hasn't run yet" : "The chat its last run worked in"));
             buttons.Children.Add(Ui.Button("Delete", () =>
             {

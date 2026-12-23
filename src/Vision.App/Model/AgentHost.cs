@@ -74,7 +74,11 @@ public sealed partial class AgentHost : ObservableObject
     private sealed record EngineKey(string Profile, int Window, ThinkingLevel? Thinking, PermissionPreset Preset,
                                     int Skills, bool ComputerTools, bool Vision, string Shell, long Vault,
                                     bool GoalMode, int Memory, string Agents, string Routing, bool Unattended, bool AutoMerge,
-                                    string Integrations);
+                                    string Integrations, bool Periscope)
+    {
+        /// <summary>What the prompt's section on showing the work depends on (AgentHost.WorkPictures.cs); "" while there is none.</summary>
+        public string Showing { get; init; } = "";
+    }
 
     /// <summary>Everything about skills one turn needs: what exists, what's on, and the prompt text.</summary>
     private sealed record SkillState(IReadOnlyList<Skill> All, IReadOnlyList<Skill> Active, SkillPromptResult Result, int Signature);
@@ -163,8 +167,8 @@ public sealed partial class AgentHost : ObservableObject
         "tools, and reply in plain prose. Don't open with a plan, a step list or headings, and don't call\n" +
         "`todo_write` for them. Use `todo_write` only when the user asks for a plan, or the work is a long job of\n" +
         "many distinct steps that will take a while (a feature across many files, a migration, a long\n" +
-        "investigation), and then keep it short. When you do keep one, mark the step you are on in_progress and\n" +
-        "each one completed the moment it is done.\n\n" +
+        "investigation). Then keep it short, and keep it up to date as you work: a plan that stands still tells\n" +
+        "the user nothing.\n\n" +
         "Keep the user posted between tool calls with a short line of plain text now and then (\"Found it — the\n" +
         "cache key ignores the locale. Fixing that now.\"), not a report. Batch the calls you can: read the files\n" +
         "you need together instead of one at a time. Keep the final reply short: what changed, what you checked,\n" +
@@ -172,13 +176,8 @@ public sealed partial class AgentHost : ObservableObject
         "Keep going until the job is done. Don't stop to ask whether you should continue, or for permission to take\n" +
         "the obvious next step. Stop only when the work is finished, when you need something only the user can give,\n" +
         "or when a decision is genuinely theirs.\n\n" +
-        "Parallel and background work: for a well-scoped side task, launch a subagent with `agent` — pick an\n" +
-        "`agent_type` (explore: read-only research; plan; review; worker: makes changes). To fan several independent\n" +
-        "tasks out at once use `delegate`; with several model servers configured they run on different machines.\n" +
-        "With run_in_background: true a subagent works while you continue (several can run at once); you're told\n" +
-        "when each finishes, and agent_status / agent_stop manage them. Long-running programs (dev servers, game\n" +
-        "engines, REPLs) go in `process_start`. Follow-up work for later goes on this chat's task list with\n" +
-        "`queue_task`; the chat works through the list, task by task, unattended.\n\n" +
+        // What it says of subagents goes when no model allows them (AgentHost.Subagents.cs).
+        ParallelWork + "\n\n" +
         "Rules that matter:\n" +
         "- Never claim a command succeeded unless you ran it and saw the output.\n" +
         "- Prefer `edit` over `write_file` for changes to an existing file; rewriting a whole file loses work.\n" +
@@ -250,6 +249,8 @@ public sealed partial class AgentHost : ObservableObject
             : $"Permissions for this chat are now {preset.Label().ToLowerInvariant()} (was {was.Label().ToLowerInvariant()}).";
         vm.Note(text);
         Log.RecordItem(vm.Id, "notice", text);
+        // Full access never asks: a question the chat is already waiting on is answered yes (AgentHost.Permissions.cs).
+        if (preset == PermissionPreset.FullAccess) AnswerWaitingQuestionsYes(vm);
     }
 
     public void DeleteSession(string id)
@@ -388,8 +389,13 @@ public sealed partial class AgentHost : ObservableObject
     internal List<ChatEntryVM> ReplayEntries(IReadOnlyList<LogItemRow> rows, string chatId)
     {
         var vm = new SessionVM(chatId, "", null);
+        // Every change to the to-do list is a row of its own; the card is the last one's (AgentHost.Plan.cs).
+        // (Only the last one counts: a list cleared since shows none.)
+        var plan = rows.Select((r, i) => (r, i)).LastOrDefault(p => p.r.Kind == "todos", (null!, -1)).i;
+        var index = -1;
         foreach (var row in rows)
         {
+            index++;
             switch (row.Kind)
             {
                 // A question a status reply answered is part of the turn it was asked in, with no label.
@@ -412,6 +418,8 @@ public sealed partial class AgentHost : ObservableObject
                 case "tool":
                     vm.AddFinishedTool($"log-{row.Seq}", row.ToolName ?? "tool", row.ArgSummary ?? "", row.Text, row.Output, !row.IsError, row.At);
                     if (row.Edits is { Count: > 0 } edits && vm.Entries[^1] is ToolEntryVM card) card.Edits = edits;
+                    // A clip it made was kept, and still plays (SessionVM.Clips.cs).
+                    if (vm.Entries[^1] is ToolEntryVM recorded) recorded.AttachKeptClip();
                     break;
                 case "compaction":
                     vm.Entries.Add(new CompactionEntryVM(int.TryParse(row.ArgSummary, out var removed) ? removed : 0, row.Text ?? "", row.At));
@@ -419,6 +427,16 @@ public sealed partial class AgentHost : ObservableObject
                 case "checkpoint" when row.ArgSummary is { Length: > 0 } turnId:
                     // "Files changed (N)": the checkpoint is read from disk (null when it was pruned).
                     vm.Entries.Add(new CheckpointEntryVM(turnId, row.Text ?? "Files changed", row.At) { Turn = Checkpoints.Load(vm.Id, turnId) });
+                    break;
+                case "shots" when WorkShots.FromStored(row.Text, row.Output, row.ArgSummary) is { } shots:
+                    // The pictures of a finished goal, kept in the chat's folder (AgentHost.GoalScreenshot.cs).
+                    vm.Entries.Add(new ShotsEntryVM(shots, ShotResolver(chatId), row.At));
+                    break;
+                case "todos" when index == plan && WorkPlan.Read(row.Output) is { Count: > 0 } items:
+                    vm.Entries.Add(new TodosEntryVM(items, row.At));
+                    break;
+                case "ticks" when PlanTicks.FromStored(row.Output) is { } ticks:
+                    vm.Entries.Add(new TicksEntryVM(ticks, row.At));
                     break;
             }
         }
@@ -455,6 +473,10 @@ public sealed partial class AgentHost : ObservableObject
                     break;
                 case ToolEntryVM tool:
                     pendingTools.Add($"- {tool.Name}({tool.Preview}) → {tool.Summary ?? (tool.IsOk == false ? "failed" : "ok")}");
+                    break;
+                case TodosEntryVM list when PlanForReplay(list) is { } plan:
+                    // The plan is ticked by its numbers, so a model that goes on with it needs to see them.
+                    pendingTools.Add(plan);
                     break;
                 case CompactionEntryVM note:
                     // A compacted transcript starts from its summary: everything above the divider
@@ -498,7 +520,11 @@ public sealed partial class AgentHost : ObservableObject
         // Staying on task is said plainly (a smaller model drops it otherwise), and how to look at a screen when the
         // computer tools are on.
         var prompt = basePrompt + "\n\n" + (context?.PromptSupplement(environment, includeSkills: false, includeWorkingRules: true) ?? environment);
+        // Keeping a plan up to date (Vision for macOS 0.26): plan mode ends on its plan, so it has none to keep.
+        if (vm.Preset != PermissionPreset.Plan) prompt += "\n\n" + WorkingRules.Plan;
         if (Config.ComputerToolsEnabled) prompt += "\n\n" + WorkingRules.Screen;
+        // Showing the work as it goes, with what the chat may use without a question (AgentHost.WorkPictures.cs).
+        prompt += ShowingSection(vm, profile).Section;
         // The user's own browser, when its tools are on: how to drive it (AgentHost.Browser.cs).
         prompt += BrowserPromptSection();
         // Skills: always-on rules, the ones the user selected for this chat, and a catalog the
@@ -523,6 +549,8 @@ public sealed partial class AgentHost : ObservableObject
         if (sensitive) prompt += "\n\n" + SensitivePrompt;
         // Agent mode: the habits that make this a personal agent rather than a one-off session.
         if (vm.IsAgent) prompt += "\n\n" + Vision.Core.AgentModePrompt.Section;
+        // No model allows subagents here: the chat isn't offered their tools and isn't told about them (AgentHost.Subagents.cs).
+        (prompt, var takesSubagents) = SubagentPrompt(prompt, pool, sessionId);
         _systemPrompts[sessionId] = prompt;
 
         // Background processes: the model's own long-running programs (game engines, dev servers,
@@ -540,7 +568,7 @@ public sealed partial class AgentHost : ObservableObject
         extra.Add(new VaultSearchTool(Vault));
         // Long attachments are read in parts; any attachment again after a restart.
         extra.Add(new ReadAttachmentTool(AttachmentStoreFor(sessionId)));
-        extra.AddRange(ToolRegistry.BackgroundAgentTools());
+        if (takesSubagents) extra.AddRange(ToolRegistry.BackgroundAgentTools());
         if (Config.MemoryEnabled)
         {
             // Plan only mode changes nothing — including what is remembered — so there the agent can only look things up.
@@ -572,6 +600,9 @@ public sealed partial class AgentHost : ObservableObject
             if (AgentSavesSkills(vm))
                 extra.Add(new CreateSkillTool(SkillLocations, saved => NoteSkillSaved(vm)));
         }
+        // Knowledge packs: the model reads them, adds to them (proposing unless the user confirmed), and — when Periscope is
+        // running — tests and compiles them into the user's private models (AgentHost.Knowledge.cs).
+        extra.AddRange(KnowledgeToolsFor(vm, sessionId, profile.Model));
         // The harness's own tools: the vault's CRUD, the chat histories, what the harness holds, and bringing memory in
         // from another install (Vision for macOS's self-tools). Looking things up is always allowed; changing the vault
         // or this PC's memory is not something Plan only mode does.
@@ -589,8 +620,10 @@ public sealed partial class AgentHost : ObservableObject
         // The person's MCP servers' tools (built-ins and the tools above keep their names).
         extra.AddRange(Mcp.ToolsFor(vm.WorkspacePath, builtins.Names.Concat(extra.Select(t => t.Name)).ToList()));
         var registry = builtins.Adding(extra);
+        if (!takesSubagents) registry = registry.Removing(SubagentTools);
 
         if (!_grants.TryGetValue(sessionId, out var grants)) _grants[sessionId] = grants = new ComputerGrants();
+        var limits = StepLimitsFor(vm);
         var engine = new Engine(client, registry, prompt,
             new EngineConfig(profile.Model)
             {
@@ -601,11 +634,12 @@ public sealed partial class AgentHost : ObservableObject
                 // A Sensitive chat sends no pictures to a model that only gets it masked (the shield can't check them).
                 VisionEnabled = VisionOn(profile) && !WithholdsPictures(vm, profile),
                 Shell = shell,
-                Retry = RetryPolicy,
-                // The step limit is a checkpoint, not a stop: nobody has to type "continue". Twelve of them (360 steps in one
-                // turn) is the backstop for a run that explores for ever with ever-different calls.
-                ContinueAfterLimit = true,
-                MaxCheckpoints = 12,
+                Retry = UsageAwareRetry, // "Wait out usage limits" applied (AgentHost.UsageLimits.cs)
+                // No step cap unless the user set one (Settings › General, AgentHost.TurnCap.cs): without one the step limit is a
+                // checkpoint, not a stop, and nobody has to type "continue". A goal works in rounds of 100 steps.
+                MaxIterations = limits.MaxIterations,
+                ContinueAfterLimit = limits.ContinueAfterLimit,
+                MaxCheckpoints = limits.MaxCheckpoints,
                 // The model's own per-request picture ceiling; older pictures roll off (kept on disk).
                 MaxPictures = Config.PicturesPerRequest,
                 // The folder is the app's own scratch area (a chat without a project, or Agent mode's folder), not a project.
@@ -638,6 +672,11 @@ public sealed partial class AgentHost : ObservableObject
             Checkpoints = CheckpointSlotFor(sessionId),
             Sensitive = sensitive,
             PrivateSubagentsOnly = PrivateSubagentsOnly(vm),
+            // Which files agents are changing, in every chat; what this chat's agent has looked at.
+            Claims = Claims,
+            Seen = SeenFor(sessionId),
+            // Where record_video keeps the clips it makes in this chat (WorkFiles: the chat's takes).
+            Clips = WorkFiles.TakesOf(sessionId),
         };
         _engines[sessionId] = engine;
         return engine;
@@ -693,6 +732,9 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return false;
         if (cancel.IsCancellationRequested) return false;
+        // Full access never asks (AgentHost.Permissions.cs) — read live, so a chat switched to full access mid-turn stops asking
+        // at its next question rather than its next turn (the engine it runs on was built under the old preset).
+        if (NeverAsks(vm)) return true;
         // What the run streamed before it asked shows before the question does.
         DeliverRunEvents(sessionId);
         // Tool-call ids repeat ("call-0" every turn, in every chat): key the question by a token of its
@@ -781,12 +823,16 @@ public sealed partial class AgentHost : ObservableObject
     private Task? Dispatch(SessionVM vm, string text, IReadOnlyList<MessageAttachment> attachments)
     {
         var sessionId = vm.Id;
+        // The screenshot's own prompt sent again (Try Again after an error, or recalled): take it, rather than send the bare words.
+        if (attachments.Count == 0 && text == GoalScreenshot.Prompt && vm.ScreenshotOffer is not null) return TakeGoalScreenshot(vm);
         if (attachments.Count == 0 && SlashCommand.Parse(text) is { } command)
         {
             // A command may read the chat's timeline (/goal-resume, a bare /goal): one that was let go comes back first.
             Hydrate(vm);
             return RunCommand(command, vm);
         }
+        // What the person writes after an answer tells Periscope how they took it (AgentHost.Periscope.cs).
+        PeriscopeHeard(text, vm);
         // "/deploy staging": a skill or command invoked by name.
         if (attachments.Count == 0 && MatchSkillCommand(text, vm) is var (skill, args) && InvocationText(skill, args) is { } expanded)
         {
@@ -970,6 +1016,18 @@ public sealed partial class AgentHost : ObservableObject
                 MemoryCommand(memory.Query, vm);
                 break;
 
+            case SlashCommand.Periscope periscope:
+                work = PeriscopeCommand(periscope.Argument, vm);
+                break;
+
+            case SlashCommand.Teach teach:
+                work = TeachCommand(teach.Argument, vm);
+                break;
+
+            case SlashCommand.Packs packs:
+                work = PacksCommand(packs.Argument, vm);
+                break;
+
             case SlashCommand.Agents:
                 AgentsCommand(vm);
                 break;
@@ -989,6 +1047,10 @@ public sealed partial class AgentHost : ObservableObject
 
             case SlashCommand.Sensitive sensitive:
                 SensitiveCommand(sensitive.Argument, vm);
+                break;
+
+            case SlashCommand.Awake awake:
+                AwakeCommand(awake.Argument, vm); // Keep computer awake (AgentHost.KeepAwake.cs)
                 break;
 
             case SlashCommand.GitSync gitSync:
@@ -1180,6 +1242,15 @@ public sealed partial class AgentHost : ObservableObject
         var sessionId = vm.Id;
         // The run's token: whatever ends it checks this first (Force Stop may have let it go by then).
         var generation = BeginRun(vm);
+        // Somebody asked for this one (not the chat carrying on by itself): an earlier goal's offer has passed.
+        if (!automatic) NoteAskedRun(vm, generation);
+        var turnBegan = DateTimeOffset.UtcNow;
+        // What the turn has to do with the plan the last turn worked on. Anything else the user asks is new work, and a list left over
+        // from before is none of its business, unless the agent takes it up again (AgentHost.Plan.cs).
+        var takesPicture = _shotRuns.ContainsKey(sessionId);
+        var planWasCurrent = vm.PlanIsCurrent;
+        var planPart = PlanPartFor(vm, text, goal is not null, resumingGoal, automatic);
+        vm.BeginPlan(planPart);
         // A new prompt begins a new turn: fresh phases. A resumed goal continues the same turn when it is still on screen.
         // Either way the prompt gets its row in the Prompts timeline.
         if (!automatic && (!resumingGoal || vm.TurnPhase is not { IsOver: false })) PhasesBegin(vm, modelText ?? goal ?? text);
@@ -1195,6 +1266,8 @@ public sealed partial class AgentHost : ObservableObject
         var naming = NamingTurnStarted(vm);
         // A goal that completed, or a turn that ended by itself (not at the step limit, not stalled): Auto-merge may merge it.
         var finished = false;
+        // What stopped a plain turn before its work was done (AgentHost.TurnCap.cs); null when it finished.
+        string? cutShort = null;
         try
         {
             if (goal is not null)
@@ -1207,11 +1280,26 @@ public sealed partial class AgentHost : ObservableObject
                     reason = blocked.Reason;
                 }
             }
-            else finished = await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null) is { HitIterationLimit: false, Stalled: false };
+            else
+            {
+                cutShort = CutShort(await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null,
+                                                    planPart: planPart, automatic: automatic));
+                finished = cutShort is null;
+                // A turn that changed something to see, and showed no picture of it, offers one (a goal does this where it finishes, and
+                // the run that takes the picture has its own end: AgentHost.GoalScreenshot.cs).
+                if (cutShort is null && !automatic && !takesPicture && !ct.IsCancellationRequested)
+                    OfferGoalScreenshot(vm, text, vm.WorkBegan ?? turnBegan, generation, isGoal: false);
+                // How to go on is the user's to say: background agents finishing don't start the chat again. (Stopped after its closing
+                // reply, while it only settled its plan or took a picture: the turn is as finished as it was, but Stop still means that
+                // nothing more happens by itself.)
+                if (cutShort is not null || ct.IsCancellationRequested) PauseForTheUser(sessionId);
+            }
             // The engine run ended: validate what happened (a goal validated itself before it was accepted).
             if (!automatic)
             {
                 if (outcome == PromptOutcome.NeedsYou) PhasesAbandon(vm, "Paused — the agent needs you: " + reason, completed: false);
+                // Mid-work, whatever it said last: the card says why it ended instead of calling it validated.
+                else if (cutShort is not null) PhasesAbandon(vm, cutShort, completed: false);
                 else PhasesValidate(vm);
                 if (outcome != PromptOutcome.NeedsYou && vm.TurnPhase is { Phase: TurnPhase.Results, LastValidationFailure: { } failure })
                 {
@@ -1221,8 +1309,12 @@ public sealed partial class AgentHost : ObservableObject
             }
             // The chat's name may want to follow what the turn did (AgentHost.ChatNaming.cs).
             ChatTurnFinished(vm, naming, goal, goalCompleted: goal is not null && outcome != PromptOutcome.NeedsYou);
+            // A goal that ended complete accepts its last answer for Periscope (AgentHost.Periscope.cs).
+            if (goal is not null && finished) PeriscopeGoalCompleted(vm);
             // A worktree chat with Auto-merge on merges what the turn committed (AgentHost.AutoMerge.cs).
-            if (FinishedForAutoMerge(finished, goal, outcome)) AutoMergeAfterTurn(vm);
+            // (Not after a Stop, also when only the picture was missing; and taking that picture later doesn't make up for a Stop, nor
+            // for a check that failed.)
+            if (FinishedForAutoMerge(finished, goal, outcome) && !takesPicture && !ct.IsCancellationRequested) AutoMergeAfterTurn(vm);
         }
         catch (Exception) when (!IsCurrentRun(vm, generation))
         {
@@ -1266,6 +1358,7 @@ public sealed partial class AgentHost : ObservableObject
             // A run Force Stop (or deleting the chat) let go of leaves the chat alone: it was reset then, and may be working again.
             if (IsCurrentRun(vm, generation))
             {
+                SettlePlan(vm, turnBegan, finished && outcome == PromptOutcome.Completed && !ct.IsCancellationRequested, takesPicture, planWasCurrent);
                 EndRun(vm);
                 Log.Touch(sessionId);
                 vm.UpdatedAt = DateTimeOffset.Now;
@@ -1276,6 +1369,8 @@ public sealed partial class AgentHost : ObservableObject
                 AfterWork(vm, outcome);
                 // What was sent into the turn and never read: sent next after a turn that ended by itself, else back in the box.
                 SettleLeftoverSteering(vm, outcome);
+                // The chat carrying on with what its background agents found may have made what a finished goal has to show.
+                if (automatic && outcome == PromptOutcome.Completed) ReconsiderGoalScreenshot(vm, turnBegan);
             }
         }
     }
@@ -1297,9 +1392,13 @@ public sealed partial class AgentHost : ObservableObject
     /// goal); null for automatic messages, which never trigger a lookup.</param>
     /// <param name="generation">The token of the run this turn belongs to (<see cref="BeginRun"/>), handed down rather than read here:
     /// once Force Stop has let that run go, what the turn brings back (its engine, its transcript, its events) is dropped.</param>
+    /// <param name="circles">What an earlier part of the same work had already repeated (a goal's last round).</param>
+    /// <param name="planPart">What the turn has to do with the chat's plan (AgentHost.Plan.cs); null: as it stands.</param>
+    /// <param name="automatic">The chat carries on by itself (its background agents finished): what came before is still to show.</param>
     private async Task<RunResult> TurnAsync(SessionVM vm, int generation, string modelText, string displayText,
                                             IReadOnlyList<MessageAttachment> attachments, CancellationToken ct,
-                                            string? recallQuery = null)
+                                            string? recallQuery = null, CircleWatch? circles = null,
+                                            SessionVM.PlanPart? planPart = null, bool automatic = false)
     {
         var sessionId = vm.Id;
         // Let go of before it got here: its prompt doesn't go in the chat at all. (Everything from the run's start to the user's
@@ -1313,6 +1412,8 @@ public sealed partial class AgentHost : ObservableObject
             if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         }
         Hydrate(vm);
+        // (Again: a timeline just read brought the plan back with it.)
+        if (planPart is { } part) vm.BeginPlan(part);
         // Prime the model transcript from the timeline when it's missing (a chat from an earlier launch),
         // before this turn's entry is added so its text isn't sent twice.
         if (!_transcripts.ContainsKey(sessionId)) _transcripts[sessionId] = ReplayMessages(vm.Entries);
@@ -1350,6 +1451,8 @@ public sealed partial class AgentHost : ObservableObject
             MarkUndelivered(vm, userEntryId);
             throw new SensitivityRefusalException(refusal);
         }
+        // The confirmed facts from the user's knowledge packs that match the message ride in front of it (AgentHost.Knowledge.cs).
+        if (recallQuery is not null) modelText = await KnowledgeContextAsync(recallQuery) + modelText;
         // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
         // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
         await GitSyncBeforeTurnAsync(vm, displayText, ct);
@@ -1375,7 +1478,7 @@ public sealed partial class AgentHost : ObservableObject
         var key = new EngineKey(ProfileKey(profile), window, thinking, vm.Preset, skillState.Signature,
                                 Config.ComputerToolsEnabled, VisionOn(profile) && !WithholdsPictures(vm, profile), shell.Executable, Vault.Revision,
                                 vm.Goal is not null, MemorySignature(vm), AgentsStampFor(vm), RoutingStamp(profile, subagentPool, vm.PinnedRoute is not null, vm), IsUnattended(sessionId),
-                                AutoMergeOn(vm), IntegrationsStamp());
+                                AutoMergeOn(vm), IntegrationsStamp(), PeriscopeRunning()) { Showing = ShowingSection(vm, profile).Stamp };
         if (_engineKeys.TryGetValue(sessionId, out var previous))
         {
             // The chat was moved to another model (its model menu): say which one answers from here on.
@@ -1385,7 +1488,7 @@ public sealed partial class AgentHost : ObservableObject
                 vm.Note($"The server is now serving `{profile.Model}` (was `{ModelOf(previous.Profile)}`) — switched to it, {Fmt.N(window)}-token window.");
         }
         LookForBrowser();
-        if (!_engines.TryGetValue(sessionId, out var engine) || _engineKeys.GetValueOrDefault(sessionId) != key)
+        if (!_engines.TryGetValue(sessionId, out var engine) || _engineKeys.GetValueOrDefault(sessionId) != key || StepLimitsChanged(vm, engine))
         {
             engine = BuildEngine(vm, MakeChatClient(profile, sessionId), window, thinking, skillState, subagentPool);
             _engineKeys[sessionId] = key;
@@ -1404,6 +1507,16 @@ public sealed partial class AgentHost : ObservableObject
         // deliveries a second, not one per token — AgentHost.Streaming.cs).
         var (sink, deliverEvents) = RunEventSink(sessionId, generation);
         var progress = new RunProgress();
+        // How the work looks when this is done (AgentHost.WorkPictures.cs). From here on, so that what the sync above brought in isn't
+        // taken for the agent's. (A chat that carries on by itself has what came before to show as well: its background agents did their
+        // work then, and nobody has seen it. Not when the user has said Not Now to that.)
+        var unseen = automatic ? vm.ScreenshotOffer?.Goal ?? (_plainGoals.TryGetValue(sessionId, out var plain) ? plain.Goal : null) : null;
+        var workBefore = unseen is null ? null : vm.WorkBegan;
+        vm.WorkBegan = workBefore ?? DateTimeOffset.UtcNow;
+        var watch = WatchWork(vm, generation, vm.Goal?.Text ?? unseen ?? displayText, workBefore);
+        ShowWorkCheck? toShow = watch is null ? null : () => _dispatcher.InvokeAsync(() => WorkOwedAsync(vm, watch, generation)).Task.Unwrap();
+        // The plan as it stands, and whose it is: the engine ticks, reminds and asks with it (PlanKeeper, ClosingAsk).
+        var runPlan = new RunPlan(vm.Todos, vm.PlanIsCurrent, vm.PlanMayBeMeant && !_shotRuns.ContainsKey(sessionId));
         RunResult result;
         try
         {
@@ -1413,17 +1526,19 @@ public sealed partial class AgentHost : ObservableObject
                 ChatProcesses.Current = sessionId;
                 // And what the engine reports on its own thread is known to come from this run.
                 FlowRunToken.Value = generation;
-                return engine.RunAsync(input, modelText, attachments, sink, ct, progress);
+                return engine.RunAsync(input, modelText, attachments, sink, ct, progress, circles, runPlan, toShow);
             }, CancellationToken.None);
         }
         catch (Exception) when (!IsCurrentRun(vm, generation))
         {
             // Let go of meanwhile: the chat's transcript is rebuilt from what it shows, not from this run.
+            StopWatching(vm, watch);
             EndRunEvents(sessionId, deliverEvents);
             throw new OperationCanceledException();
         }
         catch (Exception)
         {
+            StopWatching(vm, watch);
             // What the run streamed before it failed is on screen before the failure is.
             EndRunEvents(sessionId, deliverEvents);
             // Keep what the run already did — tool calls that ran and their results — so the model's
@@ -1442,9 +1557,14 @@ public sealed partial class AgentHost : ObservableObject
         // What the run said last is on screen before the turn is wrapped up.
         EndRunEvents(sessionId, deliverEvents);
         // Let go of while it ran (Force Stop): its engine and transcript don't go back into the chat.
-        if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
+        if (!IsCurrentRun(vm, generation))
+        {
+            StopWatching(vm, watch);
+            throw new OperationCanceledException();
+        }
         vm.Retry = null;
         _transcripts[sessionId] = result.Messages.ToList();
+        PeriscopeRecord(vm, profile, result);
         vm.LastUsage = result.Usage;
         ApplyGenerationStats(vm, sessionId, result);
         if (result.Usage is { } used)
@@ -1462,13 +1582,21 @@ public sealed partial class AgentHost : ObservableObject
             vm.Note("⚠️ " + result.LastReplyText, MessageRole.Error);
             Log.RecordItem(sessionId, "error", result.LastReplyText, isError: true);
         }
-        // The only limit left: hundreds of steps in one turn, none of them the same. (A /goal simply goes on in its next round.)
-        if (result.HitIterationLimit && vm.Goal is null)
+        // Paused at the turn cap, or stopped short of what it was doing: the chat says so instead of looking finished. (A /goal
+        // simply goes on in its next round.)
+        NoteStoppedEarly(vm, result, engine.Config);
+        // The run ended by itself: what it captured of the work as it is now goes on a card (AgentHost.WorkPictures.cs).
+        if (watch is not null)
         {
-            var steps = engine.Config.MaxIterations * Math.Max(1, engine.Config.MaxCheckpoints);
-            var text = $"⏸ Stopped after {steps} steps in one turn without finishing — a safety limit, so a run can't spend for ever. Send a message (“keep going” will do) to carry on.";
-            vm.Note(text);
-            Log.RecordItem(sessionId, "notice", text);
+            try
+            {
+                if (!ct.IsCancellationRequested) await ShowWorkAsync(vm, watch);
+            }
+            finally
+            {
+                StopWatching(vm, watch);
+            }
+            if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         }
         return result;
     }
@@ -1586,7 +1714,7 @@ public sealed partial class AgentHost : ObservableObject
                     $"chat {sessionId}: model call retrying (attempt {retrying.Attempt}, in {(long)Math.Ceiling(retrying.Delay.TotalSeconds)}s): {retrying.Reason}");
                 if (retrying.Attempt == 1)
                 {
-                    var text = $"⚠️ The model didn't answer ({retrying.Reason}). Retrying automatically until it's available — press Stop to give up.";
+                    var text = RetryNotice(retrying.Reason); // "⏸ Paused: …" for a used-up usage window (AgentHost.UsageLimits.cs)
                     vm.Note(text);
                     Log.RecordItem(sessionId, "notice", text);
                     if (_queueSessions.TryGetValue(sessionId, out var taskId))
@@ -1666,9 +1794,17 @@ public sealed partial class AgentHost : ObservableObject
             case ToolThumbnails thumbnails:
                 // Decoded off the UI thread on their way here (AgentHost.ToolThumbnails.cs).
                 vm.AttachImages(thumbnails.Id, thumbnails.Images);
+                // A picture of the work is made from what was captured, not from the card's small copy.
+                CollectShots(vm, thumbnails.Id, thumbnails.Images.Select(i => i.Original), thumbnails.Pages);
+                break;
+
+            case EngineEvent.ToolClips clips:
+                // A video record_video made: on its card, and maybe the picture of the work (AgentHost.WorkPictures.cs).
+                ClipsArrived(vm, clips);
                 break;
 
             case EngineEvent.ToolImages images:
+                CollectShots(vm, images.Id, images.Images.Select(i => (byte[]?)i.Data), images.Images.Select(i => i.Page).ToList());
                 vm.AttachImages(images.Id, images.Images
                     .Select(i => (Thumbnail: ImageTools.Thumbnail(i.Data), Original: i.Data))
                     .Where(i => i.Thumbnail is not null)
@@ -1693,7 +1829,7 @@ public sealed partial class AgentHost : ObservableObject
                 break;
 
             case EngineEvent.Todos todos:
-                vm.SetTodos(todos.Items);
+                PlanArrived(vm, todos.Items);
                 TodosArrived(vm, todos.Items);
                 // The todo list is the plan: it settles (or refines) the estimate.
                 PhasesTodos(vm);
@@ -1861,8 +1997,9 @@ public sealed partial class AgentHost : ObservableObject
         var word = trimmed[1..headLength];
         if (word.Length == 0 || word.Contains('/') || word.Contains('\\')) return null;
         var args = trimmed[headLength..].Trim();
-        var key = SkillNaming.Slug(word);
         var live = SkillPrompt.Active(Skills(vm), Selection(vm.Id));
+        // "/workshop" runs model-workshop, unless a skill of the user's own is called workshop.
+        var key = BuiltinSkills.Resolve(SkillNaming.Slug(word), live.Where(s => s.UserInvocable).Select(s => s.Slug).ToHashSet(StringComparer.Ordinal));
         var skill = live.FirstOrDefault(s => s.UserInvocable && (s.Slug == key || string.Equals(s.Name, word, StringComparison.OrdinalIgnoreCase)));
         return skill is null ? null : (skill, args);
     }
@@ -2167,6 +2304,11 @@ public sealed partial class AgentHost : ObservableObject
                 CompactionEntryVM c => new LogItemRow(sessionId, seq, "compaction", c.Summary, "compaction", c.Removed.ToString(), null, false, entry.At),
                 // The turn's id rides in ArgSummary; the checkpoint itself is on disk.
                 CheckpointEntryVM k => new LogItemRow(sessionId, seq, "checkpoint", k.StoredTitle, "checkpoint", k.TurnId, null, false, entry.At),
+                // The goal rides in the text, the pictures (where they are kept) in the output.
+                ShotsEntryVM p => new LogItemRow(sessionId, seq, "shots", p.Goal, null, p.Shots.Subject, p.Shots.Stored, false, entry.At),
+                // The plan as it was left, and the steps ticked off (AgentHost.Plan.cs).
+                TodosEntryVM list => new LogItemRow(sessionId, seq, "todos", null, null, null, WorkPlan.Stored(list.Items), false, entry.At),
+                TicksEntryVM ticks => new LogItemRow(sessionId, seq, "ticks", "✓ " + ticks.Line, null, null, ticks.Ticks.Stored, false, entry.At),
                 _ => new LogItemRow(sessionId, seq, "todos", null, null, null, null, false, entry.At),
             };
             output.Add(row);

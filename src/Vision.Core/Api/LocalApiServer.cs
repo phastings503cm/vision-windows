@@ -7,19 +7,22 @@ namespace Vision.Core;
 
 // MARK: - The local API server
 //
-// Other programs on this PC may want the harness's default model — a script, an editor plugin, a scheduled job — without
-// each configuring its own provider. This server exposes a small, OpenAI-shaped endpoint on 127.0.0.1 that always routes
-// to whatever the harness currently has as its main model, live: change the model in the app and the next request follows.
+// Other programs on this PC may want the harness's models — a script, an editor plugin, a scheduled job, Periscope's teacher —
+// without each configuring its own provider. This server exposes a small, OpenAI-shaped endpoint on 127.0.0.1. A request with
+// no `model` (or one the server doesn't know) goes to whatever the harness currently has as its main model, live: change the
+// model in the app and the next request follows. A request whose `model` names any route set up in Vision — by route name,
+// model id or route id — goes to that route (LocalApiServer.Routes.cs), so a program can use a big hosted model as a teacher
+// while the app chats with a small private one.
 //
 //   GET  /health               → {"status":"ok","model":"…"}
-//   GET  /v1/models            → OpenAI-style list (one entry: the default)
-//   POST /v1/chat/completions  → OpenAI-style completion
+//   GET  /v1/models            → OpenAI-style list: the main model first, then every other route
+//   POST /v1/chat/completions  → OpenAI-style completion (text and image_url parts)
 //
 // The socket is bound to loopback only with TcpListener — nothing off this PC can even reach the port — and it needs no
 // authentication. The same endpoints, the same shapes and the same words as Vision for macOS (APIServer.swift).
 
-/// <summary>An OpenAI-compatible endpoint over the harness's default model.</summary>
-public sealed class LocalApiServer : IAsyncDisposable
+/// <summary>An OpenAI-compatible endpoint over the harness's models.</summary>
+public sealed partial class LocalApiServer : IAsyncDisposable
 {
     private readonly Lock _lock = new();
     private TcpListener? _listener;
@@ -270,9 +273,11 @@ public sealed class LocalApiServer : IAsyncDisposable
             ("GET", "/health") => Json("200 OK", new Dictionary<string, object?>
             {
                 ["status"] = "ok",
-                ["model"] = Client() is null ? null : Model(),
+                ["model"] = HealthModel(),
                 ["server"] = Product,
+                ["routes"] = RouteCount(),
             }),
+            ("GET", "/v1/models") when IsGateway => ModelsList(),
             ("GET", "/v1/models") => Client() is null
                 ? Error("503 Service Unavailable", "No model is configured.", "server_error")
                 : Json("200 OK", new Dictionary<string, object?>
@@ -294,9 +299,6 @@ public sealed class LocalApiServer : IAsyncDisposable
     /// buffered or as SSE.</summary>
     private async Task<byte[]> HandleCompletionAsync(HttpRequest request, CancellationToken token)
     {
-        var client = Client();
-        if (client is null) return Error("503 Service Unavailable", "No model is configured.", "server_error");
-        var model = Model();
         System.Text.Json.Nodes.JsonObject? body;
         try
         {
@@ -306,9 +308,13 @@ public sealed class LocalApiServer : IAsyncDisposable
         {
             body = null;
         }
+        // The route the request's `model` names, or the main model (LocalApiServer.Routes.cs).
+        var (client, model) = ClientFor(body?["model"] is System.Text.Json.Nodes.JsonValue named && named.TryGetValue<string>(out var name) ? name : null);
+        if (client is null) return Error("503 Service Unavailable", "No model is configured.", "server_error");
         if (body is null) return Error("400 Bad Request", "Body is not a chat completion request.");
 
         var messages = new List<LlmMessage>();
+        var imageCount = 0;
         if (body["messages"] is System.Text.Json.Nodes.JsonArray incoming)
         {
             foreach (var node in incoming.OfType<System.Text.Json.Nodes.JsonObject>())
@@ -319,7 +325,7 @@ public sealed class LocalApiServer : IAsyncDisposable
                 {
                     "assistant" => LlmMessage.Assistant(said),
                     "system" => LlmMessage.SystemText(said),
-                    _ => new LlmMessage(MessageRole.User, said),
+                    _ => LlmMessage.User(said, Images(node["content"], ref imageCount)),
                 });
             }
         }

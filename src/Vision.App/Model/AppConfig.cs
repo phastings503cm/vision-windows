@@ -669,6 +669,10 @@ public sealed partial class AppConfig : ObservableObject
         /// <summary>Settings › General › Windows › Keep running in the notification area (AppConfig.Tray.cs); only a "yes" is written.</summary>
         public bool? KeepRunningInTray { get; set; }
         public bool? TrayNoticeShown { get; set; }
+        /// <summary>Settings › General › Power (AppConfig.LongRuns.cs); absent while Keep computer awake is off.</summary>
+        public StoredPower? Power { get; set; }
+        /// <summary>Settings › General › Usage limits; only a "no" is written.</summary>
+        public bool? WaitOutUsageLimits { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Settings › General › Your browser; only a "no" is written (older builds ignore it).</summary>
         public bool? BrowserToolsEnabled { get; set; }
@@ -710,11 +714,19 @@ public sealed partial class AppConfig : ObservableObject
         public double? PlanPanelWidth { get; set; }
         public bool? PlanPanelAutoOpen { get; set; }
         public int? ValidationRetryCap { get; set; }
+        /// <summary>Settings › General › Cap how long a turn can run (AppConfig.GoalScreenshots.cs); absent while there is none.</summary>
+        public int? TurnStepCap { get; set; }
+        /// <summary>Settings › General › Offer a screenshot when a goal is done; only a "no" is written.</summary>
+        public bool? OffersGoalScreenshots { get; set; }
+        /// <summary>Settings › General › Show the work after each iteration (AppConfig.ShowWork.cs); absent while it is Automatically.</summary>
+        public string? WorkPictures { get; set; }
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
         public int? PicturesPerRequest { get; set; }
         /// <summary>Settings › General › Voice (AppConfig.Voice.cs); absent while every voice setting is at its default.</summary>
         public StoredVoice? Voice { get; set; }
+        /// <summary>Settings › General › Knowledge packs and Periscope (AppConfig.Knowledge.cs); absent while all are at their defaults.</summary>
+        public StoredKnowledge? Knowledge { get; set; }
         public bool? GitSyncEnabled { get; set; }
         public bool? ApiServerEnabled { get; set; }
         public bool? AgentSavesSkills { get; set; }
@@ -767,6 +779,8 @@ public sealed partial class AppConfig : ObservableObject
             LauncherHotkey = stored?.LauncherHotkey ?? false;
             KeepRunningInTray = stored?.KeepRunningInTray ?? false;
             TrayNoticeShown = stored?.TrayNoticeShown ?? false;
+            ReadPower(stored?.Power);
+            WaitOutUsageLimits = stored?.WaitOutUsageLimits ?? true;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             BrowserToolsEnabled = stored?.BrowserToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
@@ -801,10 +815,14 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelWidth = stored?.PlanPanelWidth ?? 340;
             PlanPanelAutoOpen = stored?.PlanPanelAutoOpen ?? true;
             ValidationRetryCap = stored?.ValidationRetryCap is > 0 and var cap ? cap : null;
+            TurnStepCap = ClampTurnStepCap(stored?.TurnStepCap);
+            OffersGoalScreenshots = stored?.OffersGoalScreenshots ?? true;
+            WorkPictures = StoredWorkPictures(stored?.WorkPictures, OffersGoalScreenshots);
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
             ReadVoice(stored?.Voice);
+            ReadKnowledge(stored?.Knowledge);
             GitSyncEnabled = stored?.GitSyncEnabled ?? true;
             ApiServerEnabled = stored?.ApiServerEnabled ?? false;
             ApiServerPort = Math.Clamp(stored?.ApiServerPort ?? 8337, 1, 65535);
@@ -966,6 +984,8 @@ public sealed partial class AppConfig : ObservableObject
             LauncherHotkey = LauncherHotkey ? true : null,
             KeepRunningInTray = KeepRunningInTray ? true : null,
             TrayNoticeShown = TrayNoticeShown ? true : null,
+            Power = WritePower(),
+            WaitOutUsageLimits = WaitOutUsageLimits ? null : false,
             ComputerToolsEnabled = ComputerToolsEnabled,
             BrowserToolsEnabled = BrowserToolsEnabled ? null : false,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.
@@ -1001,9 +1021,13 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelWidth = PlanPanelWidth,
             PlanPanelAutoOpen = PlanPanelAutoOpen,
             ValidationRetryCap = ValidationRetryCap,
+            TurnStepCap = TurnStepCap,
+            OffersGoalScreenshots = OffersGoalScreenshots ? null : false,
+            WorkPictures = WorkPicturesToStore,
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
             Voice = WriteVoice(),
+            Knowledge = WriteKnowledge(),
             GitSyncEnabled = GitSyncEnabled,
             ApiServerEnabled = ApiServerEnabled,
             ApiServerPort = ApiServerPort,

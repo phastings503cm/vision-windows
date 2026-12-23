@@ -17,13 +17,16 @@ public sealed class MachineRegistryTests
     {
         var names = MachineTools.All().Select(t => t.Name).ToList();
         Assert.Equal(
-            new HashSet<string> { "screenshot", "list_windows", "screen_watch", "ui_tree", "inspect_process", "mouse", "keyboard", "focus_app", "view_image" },
+            new HashSet<string> { "screenshot", "list_windows", "screen_watch", "ui_tree", "inspect_process", "mouse", "keyboard", "focus_app", "view_image",
+                                  "record_video" },
             names.ToHashSet());
         Assert.Equal(names.Count, names.Distinct().Count());
         // Every machine tool is classified, so the engine gates it.
         foreach (var name in names) Assert.True(ComputerAccessInfo.ForTool(name) is not null, $"{name} must map to observe/control");
         Assert.Equal(ComputerAccess.Control, ComputerAccessInfo.ForTool("keyboard"));
         Assert.Equal(ComputerAccess.Observe, ComputerAccessInfo.ForTool("view_image"));
+        // (Vision for macOS 0.26: a video is recorded with what looking at the screen allows; its actions are asked about per call.)
+        Assert.Equal(ComputerAccess.Observe, ComputerAccessInfo.ForTool("record_video"));
     }
 
     [Fact]

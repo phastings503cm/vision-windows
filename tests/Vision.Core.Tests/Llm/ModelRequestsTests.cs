@@ -276,7 +276,9 @@ public sealed class ModelRequestsTests : IDisposable
         // A used-up quota: a long fixed wait, or the server's if it names a longer one.
         const string quota = """{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}""";
         Assert.Equal(RequestRetry.QuotaWait, OpenAiClient.Throttle(429, Headers(), quota, now)?.RetryAfter);
-        Assert.Equal("the usage quota is used up for now (HTTP 429)", RequestRetry.Reason(OpenAiClient.Throttle(429, Headers(), quota, now)!));
+        // A used-up quota is a plan's usage limit, waited out (Vision for macOS 0.24): the chat says it is paused and why.
+        Assert.Equal("the plan's usage limit is used up (HTTP 429) — waiting for it to reset; the chat carries on by itself",
+            RequestRetry.Reason(OpenAiClient.Throttle(429, Headers(), quota, now)!));
         Assert.Equal("the server is limiting requests (HTTP 429)", RequestRetry.Reason(slow));
     }
 

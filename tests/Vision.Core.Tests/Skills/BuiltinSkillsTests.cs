@@ -19,7 +19,7 @@ public sealed class BuiltinSkillsTests : IDisposable
     [Fact]
     public void InstallWritesTheGodotSkillAndIsIdempotent()
     {
-        Assert.Equal(["godot-debugging"], BuiltinSkills.Install(Builtin));
+        Assert.Equal(["godot-debugging", "godot-4-gameplay", "game-feel", "model-workshop"], BuiltinSkills.Install(Builtin));
         // A second install finds identical copies and reports nothing changed.
         Assert.Empty(BuiltinSkills.Install(Builtin));
         Assert.Equal(BuiltinSkills.GodotDebugging.SkillMarkdown, Read("godot-debugging/SKILL.md"));
@@ -99,7 +99,9 @@ public sealed class BuiltinSkillsTests : IDisposable
                 Assert.DoesNotContain("/Applications", text);
                 Assert.DoesNotContain("~/Library", text);
                 Assert.DoesNotContain("macos-notes", text);
-                Assert.DoesNotContain("\t", text);
+                // GDScript is tab-indented (as Godot writes it), but a line never mixes tabs and spaces.
+                Assert.DoesNotContain("    \t", text);
+                Assert.DoesNotContain("\t    ", text);
             }
             Assert.StartsWith("---\nname: " + skill.Slug + "\n", skill.SkillMarkdown);
             Assert.Equal(skill.Slug, SkillNaming.Slug(skill.Slug));

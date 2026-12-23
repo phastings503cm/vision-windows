@@ -169,9 +169,11 @@ public sealed class FileToolsTests : IDisposable
         var result = await _tools.Run(new TodoWriteTool(),
             """{"todos":"[{\"content\":\"plan\",\"status\":\"done\"},{\"content\":\"\"},{\"content\":\"ship\",\"status\":\"in_progress\"}]"}""");
 
-        Assert.Equal("Task list updated:\n✓ plan\n◐ ship", result.Output);
+        // (Since 0.26 the list comes back numbered, with what comes next: WorkPlan.)
+        Assert.Equal("Task list updated: 1 of 2 done.\n1. ✓ plan\n2. ◐ ship\nNow step 2 of 2: ship. As soon as it is done and checked: {\"done\":[2]}.",
+                     result.Output);
         Assert.NotNull(result.Todos);
-        Assert.Equal([new TodoItem("1", "plan", TodoStatus.Completed), new TodoItem("3", "ship", TodoStatus.InProgress)], result.Todos);
+        Assert.Equal([new TodoItem("1", "plan", TodoStatus.Completed), new TodoItem("2", "ship", TodoStatus.InProgress)], result.Todos);
         Assert.Equal("Task list cleared.", await _tools.Output(new TodoWriteTool(), """{"todos":[]}"""));
     }
 

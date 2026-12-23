@@ -50,6 +50,8 @@ public static class Icons
     public const string Robot = "\uE99A";
     public const string Library = "\uE8F1";
     public const string Lightbulb = "\uEA80";
+    /// <summary>A sun (Brightness): Keep computer awake, in the top bar and Settings › General › Power.</summary>
+    public const string Awake = "\uE706";
     /// <summary>A painter's palette: Settings › Themes and the Color Theme picker.</summary>
     public const string Palette = "\uE790";
     public const string Cut = "\uE8C6";
@@ -70,6 +72,8 @@ public static class Icons
     public const string Volume = "\uE767";
     public const string Mouse = "\uE962";
     public const string Camera = "\uE722";
+    /// <summary>A video (record_video, a card of clips); <see cref="Play"/> is the mark on a still that says a click plays it.</summary>
+    public const string Video = "\uE714";
     public const string OpenInWindow = "\uE8A7";
     public const string Link = "\uE71B";
     public const string Pane = "\uE8A0";
@@ -116,6 +120,7 @@ public static class Icons
         "exit_plan_mode" => CheckList,
         "use_skill" or "propose_skill" => Education,
         "screenshot" or "screen_watch" => Camera,
+        "record_video" => Video,
         "keyboard" => Keyboard,
         "mouse" => Mouse,
         "view_image" => Picture,
@@ -149,6 +154,7 @@ public static class Icons
         "screenshot" => "Screenshot",
         "list_windows" => "Windows",
         "screen_watch" => "Watch screen",
+        "record_video" => "Video",
         "ui_tree" => "UI tree",
         "mouse" => "Mouse",
         "keyboard" => "Keyboard",

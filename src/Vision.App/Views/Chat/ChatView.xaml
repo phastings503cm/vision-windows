@@ -300,6 +300,57 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <!-- The clips it made (record_video): the first frame with a play mark and its length; a click plays it (ChatView.Clips.cs). -->
+                    <ItemsControl ItemsSource="{Binding Clips}" Margin="0,6,0,0"
+                                  Visibility="{Binding Clips.Count, Converter={StaticResource PositiveToVisibility}}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,0,8,6" Loaded="ShotPicture_Loaded">
+                                    <Border x:Name="Placeholder" Width="{Binding PlaceholderWidth}" Height="{Binding Height}" CornerRadius="6"
+                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock x:Name="MissingNote" Text="{Binding MissingText}" Style="{StaticResource MetaText}" TextWrapping="Wrap"
+                                                   Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Border>
+                                    <Border x:Name="Frame" CornerRadius="6" BorderThickness="1" ClipToBounds="True" Visibility="Collapsed" Cursor="Hand"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" MouseLeftButtonUp="ShotPicture_Click"
+                                            ToolTip="{Binding ClickHelp}" AutomationProperties.Name="{Binding Name}">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Play" Click="OpenShotPicture_Click" />
+                                                <MenuItem Header="Save Video…" Click="SaveShotPicture_Click" />
+                                                <MenuItem Header="Show in Explorer" Click="RevealShotPicture_Click" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <Grid>
+                                            <Image Source="{Binding Thumbnail}" Height="{Binding Height}" MaxWidth="420" Stretch="Uniform" />
+                                            <Border Width="36" Height="36" CornerRadius="18" Background="#8C000000" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource Glyph}" FontSize="14" Text="{x:Static infra:Icons.Play}" Foreground="White"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border CornerRadius="8" Background="#99000000" Padding="6,1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6">
+                                                <TextBlock Text="{Binding Length}" FontSize="11" Foreground="White" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                        <Setter TargetName="Frame" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="Placeholder" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Missing}" Value="True">
+                                        <Setter TargetName="MissingNote" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                     <!-- The result, in a quiet box of its own height; a very long output shows its first lines (10-19 #14). -->
                     <Border x:Name="Details" Visibility="Collapsed" CornerRadius="8" Padding="8" Margin="0,2,0,4"
                             Background="{DynamicResource SubtleFillColorSecondaryBrush}">
@@ -376,6 +427,10 @@
                 <Button Style="{StaticResource SubtleButton}" Padding="4,1" Margin="-4,0,0,0" HorizontalAlignment="Left" Click="TodoLine_Click"
                         AutomationProperties.Name="{Binding Summary}">
                     <StackPanel Orientation="Horizontal">
+                        <!-- Every step done: it says so with a check mark (Vision for macOS 0.26). -->
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="{x:Static infra:Icons.Completed}" Margin="0,1,5,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorSuccessBrush}"
+                                   Visibility="{Binding IsDone, Converter={StaticResource BoolToVisibility}}" />
                         <TextBlock Text="{Binding Summary}" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    ToolTip="{Binding At, Converter={StaticResource Stamp}}" />
                         <TextBlock x:Name="Chevron" Style="{StaticResource Glyph}" FontSize="9" Text="{x:Static infra:Icons.ChevronRight}" Margin="5,1,0,0"
@@ -420,6 +475,17 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
+        <!-- "✓ Step 2 of 5: Add the option": what the agent ticked off its plan, at the point where it did (SessionVM.Plan.cs). -->
+        <DataTemplate DataType="{x:Type model:TicksEntryVM}">
+            <DockPanel Margin="28,0,0,10">
+                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="10" Text="{x:Static infra:Icons.CheckMark}" Margin="0,3,6,0"
+                           VerticalAlignment="Top" Foreground="{DynamicResource SystemFillColorSuccessBrush}" AutomationProperties.Name="Done"
+                           ToolTip="{Binding At, Converter={StaticResource Stamp}}" />
+                <TextBox Style="{StaticResource SelectableText}" Text="{Binding Line, Mode=OneWay}" FontSize="13" TextWrapping="Wrap"
+                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </DockPanel>
+        </DataTemplate>
+
         <!-- The conversation was compacted to fit the context window. -->
         <DataTemplate DataType="{x:Type model:CompactionEntryVM}">
             <Border Margin="0,0,0,14" CornerRadius="8" BorderThickness="1" Padding="10,6"
@@ -453,6 +519,85 @@
                     <Setter TargetName="Chevron" Property="Text" Value="{x:Static infra:Icons.ChevronDown}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- The pictures of a goal's finished work (ChatView.GoalScreenshot.cs): a click opens one as large as the picture and the
+             screen allow, with Copy and Save As…; right-click copies or saves it. -->
+        <DataTemplate DataType="{x:Type model:ShotsEntryVM}">
+            <StackPanel Margin="28,0,0,14" ToolTip="{Binding Goal}">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{Binding Glyph}" Margin="0,1,6,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="560"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Style="{StaticResource MetaText}" Text="{Binding Hint}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" infra:WheelBubbling.IsEnabled="True">
+                    <ItemsControl ItemsSource="{Binding Pictures}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,0,8,0" Loaded="ShotPicture_Loaded">
+                                    <Border x:Name="Placeholder" Width="{Binding PlaceholderWidth}" Height="{Binding Height}" CornerRadius="8"
+                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock x:Name="MissingNote" Text="{Binding MissingText}" Style="{StaticResource MetaText}" TextWrapping="Wrap"
+                                                   Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Border>
+                                    <Border x:Name="Frame" CornerRadius="8" BorderThickness="1" ClipToBounds="True" Visibility="Collapsed" Cursor="Hand"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" MouseLeftButtonUp="ShotPicture_Click"
+                                            ToolTip="{Binding ClickHelp}" AutomationProperties.Name="{Binding Name}"
+                                            ContextMenuOpening="ShotMenu_Opening">
+                                        <!-- A clip's menu is a clip's: Play, Save Video…, Show in Explorer (ChatView.GoalScreenshot.cs). -->
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Open Image" Tag="open" Click="OpenShotPicture_Click" />
+                                                <MenuItem Header="Copy Image" Tag="copy" Click="CopyShotPicture_Click" />
+                                                <MenuItem Header="Save As…" Tag="save" Click="SaveShotPicture_Click" />
+                                                <MenuItem Header="Show in Explorer" Tag="reveal" Click="RevealShotPicture_Click" Visibility="Collapsed" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <Grid>
+                                            <Image Source="{Binding Thumbnail}" MaxHeight="{Binding Height}" MaxWidth="760" Stretch="Uniform"
+                                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                                            <!-- A clip or a GIF: a play mark, and a clip's length (ChatView.Clips.cs). -->
+                                            <Border x:Name="PlayMark" Visibility="Collapsed" Width="44" Height="44" CornerRadius="22" Background="#8C000000"
+                                                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource Glyph}" FontSize="16" Text="{x:Static infra:Icons.Play}" Foreground="White"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border x:Name="LengthBadge" Visibility="Collapsed" CornerRadius="8" Background="#99000000" Padding="6,1"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8">
+                                                <TextBlock Text="{Binding Length}" FontSize="11" Foreground="White" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                        <Setter TargetName="Frame" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="Placeholder" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Missing}" Value="True">
+                                        <Setter TargetName="MissingNote" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsClip}" Value="True">
+                                        <Setter TargetName="PlayMark" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="LengthBadge" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Plays}" Value="True">
+                                        <Setter TargetName="PlayMark" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
         </DataTemplate>
 
         <!-- "Files changed (N)" under a turn that changed files: the files with their counts, each opening its diff, and
@@ -576,8 +721,8 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- While the agent works between replies: one steady line saying what it is doing (the call running and its time, thinking,
-             a retry), and a live tail of its reasoning. -->
+        <!-- While the agent works: one steady line for the whole run saying what it is doing (the call running and its time, thinking,
+             a retry, "Writing…" while a reply streams), and a live tail of its reasoning. -->
         <DataTemplate DataType="{x:Type chat:ThinkingFooter}">
             <Grid Margin="0,0,0,14" Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
                 <Grid.ColumnDefinitions>
@@ -590,11 +735,12 @@
                 <StackPanel Grid.Column="1">
                     <TextBlock x:Name="Headline" Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Headline}" />
-                    <!-- The reasoning's newest lines: three at most, cut at the top (the end is what it is thinking now). -->
-                    <Border MaxHeight="48" ClipToBounds="True" Margin="0,3,0,0" Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}">
+                    <!-- The reasoning's newest lines: three at most, cut at the top (the end is what it is thinking now). Three lines
+                         tall from its first word: grown a line at a time, it pushed the bottom down as it streamed. -->
+                    <chat:ThinkingTailBox Margin="0,3,0,0" Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}">
                         <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                   TextWrapping="Wrap" VerticalAlignment="Bottom" />
-                    </Border>
+                                   TextWrapping="Wrap" />
+                    </chat:ThinkingTailBox>
                 </StackPanel>
             </Grid>
             <DataTemplate.Triggers>
@@ -802,20 +948,32 @@
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Background="{DynamicResource LayerFillColorDefaultBrush}">
             <Border MaxWidth="{StaticResource TranscriptMaxWidth}" Margin="24,10" CornerRadius="8" Padding="14,10" BorderThickness="1"
                     Background="{DynamicResource SystemFillColorCautionBackgroundBrush}" BorderBrush="{DynamicResource SystemFillColorCautionBrush}">
+                <!-- Compact (Vision for macOS 0.24): the buttons on the first line, a few lines of the command under them, the rest a
+                     click away in a scroll view with a ceiling (ChatView.Approval.cs) — a long script no longer pushes them out of sight. -->
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                        <TextBlock Style="{StaticResource Glyph}" Text="{x:Static infra:Icons.Shield}" Margin="0,0,8,0"
-                                   Foreground="{DynamicResource SystemFillColorCautionBrush}" />
-                        <TextBlock x:Name="GateTitle" Text="The agent needs permission" FontWeight="SemiBold" />
-                    </StackPanel>
-                    <TextBox x:Name="GateDetail" Style="{StaticResource SelectableText}" FontFamily="{StaticResource MonoFont}" FontSize="12"
-                             MaxHeight="180" VerticalScrollBarVisibility="Auto" infra:WheelBubbling.IsEnabled="False" />
-                    <DockPanel Margin="0,10,0,0">
+                    <DockPanel Margin="0,0,0,6" LastChildFill="True">
                         <Button x:Name="AllowButton" DockPanel.Dock="Right" Content="Allow Once" Padding="14,5" Margin="8,0,0,0"
-                                Style="{DynamicResource AccentButtonStyle}" Click="Allow_Click" ToolTip="Allow (Ctrl+Enter)" />
-                        <Button DockPanel.Dock="Right" Content="Deny" Padding="14,5" Click="Deny_Click" ToolTip="Deny (Esc)" />
-                        <TextBlock x:Name="GateTool" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
+                                Style="{DynamicResource AccentButtonStyle}" Click="Allow_Click" ToolTip="Allow (Ctrl+Enter)" VerticalAlignment="Center" />
+                        <Button DockPanel.Dock="Right" Content="Deny" Padding="14,5" Click="Deny_Click" ToolTip="Deny (Esc)" VerticalAlignment="Center" />
+                        <Button x:Name="GateFullAccessButton" DockPanel.Dock="Right" Content="Full access" Style="{StaticResource SubtleButton}"
+                                Padding="6,3" Margin="8,0,8,0" FontSize="12" VerticalAlignment="Center" Click="GateFullAccess_Click"
+                                Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                ToolTip="Allow this and never ask again: switches every chat to Full access (the top bar's permission menu sets it back)." />
+                        <!-- A DockPanel, not a horizontal StackPanel: in a narrow window the title and tool are cut with "…" instead
+                             of running under the buttons. -->
+                        <DockPanel VerticalAlignment="Center" LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="{x:Static infra:Icons.Shield}" Margin="0,0,8,0"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                            <TextBlock x:Name="GateTitle" DockPanel.Dock="Left" Text="The agent needs permission" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="GateTool" Style="{StaticResource MetaText}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
                     </DockPanel>
+                    <TextBox x:Name="GateDetail" Style="{StaticResource SelectableText}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                             VerticalScrollBarVisibility="Disabled" infra:WheelBubbling.IsEnabled="False" />
+                    <Button x:Name="GateMoreButton" Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Padding="4,2" Margin="-4,4,0,0"
+                            FontSize="12" Visibility="Collapsed" Click="GateMore_Click" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                 </StackPanel>
             </Border>
         </Border>
@@ -863,6 +1021,39 @@
                             <TextBlock x:Name="GoalResumeText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
+                    </DockPanel>
+                </Border>
+                <!-- A goal finished with something to look at: Take Screenshot, or Not Now (ChatView.GoalScreenshot.cs). -->
+                <Border x:Name="ScreenshotOfferBanner" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="SystemFillColorAttentionBackgroundBrush">
+                    <DockPanel>
+                        <Button x:Name="NotNowButton" DockPanel.Dock="Right" Content="Not Now" Padding="10,2" Margin="6,0,0,0" FontSize="12"
+                                VerticalAlignment="Center" Click="NotNowScreenshot_Click" />
+                        <Button x:Name="TakeScreenshotButton" DockPanel.Dock="Right" Content="Take Screenshot" Padding="10,2" Margin="8,0,0,0" FontSize="12"
+                                VerticalAlignment="Center" Style="{DynamicResource AccentButtonStyle}" Click="TakeScreenshot_Click"
+                                ToolTip="The agent opens the finished work, takes a picture of it and shows it here. The picture goes to the chat's model." />
+                        <TextBlock x:Name="ScreenshotOfferGlyph" Style="{StaticResource Glyph}" FontSize="13" Text="{x:Static infra:Icons.Camera}" Margin="0,0,8,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock FontSize="12" FontWeight="SemiBold" Text="Want to see the result?" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ScreenshotOfferText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <!-- The step the running turn is on, "Step 3 of 6: Wire the flag", and how far the plan has got; a click shows the plan
+                     (ChatView.Plan.cs). -->
+                <Border x:Name="PlanStrip" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="Surface" Cursor="Hand"
+                        MouseLeftButtonUp="PlanStrip_Click" AutomationProperties.Name="Show the plan">
+                    <DockPanel>
+                        <TextBlock x:Name="PlanStripCount" DockPanel.Dock="Right" Style="{StaticResource MetaText}" Margin="8,0,0,0"
+                                   VerticalAlignment="Center" />
+                        <ProgressBar x:Name="PlanStripProgress" DockPanel.Dock="Right" Width="72" Height="4" Minimum="0" Maximum="1"
+                                     Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <Grid Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.CheckList}"
+                                       HorizontalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        </Grid>
+                        <TextBlock x:Name="PlanStripText" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </DockPanel>
                 </Border>
                 <!-- Background subagents still working in this chat -->
@@ -947,6 +1138,10 @@
                                  GotKeyboardFocus="Composer_FocusChanged" LostKeyboardFocus="Composer_FocusChanged" />
                     </Border>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <!-- Wipes the box clean in one click whenever something is in it: text, pictures, files and folders (ChatView.Drafts.cs). -->
+                        <Button x:Name="ClearPromptButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Erase}" VerticalAlignment="Bottom"
+                                Margin="6,0,0,5" Visibility="Collapsed" Click="ClearPrompt_Click"
+                                ToolTip="{x:Static chat:ChatView.ClearPromptTooltip}" AutomationProperties.Name="Clear prompt" />
                         <!-- While the agent works, what you type next goes on this chat's tasks and starts by itself after. -->
                         <Button x:Name="AddTaskButton" Margin="8,0,0,3" MinHeight="34" Padding="10,6" Click="AddTask_Click" Visibility="Collapsed"
                                 Style="{DynamicResource AccentButtonStyle}"
@@ -1032,11 +1227,6 @@
                             </Button>
                             <Popup x:Name="SkillsPopup" PlacementTarget="{Binding ElementName=SkillsButton}" Placement="Top" StaysOpen="False"
                                    AllowsTransparency="True" VerticalOffset="-6" />
-                            <!-- A draft brought back from disk (unsent prompts are saved a moment after typing stops): cleared in one click
-                                 (ChatView.Drafts.cs). -->
-                            <Button x:Name="ClearDraftButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Erase}" FontSize="12"
-                                    MinWidth="24" MinHeight="24" Padding="4" Margin="2,0,0,0" Visibility="Collapsed" Click="ClearDraft_Click"
-                                    ToolTip="{x:Static chat:ChatView.ClearDraftTooltip}" AutomationProperties.Name="Clear draft" />
                             <StackPanel x:Name="ProjectInfo" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                 <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Folder}" Margin="0,0,5,0"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

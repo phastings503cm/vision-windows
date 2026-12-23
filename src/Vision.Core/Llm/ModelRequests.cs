@@ -110,7 +110,9 @@ public static class ModelRequests
 
 // MARK: - A queue per model server
 
-/// <summary>A cancellable first-come, first-served queue per host, for servers that can only run a few requests at a time.
+/// <summary>A cancellable queue per host, for servers that can only run a few requests at a time: first come, first served,
+/// with subagents' requests (<see cref="IsSubagent"/>) behind the others (but never for ever, see
+/// <see cref="MostAheadOfASubagent"/>).
 ///
 /// A route with <see cref="ProviderProfile.MaxParallelRequests"/> set takes a slot here before its request goes out, and
 /// gives it back when the reply ends (or fails, or is stopped). A route without it (the default — hosted services, and
@@ -120,9 +122,11 @@ public sealed class ModelRequestGate
 {
     public static ModelRequestGate Shared { get; } = new();
 
-    private sealed class Waiter(WaitReporter? reporter)
+    private sealed class Waiter(WaitReporter? reporter, bool isSubagent = false)
     {
         public WaitReporter? Reporter { get; } = reporter;
+        /// <summary>A subagent's request: it waits behind the others (see <see cref="IsSubagent"/>).</summary>
+        public bool IsSubagent { get; } = isSubagent;
         public TaskCompletionSource Admitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public LinkedListNode<Waiter>? Node { get; set; }
     }
@@ -132,7 +136,56 @@ public sealed class ModelRequestGate
         public int Limit;
         public int Running;
         public readonly LinkedList<Waiter> Queue = new();
+        /// <summary>How many got a slot since a subagent's request, waiting all the while, last did.</summary>
+        public int Ahead;
+
+        /// <summary>Whose turn it is: the first in line, or the first subagent's once enough others have gone ahead of it.</summary>
+        public Waiter? Next()
+        {
+            if (Queue.First is not { } first) return null;
+            var subagent = first.Value.IsSubagent ? null : FirstSubagent();
+            if (subagent is null)
+            {
+                Ahead = 0;
+                Queue.RemoveFirst();
+                return first.Value;
+            }
+            if (Ahead >= MostAheadOfASubagent)
+            {
+                Ahead = 0;
+                Queue.Remove(subagent);
+                return subagent.Value;
+            }
+            Ahead++;
+            Queue.RemoveFirst();
+            return first.Value;
+        }
+
+        public LinkedListNode<Waiter>? FirstSubagent()
+        {
+            for (var node = Queue.First; node is not null; node = node.Next)
+            {
+                if (node.Value.IsSubagent) return node;
+            }
+            return null;
+        }
     }
+
+    private static readonly AsyncLocal<bool> SubagentFlow = new();
+
+    /// <summary>Whether the requests made from here on in this async flow are a subagent's. They queue behind every request that
+    /// isn't, so on a server with few slots the chat the user is talking to is answered before its subagents. Set around a
+    /// subagent's whole run (an async method's change ends with it); the client's own requests inherit it.</summary>
+    public static bool IsSubagent
+    {
+        get => SubagentFlow.Value;
+        set => SubagentFlow.Value = value;
+    }
+
+    /// <summary>How many requests in a row may go ahead of a waiting subagent's. With one chat it never comes to that: between
+    /// two of its requests the slot is free for its subagents. Several chats that keep a server busy could hold a subagent off
+    /// for ever, though, and with it the chat that waits for its report.</summary>
+    public const int MostAheadOfASubagent = 4;
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Lane> _lanes = new(StringComparer.Ordinal);
@@ -161,11 +214,13 @@ public sealed class ModelRequestGate
         if (limit is not > 0) return Slot.None;
         cancellationToken.ThrowIfCancellationRequested();
         var reporter = observer is null ? null : new WaitReporter(observer);
+        var isSubagent = IsSubagent;
         try
         {
             Waiter waiter;
             int ahead;
             ulong stamp;
+            bool last;
             lock (_lock)
             {
                 if (!_lanes.TryGetValue(key, out var lane)) _lanes[key] = lane = new Lane();
@@ -175,12 +230,18 @@ public sealed class ModelRequestGate
                     lane.Running++;
                     return new Slot(this, key);
                 }
-                waiter = new Waiter(reporter);
-                waiter.Node = lane.Queue.AddLast(waiter);
-                ahead = lane.Queue.Count - 1;
+                waiter = new Waiter(reporter, isSubagent);
+                // A subagent's request goes to the end; any other one before the first subagent's.
+                var before = isSubagent ? null : lane.FirstSubagent();
+                waiter.Node = before is null ? lane.Queue.AddLast(waiter) : lane.Queue.AddBefore(before, waiter);
+                ahead = 0;
+                for (var node = lane.Queue.First; node is not null && node != waiter.Node; node = node.Next) ahead++;
+                last = waiter.Node == lane.Queue.Last;
                 stamp = ++_nextStamp;
             }
             reporter?.Report(ahead, stamp);
+            // The ones it went ahead of moved back.
+            if (!last) AnnouncePositions(key);
             // A cancel that lands before this registers runs at once and finds the waiter in the queue.
             using (cancellationToken.Register(() => Withdraw(key, waiter, cancellationToken)))
                 await waiter.Admitted.Task.ConfigureAwait(false);
@@ -219,11 +280,10 @@ public sealed class ModelRequestGate
         {
             if (!_lanes.TryGetValue(key, out var lane)) return;
             lane.Running = Math.Max(0, lane.Running - 1);
-            while (lane.Running < lane.Limit && lane.Queue.First is { } first)
+            while (lane.Running < lane.Limit && lane.Next() is { } next)
             {
-                lane.Queue.RemoveFirst();
                 lane.Running++;
-                admitted.Add(first.Value);
+                admitted.Add(next);
             }
             if (lane.Running == 0 && lane.Queue.Count == 0) _lanes.Remove(key);
         }
@@ -323,6 +383,17 @@ public sealed class RouteCooldown
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Hold> _holds = new(StringComparer.Ordinal);
+    /// <summary>Told the key of every route that starts to rest (see <see cref="Observe"/>); one that answers false is dropped.</summary>
+    private readonly List<Func<string, bool>> _observers = [];
+
+    /// <summary>Have <paramref name="handler"/> told the key of every route that starts to rest, or rests longer than it was
+    /// going to: on the thread that heard the server say so, and never with the lock held (it may ask <see cref="Active"/>).
+    /// The fleet uses it to give such a server fewer subagents (see <see cref="AgentFleet"/>). A handler that answers false is
+    /// not told again (its listener is gone).</summary>
+    public void Observe(Func<string, bool> handler)
+    {
+        lock (_lock) _observers.Add(handler);
+    }
 
     /// <summary>The route a cool-down covers: the server and the key used on it (a rate limit belongs to the key) — never
     /// the key itself, only a short fingerprint of it.</summary>
@@ -341,12 +412,30 @@ public sealed class RouteCooldown
         if (wait <= TimeSpan.Zero) return;
         var at = now ?? DateTimeOffset.UtcNow;
         var until = at + wait;
+        List<Func<string, bool>> tell;
         lock (_lock)
         {
             // Expired holds go as new ones come, so the table stays the size of the routes in trouble.
             foreach (var expired in _holds.Where(h => h.Value.Until <= at).Select(h => h.Key).ToList()) _holds.Remove(expired);
             if (_holds.TryGetValue(key, out var current) && current.Until >= until) return;
             _holds[key] = new Hold(until, status, body);
+            tell = [.. _observers];
+        }
+        foreach (var handler in tell)
+        {
+            bool alive;
+            try
+            {
+                alive = handler(key);
+            }
+            catch (Exception)
+            {
+                alive = true; // a listener's problem is not the cool-down's
+            }
+            if (!alive)
+            {
+                lock (_lock) _observers.Remove(handler);
+            }
         }
     }
 

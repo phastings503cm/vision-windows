@@ -58,6 +58,10 @@ public partial class MainWindow
         vault.InputGestureText = "Ctrl+Shift+K";
         vault.ToolTip = "API keys and passwords the agent can use without seeing them";
         menu.Items.Add(vault);
+        var knowledge = Menus.Item("Knowledge Packs…", ShowKnowledgePacks, Icons.Library);
+        knowledge.InputGestureText = "Ctrl+Shift+J";
+        knowledge.ToolTip = "What your private models should know and do, shared with Periscope";
+        menu.Items.Add(knowledge);
         var prompts = Menus.Item("All Prompts…", ShowAllPrompts, Icons.History);
         prompts.InputGestureText = "Ctrl+Alt+H";
         menu.Items.Add(prompts);

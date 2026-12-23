@@ -113,7 +113,7 @@ public static class ToolRunSummary
         "todo_write" => Kind.Todo,
         "agent" or "delegate" => Kind.Subagent,
         "use_skill" => Kind.Skill,
-        "screenshot" or "list_windows" or "screen_watch" or "ui_tree" or "mouse" or "keyboard" or "focus_app" => Kind.Screen,
+        "screenshot" or "list_windows" or "screen_watch" or RecordVideo.ToolName or "ui_tree" or "mouse" or "keyboard" or "focus_app" => Kind.Screen,
         _ when name.StartsWith("browser_", StringComparison.Ordinal) => Kind.Browser,
         _ when name.StartsWith("process_", StringComparison.Ordinal) || name == "inspect_process" => Kind.Process,
         _ => Kind.OtherTool(name),

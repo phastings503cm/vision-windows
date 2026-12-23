@@ -11,6 +11,16 @@ namespace Vision.App.Views.Settings;
 public sealed class GeneralPage : UserControl
 {
     private readonly AppModel _model;
+    /// <summary>Re-fills the Permissions by mode pickers.</summary>
+    private readonly List<Action> _presetPickers = [];
+
+    /// <summary>Under the presets: what choosing one does (Vision for macOS 0.24's words, with the Windows-only modes).</summary>
+    private const string EveryChatNote =
+        "Choosing one moves every chat to it, the ones already open included; new chats start with it, and Code mode, Agent " +
+        "mode and Automations follow it again. Under Full access " +
+        "nothing asks, ever — in the chat and in every subagent it starts — and a question already waiting is answered yes; " +
+        "credentials marked Never in the vault stay off-limits. One chat can still be moved from the top bar's permission " +
+        "menu, and a mode set apart below.";
 
     public GeneralPage(AppModel model)
     {
@@ -26,9 +36,11 @@ public sealed class GeneralPage : UserControl
 
         // How the agent answers: Planning (Automatic, Always plan, Just talk)
         TurnStyleSection.AddTo(page, config);
+        // How long a turn may run, and the picture of a finished goal
+        TurnCapSection.AddTo(page, config);
 
         // Permissions
-        page.Children.Add(Ui.Section("Permissions for new chats"));
+        page.Children.Add(Ui.Section("Permissions (every chat, open ones included)"));
         var presets = new StackPanel();
         foreach (var preset in PermissionPresets.All)
         {
@@ -42,8 +54,7 @@ public sealed class GeneralPage : UserControl
             radio.Checked += (_, _) => Choose(preset, radio);
             presets.Children.Add(radio);
         }
-        presets.Children.Add(Ui.Secondary("Each chat keeps the preset it was created with. Any chat can be moved to another " +
-                                          "preset from the top bar's permission menu."));
+        presets.Children.Add(Ui.Secondary(EveryChatNote));
         page.Children.Add(Ui.Card(presets));
 
         // Each mode can be set apart from the default. Agent threads and automation runs are unattended: nobody is at
@@ -71,6 +82,7 @@ public sealed class GeneralPage : UserControl
                     });
             }
             Tick();
+            _presetPickers.Add(Tick); // brought up to date when a preset is chosen for every chat (they all follow it again)
             picker.SelectionChanged += (_, _) =>
             {
                 if (picker.SelectedItem is not ComboBoxItem { Tag: string raw }) return;
@@ -167,6 +179,9 @@ public sealed class GeneralPage : UserControl
         // Voice: voice input (Ctrl+Shift+Space) and reading replies aloud
         VoiceSettings.AddTo(page, _model);
 
+        // Power (Keep computer awake) and Usage limits (waiting out a plan's used-up window)
+        LongRunsSettings.AddTo(page, _model);
+
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
         page.Children.Add(Ui.Row("Let the agent see and use this PC",
@@ -183,6 +198,9 @@ public sealed class GeneralPage : UserControl
 
         // Your browser (Ludworks Browser's browser_* tools)
         BrowserSettings.AddTo(page, _model);
+
+        // Knowledge packs and Periscope: teaching your own models (KnowledgeSettings.cs)
+        KnowledgeSettings.AddTo(page, _model);
 
         // The local API server
         page.Children.Add(Ui.Section("Local API server"));
@@ -203,9 +221,9 @@ public sealed class GeneralPage : UserControl
         void ShowApiState()
         {
             apiState.Text = !config.ApiServerEnabled
-                ? "Off. Lets other programs use the primary model."
+                ? "Off. Lets other programs — Periscope's teacher, scripts — use your models."
                 : _model.Host.Api is { IsRunning: true, BoundPort: { } bound }
-                    ? $"Listening on http://127.0.0.1:{bound}/v1 — POST /v1/chat/completions, GET /v1/models, GET /health. It serves whatever the primary model is."
+                    ? $"Listening on http://127.0.0.1:{bound}/v1 — POST /v1/chat/completions, GET /v1/models, GET /health. A request with no model gets the primary; one naming a model you've set up gets that one."
                     : "Switched on but not listening" + (_model.Host.ApiError is { } why ? $": {why}" : ".");
         }
         var apiToggle = Ui.Toggle(config.ApiServerEnabled, on =>
@@ -215,10 +233,11 @@ public sealed class GeneralPage : UserControl
             ShowApiState();
         });
         var apiStack = Ui.Stack(
-            DockRow(Ui.Stack(Ui.Text("Serve the primary model to programs on this PC", 13.5)), apiToggle).WithHelp(
+            DockRow(Ui.Stack(Ui.Text("Serve your models to programs on this PC", 13.5)), apiToggle).WithHelp(
                 "An OpenAI-shaped endpoint on 127.0.0.1 only (nothing off this PC can reach it), for a script, an editor plugin or a " +
-                "scheduled job that wants your model without its own provider. It always serves whatever the model menu has as the " +
-                "primary: change it in the app and the next request follows."),
+                "scheduled job that wants your models without its own provider. A request with no model gets the primary: change it in " +
+                "the app and the next request follows. One naming any model you've set up (by name or model id) gets that model — so " +
+                "Periscope can use a big hosted model as its teacher. GET /v1/models lists them all, primary first."),
             new StackPanel
             {
                 Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0),
@@ -313,12 +332,13 @@ public sealed class GeneralPage : UserControl
     {
         if (preset == _model.Config.AsPreset) return;
         if (preset == PermissionPreset.FullAccess && !Dialog.Confirm("Turn on full access?",
-                "New chats will write files and run shell commands without asking, anywhere your user account can reach. " +
-                "Existing chats keep the preset they were created with.", "Enable Full Access", destructive: true))
+                AgentHost.FullAccessConfirmation, "Enable Full Access", destructive: true))
         {
             Dispatcher.BeginInvoke(() => Content = new GeneralPage(_model).Content);
             return;
         }
-        _model.Config.Preset = preset.RawValue();
+        // Every chat, the ones already open included, and every mode follows it again (AgentHost.Permissions.cs).
+        _model.Host.ApplyPreset(preset);
+        foreach (var tick in _presetPickers) tick();
     }
 }

@@ -130,7 +130,7 @@ public sealed class CompactionTests : IDisposable
             Assert.Contains(section, prompt);
         // The 100k-char message must have been clipped, not included whole.
         Assert.DoesNotContain(huge, prompt);
-        Assert.Contains("…[truncated]", prompt);
+        Assert.Contains(Compaction.GapMark, prompt);
         Assert.Contains("<conversation>", prompt);
     }
 

@@ -176,12 +176,14 @@ public sealed partial class ToolEntryVM(string name, string preview, string? id 
 }
 
 /// <summary>The agent's task list.</summary>
-public sealed partial class TodosEntryVM(IReadOnlyList<TodoItem> items) : ChatEntryVM(null, null)
+public sealed partial class TodosEntryVM(IReadOnlyList<TodoItem> items, DateTimeOffset? at = null) : ChatEntryVM(null, at)
 {
     public IReadOnlyList<TodoItem> Items { get; } = items;
     public string Progress => $"{Items.Count(i => i.Status == TodoStatus.Completed)}/{Items.Count}";
-    /// <summary>"To-do list · 3 of 7 done": the list is one quiet line in the transcript (the plan panel has it in full).</summary>
-    public string Summary => $"To-do list · {Items.Count(i => i.Status == TodoStatus.Completed)} of {Items.Count} done";
+    /// <summary>"To-do list · 3 of 7 steps done": the list is one quiet line in the transcript (the plan panel has it in full). Once
+    /// every step is done it says that ("All 7 steps done", with a check mark); when the work ended before, how many are open (Vision
+    /// for macOS 0.26: SessionVM.Plan.cs).</summary>
+    public string Summary => IsDone ? Headline : $"To-do list · {Headline}";
     /// <summary>The line opened to the items.</summary>
     [ObservableProperty] private bool _isExpanded;
 }
@@ -622,7 +624,7 @@ public sealed partial class SessionVM : ObservableObject
         }
         if (items.Count == 0) return;
         EndStreaming();
-        Entries.Add(new TodosEntryVM(items) { IsExpanded = open });
+        Entries.Add(new TodosEntryVM(items) { IsExpanded = open, Live = PlanIsLive });
         TouchWhileStreaming();
         ContentChanged?.Invoke();
     }

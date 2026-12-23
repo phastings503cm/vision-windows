@@ -53,6 +53,11 @@ public sealed class PromptRecall
         return true;
     }
 
+    /// <summary>What the person has typed, when the box says <paramref name="box"/>: the draft waiting under an earlier prompt while
+    /// one is shown as it was, else the box itself (an earlier prompt that was edited is theirs now). What the box keeps while a
+    /// prompt sent long ago is only being looked at (Vision for macOS 0.26).</summary>
+    public string Typed(string box) => Walking && box == Current ? _draft : box;
+
     /// <summary>The walk ends (the person typed, sent, or switched chats).</summary>
     public void Reset() => _position = 0;
 }

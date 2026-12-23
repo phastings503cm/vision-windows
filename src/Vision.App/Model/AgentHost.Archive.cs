@@ -45,6 +45,8 @@ public sealed partial class AgentHost
             Banner = $"Couldn't archive “{vm.Title}”: its file couldn't be moved. It stays in the sidebar.";
             return false;
         }
+        // A message handed back that no composer took waits in its prompt box, which stays with its id (AgentHost.NewChats.cs).
+        KeepHandedBackForArchive(vm);
         // A worktree still being made for its first message is let go (and cleaned up once git is done).
         ResolveAllGates(id, false);
         if (_runs.Remove(id, out var cts)) cts.Cancel();

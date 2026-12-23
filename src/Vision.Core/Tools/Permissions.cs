@@ -49,7 +49,7 @@ public static class PermissionPresets
         PermissionPreset.Plan =>
             "Research only. Every write and every shell command asks first, and the agent is told to produce a plan instead of changing things.",
         PermissionPreset.FullAccess =>
-            "Writes and runs commands without asking. Only use this for a project you would hand the keys to.",
+            "Never asks: writes, commands, plugins, computer use, vault credentials and paid integrations all go ahead. Only use this for a project you would hand the keys to.",
         _ => "Reads anywhere. Writes and commands inside the project run without asking; outside it, the agent asks.",
     };
 }
@@ -228,7 +228,7 @@ public sealed partial class PermissionPolicy
         {
             if (command.Contains(m, StringComparison.Ordinal)) return true;
         }
-        return Redirection().IsMatch(command) || WindowsMutating().IsMatch(command) || GhApiWrites(command);
+        return Redirection().IsMatch(command) || WindowsMutating().IsMatch(command) || GhApiWrites(command) || CapturesScreen(command);
     }
 
     /// <summary>"gh api" reaches the same GitHub API the pr commands do (a merge is a PUT to .../pulls/N/merge, auto-merge
@@ -325,12 +325,12 @@ public enum ComputerAccess
     Control,
 }
 
-public static class ComputerAccessInfo
+public static partial class ComputerAccessInfo
 {
     /// <summary>The access a tool needs, or null for tools that don't touch the machine outside the project.</summary>
     public static ComputerAccess? ForTool(string name) => name switch
     {
-        "screenshot" or "list_windows" or "screen_watch" or "ui_tree" or "inspect_process" or "view_image" => ComputerAccess.Observe,
+        "screenshot" or "list_windows" or "screen_watch" or "ui_tree" or "inspect_process" or "view_image" or RecordVideo.ToolName => ComputerAccess.Observe,
         "mouse" or "keyboard" or "focus_app" => ComputerAccess.Control,
         _ => null,
     };
@@ -359,6 +359,12 @@ public sealed class ComputerGrants
     public void Grant(ComputerAccess access)
     {
         lock (_lock) _granted.Add(access);
+    }
+
+    /// <summary>Take back one approval (one that was lent for a single run: the user's click on Take Screenshot).</summary>
+    public void Revoke(ComputerAccess access)
+    {
+        lock (_lock) _granted.Remove(access);
     }
 
     public void RevokeAll()

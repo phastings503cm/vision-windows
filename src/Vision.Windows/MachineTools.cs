@@ -37,6 +37,8 @@ public static class MachineTools
         [
             new ScreenshotTool(chat), new ListWindowsTool(), new ScreenWatchTool(chat), new UiTreeTool(chat), new InspectProcessTool(),
             new MouseTool(chat), new KeyboardTool(chat), new FocusAppTool(chat), new ViewImageTool(),
+            // A clip of what moves (Vision for macOS 0.26): looks like a screenshot, plays keys and clicks like the keyboard and mouse.
+            new RecordVideoTool(chat),
         ];
         return tools.Select(tool => (IToolExecutor)new MachineScoped(tool, chat)).ToList();
     }

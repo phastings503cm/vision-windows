@@ -36,6 +36,13 @@ public sealed partial class AgentHost
         }
     }
 
+    /// <summary>Whether something the user sent into the chat's run is still waiting for the agent to read it. (No inbox is made for
+    /// asking.)</summary>
+    private bool HasWaitingSteers(string sessionId)
+    {
+        lock (_steering) return _steering.TryGetValue(sessionId, out var inbox) && inbox.HasWaiting;
+    }
+
     /// <summary>Whether the chat's current run takes messages sent while it works.</summary>
     public bool AcceptsSteering(string sessionId) =>
         Session(sessionId) is { Running: true, Activity: not "Compacting conversation…" } && !_queueSessions.ContainsKey(sessionId);
@@ -50,6 +57,8 @@ public sealed partial class AgentHost
         if (text.Trim().Length == 0 && attachments is not { Count: > 0 }) return null;
         var message = SteeringFor(sessionId).Post(text, attachments);
         vm.AppendSteering(message.Id, text, DateTimeOffset.Now);
+        // The user is here, as when they send a prompt (AgentHost.GoalScreenshot.cs).
+        NoteSteered(vm);
         ShowSteeringAttachments(vm, message.Id, text, attachments);
         // (It reaches the chat's log once the agent reads it — LogReadSteering — as part of the turn.)
         // Not read within a few seconds, it gets a status reply (AgentHost.StatusReply.cs). Not one carrying files or pictures:

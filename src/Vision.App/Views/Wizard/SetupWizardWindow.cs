@@ -477,7 +477,7 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
                 Go(Step.Permissions);
                 break;
             case Step.Permissions:
-                _model.Config.Preset = _preset.RawValue();
+                _model.Host.ApplyPreset(_preset); // every chat, the ones already open included
                 Go(Step.Project);
                 break;
             case Step.Done:
@@ -496,7 +496,7 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
     private void Finish()
     {
         SaveProvider();
-        _model.Config.Preset = _preset.RawValue();
+        _model.Host.ApplyPreset(_preset);
         _model.Config.WizardCompleted = true;
         if (_model.Host.Sessions.Count == 0) _model.NewChat();
         DialogResult = true;
@@ -1075,7 +1075,7 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
     private UIElement Permissions()
     {
         var panel = Ui.Stack(Heading("How much can the agent do?"),
-            Lead("This is the preset new chats start with. Each chat keeps the preset it was created with."));
+            Lead("This applies to every chat, the ones already open included. You can change it any time from the top bar."));
         foreach (var preset in PermissionPresets.All)
         {
             var chosen = preset;

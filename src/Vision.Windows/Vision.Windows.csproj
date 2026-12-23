@@ -14,6 +14,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Vision.Windows.Tests" />
+    <!-- (The app's host tests draw a clip with ClipWriter, as Vision.Windows.Tests do.) -->
+    <InternalsVisibleTo Include="Vision.App.Tests" />
   </ItemGroup>
 
   <ItemGroup>

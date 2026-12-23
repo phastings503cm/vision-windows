@@ -76,6 +76,26 @@ public sealed record ToolContext
     /// <summary>The chat whose background processes these tools may see and start (its subagents share it). Another
     /// chat's processes read as unknown. Null = the chat of the run's async flow (<see cref="ChatProcesses.Current"/>).</summary>
     public string? ProcessOwner { get; init; }
+    /// <summary>Where a tool that works for a long time (a subagent) notes the files it changes as it goes, for the engine to read
+    /// when it stops waiting for the call (Stop, the time limit). Set for each call; null = nobody asks.</summary>
+    public FilesSoFar? FilesSoFar { get; init; }
+    /// <summary>Which files other agents are changing right now, in this chat and in the others: a tool that is about to change
+    /// one asks first (see <see cref="ClaimGate"/>). Null = nobody keeps track.</summary>
+    public WorkspaceClaims? Claims { get; init; }
+    /// <summary>Who this run is to the claims: one subagent's task, or the chat's own agent.</summary>
+    public Claimant? Claimant { get; init; }
+    /// <summary>The files this run has read or written (a whole file written over one it never opened, that a subagent worked
+    /// on, is refused). Null = not tracked.</summary>
+    public SeenFiles? Seen { get; init; }
+    /// <summary>The run's plan as it is now, for todo_write to change. (What comes of it goes back in <see cref="ToolResult.Todos"/>.)</summary>
+    public IReadOnlyList<TodoItem> Todos { get; init; } = [];
+    /// <summary>The run works on that plan, rather than finding one left over from an earlier request.</summary>
+    public bool TodosAreCurrent { get; init; }
+    /// <summary>…or so it seems: nobody has said so yet (see <see cref="PlanKeeper"/>).</summary>
+    public bool TodosAreAGuess { get; init; }
+    /// <summary>Where a clip is kept, for the chat to play (see <see cref="WorkFiles"/>). Null = this run's clips reach nobody (a
+    /// subagent's).</summary>
+    public ClipStore? Clips { get; init; }
 }
 
 public enum FileChangeKind { Created, Modified, Deleted }
@@ -97,11 +117,20 @@ public sealed record ToolResult(string Output)
     /// <summary>Images the tool produced. Chat-completion tool messages are text-only, so the engine
     /// hands these to the model on a follow-up user message.</summary>
     public IReadOnlyList<MessageAttachment> Images { get; init; } = [];
+    /// <summary>The same pictures at the size they were captured, when <see cref="Images"/> holds smaller copies made for the
+    /// model (one for one). Only the user is shown these (a picture of finished work stays sharp when enlarged).</summary>
+    public IReadOnlyList<MessageAttachment> Originals { get; init; } = [];
     /// <summary>A verdict for the /goal loop (<c>goal_complete</c> / <c>goal_blocked</c>): the engine
     /// ends the run after this tool turn and hands the verdict to the harness, which stops looping.</summary>
     public GoalStatus? Goal { get; init; }
     /// <summary>The plan a planning run is proposing (exit_plan_mode); the UI shows it in the plan panel.</summary>
     public string? Plan { get; init; }
+    /// <summary>The files the call did not change because another agent has them (the output says so): whoever started the
+    /// agent that asked is told which, and can finish them.</summary>
+    public IReadOnlyList<RefusedFile> Refused { get; init; } = [];
+    /// <summary>Clips the tool made (record_video). Only the user is shown them: a model gets pictures from one, in
+    /// <see cref="Images"/>, which the user is then not shown as well.</summary>
+    public IReadOnlyList<RecordedClip> Clips { get; init; } = [];
 
     public static implicit operator ToolResult(string output) => new(output);
 }

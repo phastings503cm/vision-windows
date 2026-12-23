@@ -106,6 +106,9 @@ public sealed record SubagentRouteFacts
     [JsonPropertyName("privateAddress")] public bool PrivateAddress { get; init; }
     /// <summary>The host is not a known hosted API (a server you run yourself).</summary>
     [JsonPropertyName("selfHosted")] public bool SelfHosted { get; init; }
+    /// <summary>How many requests its server takes at once (<see cref="ProviderProfile.MaxParallelRequests"/>): subagents at a
+    /// time never go past it. Null = no limit.</summary>
+    [JsonPropertyName("maxRequests")] public int? MaxRequests { get; init; }
 
     /// <summary>The configured model (the part of the identity after the name).</summary>
     [JsonIgnore]
@@ -139,6 +142,7 @@ public sealed record SubagentRouteFacts
             PlanSubscription = plan is { } known ? known.Region.IsSubscription ?? known.Plan.IsSubscription : null,
             PrivateAddress = RoutePrivacy.IsPrivateAddress(route.BaseUrl),
             SelfHosted = route.IsSelfHosted,
+            MaxRequests = route.MaxParallelRequests,
         };
     }
 }
@@ -203,6 +207,23 @@ public sealed class SubagentPool
     public Entry? Primary => Entries.FirstOrDefault(e => e.IsPrimary);
     public bool HasWorkers => Entries.Any(e => !e.IsPrimary);
 
+    /// <summary>How many of this chat's subagents can be at work at once: over the servers its tasks may go to, so without the
+    /// chat's own model while that is kept free for it (overflow off, with other servers to go to). 0: subagents are off here —
+    /// there is nothing to offer the agent tools for. 1: they work one after the other.</summary>
+    public int Places
+    {
+        get
+        {
+            var workers = Workers.Sum(e => Math.Max(1, e.Parallel));
+            var primary = Primary is { } own && (!HasWorkers || Overflow) ? Math.Max(1, own.Parallel) : 0;
+            return workers + primary;
+        }
+    }
+
+    /// <summary>The entries tasks may go to without being asked for by name, in the order they are used: the other servers, then
+    /// the chat's own model when it takes them (alone, or as overflow).</summary>
+    public IReadOnlyList<Entry> Used => [.. Workers, .. Primary is { } own && (!HasWorkers || Overflow) ? [own] : Array.Empty<Entry>()];
+
     /// <summary>The route ids of the servers besides the chat's own (what the fleet may lease for this chat).</summary>
     public IReadOnlySet<string> WorkerRouteIds { get; }
 
@@ -241,8 +262,10 @@ public sealed class SubagentPool
     /// order, then Guardian's live models in Guardian's order — handles are worked out over all of them, so a handle is the
     /// same in every chat) that this chat may use, then its own model as "primary". A chat on Claude Code has none (it runs
     /// Claude Code's own agent).</summary>
+    /// <param name="homeTakes">Whether the chat's own model allows subagents ("Allow subagents"; a model nobody decided about does
+    /// while it leads its chat). False: it isn't in the pool, and with no other server neither are subagents.</param>
     public static SubagentPool Build(IReadOnlyList<SubagentRouteFacts> routes, SubagentRouteFacts? chat, bool guardianSignedIn, bool sensitive,
-                                     bool shieldOn, bool unattended, bool overflow)
+                                     bool shieldOn, bool unattended, bool overflow, bool homeTakes = true)
     {
         if (chat is null) return new SubagentPool(overflow: overflow);
         if (chat.Kind == SubagentKind.ClaudeCode) return new SubagentPool(overflow: overflow, chatOwnAgent: true);
@@ -274,7 +297,7 @@ public sealed class SubagentPool
                 kept.Add(EntryFor(route, handle, primary: false));
             }
         }
-        if (!(unattended && chat.InteractiveOnly)) kept.Add(EntryFor(chat, PrimaryId, primary: true));
+        if (homeTakes && !(unattended && chat.InteractiveOnly)) kept.Add(EntryFor(chat, PrimaryId, primary: true));
         return new SubagentPool(kept, dropped, overflow);
     }
 
@@ -292,7 +315,7 @@ public sealed class SubagentPool
         Speed = Speed(route.Model),
         Images = route.Kind != SubagentKind.ClaudeCode && route.Images,
         OwnAgent = route.Kind == SubagentKind.ClaudeCode,
-        Parallel = Math.Clamp(route.Parallel ?? (primary ? 4 : 2), 1, 16),
+        Parallel = ProviderSubagents.Limit(route.Parallel, primary, route.MaxRequests),
         Machine = Machine(route),
         Kind = route.Kind,
         InteractiveOnly = route.InteractiveOnly,

@@ -13,12 +13,14 @@ namespace Vision.Core;
 // automatic follow-up asking for the call (or, if the work really is done, the result) instead of ending the run. It is
 // deliberately narrow: only the reply's closing words count, a question to the user or anything that hands the turn
 // back ("let me know", "if you'd like", "once you…") never does, and the engine asks at most MaxInARow times in a row
-// and MaxPerRun times per run. Nothing runs on the model's behalf: the follow-up only hands the turn back to it, and
-// any call it then makes goes through the usual permission checks.
+// (MaxCutOffInARow for an answer that is only long). There is no total for a run: a tool call starts the count again, since
+// each stop it was asked past led to more work, and a chat has no step cap by default. When the count is used up the run
+// ends and says what it stopped short of (RunResult.Unfinished). Nothing runs on the model's behalf: the follow-up only hands
+// the turn back to it, and any call it then makes goes through the usual permission checks.
 //
 // The same rules and the same nudge texts as Vision for macOS (FollowThrough.swift).
 
-public static class FollowThrough
+public static partial class FollowThrough
 {
     /// <summary>How a reply without tool calls stopped short.</summary>
     public abstract record Gap
@@ -29,12 +31,18 @@ public static class FollowThrough
         public sealed record UnreadableToolCall : Gap;
         /// <summary>It ran into the output-token limit.</summary>
         public sealed record CutOff : Gap;
+        /// <summary>Nothing came back in the middle of the work, however often the model was asked. (Never found by
+        /// <see cref="Find"/>: only the engine knows that there was work.)</summary>
+        public sealed record Silent : Gap;
     }
 
-    /// <summary>Follow-ups in a row (no tool call in between) before the run is allowed to end anyway.</summary>
+    /// <summary>Follow-ups in a row (no tool call in between) before the run is allowed to end anyway. A blank reply in the
+    /// middle of the work is asked again as often.</summary>
     public const int MaxInARow = 2;
-    /// <summary>Follow-ups in one run.</summary>
-    public const int MaxPerRun = 6;
+    /// <summary>The same for a reply that ran into the output limit with something written: each one adds to the answer, so a
+    /// long one on a server with a small limit is let through — but not for ever, or a model that only repeats itself would
+    /// never stop. (One cut off before it wrote anything has <see cref="MaxInARow"/>.)</summary>
+    public const int MaxCutOffInARow = 10;
     /// <summary>Tags the automatic message, so it is never taken for the user's own words.</summary>
     public const string Source = "follow-through";
 
@@ -45,16 +53,19 @@ public static class FollowThrough
     /// </summary>
     public static Gap? Find(string reply, string? finishReason, bool workedWithTools)
     {
-        if (finishReason is not null && (finishReason.Equals("length", StringComparison.OrdinalIgnoreCase)
-            || finishReason.Equals("max_tokens", StringComparison.OrdinalIgnoreCase)
-            || finishReason.Equals("max_output_tokens", StringComparison.OrdinalIgnoreCase)))
-            return new Gap.CutOff();
+        if (HitOutputLimit(finishReason)) return new Gap.CutOff();
         if (HasToolCallMarkup(reply)) return new Gap.UnreadableToolCall();
         if (Announcement(reply) is not { } sentence) return null;
         if (workedWithTools) return new Gap.Announced(sentence);
         var closing = ClosingLine(reply) ?? "";
         return closing.EndsWith(':') ? new Gap.Announced(sentence) : null;
     }
+
+    /// <summary>Whether a reply ended because it used up its output tokens (OpenAI "length", Bedrock "max_tokens").</summary>
+    public static bool HitOutputLimit(string? finishReason) =>
+        finishReason is not null && (finishReason.Equals("length", StringComparison.OrdinalIgnoreCase)
+                                     || finishReason.Equals("max_tokens", StringComparison.OrdinalIgnoreCase)
+                                     || finishReason.Equals("max_output_tokens", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The automatic message for a gap.</summary>
     public static string Nudge(Gap gap) => gap switch
@@ -66,6 +77,9 @@ public static class FollowThrough
         Gap.UnreadableToolCall =>
             "[Automatic message, not from the user: your last reply has a tool call written as text that could not be read, so nothing " +
             "ran. Make the call again with the tool-calling format, arguments as one valid JSON object.]",
+        Gap.Silent =>
+            "[Automatic message, not from the user: your last reply was empty. If the work is done, say in a sentence or two what you " +
+            "did and what the result is. If it isn't, carry on with the next step.]",
         _ =>
             "[Automatic message, not from the user: your last reply was cut off by the output-token limit. Carry on from where it " +
             "stopped without repeating what you already wrote. If you were writing a tool call, send a smaller one (a big file in " +
@@ -273,7 +287,7 @@ public static class FollowThrough
 // and <see cref="Screen"/> when the screen tools are on; a subagent's prompt the same. The same words as Vision for
 // macOS (WorkingRules.swift).
 
-public static class WorkingRules
+public static partial class WorkingRules
 {
     /// <summary>Keeping going until the work is done, and saying only what was checked.</summary>
     public const string Persistence =

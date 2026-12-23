@@ -34,6 +34,14 @@ public abstract record SlashCommand
     public sealed record Remember(string Text) : SlashCommand;
     /// <summary>"/memory" opens the memory manager; "/memory deploy" searches it.</summary>
     public sealed record Memory(string? Query) : SlashCommand;
+    /// <summary>Show or set Periscope capture (open-model chats recorded for training), mark the last answer, or show this chat's
+    /// capture ("/periscope on|off|accept|reject|export|folder").</summary>
+    public sealed record Periscope(string? Argument) : SlashCommand;
+    /// <summary>Teach the user's private models: "/teach &lt;fact&gt;" adds a confirmed fact to the default pack; a bare "/teach" has
+    /// the chat's model pull facts and behaviours out of this conversation and propose them.</summary>
+    public sealed record Teach(string? Argument) : SlashCommand;
+    /// <summary>The knowledge packs: list them, open the window, make one, or choose the default ("/packs use &lt;name&gt;").</summary>
+    public sealed record Packs(string? Argument) : SlashCommand;
     /// <summary>List the kinds of subagent, the model servers they run on, and what is running.</summary>
     public sealed record Agents : SlashCommand;
     /// <summary>The recent turns that changed files ("/rewind"), or undo one of them ("/rewind 2").</summary>
@@ -44,6 +52,8 @@ public abstract record SlashCommand
     public sealed record GitSync(string? Argument) : SlashCommand;
     /// <summary>Show this chat's sensitivity, or set it ("/sensitive on", "/sensitive off").</summary>
     public sealed record Sensitive(string? Argument) : SlashCommand;
+    /// <summary>Show or set "Keep computer awake": on, off, or on with the display kept on too.</summary>
+    public sealed record Awake(string? Argument) : SlashCommand;
     public sealed record Help : SlashCommand;
 
     public sealed record Info(string Usage, string Summary);
@@ -61,11 +71,16 @@ public abstract record SlashCommand
         new("/queue", "Work this chat's task list — its tasks one at a time, unattended"),
         new("/remember <note>", "Save a note to long-term memory (searched automatically when it's relevant)"),
         new("/memory [search]", "Open the memory manager, or search what is remembered"),
-        new("/agents", "Show the subagent types, the model servers they run on, and what is running now"),
+        new("/periscope [on|off|export]", "Record open-model chats for Periscope training, or export this chat's capture now"),
+        new("/teach [fact]", "Teach your private models: add a fact to your knowledge pack, or (bare) have the model propose facts from this chat"),
+        new("/packs [new <name>|use <name>]", "Your knowledge packs: list them, make one, or choose the one /teach adds to"),
+        new("/workshop [model.gguf]", "Make your own private version of a local model from its file (Periscope + knowledge packs), step by step"),
+        new("/agents", "Show the subagent types, where subagents run (or that they are off), how busy each server is, and what is running now"),
         new("/rewind [n]", "List the recent turns that changed files, or undo turn n's file changes"),
         new("/mcp [reload]", "Show the MCP servers and their tools, or reconnect them"),
         new("/git-sync [on|off]", "Fetch, fast-forward, push or rebase the branch before turns — show or set it for this chat"),
         new("/sensitive [on|off]", "Show or set whether this chat is Sensitive (private models only, or masked)"),
+        new("/awake [on|off|display]", "Keep the computer from sleeping while it's on (display: keep the screen on too)"),
         new("/help", "List commands"),
     ];
 
@@ -92,11 +107,15 @@ public abstract record SlashCommand
             "/queue" => new Queue(),
             "/remember" or "/note" => new Remember(rest),
             "/memory" or "/memories" => new Memory(arg),
+            "/periscope" or "/capture" => new Periscope(arg),
+            "/teach" or "/remember-for-model" or "/learn" => new Teach(arg),
+            "/packs" or "/pack" or "/knowledge" => new Packs(arg),
             "/agents" or "/fleet" => new Agents(),
             "/rewind" or "/checkpoints" => new Rewind(arg),
             "/mcp" => new Mcp(arg),
             "/git-sync" or "/gitsync" or "/sync" => new GitSync(arg),
             "/sensitive" => new Sensitive(arg),
+            "/awake" or "/caffeinate" or "/keep-awake" => new Awake(arg),
             "/help" or "/?" or "/commands" => new Help(),
             _ => null,
         };
@@ -135,7 +154,8 @@ public static class GoalProtocol
     public static string Kickoff(string goal) =>
         $"GOAL: {goal}\n\n" +
         "Work on this goal autonomously until it is completely done. Use your tools; plan with `todo_write` " +
-        "for multi-step work; verify results (build, run, test, re-read files) instead of assuming.\n" +
+        "for multi-step work, and tick each step as soon as it is done and checked; verify results (build, run, " +
+        "test, re-read files) instead of assuming.\n" +
         "The harness sends you back to work after every reply until you say you are finished, so it is fine to " +
         "stop and resume in steps — but never stop to ask whether you should continue, or for confirmation of " +
         "things you can decide or check yourself.\n\n" +
@@ -205,7 +225,8 @@ public static class GoalProtocol
             why = "You have not declared the goal complete yet.";
         return $"[Goal round {round}] {why}\n" +
                $"GOAL (unchanged): {goal}\n\n" +
-               "Check what remains against the goal and continue. If everything is done, verify it one last time and " +
+               "Check what remains against the goal and continue. If you have a plan, bring it up to date with " +
+               "`todo_write` first. If everything is done, verify it one last time and " +
                $"call the `goal_complete` tool (or finish with a line containing exactly `{CompleteMarker}`) — the loop keeps going until you do. " +
                $"If you are blocked on the user, call `goal_blocked` (or finish with `{BlockedMarker}: <what you need>`).";
     }
@@ -253,7 +274,12 @@ public static class GoalProtocol
             }
             if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal) || inFence)
                 continue;
-            var line = TrimDecoration(trimmed.Replace("*", "").Replace("`", ""));
+            var plain = trimmed.Replace("*", "").Replace("`", "");
+            var line = TrimDecoration(plain);
+            // What the agent asks the user keeps its question mark: "GOAL_BLOCKED: which database?"
+            var upper = line.ToUpperInvariant();
+            if (plain.EndsWith('?') && upper.Contains(BlockedMarker, StringComparison.Ordinal)
+                && !upper.EndsWith(BlockedMarker, StringComparison.Ordinal)) line += "?";
             if (line.Length > 0) output.Add(line);
         }
         return output;

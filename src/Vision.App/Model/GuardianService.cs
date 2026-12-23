@@ -110,7 +110,9 @@ public sealed partial class GuardianService : ObservableObject
         if (_config.Providers.FirstOrDefault(p => p.RouteId == GuardianRoutes.LiveRouteId(modelId)) is { } saved)
         {
             var changed = saved.DeepCopy();
+            // (Settings › Guardian's tick says whether it takes chats' side tasks: off is back to nothing chosen, not a no.)
             changed.SubagentWorker = on;
+            if (on) changed.SubagentsOff = null;
             _config.Store(changed);
             _config.Persist();
         }
@@ -425,11 +427,12 @@ public sealed partial class GuardianService : ObservableObject
             return config.UsableRoute(GuardianRoutes.LiveRouteId(model.Id));
         }
         var route = GuardianRoutes.Route(client.Address, model, client.OrgId);
-        if (use == RouteUse.Subagent) route.SubagentWorker = true;
+        if (use == RouteUse.Subagent) route.ChooseSubagents(true);
         if (use == RouteUse.Backup) route.Backup = true;
         if (config.Providers.FirstOrDefault(p => p.RouteId == route.RouteId) is { } existing)
         {
-            route.SubagentWorker |= existing.SubagentWorker;
+            // Subagents as they were: allowed or not, how many at once, their model.
+            route.KeepSubagentSettings(existing);
             route.Backup ??= existing.Backup;
             route.IsPrivate ??= existing.IsPrivate;
         }

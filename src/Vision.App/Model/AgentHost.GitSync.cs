@@ -69,6 +69,8 @@ public sealed partial class AgentHost
     {
         // A worktree's branch stays local until the chat is done with it: syncing would publish it to origin on the first turn.
         if (WorktreeFor(vm.Id) is not null) return;
+        // Taking a picture of finished work leaves the work as it is: what to do with it is the user's to say.
+        if (IsTakingScreenshot(vm.Id)) return;
         if (!Config.GitSyncEnabled) return;
         if (GitSyncOffFor(vm.Id)) return;
         if (GitSync.PromptDeclinesSync(prompt)) return;

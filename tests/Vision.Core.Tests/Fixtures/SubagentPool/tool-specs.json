@@ -1,6 +1,6 @@
 {
  "about": "The agent, delegate and agent_status tools. {types} is the platform's agent-type list (catalog.describe()); the agent description is agentDescription, then \"\\n\\n\" + the case's catalogue when it has one. Parameters compare as parsed JSON; descriptions character by character. Descriptions never carry load: loads change only the load lines.",
- "agentDescription": "Spawn a subagent to work a self-contained task (e.g. 'find every usage of X and report the call sites'). It works autonomously in a bounded loop and returns a final report. Prefer this over doing long exploration yourself when the task is well-scoped. Pick agent_type for a specialist — {types}. Omit it for the general worker. Several agent calls in one turn run at the same time. Set run_in_background to true to launch it in the background and keep working: check on it with agent_status (you're also told automatically when one finishes) and stop one with agent_stop. To fan out many independent tasks in one go, use `delegate`.",
+ "agentDescription": "Give a self-contained task to a subagent, which works on it by itself and returns a final report. Use it for a part of the job that stands on its own: an independent change, a long search through the code (e.g. 'find every usage of X and report the call sites'), a review of what you did. Do small jobs (a question, a quick fix, one file) yourself. It can't see this conversation or ask you anything, so write a complete prompt: the goal, what you already know, where to look, what to report. Name the files it will change in `files`: nobody else can change them until it finishes. Look at what it changed and run the checks before you build on its report. Pick agent_type for a specialist — {types}. Omit it for the general worker. Set run_in_background to true to keep working meanwhile: you're told when it finishes, agent_status checks on it and agent_stop stops it. For several tasks at once, use `delegate`.",
  "agentParameters": {
   "type": "object",
   "properties": {
@@ -10,11 +10,18 @@
    },
    "prompt": {
     "type": "string",
-    "description": "The complete task for the subagent. It cannot ask you questions and cannot see this conversation — everything it needs goes here."
+    "description": "The complete task: everything it needs to know goes here"
    },
    "agent_type": {
     "type": "string",
     "description": "The kind of subagent (default: general)"
+   },
+   "files": {
+    "type": "array",
+    "items": {
+     "type": "string"
+    },
+    "description": "The files, folders or globs it will change (src/api.ts, docs/, src/ui/**)"
    },
    "server": {
     "type": "string",
@@ -38,7 +45,7 @@
    "prompt"
   ]
  },
- "delegateDescription": "Run several independent subtasks at the same time, each by its own subagent, and get all their reports back together. Use it to fan work out — investigate three modules, review four files, implement three unrelated changes — instead of doing them one after another. Subtasks cannot talk to each other or see this conversation, so each prompt must be complete; make sure they don't edit the same files. Give each an agent_type: {types}. Without a server, tasks spread across the subagent servers by load; give a task `server` (an id listed in the agent tool) to choose where it runs.",
+ "delegateDescription": "Run several subtasks at the same time, each by its own subagent, and get all their reports back together. Use it when a job has parts that stand on their own — investigate three modules, review four files, implement three separate changes. Do small jobs yourself. Subtasks can't see this conversation or talk to each other, so write each prompt complete: the goal, what you already know, where to look, what to report. Name the `files` each one will change and give each its own: tasks that share a file run one after the other. When a task needs another's result, name that one in `after`: it starts when that is done and is given its report. Look at what was changed and run the checks before you build on the reports. Give each an agent_type: {types}. Without a server, tasks spread across the subagent servers by load; give a task `server` (an id listed in the agent tool) to choose where it runs.",
  "delegateParameters": {
   "type": "object",
   "properties": {
@@ -60,6 +67,20 @@
       "agent_type": {
        "type": "string",
        "description": "The kind of subagent (default: general)"
+      },
+      "files": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "The files, folders or globs it will change (src/api.ts, docs/, src/ui/**)"
+      },
+      "after": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       },
+       "description": "The numbers of the tasks that must finish first (the first task in the list is 1)"
       },
       "server": {
        "type": "string",

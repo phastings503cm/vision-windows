@@ -105,10 +105,12 @@ public sealed partial class AgentHost
     {
         if (vm.TurnPhase is not { Phase: TurnPhase.Planning } state) return;
         string plan;
-        if (vm.Todos.Count > 0) plan = string.Join("\n", vm.Todos.Select(t => "• " + t.Content));
+        // (The turn's own plan: not a list left over from an earlier request.)
+        var steps = CurrentPlan(vm);
+        if (steps.Count > 0) plan = string.Join("\n", steps.Select(t => "• " + t.Content));
         else if (vm.ProposedPlan is { Length: > 0 } proposed) plan = proposed;
         else plan = ClosingReply(vm, state).Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
-        PhaseRunner.PlanSettled(state, plan, Math.Max(vm.Todos.Count, 1), DateTimeOffset.Now);
+        PhaseRunner.PlanSettled(state, plan, Math.Max(steps.Count, 1), DateTimeOffset.Now);
         PromptPlanned(vm, state);
         vm.NotifyPhaseChanged();
     }
@@ -116,7 +118,7 @@ public sealed partial class AgentHost
     /// <summary>A question-only turn settles its plan on the prose it wrote (no todo list this turn).</summary>
     private void PhasesPlanFromProse(SessionVM vm)
     {
-        if (vm.TurnPhase is { Phase: TurnPhase.Planning } && vm.Todos.Count == 0) PhasesPlanSettled(vm);
+        if (vm.TurnPhase is { Phase: TurnPhase.Planning } && CurrentPlan(vm).Count == 0) PhasesPlanSettled(vm);
     }
 
     /// <summary>A step landed (a tool finished): stamped into the working badge's log.</summary>
@@ -182,9 +184,8 @@ public sealed partial class AgentHost
         PhasesFinish(vm);
     }
 
-    private static string ValidatedLine(SessionVM vm) => vm.Todos.Count == 0
-        ? "Validated: the reply matches what was asked."
-        : $"Validated against the plan: {vm.Todos.Count(t => t.Status == TodoStatus.Completed)} of {vm.Todos.Count} steps done.";
+    /// <summary>"Validated against the plan: All 6 steps done.", or how many steps it left open (AgentHost.Plan.cs).</summary>
+    private static string ValidatedLine(SessionVM vm) => vm.TurnPhase is { } state ? PlanResults(vm, state) : "Validated: the reply matches what was asked.";
 
     /// <summary>A /goal or task the model declared complete: validate before accepting it. Null when it passes (the turn moves
     /// to results); otherwise the failure, and the turn is back in execution for another round — or, at the cap or after the
@@ -238,7 +239,10 @@ public sealed partial class AgentHost
         if (completed)
         {
             GatherEvidence(vm, state, ClosingReply(vm, state));
-            state.BeginResults(reason, DateTimeOffset.Now);
+            // How it left its plan, when it left steps open (AgentHost.Plan.cs).
+            var steps = CurrentPlan(vm);
+            var outcome = NotePlan(steps, vm, state);
+            state.BeginResults(steps.Count == 0 || WorkPlan.IsDone(steps) ? reason : $"{reason} {outcome}.", DateTimeOffset.Now);
         }
         else
         {
@@ -280,7 +284,11 @@ public sealed partial class AgentHost
         var since = (state.StartedAt ?? DateTimeOffset.MinValue).AddSeconds(-1);
         var turn = vm.Entries.Where(e => e.At >= since).ToList();
         var now = DateTimeOffset.Now;
-        if (turn.OfType<ToolEntryVM>().LastOrDefault(t => t is { Name: "screenshot", IsOk: true } && t.Images.Count > 0) is { } shot)
+        // The newest of a clip (record_video) and a screenshot (Vision for macOS 0.26).
+        var seen = turn.OfType<ToolEntryVM>().LastOrDefault(t => t.IsOk == true && (t.Clips.Count > 0 || t is { Name: "screenshot" } && t.Images.Count > 0));
+        if (seen is { Clips.Count: > 0 })
+            state.AddEvidence(new Evidence(EvidenceKind.Screenshot, "Video of the result", "recorded in this turn — see the video card above", now));
+        else if (seen is { } shot)
             state.AddEvidence(new Evidence(EvidenceKind.Screenshot, "Screenshot of the result", "captured " + PhaseText.Stamp(shot.At) + " — see the screenshot card above", now));
         if (vm.TurnFiles.Count > 0)
         {

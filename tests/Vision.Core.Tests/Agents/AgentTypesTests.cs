@@ -301,6 +301,37 @@ public sealed class AgentTypesTests : IDisposable
         Assert.Empty(roster.Running);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ARunStopsSayingItWaitsOnceItHasItsPlace(int servers)
+    {
+        // With one provider the server isn't named, so what the run does is all that says it got to work.
+        var roster = new AgentRoster();
+        var seen = new List<AgentRunInfo>();
+        roster.Changed += run =>
+        {
+            lock (seen) seen.Add(run);
+        };
+        var client = new ScriptedClient(new Turn("the report"));
+        var fleet = new AgentFleet();
+        fleet.Configure(servers == 1
+            ? [FleetTestSupport.Server("main", client, primary: true)]
+            : [FleetTestSupport.Server("main", client, primary: true), FleetTestSupport.Server("other", client)]);
+        await new AgentTool().ExecuteAsync("""{"description":"scan","prompt":"p"}""", Context(client, fleet: fleet, roster: roster), default);
+        List<AgentRunInfo> all;
+        lock (seen) all = [.. seen];
+        var waiting = all.FindIndex(r => r.IsWaiting);
+        Assert.True(waiting >= 0, "it waits for a place first");
+        Assert.Equal("waiting", all[waiting].Place);
+        var after = all[waiting + 1];
+        Assert.Equal("thinking", after.Activity);
+        Assert.False(after.IsWaiting);
+        if (servers == 1) Assert.Null(after.Place); // a lone server is not named
+        else Assert.Equal("other", after.Place);
+        Assert.DoesNotContain(all.Skip(waiting + 1), r => r.IsWaiting);
+    }
+
     [Fact]
     public async Task AFailedRunIsRecordedAsFailed()
     {

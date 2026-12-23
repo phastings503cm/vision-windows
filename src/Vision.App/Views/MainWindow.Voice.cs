@@ -24,8 +24,9 @@ public partial class MainWindow
         dictation.FocusedProvider = DictationFocused;
         dictation.OpenNewChat = () =>
         {
-            if (Model.Mode == WorkspaceMode.Automations) Model.Mode = WorkspaceMode.Chat;
-            Model.NewChat();
+            if (Model.Mode == WorkspaceMode.Automations) Model.SwitchModeForChosenChat(WorkspaceMode.Chat);
+            // With an empty prompt: what is said isn't sent along with something left unsent before (that waits for the next new chat).
+            Model.NewChat(emptyBox: true);
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
         };

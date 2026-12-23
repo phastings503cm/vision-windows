@@ -78,6 +78,8 @@
                     <MenuItem Header="_Session">
                         <MenuItem Header="_Stop Turn" InputGestureText="Ctrl+." Click="Stop_Click" />
                         <MenuItem Header="Stop _All Agents" InputGestureText="Ctrl+Shift+." Click="StopAll_Click" />
+                        <MenuItem Header="_Clear Prompt" InputGestureText="Ctrl+Alt+Backspace" Click="ClearPrompt_Click"
+                                  ToolTip="Wipes the prompt box: the text, pictures, files and folders in it. Ctrl+Z in the prompt brings the text back." />
                         <Separator />
                         <MenuItem x:Name="VoiceMenuItem" Header="Start V_oice Input" InputGestureText="Ctrl+Shift+Space" Click="Voice_Click"
                                   ToolTip="Types what you say into the focused text box, or the prompt; again or Esc stops" />
@@ -87,6 +89,8 @@
                         <MenuItem Header="Task _Log…" Click="QueueLog_Click" />
                         <MenuItem Header="All _Prompts…" InputGestureText="Ctrl+Alt+H" Click="AllPrompts_Click" />
                         <MenuItem Header="Credentials _Vault…" InputGestureText="Ctrl+Shift+K" Click="Vault_Click" />
+                        <MenuItem Header="Knowledge Pa_cks…" InputGestureText="Ctrl+Shift+J" Click="KnowledgePacks_Click"
+                                  ToolTip="What your private models should know and do, shared with Periscope" />
                         <MenuItem Header="Import Passwords _from Keeper…" Click="ImportKeeper_Click" />
                         <Separator />
                         <MenuItem Header="Add a Folder This Chat Also Works In…" Click="AddExtraFolder_Click"
@@ -182,6 +186,11 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                     </Button>
+                    <!-- Keep computer awake (Vision for macOS 0.24's cup): click turns it on or off; right-click keeps the display on too
+                         (MainWindow.KeepAwake.cs). -->
+                    <Button x:Name="KeepAwakeButton" Style="{StaticResource IconButton}" Margin="2,0,0,0" FontSize="14"
+                            Content="{x:Static infra:Icons.Awake}" AutomationProperties.Name="Keep computer awake"
+                            Click="KeepAwake_Click" MouseRightButtonUp="KeepAwake_RightClick" />
                     <!-- Everything working right now, with the model each runs on: a live count. -->
                     <Button x:Name="ActivityButton" Style="{StaticResource IconButton}" Margin="4,0,0,0"
                             ToolTip="Background activity (Ctrl+Shift+A) — what is working right now, on which model, assigned to what"

@@ -139,6 +139,9 @@ public sealed partial class SelfTest
             // The Color Theme picker previewing a theme on the chat behind it, and the chat in two loud themes.
             await CaptureThemes(window, model, chat);
 
+            // Agent mode, then the main chat opened from outside it: in its own mode, in one step, at its last row.
+            await CaptureModeHop(window, model, chat);
+
             // Settings › General scrolled to Computer use: the switches for the agent's mouse and keyboard.
             var general = new SettingsWindow(model, SettingsTab.General, null) { Owner = window, Width = 1000, Height = 720 };
             try
@@ -210,6 +213,10 @@ public sealed partial class SelfTest
 
             // A goal Stop left unfinished: the Resume Goal bar and the plan panel's "Not finished" card.
             await CaptureGoalResume(window, model);
+            model.Select(chat.Id);
+
+            // A finished goal's "Want to see the result?", the picture it took, enlarged, and the turn cap in Settings › General.
+            await CaptureGoalScreenshot(window, model);
             model.Select(chat.Id);
 
             // The turn's phases, the task list's "Now" card, the Prompts timeline and the background-activity menu.

@@ -28,7 +28,7 @@ namespace Vision.App.Views.Chat;
 // jump pill scroll there animated (0.2 s, ease-out). Nothing pins while a scroll of the reader's is under way.
 
 /// <summary>Applies <see cref="TranscriptFollow"/> to the transcript's <see cref="ScrollViewer"/>. UI thread only.</summary>
-internal sealed class TranscriptScrollDriver
+internal sealed partial class TranscriptScrollDriver
 {
     /// <summary>How long after the last wheel notch the reader counts as done scrolling: a slow scroll a notch at a time is
     /// one scroll (so it can add up past the threshold), not a run of nudges that each spring back.</summary>
@@ -134,6 +134,8 @@ internal sealed class TranscriptScrollDriver
             EndQuietWatch();
             // (A send or the pill starts its own animated scroll; anything else lands where it lands now.)
             if (e is not (TranscriptFollow.Event.UserSent or TranscriptFollow.Event.JumpRequested)) StopAnimation();
+            // The end is looked for afresh (TranscriptScrollDriver.End.cs).
+            if (e is not TranscriptFollow.Event.BreakAway) EndLookedForAfresh();
         }
         var pin = Apply(e);
         if (!pin) return;
@@ -422,6 +424,8 @@ internal sealed class TranscriptScrollDriver
 
     private void QueuePinCheck()
     {
+        // Pinned: the end must be there to see (TranscriptScrollDriver.End.cs).
+        ScheduleEndCheck();
         if (_pinCheckQueued || _scroller is null) return;
         _pinCheckQueued = true;
         _scroller.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>

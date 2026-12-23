@@ -32,7 +32,6 @@ public partial class ChatView : UserControl
     private readonly ObservableCollection<ComposerChip> _attachments = [];
     /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
     private readonly ObservableCollection<LinkedPath> _links = [];
-    private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
     private readonly TurnFooter _files = new();
@@ -87,6 +86,8 @@ public partial class ChatView : UserControl
                 RefreshChipDeliveries();
             }
             if (e.PropertyName is nameof(AppConfig.Privacy) or nameof(AppConfig.ActiveRoute) or nameof(AppConfig.ActiveProvider)) UpdateSensitiveStrip();
+            // The offer above the prompt box goes with Show the work after each iteration: Off (ChatView.GoalScreenshot.cs).
+            if (e.PropertyName is nameof(AppConfig.WorkPictures)) UpdateScreenshotOffer();
         };
         _model.Host.SensitivityChanged += UpdateSensitiveStrip;
         _model.Host.ContextInfoChanged += () =>
@@ -134,7 +135,7 @@ public partial class ChatView : UserControl
     private void Detach()
     {
         if (_session is not { } old) return;
-        _drafts[old.Id] = (Composer.Text, _attachments.ToList(), _links.ToList());
+        // What it holds waits in its prompt box (ChatView.Drafts.cs).
         DetachComposer(old);
         old.PropertyChanged -= OnSessionChanged;
         old.Entries.CollectionChanged -= OnEntriesChanged;
@@ -168,16 +169,8 @@ public partial class ChatView : UserControl
         session.BackgroundJobs.CollectionChanged += OnBackgroundJobsChanged;
 
         Transcript.ItemsSource = TranscriptSource(session);
-        if (_drafts.Remove(session.Id, out var draft))
-        {
-            Composer.Text = draft.Text;
-            foreach (var attachment in draft.Attachments) _attachments.Add(attachment);
-            foreach (var link in draft.Links) _links.Add(link);
-        }
-        else
-        {
-            RestoreDraft(session);
-        }
+        // What waits unsent in it (in a new chat nobody used: in this mode and project), cards and all (ChatView.Drafts.cs).
+        OpenBox(session);
         Composer.CaretIndex = Composer.Text.Length;
         // What went back to the box while it was closed (not read by a stopped turn, or kept across a quit).
         PickUpReturnedDraft(session);
@@ -191,6 +184,8 @@ public partial class ChatView : UserControl
         UpdateSpark();
         UpdateGoal();
         UpdateGoalResume();
+        UpdateScreenshotOffer();
+        UpdatePlanStrip();
         UpdateBackgroundBar();
         UpdateGauge();
         UpdateSensitiveStrip();
@@ -201,6 +196,7 @@ public partial class ChatView : UserControl
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
         OnGoalResumeChanged(e.PropertyName);
+        OnScreenshotOfferChanged(e.PropertyName);
         switch (e.PropertyName)
         {
             case nameof(SessionVM.Running):
@@ -426,7 +422,7 @@ public partial class ChatView : UserControl
         _gate = _session?.PendingGates.LastOrDefault();
         GateHost.Visibility = _gate is null ? Visibility.Collapsed : Visibility.Visible;
         if (_gate is null) return;
-        GateDetail.Text = _gate.Detail;
+        ShowGateDetail(_gate); // a few lines of it; the rest a click away (ChatView.Approval.cs)
         GateTool.Text = _gate.ToolLabel + (_session!.PendingGates.Count > 1 ? $"  ·  {_session.PendingGates.Count} waiting" : "");
         ScrollIfPinned();
     }
@@ -1503,7 +1499,7 @@ public sealed record Suggestion(string Glyph, string Text, bool OpensFolder = fa
 /// <summary>A changed-file chip under the transcript.</summary>
 public sealed record ChangedFileChip(string Path, string Name, Brush Tint, string Tooltip);
 
-/// <summary>The "Working… / Thinking… 12s" row at the end of the transcript.</summary>
+/// <summary>The "Working… / Writing… / Thinking… 12s" row at the end of the transcript.</summary>
 public sealed partial class ThinkingFooter : ObservableObject
 {
     private SessionVM? _session;
@@ -1552,8 +1548,10 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void Refresh()
     {
         var session = _session;
-        // One steady row while no reply streams: it names the call running (whose card isn't drawn) instead of coming and going.
-        IsVisible = session is { Running: true, StreamingId: null };
+        // One steady row for the whole run: it names the call running (whose card isn't drawn) instead of coming and going. It
+        // stays while a reply streams too ("Writing…"): gone and back at every switch between writing and tools, it bounced the
+        // end of the chat (Vision for macOS 0.23.1).
+        IsVisible = session is { Running: true };
         if (IsVisible) _timer.Start(); else _timer.Stop();
         UpdateText();
     }
@@ -1571,13 +1569,9 @@ public sealed partial class ThinkingFooter : ObservableObject
         // A retry's line wraps (cut short it lost the countdown and the attempt); every other headline is one line.
         Wraps = session.Retry is not null && !session.Stopping;
         if (session.Stopping) Headline = "Stopping…";
-        else if (session.Retry is { } retry)
-        {
-            var wait = (int)Math.Ceiling((retry.NextAttempt - DateTimeOffset.Now).TotalSeconds);
-            var when = wait > 0 ? $"retrying in {wait}s" : "retrying now";
-            Headline = $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
-        }
+        else if (session.Retry is { } retry) Headline = RetryHeadline(retry, DateTimeOffset.Now); // ThinkingFooter.UsageLimits.cs
         else if (session.Activity is { } activity) Headline = activity;
+        else if (session.StreamingId is not null) Headline = WritingLine;
         else if (session.RunningTool is { } tool) Headline = ToolLine(tool, DateTimeOffset.Now);
         else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
             Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s" + session.QuietSuffix(DateTimeOffset.Now);

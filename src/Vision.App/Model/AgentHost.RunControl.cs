@@ -39,6 +39,8 @@ public sealed partial class AgentHost
         // While it runs, a long chat's changes are gathered for longer (ConversationLog.BeginTurn).
         Log.BeginTurn(vm.Id);
         ReconcileKeepAwake();
+        // A picture-taking run Force Stop let go of gives back the screen access it was lent (AgentHost.GoalScreenshot.cs).
+        DropStaleShotRun(vm);
         return vm.RunGeneration;
     }
 
@@ -82,7 +84,8 @@ public sealed partial class AgentHost
             DeliverRunEvents(sessionId);
             if (Session(sessionId) is { } vm && (token is null || IsCurrentRun(vm, token.Value)))
             {
-                vm.SetTodos(todos);
+                // Shown with a line for each step ticked off, and kept with the chat (AgentHost.Plan.cs).
+                PlanArrived(vm, todos);
                 // A step list is planned work: the plan card, and the plan panel once per chat (AgentHost.ConversationLook.cs).
                 TodosArrived(vm, todos);
             }
@@ -142,6 +145,8 @@ public sealed partial class AgentHost
     {
         if (Session(id) is not { Running: true } vm) return;
         vm.RunGeneration++;
+        // Letting a run go is the user's own doing too: nothing it had to offer (a finished goal's picture) comes up later.
+        NoteAskedRun(vm, vm.RunGeneration);
         ResolveAllGates(id, false);
         if (_runs.Remove(id, out var cts)) cts.Cancel();
         if (_backgroundPools.TryGetValue(id, out var pool)) pool.StopAll();
@@ -282,15 +287,9 @@ public sealed partial class AgentHost
             setter(on);
             return;
         }
-        // The execution state belongs to the thread that sets it: always the UI thread, which lives as long as the app.
-        try
-        {
-            SetThreadExecutionState(on ? ExecutionState.Continuous | ExecutionState.SystemRequired : ExecutionState.Continuous);
-        }
-        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
-        {
-            // Not fatal: the work just doesn't hold off sleep.
-        }
+        // The execution state belongs to the thread that sets it: always the UI thread, which lives as long as the app. One call
+        // carries both holds — this one and Keep computer awake's (AgentHost.KeepAwake.cs) — since each call replaces the last.
+        ApplyExecutionState();
         // Windows' power throttling (EcoQoS) slows a background window's threads; agents at work run at full speed.
         try
         {
@@ -307,6 +306,7 @@ public sealed partial class AgentHost
     private enum ExecutionState : uint
     {
         SystemRequired = 0x00000001,
+        DisplayRequired = 0x00000002,
         Continuous = 0x80000000,
     }
 

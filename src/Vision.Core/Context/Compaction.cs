@@ -51,11 +51,17 @@ public static class TokenEstimate
 /// <summary>A compaction plan: the older part of a transcript to summarize and the recent tail to
 /// keep verbatim (which always starts at a message boundary, so no tool result is orphaned).</summary>
 public sealed record CompactionPlan(IReadOnlyList<LlmMessage> ToSummarize, IReadOnlyList<LlmMessage> ToKeep,
-                                    int UsedTokens, int Limit);
+                                    int UsedTokens, int Limit)
+{
+    /// <summary>The user's own words that the kept tail is still working on, when they are in the part being folded away (one
+    /// long turn). <see cref="Compaction.SummarizeAsync"/> puts them back after the summary, so the work never goes on from
+    /// somebody else's account of what was asked. Null when the kept tail has them.</summary>
+    public string? Request { get; init; }
+}
 
 /// <summary>When a transcript grows toward the model's context limit, the older part is replaced by a
 /// summary the model writes, and the most recent messages are kept verbatim.</summary>
-public static class Compaction
+public static partial class Compaction
 {
     /// <summary>Compact once a request reaches this fraction of the window, so the next turn (prompt +
     /// output) still fits with headroom.</summary>
@@ -87,7 +93,10 @@ public static class Compaction
     /// follow it). A subagent's whole run is one user message then many tool round-trips, so it needs
     /// that. <paramref name="force"/> (a manual /compact) skips the trigger threshold, keeps a much
     /// shorter tail, and accepts as few as two messages to fold. When the whole budget is taken by one
-    /// long turn, the cut falls back to an assistant boundary rather than giving up.</summary>
+    /// long turn, the cut falls back to an assistant boundary rather than giving up. The last step's results can fill the keep
+    /// window by themselves (several large files read at once): the cut is then right before that step, which is kept whole.
+    /// What the harness wrote itself (the pictures a step's tools took, a background agent's report) belongs to the step before
+    /// it, so the kept tail never starts there.</summary>
     public static CompactionPlan? MakePlan(int usedTokens, int limit, IReadOnlyList<LlmMessage> transcript,
                                            bool allowAssistantBoundary = false, bool force = false)
     {
@@ -100,7 +109,7 @@ public static class Compaction
 
         CompactionPlan? Split(bool assistantToo)
         {
-            bool IsBoundary(LlmMessage m) => m.Role == MessageRole.User || (assistantToo && m.Role == MessageRole.Assistant);
+            bool IsBoundary(LlmMessage m) => (m.Role == MessageRole.User && m.ImageSource is null) || (assistantToo && m.Role == MessageRole.Assistant);
             var tokens = 0;
             int? boundary = null;
             for (var i = transcript.Count - 1; i >= 0; i--)
@@ -110,8 +119,11 @@ public static class Compaction
                 if (IsBoundary(m)) boundary = i;
                 if (tokens >= keepBudget) break;
             }
-            // A forced compaction of a short chat: keep just the last exchange.
-            if (force && (boundary is null || boundary == 0))
+            // A forced compaction of a short chat: keep just the last exchange. And a last step whose results alone are over the
+            // budget: keep that step. (Not in the user-only pass, where the last exchange may be the whole of a long turn and there
+            // would be nothing left to fold.)
+            var nothingFits = boundary is null && assistantToo;
+            if (nothingFits || (force && (boundary is null || boundary == 0)))
             {
                 boundary = null;
                 for (var i = transcript.Count - 1; i >= 0; i--)
@@ -128,7 +140,7 @@ public static class Compaction
             var toKeep = transcript.Skip(boundary.Value).ToList();
             // Only a summary so far and nothing new to fold: not worth a call.
             if (toSummarize.Count < minimum || toSummarize.All(IsSummary)) return null;
-            return new CompactionPlan(toSummarize, toKeep, usedTokens, limit);
+            return new CompactionPlan(toSummarize, toKeep, usedTokens, limit) { Request = Request(boundary.Value, transcript) };
         }
 
         return Split(allowAssistantBoundary) ?? (allowAssistantBoundary ? null : Split(true));
@@ -140,18 +152,27 @@ public static class Compaction
 
     /// <summary>The prompt that turns <paramref name="messages"/> into a continuity summary. Each
     /// message is capped at a share of <paramref name="budgetTokens"/> (in characters) so the
-    /// summarizing request itself fits inside the window.</summary>
-    public static string SummaryPrompt(IReadOnlyList<LlmMessage> messages, int budgetTokens, string? focus = null)
+    /// summarizing request itself fits inside the window; a message the user sent has <see cref="UserShare"/> shares.
+    /// <paramref name="request"/> is what <see cref="SummarizeAsync"/> will put after the summary word for word
+    /// (<see cref="CompactionPlan.Request"/>): an earlier summary's own copy of it is left out here, and one that a newer request
+    /// has replaced is shown as something the user said, since nothing else will carry it.</summary>
+    public static string SummaryPrompt(IReadOnlyList<LlmMessage> messages, int budgetTokens, string? focus = null, string? request = null)
     {
         // Earlier summaries are carried forward whole (they are already dense); everything else
         // shares what is left of the budget.
-        var previous = messages.Where(IsSummary).Select(m => (m.Content ?? "")[SummaryHeader.Length..]).ToList();
+        var earlier = messages.Where(IsSummary).Select(m => Parts((m.Content ?? "")[SummaryHeader.Length..])).ToList();
+        var previous = earlier.Select(e => e.Note).ToList();
+        var carried = request is null ? null : WithoutGoAheads(request);
+        var replaced = earlier.Select(e => e.Request).OfType<string>().Where(r => WithoutGoAheads(r) != carried).ToList();
         var rest = messages.Where(m => !IsSummary(m)).ToList();
         var previousChars = previous.Sum(p => p.Length);
-        var perMessage = Math.Max(300, (budgetTokens * 4 - previousChars) / Math.Max(1, rest.Count));
+        var shares = rest.Sum(Share) + replaced.Count * UserShare;
+        var perShare = (budgetTokens * 4 - previousChars) / Math.Max(1, shares);
         var body = new StringBuilder();
+        foreach (var words in replaced) body.Append("User: ").Append(Clip(words, Math.Max(300, perShare * UserShare))).Append('\n');
         foreach (var m in rest)
         {
+            var perMessage = Math.Max(300, perShare * Share(m));
             switch (m.Role)
             {
                 case MessageRole.System:
@@ -190,14 +211,13 @@ public static class Compaction
             "<conversation>\n" + body + "</conversation>";
     }
 
-    private static string Clip(string s, int maxChars) =>
-        s.Length <= maxChars ? s : TextUtil.Suffix(s, maxChars) + " …[truncated]";
-
     /// <summary>Ask any client for a continuity summary of a plan's older half. The request is
     /// budgeted at a fraction of the plan's window so the summarization call itself stays well clear of
     /// the limit it exists to protect. Null on any failure (network, empty result), so the caller keeps
     /// the transcript as-is rather than losing it. Thinking is switched off: it is a writing task, and
-    /// a reasoning model at max effort would otherwise spend minutes thinking before writing a word.</summary>
+    /// a reasoning model at max effort would otherwise spend minutes thinking before writing a word. When the cut fell inside a
+    /// turn, the user's request follows the summary word for word, under <see cref="RequestHeader"/> (a very long one with its
+    /// middle left out).</summary>
     public static async Task<string?> SummarizeAsync(ILlmClient client, CompactionPlan plan,
                                                      double budgetFraction = 0.4, int maxOutputTokens = 4096,
                                                      string model = "", string? focus = null,
@@ -205,7 +225,7 @@ public static class Compaction
     {
         // Big windows don't need a huge summary input: cap it so the call stays quick.
         var budget = Math.Min((int)(plan.Limit * budgetFraction), 200_000);
-        var prompt = SummaryPrompt(plan.ToSummarize, budget, focus);
+        var prompt = SummaryPrompt(plan.ToSummarize, budget, focus, plan.Request);
         var request = new LlmRequest("You write concise, factual continuity notes for a coding agent.",
             [LlmMessage.User(prompt)], [], model, null, maxOutputTokens, ThinkingLevel.Off);
         var text = new StringBuilder();
@@ -229,7 +249,9 @@ public static class Compaction
         // Stopped mid-summary: a cut-off summary must never replace history.
         if (!finished || cancellationToken.IsCancellationRequested) return null;
         var trimmed = StripThinking(text.ToString()).Trim();
-        return trimmed.Length == 0 ? null : trimmed;
+        if (trimmed.Length == 0) return null;
+        if (plan.Request is not { } words) return trimmed;
+        return trimmed + "\n\n" + RequestHeader + "\n" + Clip(words, RequestLimit(plan.Limit));
     }
 
     /// <summary>Drop an inline &lt;think&gt;…&lt;/think&gt; block (servers without a reasoning parser

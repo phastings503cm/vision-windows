@@ -112,7 +112,8 @@ public class FollowThroughTests
     public void TheBudgetsAreTheMacs()
     {
         Assert.Equal(2, FollowThrough.MaxInARow);
-        Assert.Equal(6, FollowThrough.MaxPerRun);
+        // No total for a run any more (a chat has no step cap): an answer that is only long gets ten in a row.
+        Assert.Equal(10, FollowThrough.MaxCutOffInARow);
     }
 
     [Fact]

@@ -629,7 +629,7 @@ public sealed class SwapperConnectGuide : IWizardGuide
             route.PinnedCertificate = box.Fingerprint.Length > 0 ? box.Fingerprint : route.PinnedCertificate;
             route.IsPrivate = _private;
             route.Enabled = null;
-            if (_use == RouteUse.Subagent) route.SubagentWorker = true;
+            if (_use == RouteUse.Subagent) route.ChooseSubagents(true);
             if (_use == RouteUse.Backup) route.Backup = true;
             // (Another box that would make the same route id gets a name of its own rather than overwriting that route.)
             route = config.ReplaceProvider(existing?.RouteId, route, box.ApiKey ?? "");

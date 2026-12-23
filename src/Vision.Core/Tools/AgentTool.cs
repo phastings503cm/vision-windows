@@ -14,7 +14,8 @@ namespace Vision.Core;
 // `server` (waited for up to 2 minutes when busy), else the least busy one runs it, the chat's own model
 // as overflow; a server that fails hands the task to another one. A server that runs its own agent
 // (Claude Code) works the task as one job in the chat's folder. A task marked sensitive runs only on a
-// private server.
+// private server. What it may change is kept apart from the other agents' files by WorkspaceClaims: RunCoreAsync enters the
+// task there before it does anything and takes it out again however it ends.
 
 /// <summary>The words the main agent is told about subagent servers, in the agent and delegate tools (the same as the Mac).</summary>
 public static class SubagentServers
@@ -45,6 +46,9 @@ public sealed class AgentTool : IToolExecutor
     internal const int DefaultMaxSteps = 30;
     /// <summary>How many times a task moves to another server after its server fails.</summary>
     private const int MaxFailovers = 2;
+    /// <summary>The longest a task that can still move waits for its server: one that asks for more ("try again in an hour", a
+    /// plan's used-up window) is left for another.</summary>
+    private static readonly TimeSpan LongestServerWait = TimeSpan.FromSeconds(120);
 
     /// <param name="pool">The chat's subagent servers, listed in the description (null = not said).</param>
     public AgentTool(AgentCatalog? catalog = null, SubagentPool? pool = null) =>
@@ -53,15 +57,19 @@ public sealed class AgentTool : IToolExecutor
     /// <summary>The description: what a subagent is, the agent types, and — with servers besides the chat's own model — the
     /// stable catalogue of them (<see cref="SubagentPool.Describe"/>; how busy they are comes back in results instead).</summary>
     public static ToolSpec SpecFor(AgentCatalog catalog, SubagentPool? pool = null) => new(ToolName,
-        "Spawn a subagent to work a self-contained task (e.g. 'find every usage of X and report the call sites'). It works autonomously in a bounded loop and returns a final report. Prefer this over doing long exploration yourself when the task is well-scoped. " +
+        "Give a self-contained task to a subagent, which works on it by itself and returns a final report. Use it for a part of the job that stands on its own: an independent change, a long search through the code (e.g. 'find every usage of X and report the call sites'), a review of what you did. Do small jobs (a question, a quick fix, one file) yourself. " +
+        "It can't see this conversation or ask you anything, so write a complete prompt: the goal, what you already know, where to look, what to report. Name the files it will change in `files`: nobody else can change them until it finishes. Look at what it changed and run the checks before you build on its report. " +
         "Pick agent_type for a specialist — " + catalog.Describe() + ". Omit it for the general worker. " +
-        "Several agent calls in one turn run at the same time. Set run_in_background to true to launch it in the background and keep working: check on it with agent_status (you're also told automatically when one finishes) and stop one with agent_stop. To fan out many independent tasks in one go, use `delegate`." +
+        "Set run_in_background to true to keep working meanwhile: you're told when it finishes, agent_status checks on it and agent_stop stops it. For several tasks at once, use `delegate`." +
         (SubagentPool.Describe(pool) is { } catalogue ? "\n\n" + catalogue : ""),
         Parameters);
 
+    /// <summary>The description of the <c>files</c> parameter (agent, and each of delegate's tasks).</summary>
+    public const string FilesParameter = "The files, folders or globs it will change (src/api.ts, docs/, src/ui/**)";
+
     /// <summary>The parameters (the same as the Mac's; compared structurally by the shared fixture).</summary>
     public static readonly string Parameters =
-        """{"type":"object","properties":{"description":{"type":"string","description":"What to name this subagent"},"prompt":{"type":"string","description":"The complete task for the subagent. It cannot ask you questions and cannot see this conversation — everything it needs goes here."},"agent_type":{"type":"string","description":"The kind of subagent (default: general)"},"server":{"type":"string","description":""" + JsonArgs.Quote(SubagentServers.ServerParameter) + """},"run_in_background":{"type":"boolean","description":"Start it in the background and return at once (default false: wait for its report)"},"step":{"type":"string","description":""" + JsonArgs.Quote(StepParameter) + """},"sensitive":{"type":"boolean","description":""" + JsonArgs.Quote(SubagentServers.SensitiveParameter) + """}},"required":["description","prompt"]}""";
+        """{"type":"object","properties":{"description":{"type":"string","description":"What to name this subagent"},"prompt":{"type":"string","description":"The complete task: everything it needs to know goes here"},"agent_type":{"type":"string","description":"The kind of subagent (default: general)"},"files":{"type":"array","items":{"type":"string"},"description":""" + JsonArgs.Quote(FilesParameter) + """},"server":{"type":"string","description":""" + JsonArgs.Quote(SubagentServers.ServerParameter) + """},"run_in_background":{"type":"boolean","description":"Start it in the background and return at once (default false: wait for its report)"},"step":{"type":"string","description":""" + JsonArgs.Quote(StepParameter) + """},"sensitive":{"type":"boolean","description":""" + JsonArgs.Quote(SubagentServers.SensitiveParameter) + """}},"required":["description","prompt"]}""";
 
     /// <summary>The <c>step</c> argument of agent and delegate's tasks: which plan step the subagent works, so the plan, the
     /// Now card and the activity menu show it there (the same words on the Mac).</summary>
@@ -95,24 +103,138 @@ public sealed class AgentTool : IToolExecutor
         // A Sensitive chat with the shield off: its subagents stay on private servers.
         var sensitive = JsonArgs.Bool(args, "sensitive", false) || context.PrivateSubagentsOnly;
         var step = StepArgument(args);
+        var files = FilesToChange(args["files"], definition, context);
+        var claimant = ClaimantFor(description, sensitive, context);
 
         if (JsonArgs.Bool(args, "run_in_background", false))
         {
             if (context.BackgroundAgents is not { } pool)
                 return "Error: background subagents aren't available here; call agent without run_in_background.";
-            // The background run belongs to the pool (Stop / agent_stop cancel it), not to this call.
+            // The background run belongs to the pool (Stop / agent_stop cancel it), not to this call. Which files it changed is
+            // read from its trace, which has the answer when it is stopped half way, too.
+            var trace = new SubagentTrace();
+            // It has its files from now on, not from when it gets to work: the chat's own agent carries on at once.
+            Enter(claimant, prompt, files, background: true, sensitive, context);
             var (job, error) = pool.Launch(description, async ct =>
             {
-                var outcome = await RunCoreAsync(prompt, description, definition, background: true, context, ct, sensitive, step, pin).ConfigureAwait(false);
+                var outcome = await RunCoreAsync(prompt, description, definition, background: true, context, ct, sensitive, step, pin,
+                    files, claimant, trace).ConfigureAwait(false);
                 // A task that ran elsewhere than the main agent picked says so in front of its report.
                 return (outcome.Ok, outcome.FallbackLine() is { } moved ? moved + "\n\n" + outcome.Report : outcome.Report);
-            });
-            if (job is null) return "Error: " + (error ?? "can't start another background agent.");
+            }, () => trace.Files, () => trace.Refused);
+            if (job is null)
+            {
+                context.Claims?.End(claimant);
+                return "Error: " + (error ?? "can't start another background agent.");
+            }
             return WithLoad($"Started background agent {job.Id} “{description}”. It works while you continue — you'll be told automatically when it finishes; agent_status {{\"id\":\"{job.Id}\",\"wait_seconds\":120}} waits for it, agent_stop stops it.", context);
         }
 
-        var result = await RunCoreAsync(prompt, description, definition, background: false, context, cancellationToken, sensitive, step, pin).ConfigureAwait(false);
-        return WithLoad(Present(description, result), context);
+        var result = await RunCoreAsync(prompt, description, definition, background: false, context, cancellationToken, sensitive, step, pin,
+            files, claimant).ConfigureAwait(false);
+        // What it changed shows in the chat like the chat's own changes. (Stopped half way, the engine reads the same from
+        // ToolContext.FilesSoFar, which the trace passes every change on to.)
+        return new ToolResult(WithLoad(Present(description, result, context.Workspace), context)) { Files = result.Files };
+    }
+
+    // MARK: Among the other agents
+
+    /// <summary>One task as the claims know it: one for the task, whatever server it moves to.</summary>
+    internal static Claimant ClaimantFor(string description, bool sensitive, ToolContext context) =>
+        // (Other agents get to read the name, also on a server that isn't private.)
+        new(Guid.NewGuid().ToString("N"), sensitive ? "a sensitive task" : Clipped(description, 80), context.ProcessOwner);
+
+    /// <summary>The files a task says it will change, from the tool's argument. None for an agent that can only read: what it
+    /// names, it wants to look at.</summary>
+    internal static IReadOnlyList<ClaimPath> FilesToChange(JsonNode? value, AgentDefinition definition, ToolContext context)
+    {
+        if (definition.IsReadOnly) return [];
+        var files = new List<ClaimPath>();
+        foreach (var name in ClaimPath.Names(value))
+        {
+            if (ClaimPath.Reserving(name, context.Workspace) is { } file && !files.Contains(file)) files.Add(file);
+        }
+        return files;
+    }
+
+    /// <summary>What of the files a task named is set aside for it. "Everything" is not: that would lock everybody else out of
+    /// the project for as long as the task runs, the other chats too. Such a task has what it begins to change, like one that
+    /// named nothing. (A fan-out still runs it apart from the others, see <see cref="DelegatePlan"/>.)</summary>
+    internal static IReadOnlyList<ClaimPath> Kept(IReadOnlyList<ClaimPath> files, ToolContext context) =>
+        files.Where(f => !f.CoversAll(context.Workspace)).ToList();
+
+    /// <summary>Enter a task among the agents at work, and set the files it named aside for it when nobody has any of them
+    /// (RunCoreAsync waits for those). Whoever calls this sees to it that RunCoreAsync runs, or calls End.</summary>
+    internal static void Enter(Claimant claimant, string prompt, IReadOnlyList<ClaimPath> files, bool background, bool sensitive, ToolContext context)
+    {
+        if (context.Claims is not { } claims) return;
+        claims.Begin(claimant, context.Workspace, background, sensitive ? "" : Clipped(prompt, 160));
+        claims.TakeNow(Kept(files, context), claimant);
+    }
+
+    /// <summary>Wait a while for the files a task named that another agent has; what it still doesn't get.</summary>
+    private static async Task<IReadOnlyList<ClaimConflict>> ReserveAsync(IReadOnlyList<ClaimPath> files, Claimant claimant, string? runId,
+                                                                        ToolContext context, CancellationToken cancellationToken)
+    {
+        if (context.Claims is not { } claims || claims.TakeNow(files, claimant).Count == 0) return [];
+        if (runId is not null) context.Roster?.Note(runId, "waiting for files another agent is changing");
+        var held = await claims.TakeAsync(files, claimant, ClaimWaiting.Always, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        claims.TakeNow(files.Where(file => !held.Any(h => h.Asked.Equals(file))).ToList(), claimant);
+        return held;
+    }
+
+    /// <summary>What of <paramref name="held"/> another agent still has, now that the task is about to start; it has the rest from
+    /// here on.</summary>
+    private static IReadOnlyList<ClaimConflict> StillHeld(IReadOnlyList<ClaimConflict> held, Claimant claimant, ToolContext context) =>
+        context.Claims is not { } claims ? [] : held.SelectMany(h => claims.TakeNow([h.Asked], claimant)).ToList();
+
+    /// <summary>What a task that has no server yet is waiting for.</summary>
+    internal static string WaitingNote(AgentFleet fleet, SubagentPool.Entry? pin, ToolContext context)
+    {
+        if (pin is not null) return $"waiting for {pin.Id}, which the primary picked (up to {SubagentPlacement.WaitWords(fleet.PinWait)})";
+        // Each one that takes subagents asked to be left alone for a while: say until when, or it looks stuck.
+        if (fleet.AllRestUntil(context.FleetHome, context.FleetPool?.WorkerRouteIds) is { } until)
+            return $"waiting until {until.ToLocalTime():t}: the provider asked to slow down";
+        return "waiting for a free server";
+    }
+
+    /// <summary>What a subagent is told about the other agents of the chat at work right now, and about the files kept for it.
+    /// Null when there is nothing to tell.</summary>
+    internal static string? Company(Claimant claimant, IReadOnlyList<ClaimPath> files, IReadOnlyList<ClaimConflict> held, ToolContext context)
+    {
+        if (context.Claims is not { } claims) return null;
+        var parts = new List<string>();
+        var others = claims.Others(claimant);
+        if (others.Count > 0)
+        {
+            var lines = others.Take(12).Select(other =>
+            {
+                var line = $"- “{other.Claimant.Name}”";
+                if (other.Task.Length > 0) line += ": " + other.Task;
+                if (other.Files.Count > 0) line += $" (files: {SubagentFiles.Listed(other.Files, 8)})";
+                return line;
+            }).ToList();
+            if (others.Count > 12) lines.Add($"- and {others.Count - 12} more");
+            parts.Add("Other agents are at work in this workspace right now:\n" + string.Join("\n", lines)
+                      + "\nStay out of their way: leave their files alone, and leave git commands that change the whole folder (switching branches, stash, reset, commit -a, add -A) to the main agent. If a file you need is taken, do the rest of your task first and try again; if it is still taken, say in your report what should change there.");
+        }
+        var kept = files.Where(file => !held.Any(h => h.Asked.Equals(file))).ToList();
+        if (kept.Count > 0)
+            parts.Add($"Kept for you until you finish: {SubagentFiles.Listed(kept.Select(f => f.Shown).ToList(), 20)}. Nobody else can change these meanwhile.");
+        if (held.Count > 0)
+        {
+            var names = held.Select(h => $"{h.File.Shown} (“{h.Holder.Name}” has it)").ToList();
+            parts.Add($"Another agent is still changing files you were meant to change: {SubagentFiles.Listed(names, 20)}. Do the rest first, then try them again.");
+        }
+        return parts.Count == 0 ? null : string.Join("\n\n", parts);
+    }
+
+    /// <summary><paramref name="text"/> on one line, at most <paramref name="limit"/> characters.</summary>
+    internal static string Clipped(string text, int limit)
+    {
+        var line = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return line.Length > limit ? line[..limit] + "…" : line;
     }
 
     /// <summary>What a <c>server</c> argument names in this chat (null when it isn't given).</summary>
@@ -134,8 +256,9 @@ public sealed class AgentTool : IToolExecutor
             : null;
 
     /// <summary>The report as the parent sees it. The first line keeps a fixed shape; a specialist type or a named server is
-    /// added on a line of its own, and a task that ran elsewhere than the main agent picked says so.</summary>
-    internal static string Present(string description, SubagentOutcome outcome)
+    /// added on a line of its own, and a task that ran elsewhere than the main agent picked says so; at the end, which files it
+    /// changed and which it could not.</summary>
+    internal static string Present(string description, SubagentOutcome outcome, string? workspace = null)
     {
         var head = outcome.Ok ? $"Subagent '{description}' finished." : $"Subagent '{description}' failed: {outcome.Report}";
         var details = outcome.Details();
@@ -143,6 +266,7 @@ public sealed class AgentTool : IToolExecutor
         if (details.Length > 0) text.Append('\n').Append(details);
         if (outcome.FallbackLine() is { } moved) text.Append('\n').Append(moved);
         if (outcome.Ok) text.Append("\n\n").Append(outcome.Report);
+        if (SubagentFiles.Notes(outcome.Files, outcome.Refused, workspace) is { Length: > 0 } notes) text.Append("\n\n").Append(notes);
         return text.ToString();
     }
 
@@ -156,10 +280,35 @@ public sealed class AgentTool : IToolExecutor
 
     /// <summary>The whole life of one subagent: wait for a server, run, fail over if the server dies,
     /// and keep the roster current. A <paramref name="sensitive"/> task runs only on a private server; <paramref name="pin"/>
-    /// is the server the main agent picked (<c>server</c>).</summary>
+    /// is the server the main agent picked (<c>server</c>). <paramref name="files"/> are kept for it while it runs. A caller that
+    /// has entered the task among the agents at work already (<see cref="Enter"/>) hands in its <paramref name="claimant"/>; it is
+    /// taken out again here, with everything it had. A caller that needs to know what a stopped run changed hands in the
+    /// <paramref name="trace"/>, which keeps what it did over every attempt; without one, a foreground subagent's passes each change
+    /// on to its caller (ToolContext.FilesSoFar).</summary>
     internal static async Task<SubagentOutcome> RunCoreAsync(string prompt, string description, AgentDefinition definition,
                                                              bool background, ToolContext context, CancellationToken cancellationToken,
-                                                             bool sensitive = false, string? step = null, SubagentPool.Entry? pin = null)
+                                                             bool sensitive = false, string? step = null, SubagentPool.Entry? pin = null,
+                                                             IReadOnlyList<ClaimPath>? files = null, Claimant? claimant = null,
+                                                             SubagentTrace? trace = null)
+    {
+        var who = claimant ?? ClaimantFor(description, sensitive, context);
+        var kept = Kept(files ?? [], context);
+        Enter(who, prompt, kept, background, sensitive, context);
+        try
+        {
+            return await RunTaskAsync(prompt, description, definition, background, context, cancellationToken, sensitive, step, pin, kept, who,
+                trace ?? new SubagentTrace(background ? null : context.FilesSoFar)).ConfigureAwait(false);
+        }
+        finally
+        {
+            context.Claims?.End(who);
+        }
+    }
+
+    private static async Task<SubagentOutcome> RunTaskAsync(string prompt, string description, AgentDefinition definition, bool background,
+                                                            ToolContext context, CancellationToken cancellationToken, bool sensitive, string? step,
+                                                            SubagentPool.Entry? pin, IReadOnlyList<ClaimPath> files, Claimant claimant,
+                                                            SubagentTrace trace)
     {
         var roster = context.Roster;
         var runId = roster?.Begin(description, definition.Name, background, prompt, step);
@@ -171,6 +320,8 @@ public sealed class AgentTool : IToolExecutor
         // The report names the server only when there was a choice of servers; a lone one is just "the model".
         var poolIds = context.FleetPool?.WorkerRouteIds;
         var choice = context.Fleet is { } known && known.ChoiceCount(context.FleetHome, poolIds) > 1;
+        // Whether there is another server for this task to move to: not every one may take it.
+        var spare = context.Fleet is { } any && any.ChoiceCount(context.FleetHome, poolIds, sensitive, context.Unattended) > 1;
         string? Named(string? handle) => choice ? handle : null;
         // The pinned server's fleet id: the chat's own server for "primary".
         var pinnedId = pin is null ? null
@@ -179,35 +330,43 @@ public sealed class AgentTool : IToolExecutor
         var task = prompt;
         string? movedNote = null;
         (PlacementReason? Reason, string? Note) placement = (null, null);
-        var trace = new AttemptTrace();
         SubagentOutcome Outcome(bool ok, string report, string? server) =>
             new(ok, report, definition.Name, Named(server), clock.Elapsed)
             {
                 Failovers = failovers, Reason = placement.Reason, Note = placement.Note,
                 Pinned = placement.Reason == PlacementReason.Fallback ? pin?.Id : null,
+                Files = trace.Files, Refused = trace.Refused,
             };
         try
         {
+            // Before it takes a server's slot, which it would only hold up.
+            var held = await ReserveAsync(files, claimant, runId, context, cancellationToken).ConfigureAwait(false);
             while (true)
             {
                 FleetLease? lease = null;
                 FleetTarget target;
                 if (context.Fleet is { } fleet)
                 {
-                    if (runId is not null)
-                        roster!.Note(runId, pin is not null ? $"waiting for {pin.Id}, which the primary picked (up to {SubagentPlacement.WaitWords(fleet.PinWait)})" : "waiting for a free server");
+                    if (runId is not null) roster!.Note(runId, WaitingNote(fleet, pin, context));
+                    // (The one with the slot it waits for may want a file kept for it: no use waiting for each other.)
+                    context.Claims?.WaitsForServer(claimant, true);
                     try
                     {
+                        // The slots are shared between the chats, so it says whose it is.
                         lease = await fleet.AcquireAsync(new FleetRequest
                         {
                             Pinned = pinnedId, Preferred = definition.Server, Sensitive = sensitive, Unattended = context.Unattended,
-                            Home = context.FleetHome, Pool = poolIds, SensitiveChat = context.SensitiveChat,
+                            Home = context.FleetHome, Pool = poolIds, SensitiveChat = context.SensitiveChat, Owner = context.ProcessOwner,
                         }, cancellationToken).ConfigureAwait(false);
                     }
                     catch (FleetUnavailableException unavailable)
                     {
                         if (runId is not null) roster!.Finish(runId, AgentRunStatus.Failed, unavailable.Message);
                         return Outcome(false, unavailable.Message, firstServer);
+                    }
+                    finally
+                    {
+                        context.Claims?.WaitsForServer(claimant, false);
                     }
                     target = lease.Target;
                     firstServer ??= lease.Handle;
@@ -216,6 +375,8 @@ public sealed class AgentTool : IToolExecutor
                     if (runId is not null)
                         roster!.SetPlacement(runId, lease.Label, target.Model, reason: placement.Reason?.Code(),
                             note: PlacementNote(definition, lease, fleet, placement.Note));
+                    // It has its place: until its first tool call that is all there is to say of it.
+                    if (runId is not null) roster!.Note(runId, "thinking");
                 }
                 else
                 {
@@ -232,11 +393,14 @@ public sealed class AgentTool : IToolExecutor
 
                 try
                 {
+                    held = StillHeld(held, claimant, context);
+                    var company = Company(claimant, files, held, context);
                     var (ok, report) = target.External is { } external
                         // An engine of its own (Claude Code): one job in the chat's folder, its report back like any.
                         ? await RunExternalAsync(external, prompt, definition, target, context, runId, trace, cancellationToken).ConfigureAwait(false)
                         // With one server there is nowhere to fail over to: wait it out as long as the main agent would.
-                        : await RunEngineAsync(prompt, definition, target, context, runId, boundedRetries: choice, trace, cancellationToken).ConfigureAwait(false);
+                        : await RunEngineAsync(prompt, definition, target, context, runId, boundedRetries: spare, trace, cancellationToken,
+                            claimant, company, spare && failovers < MaxFailovers ? LongestServerWait : null).ConfigureAwait(false);
                     lease?.Dispose();
                     if (runId is not null) roster!.Finish(runId, ok ? AgentRunStatus.Done : AgentRunStatus.Failed, report);
                     return Outcome(ok, report, lease?.Handle ?? firstServer);
@@ -247,7 +411,7 @@ public sealed class AgentTool : IToolExecutor
                     lease?.Dispose();
                     throw;
                 }
-                catch (Exception error) when (choice && lease is not null && AgentFleet.IsServerFault(error) && failovers < MaxFailovers)
+                catch (Exception error) when (spare && lease is not null && AgentFleet.IsServerFault(error) && failovers < MaxFailovers)
                 {
                     // The server, not the task, was the problem: another one may not have it.
                     lease.Fail(error);
@@ -308,7 +472,7 @@ public sealed class AgentTool : IToolExecutor
     /// permissions (Plan only for a read-only type), its steps on the roster, its report back like any subagent's.</summary>
     private static async Task<(bool Ok, string Report)> RunExternalAsync(IExternalSubagent external, string prompt, AgentDefinition definition,
                                                                           FleetTarget target, ToolContext context, string? runId,
-                                                                          AttemptTrace trace, CancellationToken cancellationToken)
+                                                                          SubagentTrace trace, CancellationToken cancellationToken)
     {
         var note = ClaudeCodeSubagent.Note;
         if (definition.Prompt is { Length: > 0 } typePrompt) note += "\n\n" + typePrompt;
@@ -352,16 +516,60 @@ public sealed class AgentTool : IToolExecutor
         "[Note: an earlier attempt at this task was cut short when its model server failed, after it had already changed things. " +
         "Look at the current state of the workspace first and do not repeat steps that are already done.]\n\n";
 
-    /// <summary>What an attempt did that a retry must know about.</summary>
-    private sealed class AttemptTrace
+    /// <summary>A tool as the subagent's registry holds it: it notes which files the call was refused because another agent had
+    /// them (the files it changed come with the engine's events), and what a program it started evidently changes.</summary>
+    private sealed class TracingTool(IToolExecutor inner, SubagentTrace trace) : IToolExecutor
     {
-        public volatile bool Mutated;
+        public string Name => inner.Name;
+        public ToolSpec Spec => inner.Spec;
+
+        /// <summary>The tools of <paramref name="registry"/> traced. A browser tool is kept as it is: the engine gives its calls a
+        /// longer time limit by its type, and it changes no file another agent could have.</summary>
+        public static ToolRegistry Wrapping(ToolRegistry registry, SubagentTrace trace) =>
+            new(registry.Tools.Select(tool => tool is BrowserTool ? tool : new TracingTool(tool, trace)));
+
+        public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+        {
+            var result = await inner.ExecuteAsync(arguments, context, cancellationToken).ConfigureAwait(false);
+            trace.NoteRefused(result.Refused);
+            // A started program keeps files from the other agents as a command does (it asks the same way), so what its command
+            // evidently changes is reported too. (The engine works that out for shell commands and patches.)
+            if (inner.Name == ProcessStartTool.ToolName && !result.Output.StartsWith("Error:", StringComparison.Ordinal)
+                && JsonArgs.String(arguments, "command") is { Length: > 0 } command)
+            {
+                var cwd = context.Policy.Resolve(JsonArgs.String(arguments, "cwd") is { Length: > 0 } raw ? raw : ".").Path;
+                trace.Note(Changes(ShellEdits.For(command, cwd, context.Shell.Kind), context));
+            }
+            return result;
+        }
+    }
+
+    /// <summary>The files a finished call changed, as the engine worked them out (the ones the tool reported, and for a shell
+    /// command or a patch the ones its text evidently changes), without a path that holds a credential's value (the call ran with
+    /// the real values, and the agent that started this one gets to read the list).</summary>
+    internal static IReadOnlyList<FileChange> Changes(IReadOnlyList<FileEdit>? edits, ToolContext context)
+    {
+        if (edits is not { Count: > 0 }) return [];
+        var secrets = context.Vault?.ValuesForRedaction() ?? [];
+        return edits.Where(e => FileEdits.IsWindowsRooted(e.Path) || e.Path.StartsWith('/'))
+            .Where(e => !secrets.Any(s => s.Value.Length > 0 && e.Path.Contains(s.Value, StringComparison.Ordinal)))
+            .Select(e => new FileChange(e.Path, e.Operation switch
+            {
+                FileEditOperation.Created => FileChangeKind.Created,
+                FileEditOperation.Deleted => FileChangeKind.Deleted,
+                _ => FileChangeKind.Modified,
+            })).ToList();
     }
 
     private static async Task<(bool Ok, string Report)> RunEngineAsync(string prompt, AgentDefinition definition, FleetTarget target,
                                                                         ToolContext context, string? runId, bool boundedRetries,
-                                                                        AttemptTrace trace, CancellationToken cancellationToken)
+                                                                        SubagentTrace trace, CancellationToken cancellationToken,
+                                                                        Claimant? claimant = null, string? company = null,
+                                                                        TimeSpan? longestWait = null)
     {
+        // On a server with few request slots, the chat the user is talking to goes before its subagents. (Set for this method's
+        // flow only: it ends with it.)
+        ModelRequestGate.IsSubagent = true;
         // Same capabilities as the parent, minus the agent tools themselves: start from the parent's registry
         // and drop them. That way a process the parent launched is readable here, and a "debug this game
         // window" task can screenshot and drive without the parent relaying every observation.
@@ -369,6 +577,7 @@ public sealed class AgentTool : IToolExecutor
             QueueAddTool.ToolName, GoalCompleteTool.ToolName, GoalBlockedTool.ToolName);
         if (definition.Tools is { Count: > 0 } allowed) registry = registry.Only(allowed);
         if (definition.DisallowedTools is { Count: > 0 } denied) registry = registry.Removing([.. denied]);
+        registry = TracingTool.Wrapping(registry, trace);
 
         var window = target.ContextWindow ?? context.ContextWindow;
         var settings = Settings(target, context);
@@ -392,13 +601,17 @@ public sealed class AgentTool : IToolExecutor
             // On a fleet, a server that keeps failing should hand the task on, not be waited on for ever:
             // two quick retries, then the task moves to another server.
             Retry = boundedRetries
-                ? (context.Retry ?? RetryPolicy.Standard with { Delay = n => TimeSpan.FromSeconds(Math.Min(n, 2)) }) with { MaxFailures = 2 }
+                ? (context.Retry ?? RetryPolicy.Standard with { Delay = n => TimeSpan.FromSeconds(Math.Min(n, 2)) }) with { MaxFailures = 2, LongestWait = longestWait }
                 : context.Retry ?? RetryPolicy.Standard,
         };
         var client = target.Client;
-        var engine = new Engine(client, registry, SubagentPrompt(context.Workspace, context.Policy.Preset, context.Shell, definition),
+        var engine = new Engine(client, registry, SubagentPrompt(context.Workspace, context.Policy.Preset, context.Shell, definition, company,
+                                                                  planTool: registry.Names.Contains(TodoWriteTool.ToolName)),
             config, context.Workspace, context.Policy, context.RequestPermission)
         {
+            // Who it is to the other agents in the folder, and which files are whose.
+            Claims = context.Claims,
+            Claimant = claimant,
             Vault = context.Vault,
             VaultGrants = context.VaultGrants,
             // Its edits belong to the turn that started it: they rewind with it.
@@ -425,6 +638,8 @@ public sealed class AgentTool : IToolExecutor
         {
             // Only a call that really ran can have changed anything (not one that was denied, refused or left unrun).
             if (ev is EngineEvent.ToolRunning { Name: var tool } && !ToolCache.IsReadOnlyTool(tool)) trace.Mutated = true;
+            // What it changed shows in the chat that started it, and is named in its report.
+            if (ev is EngineEvent.ToolFinished { Edits: { Count: > 0 } edits }) trace.Note(Changes(edits, context));
             if (runId is null || context.Roster is not { } roster) return;
             switch (ev)
             {
@@ -451,13 +666,31 @@ public sealed class AgentTool : IToolExecutor
         if (runId is not null && result.Usage is { } usage) context.Roster?.AddTokens(runId, usage.PromptTokens, usage.CompletionTokens);
         if (result.Stalled)
             return (false, result.LastReplyText);
-        var text = result.FinalText.Trim().Length > 0 ? result.FinalText : result.LastReplyText;
-        return text.Trim().Length > 0
-            ? (true, text)
-            : (true, "Subagent completed without a final report. Its tool work (if any) has already been applied in the workspace.");
+        return Outcome(result);
     }
 
-    public static string SubagentPrompt(string workspace, PermissionPreset preset, AgentShell shell, AgentDefinition? definition = null)
+    /// <summary>What a subagent's run comes to for whoever gave it the task. One that was asked to go on and didn't must not be
+    /// taken for the finished work: it stopped answering, or ran into its output limit before it wrote a report.</summary>
+    internal static (bool Ok, string Report) Outcome(RunResult result)
+    {
+        var reported = result.FinalText.Trim().Length > 0;
+        var text = reported ? result.FinalText : result.LastReplyText;
+        var blank = text.Trim().Length == 0;
+        const string applied = "Its tool work (if any) has already been applied in the workspace.";
+        (bool, string) Stopped(string how) => (false, how + " " + applied + (blank ? "" : " The last it said:\n" + text));
+        return result.Unfinished switch
+        {
+            FollowThrough.Gap.Silent or FollowThrough.Gap.UnreadableToolCall => Stopped("It stopped answering before it was done."),
+            FollowThrough.Gap.CutOff => reported
+                ? (true, text + "\n\n[The report was cut off here by the output-token limit.]")
+                : Stopped("It ran into the output-token limit before it was done."),
+            FollowThrough.Gap.Announced => (true, text + "\n\n[It ended here, without doing what it says last.]"),
+            _ => (true, blank ? "Subagent completed without a final report. " + applied : text),
+        };
+    }
+
+    public static string SubagentPrompt(string workspace, PermissionPreset preset, AgentShell shell, AgentDefinition? definition = null,
+                                        string? company = null, bool planTool = false)
     {
         var text = "You are a focused subagent. Work autonomously: read and run tools as needed to answer the task in the user message. " +
                    "Do not ask questions — make reasonable assumptions and state them in your final answer. Keep your final answer " +
@@ -465,6 +698,10 @@ public sealed class AgentTool : IToolExecutor
                    $"Workspace: {workspace}\n" +
                    $"Platform: {PlatformInfo.Description}; run_shell_command uses {shell.DisplayName}.\n" +
                    $"Permission preset: {preset.RawValue()}. If a tool is denied, do not retry the same action; note the limitation in your report instead.";
+        // A shorter word on plans than the chat's: nobody watches a subagent's.
+        if (planTool) text += "\n\n" + WorkingRules.SubagentPlan;
+        // Who else is at work, and which files are whose.
+        if (company is { Length: > 0 }) text += "\n\n" + company;
         if (definition is { Prompt.Length: > 0 }) text += "\n\n" + definition.Prompt;
         return text;
     }
@@ -480,6 +717,10 @@ internal sealed record SubagentOutcome(bool Ok, string Report, string AgentType,
     public string? Note { get; init; }
     /// <summary>The server the main agent picked, when it ran somewhere else.</summary>
     public string? Pinned { get; init; }
+    /// <summary>The files it changed, each once, in the order it first touched them — also when it failed half way.</summary>
+    public IReadOnlyList<FileChange> Files { get; init; } = [];
+    /// <summary>The files it was refused because another agent had them, and didn't get to change later.</summary>
+    public IReadOnlyList<RefusedFile> Refused { get; init; } = [];
 
     /// <summary>"Ran on bedrock instead of spark-2: spark-2 stayed busy for 2 minutes." — when it didn't run where the main
     /// agent picked.</summary>
@@ -503,8 +744,9 @@ internal sealed record SubagentOutcome(bool Ok, string Report, string AgentType,
 
 // MARK: - delegate (parallel fan-out)
 
-/// <summary>Runs several independent subtasks at once, each in its own subagent, and returns every report
-/// together. With more than one model server the tasks spread across them; a task (or all of them) may name its server.</summary>
+/// <summary>Runs several subtasks at once, each in its own subagent, and returns every report together. With more than one model
+/// server the tasks spread across them; a task (or all of them) may name its server. Tasks that change the same files, or need
+/// each other's results, run one after the other (see <see cref="DelegatePlan"/>).</summary>
 public sealed class DelegateTool : IToolExecutor
 {
     public const string ToolName = "delegate";
@@ -514,19 +756,33 @@ public sealed class DelegateTool : IToolExecutor
     private const int MaxTasks = 12;
     private const int DefaultParallel = 6;
     private const int ReportChars = 8_000;
+    /// <summary>How much of the reports a task waited for goes with its prompt: at most this much of one, and of all together.</summary>
+    private const int PassedOnOne = 4_000, PassedOnAll = 12_000;
 
     /// <summary>The description names the agent types; the servers are listed once, in the agent tool.</summary>
     public DelegateTool(AgentCatalog? catalog = null) =>
         Spec = new ToolSpec(ToolName,
-            "Run several independent subtasks at the same time, each by its own subagent, and get all their reports back together. Use it to fan work out — investigate three modules, review four files, implement three unrelated changes — instead of doing them one after another. Subtasks cannot talk to each other or see this conversation, so each prompt must be complete; make sure they don't edit the same files. " +
+            "Run several subtasks at the same time, each by its own subagent, and get all their reports back together. Use it when a job has parts that stand on their own — investigate three modules, review four files, implement three separate changes. Do small jobs yourself. Subtasks can't see this conversation or talk to each other, so write each prompt complete: the goal, what you already know, where to look, what to report. " +
+            "Name the `files` each one will change and give each its own: tasks that share a file run one after the other. When a task needs another's result, name that one in `after`: it starts when that is done and is given its report. Look at what was changed and run the checks before you build on the reports. " +
             "Give each an agent_type: " + (catalog ?? AgentCatalog.Default).Describe() + ". Without a server, tasks spread across the subagent servers by load; give a task `server` (an id listed in the agent tool) to choose where it runs.",
             Parameters);
 
+    /// <summary>The description of a task's <c>after</c> parameter.</summary>
+    public const string AfterParameter = "The numbers of the tasks that must finish first (the first task in the list is 1)";
+
     /// <summary>The parameters (the same as the Mac's; compared structurally by the shared fixture).</summary>
     public static readonly string Parameters =
-        """{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","properties":{"description":{"type":"string","description":"A short name for the subtask"},"prompt":{"type":"string","description":"The complete task"},"agent_type":{"type":"string","description":"The kind of subagent (default: general)"},"server":{"type":"string","description":""" + JsonArgs.Quote(SubagentServers.ServerParameter + " (This task only.)") + """},"step":{"type":"string","description":""" + JsonArgs.Quote(AgentTool.StepParameter) + """},"sensitive":{"type":"boolean","description":""" + JsonArgs.Quote(SubagentServers.SensitiveParameter + " (This task only.)") + """}},"required":["description","prompt"]},"description":"The subtasks to run in parallel"},"max_parallel":{"type":"integer","description":"At most this many at once (default 6)"},"server":{"type":"string","description":""" + JsonArgs.Quote(SubagentServers.ServerParameter + " (Every task without its own.)") + """},"sensitive":{"type":"boolean","description":""" + JsonArgs.Quote(SubagentServers.SensitiveParameter + " (Every task.)") + """}},"required":["tasks"]}""";
+        """{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","properties":{"description":{"type":"string","description":"A short name for the subtask"},"prompt":{"type":"string","description":"The complete task"},"agent_type":{"type":"string","description":"The kind of subagent (default: general)"},"files":{"type":"array","items":{"type":"string"},"description":""" + JsonArgs.Quote(AgentTool.FilesParameter) + """},"after":{"type":"array","items":{"type":"integer"},"description":""" + JsonArgs.Quote(AfterParameter) + """},"server":{"type":"string","description":""" + JsonArgs.Quote(SubagentServers.ServerParameter + " (This task only.)") + """},"step":{"type":"string","description":""" + JsonArgs.Quote(AgentTool.StepParameter) + """},"sensitive":{"type":"boolean","description":""" + JsonArgs.Quote(SubagentServers.SensitiveParameter + " (This task only.)") + """}},"required":["description","prompt"]},"description":"The subtasks to run in parallel"},"max_parallel":{"type":"integer","description":"At most this many at once (default 6)"},"server":{"type":"string","description":""" + JsonArgs.Quote(SubagentServers.ServerParameter + " (Every task without its own.)") + """},"sensitive":{"type":"boolean","description":""" + JsonArgs.Quote(SubagentServers.SensitiveParameter + " (Every task.)") + """}},"required":["tasks"]}""";
 
-    private sealed record Task1(string Description, string Prompt, AgentDefinition Definition, bool Sensitive, string? Step, SubagentPool.Entry? Pin);
+    private sealed record Task1(string Description, string Prompt, AgentDefinition Definition, bool Sensitive, string? Step, SubagentPool.Entry? Pin,
+                                IReadOnlyList<ClaimPath> Files);
+
+    /// <summary>How one subtask ended.</summary>
+    private sealed record Ending(SubagentOutcome Outcome, bool Skipped = false)
+    {
+        /// <summary>It never started: nothing came of any of the tasks it needed.</summary>
+        public string Word => Skipped ? "skipped" : Outcome.Ok ? "finished" : "failed";
+    }
 
     public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
@@ -565,39 +821,168 @@ public sealed class DelegateTool : IToolExecutor
             }
             var description = (JsonArgs.String(item, "description") ?? "").Trim();
             tasks.Add(new Task1(description.Length > 0 ? description : $"task {index}", prompt, definition,
-                JsonArgs.Bool(item, "sensitive", allSensitive) || context.PrivateSubagentsOnly, AgentTool.StepArgument(item), pin));
+                JsonArgs.Bool(item, "sensitive", allSensitive) || context.PrivateSubagentsOnly, AgentTool.StepArgument(item), pin,
+                AgentTool.FilesToChange(item["files"], definition, context)));
+        }
+
+        // The order: what each task waits for.
+        var names = tasks.Select(t => t.Description).ToList();
+        var after = new List<IReadOnlyList<int>>();
+        for (var i = 0; i < array.Count; i++)
+        {
+            var (first, problem) = DelegatePlan.AfterFrom((array[i] as JsonObject)?["after"], i, names);
+            if (problem is not null) return "Error: " + problem;
+            after.Add(first!);
+        }
+        var (plan, planProblem) = DelegatePlan.Make(after, tasks.Select(t => t.Files).ToList());
+        if (plan is null) return "Error: " + planProblem;
+        // A task is given the reports of those it waits for: after a sensitive one, it has to stay private too.
+        for (var round = 0; round < tasks.Count; round++)
+        {
+            for (var i = 0; i < tasks.Count; i++)
+            {
+                if (!tasks[i].Sensitive && plan.After[i].Any(t => tasks[t].Sensitive)) tasks[i] = tasks[i] with { Sensitive = true };
+            }
         }
 
         var parallel = Math.Clamp(JsonArgs.Int(args, "max_parallel", DefaultParallel), 1, MaxTasks);
-        using var gate = new SemaphoreSlim(parallel);
-        var runs = tasks.Select(async task =>
+        // (Stopped half way, the engine reads what the subtasks had changed from ToolContext.FilesSoFar: each one's trace passes
+        // its changes on.)
+        var traces = tasks.Select(_ => new SubagentTrace(context.FilesSoFar)).ToList();
+        var claimants = tasks.Select(t => AgentTool.ClaimantFor(t.Description, t.Sensitive, context)).ToList();
+        IReadOnlyList<Ending> endings;
+        try
         {
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                return await AgentTool.RunCoreAsync(task.Prompt, task.Description, task.Definition, background: false, context,
-                    cancellationToken, task.Sensitive, task.Step, task.Pin).ConfigureAwait(false);
-            }
-            finally
-            {
-                gate.Release();
-            }
-        }).ToArray();
-        var outcomes = await Task.WhenAll(runs).ConfigureAwait(false);
+            endings = await RunAllAsync(tasks, plan, claimants, traces, parallel, context, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped, but what the subtasks had changed by then stays changed, and shows as changed.
+            return new ToolResult("Error: cancelled by user.") { Files = SubagentFiles.Merged(traces.Select(t => t.Files)) };
+        }
+        finally
+        {
+            // A task gives back what it had when it ends. One that had its files kept and was stopped before it got to work has
+            // nobody else to do that.
+            foreach (var claimant in claimants) context.Claims?.End(claimant);
+        }
+        // What the subtasks changed shows in the chat like the chat's own changes.
+        return new ToolResult(Report(tasks, endings, context)) { Files = SubagentFiles.Merged(endings.Select(e => e.Outcome.Files)) };
+    }
 
-        var done = outcomes.Count(o => o.Ok);
-        var text = new StringBuilder($"Delegated {tasks.Count} task{(tasks.Count == 1 ? "" : "s")}: {done} finished, {tasks.Count - done} failed.\n");
+    /// <summary>Every report in the order the tasks were given, each with the files it changed; then what is left to do because
+    /// agents had to keep off each other's files.</summary>
+    private static string Report(List<Task1> tasks, IReadOnlyList<Ending> endings, ToolContext context)
+    {
+        var done = endings.Count(e => e.Outcome.Ok);
+        var skipped = endings.Count(e => e.Skipped);
+        var text = new StringBuilder($"Delegated {tasks.Count} task{(tasks.Count == 1 ? "" : "s")}: {done} finished, {tasks.Count - done - skipped} failed"
+                                     + (skipped > 0 ? $", {skipped} skipped" : "") + ".\n");
         // How busy each server is now, after the header (results only: the descriptions stay stable).
         if (AgentTool.LoadLine(context) is { } load) text.Append('\n').Append(load).Append('\n');
         for (var i = 0; i < tasks.Count; i++)
         {
-            var outcome = outcomes[i];
-            var details = outcome.Details();
-            text.Append($"\n## {i + 1}. {tasks[i].Description} — {(outcome.Ok ? "finished" : "failed")}{(details.Length > 0 ? " " + details : "")}\n");
-            if (outcome.FallbackLine() is { } moved) text.Append(moved).Append('\n');
-            var report = outcome.Report;
-            text.Append(report.Length > ReportChars ? report[..ReportChars] + "\n[… report truncated]" : report).Append('\n');
+            var ending = endings[i];
+            var details = ending.Outcome.Details();
+            text.Append($"\n## {i + 1}. {tasks[i].Description} — {ending.Word}{(details.Length > 0 && !ending.Skipped ? " " + details : "")}\n");
+            if (ending.Outcome.FallbackLine() is { } moved) text.Append(moved).Append('\n');
+            text.Append(Clipped(ending.Outcome.Report, ReportChars)).Append('\n');
+            if (SubagentFiles.Changed(ending.Outcome.Files, context.Workspace) is { } changed) text.Append('\n').Append(changed).Append('\n');
         }
+        var left = endings.SelectMany((ending, i) => ending.Outcome.Refused.Select(r => $"- {r.Path}: task {i + 1} was to change it, but “{r.Holder}” had it")).ToList();
+        if (left.Count > 0)
+            text.Append("\n## Left for you\nThese files were not changed, because another agent had them at the time. See to them yourself:\n")
+                .Append(string.Join("\n", left)).Append('\n');
         return text.ToString().TrimEnd();
+    }
+
+    private static string Clipped(string report, int limit) => report.Length > limit ? report[..limit] + "\n[… report truncated]" : report;
+
+    /// <summary>Every subtask, at most <paramref name="parallel"/> at a time, in the order they were given as far as
+    /// <paramref name="plan"/> allows. The others wait for their turn before they so much as register with the roster.</summary>
+    private static async Task<IReadOnlyList<Ending>> RunAllAsync(List<Task1> tasks, DelegatePlan plan, List<Claimant> claimants,
+                                                                 List<SubagentTrace> traces, int parallel, ToolContext context,
+                                                                 CancellationToken cancellationToken)
+    {
+        var endings = new Ending?[tasks.Count];
+        var waiting = Enumerable.Range(0, tasks.Count).ToList();
+        var running = new Dictionary<Task<SubagentOutcome>, int>();
+        while (true)
+        {
+            // Whose turn it is. (Again after a task is skipped: another may have waited for just that one.)
+            var starting = new List<int>();
+            var skipped = true;
+            while (skipped)
+            {
+                skipped = false;
+                var ended = endings.Select(e => e?.Outcome.Ok).ToList();
+                foreach (var i in waiting)
+                {
+                    if (starting.Contains(i)) continue;
+                    switch (plan.TurnOf(i, ended))
+                    {
+                        case DelegatePlan.Turn.Start:
+                            if (running.Count + starting.Count < parallel) starting.Add(i);
+                            break;
+                        case DelegatePlan.Turn.Skip:
+                            endings[i] = new Ending(Skipping(i, plan, tasks), Skipped: true);
+                            ended[i] = false;
+                            skipped = true;
+                            break;
+                    }
+                }
+                waiting.RemoveAll(i => endings[i] is not null);
+            }
+            waiting.RemoveAll(starting.Contains);
+            // All of them entered first, so that each is told of the others and whose files are whose.
+            foreach (var i in starting)
+                AgentTool.Enter(claimants[i], tasks[i].Prompt, AgentTool.Kept(tasks[i].Files, context), background: false, tasks[i].Sensitive, context);
+            foreach (var i in starting)
+            {
+                var task = tasks[i];
+                var prompt = task.Prompt + Reports(i, plan, tasks, endings, context.Workspace);
+                running[AgentTool.RunCoreAsync(prompt, task.Description, task.Definition, background: false, context, cancellationToken,
+                    task.Sensitive, task.Step, task.Pin, task.Files, claimants[i], traces[i])] = i;
+            }
+            if (running.Count == 0) break;
+            var finished = await Task.WhenAny(running.Keys).ConfigureAwait(false);
+            var index = running[finished];
+            running.Remove(finished);
+            try
+            {
+                endings[index] = new Ending(await finished.ConfigureAwait(false));
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopped: the others are stopped by the same token; wait for them so nothing still runs in this call's name.
+                try { await Task.WhenAll(running.Keys).ConfigureAwait(false); } catch (Exception) { }
+                throw;
+            }
+        }
+        return endings.Select(e => e!).ToList();
+    }
+
+    /// <summary>The outcome of a task that isn't worth starting: it was to build on others, and none of those got done.</summary>
+    private static SubagentOutcome Skipping(int index, DelegatePlan plan, List<Task1> tasks)
+    {
+        var needed = string.Join(", ", plan.After[index].Select(t => $"{t + 1}. {tasks[t].Description}"));
+        var why = plan.After[index].Count == 1 ? "the task it had to wait for didn't get done" : "none of the tasks it had to wait for got done";
+        return new SubagentOutcome(false, $"Not started: {why} ({needed}).", tasks[index].Definition.Name, null, TimeSpan.Zero);
+    }
+
+    /// <summary>What goes with the prompt of a task that waited for others: how each of those ended, and what it reported.</summary>
+    private static string Reports(int index, DelegatePlan plan, List<Task1> tasks, Ending?[] endings, string workspace)
+    {
+        var needed = plan.After[index];
+        if (needed.Count == 0) return "";
+        var limit = Math.Min(PassedOnOne, PassedOnAll / needed.Count);
+        var text = new StringBuilder($"\n\n[This task had to wait for {(needed.Count == 1 ? "another one, which has" : "others, which have")} ended. What they changed is in the workspace already. Their reports:]");
+        foreach (var other in needed)
+        {
+            if (endings[other] is not { } ending) continue;
+            text.Append($"\n\n## {tasks[other].Description} — {ending.Word}\n").Append(Clipped(ending.Outcome.Report, limit));
+            if (SubagentFiles.Changed(ending.Outcome.Files, workspace) is { } changed) text.Append('\n').Append(changed);
+        }
+        return text.ToString();
     }
 }

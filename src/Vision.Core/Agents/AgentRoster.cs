@@ -40,6 +40,26 @@ public sealed record AgentRunInfo(string Id, string Description, string AgentTyp
 
     public TimeSpan Elapsed(DateTimeOffset now) => (FinishedAt ?? now) - StartedAt;
     public bool IsRunning => Status == AgentRunStatus.Running;
+
+    /// <summary>Whether it can't work yet: it waits for a server, or for files another agent is changing.</summary>
+    public bool IsWaiting => IsRunning && Activity.StartsWith("waiting ", StringComparison.Ordinal);
+
+    /// <summary>Where it is, in a word or two: its server, or that it waits. Null while it works on the only server there is,
+    /// which nobody names.</summary>
+    public string? Place => IsWaiting ? "waiting" : Server;
+
+    /// <summary>"Spark 2 ×2 · Amazon Bedrock" — where the running subagents are, busiest first. A count appears only when two or
+    /// more share a place. With a single server, which isn't named, only those that wait are mentioned.</summary>
+    public static string Summary(IEnumerable<AgentRunInfo> runs)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var run in runs)
+        {
+            if (run.Place is { } place) counts[place] = counts.GetValueOrDefault(place) + 1;
+        }
+        return string.Join(" · ", counts.OrderByDescending(c => c.Value).ThenBy(c => c.Key, StringComparer.Ordinal)
+            .Select(c => c.Value > 1 ? $"{c.Key} ×{c.Value}" : c.Key));
+    }
     public long TotalTokens => PromptTokens + CompletionTokens;
 
     /// <summary>"Qwen3-Coder-30B on DGX Spark" — the model and where; null until it has a server.</summary>
@@ -122,7 +142,9 @@ public sealed class AgentRoster
         Listeners.Raise(Changed, updated);
     }
 
-    public void SetServer(string id, string label) => Update(id, r => r with { Server = label });
+    public void SetServer(string id, string label) =>
+        // (Given a server, it no longer waits for one.)
+        Update(id, r => r with { Server = label, Activity = r.IsWaiting ? "thinking" : r.Activity });
 
     /// <summary>Where it runs now: the route, the model, how it was chosen (a <see cref="Core.PlacementReason"/> code) and — when
     /// that isn't where it was asked to run — why.</summary>
@@ -139,6 +161,8 @@ public sealed class AgentRoster
             {
                 Route = route,
                 Model = model,
+                // It has its place: whatever it waited for (a server, files), it doesn't any more.
+                Activity = r.IsWaiting ? "thinking" : r.Activity,
                 PlacementReason = reason ?? r.PlacementReason,
                 Placement = reason is not null ? note : note ?? r.Placement,
                 Log = Appending(r.Log, new AgentRunLine(at, line)),

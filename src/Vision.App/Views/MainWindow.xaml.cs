@@ -124,6 +124,8 @@ public partial class MainWindow : Window
         InitVoice();
         // The turn footer's Review and prompts links (MainWindow.ConversationLook.cs).
         InitConversationLook();
+        // The top bar's Keep computer awake button (MainWindow.KeepAwake.cs).
+        InitKeepAwake();
     }
 
     // MARK: - State → chrome
@@ -632,7 +634,7 @@ public partial class MainWindow : Window
     private void PresetButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
-        menu.Items.Add(Header("New chats start with"));
+        menu.Items.Add(Header("Every chat, open ones included"));
         foreach (var preset in PermissionPresets.All)
         {
             var item = new MenuItem
@@ -735,10 +737,11 @@ public partial class MainWindow : Window
     private void ChoosePreset(PermissionPreset preset)
     {
         if (preset == PermissionPreset.FullAccess && !Dialog.Confirm("Turn on full access?",
-                "New chats will write files and run shell commands without asking, anywhere your user account can reach. " +
-                "Existing chats keep the preset they were created with.", "Enable Full Access", destructive: true))
+                AgentHost.FullAccessConfirmation, "Enable Full Access", destructive: true))
             return;
-        Model.Config.Preset = preset.RawValue();
+        // Every chat, the ones already open included (AgentHost.Permissions.cs).
+        Model.Host.ApplyPreset(preset);
+        UpdatePreset();
     }
 
     private void ProjectButton_Click(object sender, RoutedEventArgs e)
@@ -852,6 +855,8 @@ public partial class MainWindow : Window
         Bind(Key.F1, ModifierKeys.None, ShowShortcuts);
         RegisterThemePickerShortcut(); // Ctrl+Alt+T: the Color Theme picker, from any window
         RegisterVoiceShortcut(); // Ctrl+Shift+Space: voice input
+        RegisterKnowledgeShortcut(); // Ctrl+Shift+J: Knowledge Packs (MainWindow.Knowledge.cs)
+        RegisterClearPromptShortcut(); // Ctrl+Alt+Backspace: Session › Clear Prompt
     }
 
     private void NewChat()
@@ -945,6 +950,7 @@ public partial class MainWindow : Window
         "Enter\tSend  ·  Shift+Enter: new line  ·  while the agent works, Enter sends into the turn (it reads it at its next step)",
         "Ctrl+Up / Ctrl+Down\tEarlier prompts, this chat's then every chat's (Alt+Up/Down too)",
         "Ctrl+Enter\tAdd to tasks: it starts by itself when the work before it finishes",
+        "Ctrl+Alt+Backspace\tClear the prompt: its text, pictures, files and folders  ·  Ctrl+Z brings the text back",
         "Ctrl+.\tStop the agent  ·  Ctrl+Shift+.: stop all",
         "Ctrl+Shift+Space\tVoice input: type by talking into the prompt  ·  again or Esc stops",
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4\tChat / Code / Agent / Automations",
@@ -967,6 +973,7 @@ public partial class MainWindow : Window
         "Ctrl+Shift+A\tBackground activity: what is working, on which model",
         "Ctrl+Shift+P\tPlan panel (what the agent is working through)",
         "Ctrl+Shift+K\tCredentials vault",
+        "Ctrl+Shift+J\tKnowledge packs: what your private models should know, shared with Periscope",
         "Ctrl+,\tSettings",
         "Ctrl+Alt+Space\tFrom any app: the tray's New agent launcher (turn it on in Settings › General)",
         "",
@@ -1097,7 +1104,7 @@ public partial class MainWindow : Window
             await Model.Host.HydrateAwaitedAsync(vm);
             var rows = Model.Host.Log.LoadItems(chatId);
             if (rows.FirstOrDefault(r => r.Seq == seq) is not { } row) return;
-            var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction" };
+            var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction", "shots", "ticks" };
             var index = rows.TakeWhile(r => r.Seq < seq).Count(r => shown.Contains(r.Kind));
             var entry = vm.Entries.FirstOrDefault(e => e.At == row.At && Same(e, row.Kind)) ?? vm.Entries.ElementAtOrDefault(index);
             if (entry is not null) _chatView.ScrollToEntry(entry.Id);
@@ -1107,6 +1114,8 @@ public partial class MainWindow : Window
         {
             "tool" => entry is ToolEntryVM,
             "compaction" => entry is CompactionEntryVM,
+            "shots" => entry is ShotsEntryVM,
+            "ticks" => entry is TicksEntryVM,
             _ => entry is MessageEntryVM,
         };
     }
@@ -1169,7 +1178,7 @@ public partial class MainWindow : Window
     /// <summary>A chat in its own worktree: an isolated copy of the repository on its own branch.</summary>
     private async void NewWorktreeChat_Click(object sender, RoutedEventArgs e)
     {
-        Model.Mode = WorkspaceMode.Chat;
+        Model.SwitchModeForChosenChat(WorkspaceMode.Chat);
         var chat = await Model.Host.NewWorktreeChatAsync();
         if (chat is not null) FocusComposer();
     }

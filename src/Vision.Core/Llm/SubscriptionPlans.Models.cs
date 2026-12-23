@@ -65,8 +65,18 @@ public static partial class SubscriptionPlans
         var moves = new List<(ProviderProfile From, ProviderProfile To)>();
         var taken = routes.Select(r => r.RouteId).ToHashSet(StringComparer.Ordinal);
         var moved = new List<ProviderProfile>(routes.Count);
-        foreach (var route in routes)
+        foreach (var original in routes)
         {
+            var route = original;
+            // The model a route's subagents use moves the same way; that is no part of the route's identity, so it isn't among
+            // the moves.
+            if (route.SubagentModel is { Length: > 0 } forSubagents && ForBaseUrl(route.BaseUrl) is { } plan
+                && RetiredModels.TryGetValue(plan.Plan.Id, out var retiredForSubagents)
+                && retiredForSubagents.TryGetValue(forSubagents.Trim(), out var replacement))
+            {
+                route = route.DeepCopy();
+                route.SubagentModel = replacement;
+            }
             // (A route a hand-edited settings file left without a model is passed over, not a crash at launch.)
             if (string.IsNullOrEmpty(route.Model) || ForBaseUrl(route.BaseUrl) is not { } found
                 || !RetiredModels.TryGetValue(found.Plan.Id, out var retired)
@@ -83,7 +93,7 @@ public static partial class SubscriptionPlans
                 moved.Add(route);
                 continue;
             }
-            moves.Add((route, updated));
+            moves.Add((original, updated));
             moved.Add(updated);
         }
         return (moved, moves);

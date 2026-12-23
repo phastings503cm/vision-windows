@@ -5,10 +5,12 @@ namespace Vision.App.Model;
 
 // MARK: - The local API server, kept in step with the app
 //
-// Settings › General › Local API server exposes the default model on 127.0.0.1 (default port 8337) for other programs on
-// this PC — an OpenAI-shaped POST /v1/chat/completions, GET /v1/models and GET /health. It always serves whatever the main
-// model currently is: change the model in the app and the next request follows. The socket is bound to loopback only,
-// so nothing off this PC can reach it, and it needs no authentication.
+// Settings › General › Local API server exposes your models on 127.0.0.1 (default port 8337) for other programs on this PC —
+// an OpenAI-shaped POST /v1/chat/completions, GET /v1/models and GET /health. A request with no model (or one Vision doesn't
+// know) gets whatever the main model currently is: change the model in the app and the next request follows. A request whose
+// model names a route set up here — by route name, model id or route id — gets that route, and GET /v1/models lists them all,
+// main model first (Vision for macOS 0.24: Periscope's teacher). The socket is bound to loopback only, so nothing off this PC
+// can reach it, and it needs no authentication.
 
 public sealed partial class AgentHost
 {
@@ -28,7 +30,7 @@ public sealed partial class AgentHost
     {
         StopApiServer();
         if (!Config.ApiServerEnabled) return null;
-        var server = new LocalApiServer(Config.ApiServerPort, () => ApiClient(), () => ApiModel());
+        var server = new LocalApiServer(Config.ApiServerPort, () => Config.ActiveProvider, () => Config.KeyedRoutes, ApiClient);
         try
         {
             var port = server.Start();
@@ -62,19 +64,18 @@ public sealed partial class AgentHost
     /// <summary>Raised when the server starts or stops (the settings page shows the state).</summary>
     public event Action? ApiChanged;
 
-    /// <summary>The client the server serves: the primary model's, resolved fresh, so a model change applies at once.</summary>
-    private ILlmClient? ApiClient()
+    /// <summary>The client for a route the server serves (the primary, or one a request names), made fresh for each request so a
+    /// model change applies at once. A Claude Code route has no server to call, so it isn't served.</summary>
+    private static ILlmClient? ApiClient(ProviderProfile profile)
     {
+        if (ClaudeCodeRoutes.IsClaudeCode(profile)) return null;
         try
         {
-            if (Config.ActiveProvider is not { } profile) return null;
-            return new OpenAiClient(profile);
+            return ProviderClients.Create(profile);
         }
         catch (Exception error) when (error is LlmException or InvalidOperationException or ArgumentException)
         {
             return null;
         }
     }
-
-    private string ApiModel() => Config.ActiveProvider?.Model ?? "";
 }

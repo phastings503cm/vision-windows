@@ -131,7 +131,7 @@ public sealed class PhaseCardView : UserControl
         _drawnPhase = state.Phase;
         var outline = state.EndedReason is not null ? "CardStrokeColorDefaultBrush"
             : state.Phase == TurnPhase.Planning ? "AccentFillColorDefaultBrush"
-            : state.Phase == TurnPhase.Results && state.LastValidationFailure is not null ? "SystemFillColorCautionBrush"
+            : state.Phase == TurnPhase.Results && (state.LastValidationFailure is not null || state.StepsOpen is not null) ? "SystemFillColorCautionBrush"
             : "SystemFillColorSuccessBrush";
         _card.SetResourceReference(Border.BorderBrushProperty, outline);
 
@@ -297,8 +297,10 @@ public sealed class PhaseCardView : UserControl
             DockPanel.SetDock(time, Dock.Right);
             head.Children.Add(time);
         }
-        var brush = issues ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush";
-        var glyph = Ui.Glyph(issues ? Icons.Warning : Icons.Completed, 14, brush);
+        // Not a green "completed" over a plan with steps left (Vision for macOS 0.26: "Ended with 2 steps open").
+        var open = state.StepsOpen is not null;
+        var brush = issues || open ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush";
+        var glyph = Ui.Glyph(issues ? Icons.Warning : open ? Icons.CircleRing : Icons.Completed, 14, brush);
         glyph.Margin = new Thickness(0, 0, 7, 0);
         DockPanel.SetDock(glyph, Dock.Left);
         head.Children.Add(glyph);

@@ -68,7 +68,9 @@ public partial class ChatView
         // The files and folders it linked come back as chips, not as "@path" lines in the box.
         var parts = PromptPaths.Split(back.Text);
         var text = parts.Typed;
-        Composer.Text = Composer.Text.Length == 0 ? text : text.Length == 0 ? Composer.Text : text + "\n\n" + Composer.Text;
+        // (Not an earlier prompt that is only being looked at: what was typed before it.)
+        var typed = _recall?.Typed(Composer.Text) ?? Composer.Text;
+        Composer.Text = typed.Length == 0 ? text : text.Length == 0 ? typed : text + "\n\n" + typed;
         foreach (var link in parts.Linked)
             if (!_links.Any(l => string.Equals(l.Bare, link.Bare, StringComparison.OrdinalIgnoreCase))) _links.Add(link);
         foreach (var attachment in back.Attachments) Add(attachment);

@@ -187,6 +187,10 @@ public partial class SidebarView : UserControl
             ToolEntryVM t => $"- {t.Label} `{t.Preview}` → {t.Summary ?? (t.IsOk == false ? "failed" : "ok")}",
             CompactionEntryVM c => $"--- compacted {c.Removed} earlier messages ---",
             CheckpointEntryVM k => $"- {k.Title} {k.LineSummary}{(k.HasStatus ? " · " + k.Status : "")}".TrimEnd(),
+            ShotsEntryVM p => string.Join("\n", p.Pictures.Select(s => $"*{p.Title}: {s.Path ?? s.Name}*")),
+            // As Vision for macOS copies them (0.26): a tick in italics, and the plan as it was left.
+            TicksEntryVM k => $"*✓ {k.Line}*",
+            TodosEntryVM list => string.Join("\n", list.Items.Select(i => $"- [{(i.Status == TodoStatus.Completed ? "x" : " ")}] {i.Content}")),
             _ => null,
         }).Where(s => s is not null));
         try { Clipboard.SetText(text); } catch (Exception) { }
