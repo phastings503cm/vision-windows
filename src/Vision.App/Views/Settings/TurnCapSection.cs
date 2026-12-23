@@ -9,18 +9,19 @@ using Vision.App.Model;
 namespace Vision.App.Views.Settings;
 
 /// <summary>Settings › General: how long one turn may run (no cap unless the user wants one), and whether a finished goal offers a
-/// screenshot of its result (Vision for macOS: TurnCapSetting and "Offer a screenshot when a goal is done", 0.25).</summary>
+/// screenshot of its result (Vision for macOS: TurnCapSetting and "Offer a screenshot when a goal is done", 0.25; its "queue task"
+/// is what Windows calls a task-list task).</summary>
 internal static class TurnCapSection
 {
     public const string CapTitle = "Cap how long a turn can run";
     public const string CapOff = "Off: a chat works until it's done, or you press Stop.";
     public const string CapOn =
-        "From the next message, the chat pauses there and \u201Ccontinue\u201D carries on. The cap doesn't apply to a /goal or a queue task.";
+        "From the next message, the chat pauses there and \u201Ccontinue\u201D carries on. The cap doesn't apply to a /goal or a task-list task.";
     public const string CapHelp =
         "A step is one reply from the model and the tools it asks for. A cap is worth having on a model you pay for by the token.";
     public const string OfferTitle = "Offer a screenshot when a goal is done";
     public const string OfferDetail =
-        "When a /goal or a queue task changed something you can see, the chat offers to take a picture of the result. Click the picture to enlarge it.";
+        "When a /goal or a task-list task changed something you can see, the chat offers to take a picture of the result. Click the picture to enlarge it.";
 
     public static void AddTo(Panel page, AppConfig config)
     {
