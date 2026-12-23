@@ -24,7 +24,8 @@ public sealed class UiWatchdogTests
     [Fact]
     public void AStuckThreadIsReportedOnceAndHowLongItLasted()
     {
-        // The watched "UI thread": a worker taking actions from a queue, blocked for 0.8 s by the first one.
+        // The watched "UI thread": a worker taking actions from a queue, blocked by the first one until the hang is reported (a
+        // busy machine may take a while to come to the watchdog's first tick).
         using var work = new BlockingCollection<Action>();
         var worker = new Thread(() =>
         {
@@ -32,16 +33,22 @@ public sealed class UiWatchdogTests
         }) { IsBackground = true };
         worker.Start();
         var events = new ConcurrentQueue<(string Kind, TimeSpan Length)>();
+        using var hung = new ManualResetEventSlim();
         using var recovered = new ManualResetEventSlim();
         using var watchdog = new UiWatchdog(TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(50), a => Post(work, a),
-            onHang: blocked => events.Enqueue(("hang", blocked)),
+            onHang: blocked =>
+            {
+                events.Enqueue(("hang", blocked));
+                hung.Set();
+            },
             onRecover: total =>
             {
                 events.Enqueue(("recover", total));
                 recovered.Set();
             });
-        work.Add(() => Thread.Sleep(800));
+        work.Add(() => hung.Wait(TimeSpan.FromSeconds(30)));
         watchdog.Start();
+        Assert.True(hung.Wait(TimeSpan.FromSeconds(30)), "the hang was never reported");
         Assert.True(recovered.Wait(TimeSpan.FromSeconds(10)), "the recovery was never reported");
         Thread.Sleep(300); // a healthy thread afterwards reports nothing more
         watchdog.Stop();
@@ -50,7 +57,7 @@ public sealed class UiWatchdogTests
         var seen = events.ToArray();
         Assert.Equal(["hang", "recover"], seen.Select(e => e.Kind));
         Assert.True(seen[0].Length >= TimeSpan.FromMilliseconds(300), $"hang reported at {seen[0].Length}");
-        Assert.True(seen[1].Length >= TimeSpan.FromMilliseconds(300), $"recovered after {seen[1].Length}");
+        Assert.True(seen[1].Length >= seen[0].Length, $"recovered after {seen[1].Length}");
     }
 
     [Fact]
