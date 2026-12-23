@@ -149,17 +149,47 @@ public sealed class GitRunnerTests : IDisposable
     [Fact]
     public async Task TheGitRunnerStopsWhenCancelledAndNamesTheSubcommand()
     {
-        // `git -c alias` running a shell command that never ends stands in for a hung fetch or hook.
+        // `git -c alias` running a shell command that never ends stands in for a hung fetch or hook. The cancel waits for the
+        // alias's shell to be running: cancelling after a fixed wait cancelled git at some point in its start-up, a different
+        // case each run. (Ending what git started after its parent has gone is ChildProcessTests'
+        // AStopReachesWhatTheProgramStartedAsItWent.) On Windows the alias runs Windows PowerShell, which writes its own
+        // process id: Git for Windows' sh has ids of its own.
+        var (marker, ready) = Strays.Marked(_root, "git-cancel");
+        var pidFile = _root[$"{marker}.pid"];
+        var powerShell = Strays.PowerShell.Replace('\\', '/');
+        var alias = OperatingSystem.IsWindows()
+            ? $"!{powerShell} -NoLogo -NoProfile -NonInteractive -EncodedCommand " + Strays.Encoded(
+                string.Join(Environment.NewLine, $"[System.IO.File]::WriteAllText({Strays.Quote(pidFile)}, [string]$PID)",
+                    Strays.Touch(ready), "Start-Sleep -Seconds 30"))
+            : $"!touch '{ready}'; sleep 30; : {marker}";
         var run = GitSync.ProcessRunner();
-        using var stop = new CancellationTokenSource();
-        var call = run(_root.Path, ["-c", "alias.hang=!sleep 30", "hang"], 60, stop.Token);
-        await Task.Delay(800);
-        var clock = Stopwatch.StartNew();
-        stop.Cancel();
-        var result = await call;
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"took {clock.Elapsed}");
-        Assert.Equal(130, result.Code);
-        Assert.Equal("git hang was cancelled", result.Output);
+        Stray? stray = null;
+        try
+        {
+            using var stop = new CancellationTokenSource();
+            var call = run(_root.Path, ["-c", $"alias.hang={alias}", "hang"], 60, stop.Token);
+            Assert.True(await Strays.WaitUntil(() => File.Exists(ready), 30), "git started the alias's shell");
+            if (OperatingSystem.IsWindows())
+            {
+                stray = Stray.Track(await Strays.WaitForPid(pidFile, 5));
+                Assert.True(stray is not null, "the alias's program is running");
+            }
+            var clock = Stopwatch.StartNew();
+            stop.Cancel();
+            var result = await call;
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"took {clock.Elapsed}");
+            Assert.Equal(130, result.Code);
+            Assert.Equal("git hang was cancelled", result.Output);
+            var stopped = OperatingSystem.IsWindows()
+                ? await Strays.WaitUntil(() => !stray!.Running, 6)
+                : await Strays.WaitUntil(() => !Strays.Running(marker), 6);
+            Assert.True(stopped, $"git and what it started are stopped; left: {(OperatingSystem.IsWindows() ? stray!.Describe() : Strays.Leftovers(marker))}");
+        }
+        finally
+        {
+            stray?.Kill();
+            if (!OperatingSystem.IsWindows()) Strays.Reap(marker);
+        }
     }
 
     [Fact]

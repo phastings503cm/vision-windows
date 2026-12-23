@@ -133,6 +133,13 @@ internal sealed class ConPtyProcess : IProcessHandle
     /// <summary>How long a polite stop (Ctrl+C) gets before the process tree is ended.</summary>
     private static readonly TimeSpan GracePeriod = TimeSpan.FromMilliseconds(1500);
 
+    /// <summary>The shell and everything it starts, each from the moment it exists: what a stop ends (see
+    /// <see cref="Stop"/>). Null when no job could be made, and once it has been let go of.</summary>
+    private ProcessJob? _job;
+    /// <summary>A stop has begun: the job is let go of by the stop, not by the shell exiting.</summary>
+    private bool _stopping;
+    private readonly Lock _jobGate = new();
+
     /// <summary>Set right after the console starts; output (and even the exit) can arrive before.</summary>
     private PseudoConsoleSession _session = null!;
     private readonly Lock _attach = new();
@@ -146,10 +153,11 @@ internal sealed class ConPtyProcess : IProcessHandle
 
     public int ProcessId { get; private set; }
 
-    private ConPtyProcess(IProcessSink sink, TerminalEmulator responder)
+    private ConPtyProcess(IProcessSink sink, TerminalEmulator responder, ProcessJob? job)
     {
         _sink = sink;
         _responder = responder;
+        _job = job;
         responder.OnReply = Reply;
     }
 
@@ -157,11 +165,24 @@ internal sealed class ConPtyProcess : IProcessHandle
     {
         var commandLine = BackgroundCommandLine.For(launch.Shell, launch.Command);
         var environment = BackgroundCommandLine.EnvironmentFor(launch);
-        var process = new ConPtyProcess(sink, new TerminalEmulator(launch.Rows, launch.Cols, scrollbackLimit: 0));
-        // The handlers go in before the first read, so a command that prints and exits at once
-        // loses nothing.
-        var session = PseudoConsoleSession.Start(commandLine, launch.WorkingDirectory, launch.Cols, launch.Rows, environment,
-            process.OnOutput, process.OnExited);
+        // The shell goes in the job before it runs, so nothing it ever starts is outside it.
+        var job = ProcessJob.Create();
+        var process = new ConPtyProcess(sink, new TerminalEmulator(launch.Rows, launch.Cols, scrollbackLimit: 0), job);
+        PseudoConsoleSession session;
+        try
+        {
+            // The handlers go in before the first read, so a command that prints and exits at once
+            // loses nothing.
+            session = PseudoConsoleSession.Start(commandLine, launch.WorkingDirectory, launch.Cols, launch.Rows, environment,
+                process.OnOutput, process.OnExited, job);
+        }
+        catch
+        {
+            process.ReleaseJob();
+            throw;
+        }
+        // Not in the job (the system refused): stops walk the shell's tree, as they always did.
+        if (job is { Holds: false }) process.ReleaseJob();
         process.Attach(session);
         return process;
     }
@@ -214,6 +235,11 @@ internal sealed class ConPtyProcess : IProcessHandle
     private void OnExited(int code)
     {
         if (Interlocked.Exchange(ref _exited, 1) != 0) return;
+        // Exited by itself: let go of the job, and what the shell left running keeps running, as it always did. During a
+        // stop the stop lets go of it once it has ended everything (see Stop).
+        bool stopping;
+        lock (_jobGate) stopping = _stopping;
+        if (!stopping) ReleaseJob();
         _sink.Exited(code);
         // The session raises Exited after its output is drained; release the console and handles
         // (or let Attach do it, when the process was quicker than Start).
@@ -240,21 +266,54 @@ internal sealed class ConPtyProcess : IProcessHandle
 
     /// <summary>Windows has no SIGTERM for console programs; the polite request is the Ctrl+C a user
     /// would type, which dev servers and REPLs handle to shut down cleanly. Whatever is still running
-    /// after the grace period (or at once with <paramref name="kill"/>) goes down as a tree, so GUI
-    /// children that never attached to the console (a game window) end too.</summary>
+    /// after the grace period (or at once with <paramref name="kill"/>) goes down with everything the
+    /// shell started, so GUI children that never attached to the console (a game window) end too. A
+    /// shell that had exited before the stop is not stopped at all.
+    ///
+    /// The shell going doesn't end the stop: what it started may not have gone with it. A child that
+    /// ignores Ctrl+C, or one on no console the Ctrl+C reaches, outlives a shell that exits on it, and
+    /// so does one the shell was starting as the stop landed. So the end comes whether or not the shell
+    /// is still there: the job holds every process the shell started, wherever its parent is by then,
+    /// and is ended, then again for as long as anything is left in it (<see cref="ProcessJob.EndAndRelease"/>),
+    /// as the Mac signals the shell's whole session again when the shell exits and sends the final
+    /// SIGKILL whether or not the shell is still there.</summary>
     public void Stop(bool kill)
     {
         if (HasExited) return;
+        lock (_jobGate) _stopping = true;
         if (kill)
         {
-            KillTree();
+            EndAll();
             return;
         }
         _session.Write("\u0003");
-        _ = Task.Delay(GracePeriod).ContinueWith(_ =>
+        _ = Task.Delay(GracePeriod).ContinueWith(_ => EndAll(), TaskScheduler.Default);
+    }
+
+    /// <summary>Everything the shell started, through the job; without one (or when it has been let go
+    /// of) the tree, while the shell is there to start from.</summary>
+    private void EndAll()
+    {
+        ProcessJob? job;
+        lock (_jobGate)
         {
-            if (!HasExited) KillTree();
-        }, TaskScheduler.Default);
+            job = _job;
+            _job = null;
+        }
+        if (job is not null && job.EndAndRelease()) return;
+        if (!HasExited) KillTree();
+    }
+
+    /// <summary>Lets go of the job without ending anything in it.</summary>
+    private void ReleaseJob()
+    {
+        ProcessJob? job;
+        lock (_jobGate)
+        {
+            job = _job;
+            _job = null;
+        }
+        job?.Dispose();
     }
 
     private void KillTree()
@@ -303,6 +362,10 @@ internal sealed class PipeProcess : IProcessHandle
     /// reaches everything it started without touching the test host.</summary>
     private readonly bool _ownGroup;
     private int _exited;
+    /// <summary>The shell has exited and been reaped: its id may be another program's now.</summary>
+    private int _shellGone;
+    /// <summary>The signal a stop began with; 0 when no stop has begun. See <see cref="Stop"/>.</summary>
+    private int _stopSignal;
     private bool _stdinClosed;
 
     public int ProcessId { get; }
@@ -380,6 +443,10 @@ internal sealed class PipeProcess : IProcessHandle
     private async Task WatchAsync(Task[] pumps)
     {
         await _process.WaitForExitAsync().ConfigureAwait(false);
+        Volatile.Write(ref _shellGone, 1);
+        // Stopped, and the shell has gone: its session once more, for a child it was starting as the
+        // first signal landed (see Stop).
+        if (Volatile.Read(ref _stopSignal) is var stopping and not 0) SignalSession(stopping);
         // Let the pumps deliver what it printed last. A background child that inherited the pipes can
         // hold them open indefinitely, so this is bounded.
         await Task.WhenAny(Task.WhenAll(pumps), Task.Delay(500)).ConfigureAwait(false);
@@ -469,16 +536,60 @@ internal sealed class PipeProcess : IProcessHandle
         // No terminal to resize.
     }
 
+    /// <summary>SIGTERM (then SIGKILL 1.5 s later to whatever is still there), or SIGKILL at once, to
+    /// everything in the session the shell leads. A shell that exited before the stop is not signalled
+    /// at all. As on the Mac (BackgroundProcess.stop), the shell going doesn't end the stop: a child
+    /// that ignores SIGTERM and SIGHUP outlives it, and so does one it was starting as the signal
+    /// landed. So the session gets the stop's signal again when the shell exits, and the SIGKILL goes
+    /// to it whether or not the shell is still there.</summary>
     public void Stop(bool kill)
     {
         if (HasExited) return;
-        if (kill)
+        var signal = kill ? SIGKILL : SIGTERM;
+        Volatile.Write(ref _stopSignal, signal);
+        SignalSession(signal);
+        if (kill) return;
+        // Held by the closure: a process dropped from the registry meanwhile must still get its SIGKILL.
+        _ = Task.Delay(GracePeriod).ContinueWith(_ => SignalSession(SIGKILL), TaskScheduler.Default);
+    }
+
+    /// <summary><paramref name="signal"/> to the session the shell leads (setsid made its id the
+    /// session's and its group's): the group first, then every process whose session id it is (one
+    /// that turned job control on and so has a group of its own). Safe after the shell has been reaped:
+    /// no new process is given an id a session or group still uses, and with no one left nothing
+    /// matches. The shell itself only while it is ours. Without setsid there is no session of its own
+    /// to signal, and only the shell gets it.</summary>
+    private void SignalSession(int signal)
+    {
+        if (_ownGroup)
         {
-            Signal(SIGKILL);
-            return;
+            _ = SysKill(-ProcessId, signal);
+            foreach (var member in SessionMembers(ProcessId)) _ = SysKill(member, signal);
         }
-        Signal(SIGTERM);
-        _ = Task.Delay(GracePeriod).ContinueWith(_ => Signal(SIGKILL), TaskScheduler.Default);
+        if (Volatile.Read(ref _shellGone) == 0) _ = SysKill(ProcessId, signal);
+    }
+
+    /// <summary>Every running process whose session id is <paramref name="session"/>.</summary>
+    private static List<int> SessionMembers(int session)
+    {
+        var members = new List<int>();
+        Process[] all;
+        try
+        {
+            all = Process.GetProcesses();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or PlatformNotSupportedException)
+        {
+            return members;
+        }
+        foreach (var process in all)
+        {
+            using (process)
+            {
+                if (process.Id > 0 && SysGetsid(process.Id) == session) members.Add(process.Id);
+            }
+        }
+        return members;
     }
 
     private void Signal(int signal)
@@ -491,4 +602,7 @@ internal sealed class PipeProcess : IProcessHandle
 
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int SysKill(int pid, int signal);
+
+    [DllImport("libc", EntryPoint = "getsid", SetLastError = true)]
+    private static extern int SysGetsid(int pid);
 }

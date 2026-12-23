@@ -50,6 +50,9 @@ public sealed class ChildProcessTests : IDisposable
         return condition();
     }
 
+    /// <summary>What is left of the process with id <paramref name="pid"/>, for a failure.</summary>
+    private static string Left(int pid) => Alive(pid) && Stray.Track(pid) is { } left ? left.Describe() : $"{pid} gone";
+
     private static int ReadPid(string file) =>
         File.Exists(file) && int.TryParse(File.ReadAllText(file).Trim().TrimStart('﻿'), out var pid) ? pid : 0;
 
@@ -106,7 +109,7 @@ public sealed class ChildProcessTests : IDisposable
         Assert.Equal(300_000, result.Output.Length);
         var pid = ReadPid(pidFile);
         Assert.True(pid > 0, "the program wrote its pid");
-        Assert.True(await WaitUntil(() => !Alive(pid), 6), "the program is ended");
+        Assert.True(await WaitUntil(() => !Alive(pid), 6), $"the program is ended; left: {Left(pid)}");
     }
 
     [Fact]
@@ -131,7 +134,85 @@ public sealed class ChildProcessTests : IDisposable
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"cancelling answers at once ({clock.Elapsed})");
         Assert.True(result.Cancelled);
         Assert.False(result.Ok);
-        Assert.True(await WaitUntil(() => !Alive(pid), 6), "the whole tree is stopped");
+        Assert.True(await WaitUntil(() => !Alive(pid), 6), $"the whole tree is stopped; left: {Left(pid)}");
+    }
+
+    /// <summary>Ported from testAStopReachesWhatTheProgramStartedAsItWent: what the program started is stopped even when the
+    /// program has gone, or its parent has, by the time the stop reaches it. On the Mac the program dies of the stop's
+    /// SIGTERM, but only after starting a child the signal never reached (git forking a hook or an alias's shell as the stop
+    /// lands), and that child ignores SIGTERM from birth, so only the SIGKILL to the group, which must not be skipped because
+    /// the program has gone, ends it. On Windows the stop is TerminateProcess, which no program can answer by starting
+    /// anything, so the child here is one whose parent has already gone (started through a second PowerShell that exited),
+    /// on a console of its own: a walk down the program's tree never finds it, and only the program's job ends it.</summary>
+    [Fact]
+    public async Task AStopReachesWhatTheProgramStartedAsItWent()
+    {
+        var (marker, ready) = Strays.Marked(_root, "late");
+        var pidFile = _root[$"{marker}.pid"];
+        var (file, arguments) = OperatingSystem.IsWindows()
+            ? (Strays.PowerShell, new[]
+            {
+                "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+                Strays.Encoded(string.Join(Environment.NewLine,
+                    Strays.StartOrphan(pidFile), Strays.Touch(ready), "while ($true) { Start-Sleep -Seconds 1 }")),
+            })
+            : ("/bin/sh", new[]
+            {
+                "-c",
+                $"trap 'trap \"\" TERM; sh -c \"sleep 30; : {marker}\" & exit 0' TERM\ntouch '{ready}'\nwhile :; do sleep 1; done",
+            });
+        Stray? stray = null;
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            var call = ChildProcess.RunAsync(file, arguments, TimeSpan.FromSeconds(120), cancellationToken: cts.Token);
+            // Two cold PowerShells on a busy runner take a while.
+            Assert.True(await WaitUntil(() => File.Exists(ready), 60), "the program started");
+            if (OperatingSystem.IsWindows())
+            {
+                stray = Stray.Track(await Strays.WaitForPid(pidFile, 10));
+                Assert.True(stray is not null, "the child whose parent has gone is running");
+            }
+            var clock = Stopwatch.StartNew();
+            cts.Cancel();
+            var result = await call;
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1.5), $"cancelling answers at once ({clock.Elapsed})");
+            Assert.True(result.Cancelled);
+            var stopped = OperatingSystem.IsWindows()
+                ? await WaitUntil(() => !stray!.Running, 6)
+                : await WaitUntil(() => !Strays.Running(marker), 6);
+            Assert.True(stopped, $"what it started as it went is stopped too; left: {(OperatingSystem.IsWindows() ? stray!.Describe() : Strays.Leftovers(marker))}");
+        }
+        finally
+        {
+            stray?.Kill();
+            if (!OperatingSystem.IsWindows()) Strays.Reap(marker);
+        }
+    }
+
+    /// <summary>The other side of the job: a helper that finishes by itself leaves running what it started on purpose (a
+    /// credential helper, a daemon), its parent gone or not. Letting go of the job ends nothing; only a stop does.</summary>
+    [WindowsFact]
+    public async Task AHelperThatFinishesLeavesWhatItStartedRunning()
+    {
+        var pidFile = _root["kept.pid"];
+        Stray? stray = null;
+        try
+        {
+            var result = await ChildProcess.RunAsync(Strays.PowerShell,
+                ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Strays.Encoded(Strays.StartOrphan(pidFile))],
+                TimeSpan.FromSeconds(120));
+            Assert.True(result.Ok, $"the helper finished: {result.Status} {result.LaunchError}");
+            stray = Stray.Track(await Strays.WaitForPid(pidFile, 10));
+            Assert.True(stray is not null, "what it started is running");
+            // The run lets go of the job once the pipes have had their grace (the program it left holds them).
+            await Task.Delay(ChildProcess.DrainGrace + TimeSpan.FromSeconds(2));
+            Assert.True(stray.Running, $"what a finished helper started keeps running; {stray.Describe()}");
+        }
+        finally
+        {
+            stray?.Kill();
+        }
     }
 
     [Fact]

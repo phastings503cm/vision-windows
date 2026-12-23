@@ -87,6 +87,8 @@ public static class ChildProcess
             return Failed(file, ex.Message);
         }
 
+        // Everything the program starts from now on, wherever it is by the time a stop comes (see EndTree).
+        var job = ProcessJob.Adopt(process);
         try { process.StandardInput.Close(); } catch (IOException) { }
         var output = new CappedBuffer(Math.Max(0, outputCap));
         var error = mergeError ? output : new CappedBuffer(ErrorCap);
@@ -108,16 +110,16 @@ public static class ChildProcess
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Stop answers at once; ending the program and letting go of it happen behind the answer.
-            _ = Task.Run(() => ReleaseAsync(process, pumps, end: true), CancellationToken.None);
+            _ = Task.Run(() => ReleaseAsync(process, job, pumps, end: true), CancellationToken.None);
             return new ChildProcessResult(-1, output.Take(), mergeError ? [] : error.Take(), false, true, null);
         }
         catch (OperationCanceledException)
         {
             // The deadline: end it and everything it started, keep what it printed so far.
-            EndTree(process);
+            EndTree(process, job);
             await DrainAsync(pumps).ConfigureAwait(false);
             var late = new ChildProcessResult(-1, output.Take(), mergeError ? [] : error.Take(), true, false, null);
-            _ = Task.Run(() => ReleaseAsync(process, pumps, end: false), CancellationToken.None);
+            _ = Task.Run(() => ReleaseAsync(process, job, pumps, end: false), CancellationToken.None);
             return late;
         }
 
@@ -133,7 +135,7 @@ public static class ChildProcess
             status = -1;
         }
         var result = new ChildProcessResult(status, output.Take(), mergeError ? [] : error.Take(), false, false, null);
-        _ = Task.Run(() => ReleaseAsync(process, pumps, end: false), CancellationToken.None);
+        _ = Task.Run(() => ReleaseAsync(process, job, pumps, end: false), CancellationToken.None);
         return result;
     }
 
@@ -141,12 +143,14 @@ public static class ChildProcess
         new(-1, [], [], false, false, $"{Path.GetFileName(file)} couldn't be started: {why}");
 
     /// <summary>Ends the program (when asked), gives its pipes the drain grace, then lets go of the process and its
-    /// handles. A pipe a daemon still holds is closed here, which ends its reader.</summary>
-    private static async Task ReleaseAsync(Process process, Task pumps, bool end)
+    /// handles. A pipe a daemon still holds is closed here, which ends its reader. The job is let go of too (a stop does
+    /// that itself once it is done); without a stop, what the program left running keeps running.</summary>
+    private static async Task ReleaseAsync(Process process, ProcessJob? job, Task pumps, bool end)
     {
-        if (end) EndTree(process);
+        if (end) EndTree(process, job);
         await DrainAsync(pumps).ConfigureAwait(false);
         Release(process);
+        job?.Dispose();
     }
 
     /// <summary>Closes the process's pipes and handle now. <see cref="Process.Dispose()"/> leaves alone the redirected
@@ -178,8 +182,16 @@ public static class ChildProcess
     }
 
     /// <summary>The program and everything it started (hooks, ssh, credential helpers). Windows has no process groups or
-    /// SIGTERM for a windowless helper: the whole tree is ended at once.</summary>
-    private static void EndTree(Process process)
+    /// SIGTERM for a windowless helper: the whole tree is ended at once.
+    ///
+    /// The program being gone doesn't end the stop: what it started may not have gone with it. git, for one, can be ended
+    /// just as it starts a child (a hook, ssh, an alias's shell), or have started one through a shell that has exited since;
+    /// either way the child's parent is gone and a walk down the tree from git never finds it. The job does (see
+    /// <see cref="ProcessJob"/>): every process git started is in it, wherever its parent is, and it is ended whether or not
+    /// git is still there, then again for as long as anything is left in it. The tree walk comes first, while the program is
+    /// there to start from, for a child it started in the moment before it was put in the job, and is all there is when
+    /// there is no job (not Windows).</summary>
+    private static void EndTree(Process process, ProcessJob? job)
     {
         try
         {
@@ -189,6 +201,7 @@ public static class ChildProcess
         {
             // Already gone.
         }
+        job?.EndAndRelease();
     }
 
     private static async Task PumpAsync(Stream stream, CappedBuffer sink)
