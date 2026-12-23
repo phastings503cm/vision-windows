@@ -1556,7 +1556,11 @@ public sealed partial class AgentHost : ObservableObject
         // What the run said last is on screen before the turn is wrapped up.
         EndRunEvents(sessionId, deliverEvents);
         // Let go of while it ran (Force Stop): its engine and transcript don't go back into the chat.
-        if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
+        if (!IsCurrentRun(vm, generation))
+        {
+            StopWatching(vm, watch);
+            throw new OperationCanceledException();
+        }
         vm.Retry = null;
         _transcripts[sessionId] = result.Messages.ToList();
         PeriscopeRecord(vm, profile, result);

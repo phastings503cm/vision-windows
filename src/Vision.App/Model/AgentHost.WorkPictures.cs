@@ -68,12 +68,20 @@ public sealed partial class AgentHost
 
     // MARK: What the chat may use
 
+    /// <summary>Whether this PC lets the chat look at the screen without anybody being asked. Windows itself asks nothing, so it does;
+    /// the app's tests say otherwise (<see cref="RecordsScreenByDefault"/>) unless they are about it, as on the Mac, whose tests can't
+    /// count on the screen either (Vision for macOS: mayRecordScreen).</summary>
+    internal Func<bool> MayRecordScreen { get; set; } = () => RecordsScreenByDefault;
+
+    /// <summary>What <see cref="MayRecordScreen"/> says for a host that wasn't told: true, except in the app's tests.</summary>
+    internal static bool RecordsScreenByDefault { get; set; } = true;
+
     /// <summary>The ways of taking a picture this chat has without a question to anybody: a page in the browser, a picture file, and
-    /// the screen when the user has allowed it in this chat (or it has full access). (Windows itself asks nothing about the screen.)</summary>
+    /// the screen when the user has allowed it in this chat (or it has full access).</summary>
     internal GoalScreenshot.Means FreeMeans(SessionVM vm)
     {
         var all = CaptureMeans(vm);
-        var mayLook = vm.Preset == PermissionPreset.FullAccess || MayObserve(vm.Id);
+        var mayLook = (vm.Preset == PermissionPreset.FullAccess || MayObserve(vm.Id)) && MayRecordScreen();
         return new GoalScreenshot.Means(all.Screen && mayLook, all.Browser, all.Device, all.Files);
     }
 
@@ -145,7 +153,8 @@ public sealed partial class AgentHost
         watch.Asked = true;
         // (A goal whose verdict is in and that only shows its work now isn't offered for resuming after a quit: GoalRecall.Find reads the
         // verdict from the timeline.)
-        return new ShowWork(work.Change.Reason.What, means, work.Change.Moves && means.Records, MayAct(vm));
+        var sees = ChatRoute(vm) is not { } route || VisionOn(route) && !WithholdsPictures(vm, route);
+        return new ShowWork(work.Change.Reason.What, means, work.Change.Moves && means.Records, MayAct(vm), sees);
     }
 
     /// <summary>The run has ended by itself: put what it captured of the work as it is now on a card.</summary>

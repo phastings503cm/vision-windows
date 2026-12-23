@@ -60,6 +60,8 @@ public sealed class WorkPicturesHostTests : IDisposable
             RetryPolicy = new RetryPolicy { Delay = _ => TimeSpan.FromMilliseconds(50) },
             GoalErrorBackoff = _ => TimeSpan.FromMilliseconds(50),
             AttachmentsRootForTesting = Path.Combine(_dir, "attachments"),
+            // (These tests are about the screen being the chat's to look at.)
+            MayRecordScreen = () => true,
         };
     }
 
@@ -321,6 +323,10 @@ public sealed class WorkPicturesHostTests : IDisposable
         Assert.True(host.FreeMeans(vm).Screen);
         Assert.True(host.ShowingMeans(vm)?.Screen);
         Assert.False(host.MayAct(vm));
+        // A PC that won't let it look.
+        host.MayRecordScreen = () => false;
+        Assert.False(host.FreeMeans(vm).Screen);
+        host.MayRecordScreen = () => true;
         host.GrantsFor(vm.Id).Grant(ComputerAccess.Control);
         Assert.True(host.MayAct(vm));
         _config.WorkPictures = WorkPictures.Ask;

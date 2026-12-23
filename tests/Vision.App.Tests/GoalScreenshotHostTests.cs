@@ -393,9 +393,11 @@ public sealed class GoalScreenshotHostTests : IDisposable
         var replayed = Assert.Single(host.ReplayEntries(rows, vm.Id).OfType<ShotsEntryVM>());
         Assert.Equal(shown.Path, Assert.Single(replayed.Pictures).Path);
 
-        // The yes was lent: the next look at the screen asks again.
+        // The yes was lent: the next look at the screen asks again. (A picture file in the project needs no yes since Vision for macOS
+        // 0.26: the screen does.)
+        Assert.False(host.MayObserve(vm.Id));
         _server.Reset((request, _) => request.Fresh
-            ? new FakeReply.ToolCall("view_image", Json(new { file_path = picture }))
+            ? new FakeReply.ToolCall("screenshot", "{}")
             : new FakeReply.Text("Looked."));
         host.Send("look at it again", vm.Id);
         await WaitUntil("the question", () => vm.PendingGates.Count == 1);
