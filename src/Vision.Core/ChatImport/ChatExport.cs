@@ -113,7 +113,14 @@ public static class ChatExport
                     lines.AddRange([$"**Earlier conversation, summarized**{When(row.At)}", "", row.Text ?? "", ""]);
                     break;
                 case "shots":
-                    foreach (var picture in ShotPaths(session.Id, row.Output)) lines.AddRange([$"*Screenshot of the finished work: {picture}*", ""]);
+                    // What they are of (Vision for macOS 0.26: "Screenshot of localhost:3000", "Video of demo.mp4").
+                    var subject = string.IsNullOrWhiteSpace(row.ArgSummary) ? "the finished work" : row.ArgSummary;
+                    foreach (var (picture, clip) in ShotPaths(session.Id, row.Output))
+                        lines.AddRange([$"*{(clip ? "Video" : "Screenshot")} of {subject}: {picture}*", ""]);
+                    break;
+                case "ticks" when row.Text is { Length: > 0 } ticked:
+                    // A step of the plan ticked off: "✓ Step 2 of 5: Add the option".
+                    lines.AddRange([ticked, ""]);
                     break;
             }
         }
@@ -122,18 +129,26 @@ public static class ChatExport
 
     /// <summary>Where the pictures of a "shots" row are kept on this PC: the JSON array of {name, path} its output holds, each path
     /// relative to the chat's attachments folder, given in full (a picture that would point outside it by its name).</summary>
-    private static IEnumerable<string> ShotPaths(string chatId, string? stored)
+    private static IEnumerable<(string Path, bool Clip)> ShotPaths(string chatId, string? stored)
     {
         if (string.IsNullOrWhiteSpace(stored)) return [];
         try
         {
             var store = AttachmentStore.ForChat(chatId, AppPaths.Attachments);
+            var files = new WorkFiles(AppPaths.Attachments);
             return (System.Text.Json.Nodes.JsonNode.Parse(stored) as System.Text.Json.Nodes.JsonArray ?? [])
                 .OfType<System.Text.Json.Nodes.JsonObject>()
-                .Select(picture => JsonArgs.String(picture, "path") is { Length: > 0 } kept
-                    ? store.ImagePathUnchecked(kept) ?? JsonArgs.String(picture, "name") ?? kept
-                    : JsonArgs.String(picture, "name"))
-                .OfType<string>().ToList();
+                .Select(picture =>
+                {
+                    // A clip is kept with the chat's cards (WorkFiles), a picture with its images.
+                    var clip = JsonArgs.String(picture, "kind") == "clip";
+                    var path = JsonArgs.String(picture, "path") is { Length: > 0 } kept
+                        ? (clip ? files.ClipPath(chatId, kept) : store.ImagePathUnchecked(kept)) ?? JsonArgs.String(picture, "name") ?? kept
+                        : JsonArgs.String(picture, "name");
+                    return (Path: path, Clip: clip);
+                })
+                .Where(p => p.Path is not null)
+                .Select(p => (p.Path!, p.Clip)).ToList();
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
         {

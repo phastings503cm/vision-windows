@@ -85,9 +85,10 @@ public partial class ChatView
     private void SaveClip(string path, string name)
     {
         var extension = Path.GetExtension(path);
+        var stem = Path.GetFileNameWithoutExtension(name);
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
-            FileName = (name.Length == 0 ? "Video" : name) + extension,
+            FileName = (stem.Length == 0 ? "Video" : stem) + extension,
             Filter = $"Video (*{extension})|*{extension}",
             DefaultExt = extension,
         };

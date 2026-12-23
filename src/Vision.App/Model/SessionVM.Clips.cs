@@ -19,7 +19,7 @@ public sealed partial class ToolEntryVM
     internal void AddClip(string name, string path)
     {
         if (Clips.Any(c => string.Equals(c.Path, path, StringComparison.OrdinalIgnoreCase))) return;
-        Clips.Add(new ShotThumbnailVM(System.IO.Path.GetFileNameWithoutExtension(name), path, 150) { IsClip = true });
+        Clips.Add(new ShotThumbnailVM(name, path, 150) { IsClip = true });
     }
 
     /// <summary>The clip a stored result names (a call read back from the timeline: its pictures weren't kept, a clip it made was).</summary>

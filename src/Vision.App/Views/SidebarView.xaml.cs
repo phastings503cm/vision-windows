@@ -188,6 +188,7 @@ public partial class SidebarView : UserControl
             CompactionEntryVM c => $"--- compacted {c.Removed} earlier messages ---",
             CheckpointEntryVM k => $"- {k.Title} {k.LineSummary}{(k.HasStatus ? " · " + k.Status : "")}".TrimEnd(),
             ShotsEntryVM p => string.Join("\n", p.Pictures.Select(s => $"*{p.Title}: {s.Path ?? s.Name}*")),
+            TicksEntryVM k => "✓ " + k.Line,
             _ => null,
         }).Where(s => s is not null));
         try { Clipboard.SetText(text); } catch (Exception) { }

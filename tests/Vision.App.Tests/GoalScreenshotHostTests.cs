@@ -141,7 +141,7 @@ public sealed class GoalScreenshotHostTests : IDisposable
     {
         var vm = await FinishAGoalWithAPage(host);
         Assert.Equal("build the landing page", vm.ScreenshotOffer!.Goal);
-        Assert.Equal("This goal changed index.html.", vm.ScreenshotOffer.Line);
+        Assert.Equal("The agent changed index.html.", vm.ScreenshotOffer.Line);
     });
 
     [Fact]
@@ -155,15 +155,24 @@ public sealed class GoalScreenshotHostTests : IDisposable
         Assert.Null(vm.ScreenshotOffer);
     });
 
+    /// <summary>Vision for macOS 0.26: an ordinary message that changed something to see gets the offer too (the screen here needs a
+    /// yes, so it isn't shown by itself); one that only talked doesn't.</summary>
     [Fact]
-    public void ThePlainTurnOfAChatGetsNoOffer() => Run(async host =>
+    public void APlainTurnThatChangedAPageOffersOneToo() => Run(async host =>
     {
         _server.Reset((request, _) => request.Messages.Any(m => m.Role == "tool")
             ? new FakeReply.Text("Wrote the page.")
             : new FakeReply.ToolCall("write_file", Json(new { file_path = Path.Combine(Project, "index.html"), content = "<p>x</p>" })));
         var vm = host.NewSession(Project);
         host.Send("write the page", vm.Id);
-        await WaitUntil("the turn", () => !vm.Running && _server.Seen.Count >= 2);
+        await WaitUntil("the offer", () => !vm.Running && vm.ScreenshotOffer is not null);
+        Assert.Equal("write the page", vm.ScreenshotOffer!.Goal);
+        Assert.Equal("The agent changed index.html.", vm.ScreenshotOffer.Line);
+        Assert.Equal("Take Screenshot", vm.ScreenshotOffer.Button);
+
+        _server.Reset((_, _) => new FakeReply.Text("It is a page that says x."));
+        host.Send("what does it say?", vm.Id);
+        await WaitUntil("the reply", () => !vm.Running && vm.Entries.OfType<MessageEntryVM>().Any(m => m.Text == "It is a page that says x."));
         await Task.Delay(300);
         Assert.Null(vm.ScreenshotOffer);
     });
@@ -171,7 +180,9 @@ public sealed class GoalScreenshotHostTests : IDisposable
     [Fact]
     public void TheSettingTurnsTheOfferOff() => Run(async host =>
     {
+        // (The old switch, as an older build sets it: Off here.)
         host.Config.OffersGoalScreenshots = false;
+        Assert.Equal(WorkPictures.Off, host.Config.WorkPictures);
         ScriptAGoalThatWrites("index.html");
         var vm = host.NewSession(Project);
         host.Send("/goal build the landing page", vm.Id);
@@ -203,7 +214,7 @@ public sealed class GoalScreenshotHostTests : IDisposable
         host.StartQueue(chat.Id);
         await WaitUntil("the task list", () => !host.QueueRunning && !chat.Running);
         await WaitUntil("the offer", () => chat.ScreenshotOffer is not null);
-        Assert.Equal("This goal changed page.html.", chat.ScreenshotOffer!.Line);
+        Assert.Equal("The agent changed page.html.", chat.ScreenshotOffer!.Line);
     }, PermissionPreset.FullAccess);
 
     [Fact]
@@ -224,7 +235,7 @@ public sealed class GoalScreenshotHostTests : IDisposable
         _server.Reset((_, _) => new FakeReply.ToolCall("goal_complete", """{"summary":"It was all there already."}"""));
         host.Send("/goal-resume", vm.Id);
         await WaitUntil("the offer", () => !vm.Running && vm.ScreenshotOffer is not null);
-        Assert.Equal("This goal changed index.html.", vm.ScreenshotOffer!.Line);
+        Assert.Equal("The agent changed index.html.", vm.ScreenshotOffer!.Line);
     });
 
     /// <summary>A goal that writes the page and starts a background agent, which reports <paramref name="report"/> after a second,
@@ -300,7 +311,7 @@ public sealed class GoalScreenshotHostTests : IDisposable
         host.Send("/compact", vm.Id);
         // (There may be too little to fold yet, which it says.)
         await WaitUntil("the end of it", () => !vm.Running && Notes(vm).Any(n => n.Contains("ompact", StringComparison.Ordinal)));
-        Assert.Equal("This goal changed index.html.", vm.ScreenshotOffer?.Line);
+        Assert.Equal("The agent changed index.html.", vm.ScreenshotOffer?.Line);
     });
 
     [Fact]
@@ -362,7 +373,8 @@ public sealed class GoalScreenshotHostTests : IDisposable
         Assert.Empty(vm.PendingGates);
 
         var card = Assert.Single(vm.Entries.OfType<ShotsEntryVM>());
-        Assert.Equal("Screenshot of the finished work", card.Title);
+        Assert.Equal("Screenshot of page.png", card.Title); // what it is of (Vision for macOS 0.26)
+        Assert.Equal("page.png", card.Shots.Subject);
         Assert.Equal("build the landing page", card.Goal);
         var shown = Assert.Single(card.Pictures);
         Assert.Equal("Finished work", shown.Name);
@@ -389,6 +401,77 @@ public sealed class GoalScreenshotHostTests : IDisposable
         await WaitUntil("the question", () => vm.PendingGates.Count == 1);
         host.AnswerGate(vm.Id, vm.PendingGates[0].Id, false);
         await WaitUntil("the turn", () => !vm.Running);
+    });
+
+    /// <summary>A one-second clip of a square crossing a 320×200 picture, drawn with the writer that records the screen; null when this
+    /// PC can't write one (no Media Foundation).</summary>
+    private static string? DrawnClip(string file)
+    {
+        try
+        {
+            using var writer = new Vision.Windows.ClipWriter(file, 320, 200);
+            for (var frame = 0; frame < Vision.Windows.ClipWriter.FramesPerSecond; frame++)
+            {
+                var pixels = new byte[320 * 200 * 4];
+                for (var i = 0; i < pixels.Length; i += 4)
+                {
+                    var column = i / 4 % 320;
+                    var row = i / 4 / 320;
+                    var lit = column >= frame * 8 && column < frame * 8 + 40 && row is >= 40 and < 80;
+                    pixels[i] = pixels[i + 1] = pixels[i + 2] = lit ? (byte)240 : (byte)40;
+                    pixels[i + 3] = 255;
+                }
+                writer.Add(pixels, TimeSpan.FromSeconds(frame / (double)Vision.Windows.ClipWriter.FramesPerSecond));
+            }
+            writer.Finish(TimeSpan.FromSeconds(1));
+            return file;
+        }
+        catch (Vision.Windows.ClipException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A result that moves: the agent shows it with a video, which the card plays, also after a relaunch. The call's own card
+    /// plays it too: the same clip, from where the chat's takes are kept (WorkFiles), which can be cleared out without the finished work
+    /// losing its video. (Vision for macOS 0.26, 5c4f17b and 67aff68.)</summary>
+    [Fact]
+    public void AClipOfTheResultIsShownAndKept() => Run(async host =>
+    {
+        var video = Path.Combine(Project, "demo.mp4");
+        if (DrawnClip(video) is null) return; // this PC can't make one
+        var vm = await FinishAGoalWithAPage(host);
+        _server.Reset((request, _) => request.Messages.Any(m => (m.Content ?? "").Contains("Loaded demo.mp4", StringComparison.Ordinal))
+            ? new FakeReply.Text("The hello slides in.")
+            : new FakeReply.ToolCall("record_video", """{"file":"demo.mp4"}"""));
+        Assert.NotNull(host.TakeGoalScreenshot(vm));
+        await WaitUntil("the clip", () => !vm.Running && vm.Entries[^1] is ShotsEntryVM);
+
+        var card = Assert.IsType<ShotsEntryVM>(vm.Entries[^1]);
+        Assert.Equal(["demo.mp4"], card.Shots.Pictures.Select(p => p.Name)); // the clip, not the frames the model was given of it
+        Assert.Equal([true], card.Shots.Pictures.Select(p => p.IsClip));
+        Assert.Equal("Video of demo.mp4", card.Title);
+        var shown = Assert.Single(card.Pictures);
+        Assert.True(shown.IsClip);
+        Assert.Equal(await File.ReadAllBytesAsync(video), await File.ReadAllBytesAsync(shown.Path!));
+        Assert.NotEqual(video, shown.Path); // the chat has a copy of its own
+        var call = vm.Entries.OfType<ToolEntryVM>().Last(t => t.Name == RecordVideo.ToolName);
+        Assert.Equal(["demo.mp4"], call.Clips.Select(c => c.Name));
+        var take = call.Clips[0].Path!;
+        Assert.Equal(await File.ReadAllBytesAsync(video), await File.ReadAllBytesAsync(take));
+        Assert.NotEqual(take, shown.Path);
+        Assert.Empty(call.Images);
+
+        // After a relaunch both still play.
+        host.Log.Flush(wait: true);
+        var again = MakeHost();
+        var reopened = again.Sessions.Single(s => s.Id == vm.Id);
+        again.Hydrate(reopened);
+        var kept = Assert.Single(reopened.Entries.OfType<ShotsEntryVM>());
+        Assert.Equal(card.Shots.Pictures, kept.Shots.Pictures);
+        Assert.Equal(shown.Path, Assert.Single(kept.Pictures).Path);
+        Assert.Equal(take, reopened.Entries.OfType<ToolEntryVM>().Last(t => t.Name == RecordVideo.ToolName).Clips.Single().Path);
+        again.StopAll();
     });
 
     [Fact]
@@ -443,7 +526,7 @@ public sealed class GoalScreenshotHostTests : IDisposable
 
         release.SetResult();
         await WaitUntil("the offer", () => vm.ScreenshotOffer is not null && !vm.Running);
-        Assert.Equal("This goal changed late.html.", vm.ScreenshotOffer!.Line);
+        Assert.Equal("The agent changed late.html.", vm.ScreenshotOffer!.Line);
         // What the background agent changed shows like the chat's own changes.
         Assert.Contains(vm.ChangedFiles, f => string.Equals(f.Path, page, StringComparison.OrdinalIgnoreCase));
     });
@@ -458,8 +541,14 @@ public sealed class GoalScreenshotHostTests : IDisposable
         Assert.Null(WorkShots.FromStored("x", null));
         Assert.Null(WorkShots.FromStored("x", "[]"));
         Assert.Null(WorkShots.FromStored("x", "not json"));
-        // A kind this build doesn't know (a later build's clip) is left out.
+        // A kind this build doesn't know (a later build's) is left out; a clip is read back, with what the card is of.
         Assert.Null(WorkShots.FromStored("x", """[{"name":"a.mp4","path":"clips/a.mp4","kind":"video"}]"""));
+        var clip = WorkShots.FromStored("x", """[{"name":"a.mp4","path":"clips/a.mp4","kind":"clip"}]""", "localhost:3000");
+        Assert.True(Assert.Single(clip!.Pictures).IsClip);
+        Assert.Equal("localhost:3000", clip.Subject);
+        Assert.Equal("Video of localhost:3000", ShotsEntryVM.TitleFor(0, 1, clip.What));
+        Assert.Equal("Screenshots and video of the finished work", ShotsEntryVM.TitleFor(2, 1, "the finished work"));
+        Assert.Equal("Videos of chart.png", ShotsEntryVM.TitleFor(0, 2, "chart.png"));
     }
 
     [Fact]

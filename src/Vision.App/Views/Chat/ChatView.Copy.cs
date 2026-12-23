@@ -27,6 +27,8 @@ public partial class ChatView
         CompactionEntryVM compaction => compaction.Summary,
         // The pictures of a finished goal: where they are kept (the pictures themselves copy from their own menu).
         ShotsEntryVM shots => string.Join("\n", shots.Pictures.Select(p => p.Path).OfType<string>()),
+        // A step of the plan ticked off (SessionVM.Plan.cs).
+        TicksEntryVM ticks => "✓ " + ticks.Line,
         _ => null,
     };
 

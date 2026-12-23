@@ -402,6 +402,17 @@ public sealed partial class AgentHost
         _ = Task.Run(() => files.TrimTakes());
     }
 
+    /// <summary>What this chat has been allowed to do with the computer (tests grant it as the user would).</summary>
+    internal ComputerGrants GrantsFor(string id)
+    {
+        if (!_grants.TryGetValue(id, out var grants)) _grants[id] = grants = new ComputerGrants();
+        return grants;
+    }
+
+    /// <summary>Whether the chat's turn is being watched to show its work, and how often in a row it didn't (tests).</summary>
+    internal bool IsWatching(string id) => _watches.ContainsKey(id);
+    internal int MissedPictures(string id) => _missedPictures.TryGetValue(id, out var missed) ? missed.Times : 0;
+
     /// <summary>A deleted chat leaves none of this behind. (Its pictures and clips go with its folder.)</summary>
     private void ForgetWorkPictures(string id)
     {
