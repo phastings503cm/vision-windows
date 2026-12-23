@@ -24,6 +24,9 @@ public sealed class PlanTiersTests
         Assert.Contains("Plus, Pro, Max or Ultra", Kimi.Summary);
         Assert.Contains("older plans", Kimi.TierNote);
         Assert.Contains("Moderato", Kimi.TierNote);
+        // Somebody who can't tell isn't stuck: what Plus includes, every membership does, with at least its window.
+        Assert.Contains("Not sure? Plus works with every membership", Kimi.TierNote);
+        Assert.All(Kimi.Tiers, t => Assert.All(Kimi.Tier("plus")!.Models, m => Assert.True(Kimi.Window(m.Id, t.Id) >= m.Context)));
         Assert.Equal("Ultra", Kimi.Tier(" ULTRA ")!.Label);
         Assert.Null(Kimi.Tier(null));
         Assert.Null(Kimi.Tier(""));
@@ -119,6 +122,19 @@ public sealed class PlanTiersTests
     [InlineData("k9", null, "ultra", null)]
     public void TheWindowFollowsTheMembershipUnlessItIsTheUsersOwn(string model, int? now, string? tier, int? then) =>
         Assert.Equal(then, Kimi.WindowOnTier(model, now, tier));
+
+    /// <summary>What the route editor points out under the choice.</summary>
+    [Theory]
+    [InlineData("k3.1-pro-highspeed", null, "plus", "Plus doesn't include k3.1-pro-highspeed: it starts at Pro.")]
+    [InlineData("kimi-for-coding-highspeed", 262_144, "plus", "Plus doesn't include kimi-for-coding-highspeed: it starts at Pro.")]
+    [InlineData("k3.1-pro", 1_048_576, "plus", "Plus gives k3.1-pro a 256K context window (262144). With a longer one set here, long chats are summarized too late.")]
+    [InlineData("k3.1-pro", 262_144, "plus", null)]
+    [InlineData("k3.1-pro", null, "plus", null)]
+    [InlineData("k3.1-pro", 1_048_576, "ultra", null)]
+    [InlineData("k3.1-pro", 2_000_000, null, null)]
+    [InlineData("k9", 2_000_000, "plus", null)]
+    public void WhatDoesntFitTheMembershipIsSaid(string model, int? window, string? tier, string? caution) =>
+        Assert.Equal(caution, Kimi.TierCaution(model, window, tier));
 
     /// <summary>The guide starts on the membership the user already told Vision about, for the same account's region.</summary>
     [Fact]

@@ -209,9 +209,9 @@ screenshots in them are from its repository (MIT, see `SWAPPER-SCREENSHOTS-LICEN
   Bedrock and every plan included — is not private unless you switch it on.
 
 A route that is off is never used and stays in the list, greyed; the primary can't be switched off
-until another route is primary. **Add ▾** offers a Spark Swapper (connection code), a subscription plan,
-DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other OpenAI-compatible server, with **Setup
-Wizard…** at the bottom; **Test All** checks every route that is on and shows the result as a dot beside it
+until another route is primary. **Add ▾** offers a Spark Swapper (connection code), a subscription plan, Z.ai
+(GLM), Kimi Code (Plus, Pro, Max or Ultra), DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other
+OpenAI-compatible server, with **Setup Wizard…** at the bottom; **Test All** checks every route that is on and shows the result as a dot beside it
 (its **▾** has **Test Primary Only**). Each row has **Edit…** and a **⋯** menu (also on right-click) with
 **Duplicate** and **Remove…**. **Duplicate** copies a model's whole setup — address, headers, model, context
 window, thinking, privacy, certificate and API key — into a new row named "<name> copy" just below it,
@@ -447,7 +447,7 @@ connecting one:
 | Plan | Models and notes |
 |---|---|
 | Z.ai (GLM) | One provider, four endpoints: Coding Plan, General API, and both in China (BigModel). `glm-5.4` (recommended: 1M context, 128K output, reads images), `glm-5.3`, `glm-5.2`, `glm-5.1`, `glm-5`, `glm-4.7`, `glm-4.6`, `glm-5.3-flash`. A Coding Plan key works only on the Coding Plan endpoint; if a key is on the wrong one, the check says which endpoint it belongs to and switches with one click. A China Coding Plan key comes from **Coding Plan ▸ Personal (or Team)** at bigmodel.cn. Also in **Settings › AI Models › Add › Z.ai (GLM)…**, with an endpoint picker and a **Test** button. |
-| Kimi Code (subscription) | Overseas or China. `k3.1-pro` (K3.1 Pro, up to 1M), `k3.1-pro-highspeed`, `kimi-for-coding` (K2.8), `kimi-for-coding-highspeed`. Keys come from the Kimi Code console (**API Keys**, up to 5). Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
+| Kimi Code (subscription) | Overseas or China, with a **Plus, Pro, Max or Ultra** membership (below). `k3.1-pro` (K3.1 Pro: 256K on Plus, 1M from Pro up), `kimi-for-coding` (K2.8) and, from Pro up, `k3.1-pro-highspeed` and `kimi-for-coding-highspeed`. Also its own card on the wizard's first page and **Add › Kimi Code (Plus, Pro, Max or Ultra)…**. Keys come from the Kimi Code console (**API Keys**, up to 5). Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
 | Moonshot (Kimi) — pay-as-you-go API | What `/models` lists; `kimi-k3.1-pro` recommended, then `kimi-k3.1-pro-highspeed`, `kimi-k3`. Keys come from platform.kimi.ai (platform.moonshot.cn in China) and work only in their region. K3.1 Pro unlocks once the account has topped up at least $1. |
 | DeepSeek API | What `/models` lists; `deepseek-v4-pro` (1M context, text) recommended, then `deepseek-flash` (V4.1 Flash, 1M, reads images). Also its own card on the wizard's first page and **Add › DeepSeek…**. |
 | OpenAI API | What `/models` lists, the newest `gpt-*` chat model recommended. A ChatGPT Plus or Pro subscription doesn't include API access — the API is billed separately. |
@@ -508,6 +508,22 @@ keys start with `sk-sp-` but work only on their own plan's address.
   (after the system prompt, the tools and the conversation) and Anthropic's server-side fallback (a declined request
   moves to the model Anthropic recommends, with a line saying so). A request Claude declines is said in Anthropic's
   words. A Claude Pro or Max subscription isn't an API key — the guide says so if you paste a subscription token.
+
+**Kimi Code asks which membership you have**, right under its card, with what each costs and gives:
+
+| Membership | International | China | What it gives |
+|---|---|---|---|
+| Plus | $19 a month | ¥99 a month | K3.1 Pro with a 256K window, and K2.8 |
+| Pro | $39 | ¥199 | K3.1 Pro with a 1M window, K2.8 and the HighSpeed models; twice Plus's quota |
+| Max | $99 | ¥699 | The same models as Pro; 5 times Plus's quota (7 times in China) |
+| Ultra | $199 | ¥1,399 | The same models as Pro; 10 times Plus's quota (14 times in China) |
+
+(Prices as Kimi listed them in December 2026, paid monthly; paid yearly they are about a fifth lower.) The guide offers
+the models your membership includes and sets the context window it gets. The route keeps the membership, and its row in
+**Settings › AI Models** shows it. To set it on a route you already have, or after an upgrade, open **Edit…** and pick
+it under **Membership**: the context window follows, unless you had typed one of your own. A route without a membership
+works as before. When Kimi refuses a chat for being longer than the membership allows, Vision summarizes it and carries
+on.
 
 **Routes on retired models move when Vision starts.** A saved route at a plan's own address whose model the service
 has retired moves to the replacement. It keeps its key, stays the primary if it was, and its projects' next chats and

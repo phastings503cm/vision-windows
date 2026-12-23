@@ -61,7 +61,8 @@ internal static class KimiMemberships
     /// <summary>Said under the choice.</summary>
     public const string Note =
         "The membership decides which models Vision offers, and how long a chat may get before Vision summarizes it. On one of " +
-        "Kimi's older plans, pick Plus for Moderato, and Pro for Allegretto or anything above it. The quota is a monthly one, " +
+        "Kimi's older plans, pick Plus for Moderato, and Pro for Allegretto or anything above it. Not sure? Plus works with every " +
+        "membership, and you can change it later in Settings › AI Models › Edit…. The quota is a monthly one, " +
         "shared with the rest of your Kimi membership; Kimi Code also has a limit that resets every 5 hours. Prices are from " +
         "December 2026 — the next page's Subscribe button has today's.";
 

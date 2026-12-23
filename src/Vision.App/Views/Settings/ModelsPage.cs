@@ -67,6 +67,7 @@ public sealed partial class ModelsPage : UserControl
             menu.Items.Add(Menus.Item("Subscription plan…", () => model.ShowPlanGuide(), Icons.Key));
             menu.Items.Add(Menus.Item("Z.ai (GLM)…", () => Edit(new ProviderProfile(ProviderKind.OpenAICompat, ZaiEndpoint.Coding.RouteName(),
                 ZaiEndpoint.Coding.BaseUrl(), "glm-5.4") { ContextWindow = 1_000_000 }, isNew: true), Icons.Key));
+            menu.Items.Add(Menus.Item("Kimi Code (Plus, Pro, Max or Ultra)…", () => model.ShowPlanGuide(SubscriptionPlans.KimiCode), Icons.Key));
             menu.Items.Add(Menus.Item("DeepSeek…", () => model.ShowPlanGuide(SubscriptionPlans.DeepSeek), Icons.Key));
             menu.Items.Add(Menus.Item("Anthropic API (key)…", () => model.ShowPlanGuide(SubscriptionPlans.Anthropic), Icons.Key));
             menu.Items.Add(Menus.Item("Amazon Bedrock…", () => model.ShowBedrockGuide(), Icons.Cloud));
@@ -349,6 +350,7 @@ public sealed partial class ModelsPage : UserControl
             ? $"{provider.Model} · Amazon Bedrock · {provider.AwsRegion ?? BedrockRegions.Default} · {(provider.AwsProfile is { } aws ? $"AWS profile {aws}" : "Bedrock API key")}"
             : $"{provider.Model} · {provider.BaseUrl}";
         if (provider.ContextWindow is { } window) detail += $" · {window:N0} ctx";
+        if (SubscriptionPlans.TierOf(provider) is { } tier) detail += $" · {tier.Label} membership";
         var below = SubagentLine(provider, primary, enabled) is { } subagents ? Ui.Stack(controls, subagents) : (UIElement)controls;
         var row = Ui.Row(provider.Name, detail, actions, Icons.ForProvider(provider.Kind), below: below);
         row.MouseLeftButtonDown += (_, e) =>
@@ -704,9 +706,11 @@ public sealed partial class ProviderEditorWindow : Window
             UpdateKeyVisibility();
             UpdateZai();
         };
+        InitMembership(profile);
         _url.TextChanged += (_, _) =>
         {
             UpdateThinkingChoices();
+            UpdateMembership();
             ClearTest();
             if (IsZai) SelectEndpoint(ZaiEndpoints.Of(_url.Text));
         };
@@ -727,6 +731,7 @@ public sealed partial class ProviderEditorWindow : Window
         _modelName.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
         {
             UpdateThinkingChoices();
+            UpdateMembership();
             ClearTest();
         }));
         _modelName.SelectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateThinkingChoices);
@@ -778,6 +783,8 @@ public sealed partial class ProviderEditorWindow : Window
         var detect = Ui.Button("Detect", () => _ = DetectAsync());
         detect.Margin = new Thickness(8, 0, 0, 0);
         form.Children.Add(Ui.Card(Ui.Stack(
+            // Kimi Code: Plus, Pro, Max or Ultra (ModelsPage.Membership.cs).
+            _tierRow,
             Labeled("Model", modelRow),
             Labeled("Context window", Ui.Stack(Orientation.Horizontal, _context, detect),
                 "Leave blank to auto-detect from the server (vLLM/SGLang report max_model_len). Only set it to force a smaller window."),
@@ -831,6 +838,7 @@ public sealed partial class ProviderEditorWindow : Window
         UpdateKeyVisibility();
         UpdateZai();
         UpdateThinkingChoices();
+        UpdateMembership();
     }
 
     private static T WithGap<T>(T element) where T : FrameworkElement
@@ -1053,6 +1061,7 @@ public sealed partial class ProviderEditorWindow : Window
             AwsProfile = SelectedKind == ProviderKind.Bedrock ? _original.AwsProfile : null,
             AwsRegion = SelectedKind == ProviderKind.Bedrock ? _original.AwsRegion : null,
             InteractiveOnly = _interactiveOnly.IsChecked == true ? true : null,
+            PlanTier = TierToSave,
             PinnedCertificate = _pin,
         });
     }

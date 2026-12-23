@@ -98,6 +98,20 @@ public sealed record SubscriptionPlan
         return current is null || known.Contains(current) ? window : current;
     }
 
+    /// <summary>What doesn't fit on a route with <paramref name="tier"/>: a model that membership doesn't include, or a context
+    /// window (<paramref name="window"/>) longer than the one it gets. Null when all is well, or no membership is set.</summary>
+    public string? TierCaution(string model, int? window, string? tier)
+    {
+        if (Tier(tier) is not { } on) return null;
+        if (on.Models.FirstOrDefault(m => m.Id == model) is not { } included)
+            return Tiers.FirstOrDefault(t => t.Models.Any(m => m.Id == model)) is { } from
+                ? $"{on.Label} doesn't include {model}: it starts at {from.Label}."
+                : null;
+        return included.Context is { } most && window > most
+            ? $"{on.Label} gives {model} a {Fmt.Short(most)} context window ({most}). With a longer one set here, long chats are summarized too late."
+            : null;
+    }
+
     /// <summary>The route the guide saves for this plan in <paramref name="region"/> with <paramref name="model"/>.
     /// Hosted, so not private (the user may change that); a known context window is set so long chats are budgeted
     /// against the real window — the one <paramref name="tier"/> gets, for a plan with memberships, which the route keeps.</summary>

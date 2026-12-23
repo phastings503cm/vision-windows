@@ -10,10 +10,10 @@ namespace Vision.App;
 
 // MARK: - The mixing bowl's models
 //
-// DeepSeek, Anthropic (API key), Fireworks AI, DigitalOcean and the Qwen plans in the plan guide, the wizard's cards for them,
-// and Guardian's models in a chat's model menu: signed in (a "Guardian" section, nothing to add first) and signed out (the
-// chat on a Guardian model says "Sign in to Guardian to use this model"). Sample state only: nothing is contacted, and the
-// Guardian sign-in is the demo one.
+// Kimi Code (its memberships), DeepSeek, Anthropic (API key), Fireworks AI, DigitalOcean and the Qwen plans in the plan guide,
+// the wizard's cards for them, and Guardian's models in a chat's model menu: signed in (a "Guardian" section, nothing to add
+// first) and signed out (the chat on a Guardian model says "Sign in to Guardian to use this model"). Sample state only: nothing
+// is contacted, and the Guardian sign-in is the demo one.
 
 public sealed partial class SelfTest
 {
@@ -30,6 +30,8 @@ public sealed partial class SelfTest
             Capture(wizard, "wizard-welcome-more");
             var shots = new (string Plan, PlanPage Page, string Key, IReadOnlyList<string>? Listed, string Name)[]
             {
+                (SubscriptionPlans.KimiCode, PlanPage.Choose, "", null, "subscription-kimi-code-choose"),
+                (SubscriptionPlans.KimiCode, PlanPage.Model, "sk-0123456789abcdef0123456789abcdef", null, "subscription-kimi-code-model"),
                 (SubscriptionPlans.DeepSeek, PlanPage.Key, "", null, "subscription-deepseek-key"),
                 (SubscriptionPlans.DeepSeek, PlanPage.Model, "sk-0123456789abcdef0123456789abcdef", ["deepseek-flash", "deepseek-v4-pro"], "subscription-deepseek-model"),
                 (SubscriptionPlans.Anthropic, PlanPage.Key, "", null, "subscription-anthropic-key"),

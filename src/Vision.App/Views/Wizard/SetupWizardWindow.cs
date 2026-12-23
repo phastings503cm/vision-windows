@@ -161,6 +161,11 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
         ShowGuide(new PlanGuide(_model, this, plan));
     }
 
+    /// <summary>Kimi Code, straight into its plan guide, which asks for the membership.</summary>
+    private Button KimiChoice() => Choice(Icons.Key, "Kimi Code — Plus, Pro, Max or Ultra membership",
+        "K3.1 Pro and K2.8 with your Kimi coding plan. Pick the membership you have: Vision offers its models, and knows how long a chat may get on it.",
+        false, () => StartPlanGuide(SubscriptionPlans.KimiCode));
+
     /// <summary>DeepSeek's API, straight into its plan guide (Vision for macOS's card, word for word).</summary>
     private Button DeepSeekChoice() => Choice(Icons.Key, "DeepSeek — API key",
         "DeepSeek-V4 Pro and V4.1 Flash on DeepSeek's own API, 1M context. Paste a key from platform.deepseek.com; the check says plainly what's wrong if it doesn't work.",
@@ -650,6 +655,7 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
         panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.4 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",
             false, () => StartPlanGuide(SubscriptionPlans.Zai)));
+        panel.Children.Add(KimiChoice());
         panel.Children.Add(DeepSeekChoice());
         panel.Children.Add(AnthropicChoice());
         panel.Children.Add(Choice(Icons.Education, "I have a DGX Spark — walk me through everything (beginner)",
@@ -725,6 +731,7 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
         panel.Children.Add(Choice(Icons.Key, "Z.ai (GLM) — GLM-5.4 with a Coding Plan or API key",
             "Pick the endpoint your key is for (Coding Plan, General API, or China). Vision checks the key, and says which endpoint it belongs to if it's on the wrong one.",
             false, () => StartPlanGuide(SubscriptionPlans.Zai)));
+        panel.Children.Add(KimiChoice());
         panel.Children.Add(DeepSeekChoice());
         panel.Children.Add(AnthropicChoice());
         foreach (var kind in ProviderKinds.All)

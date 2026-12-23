@@ -107,6 +107,27 @@ public sealed class RouteDuplicationTests : IDisposable
         Assert.Null(SecretStore.Read(SecretStore.ProviderTarget(copy.RouteId)));
     }
 
+    /// <summary>A Kimi Code route's membership is in settings.json with it; one nobody set isn't written.</summary>
+    [Fact]
+    public void TheMembershipSurvivesARestart()
+    {
+        var plan = SubscriptionPlans.Find(SubscriptionPlans.KimiCode)!;
+        var c = Config(plan.Route("intl", "k3.1-pro", "ultra") with { Name = $"Kimi {_tag}" });
+        c.SaveNow();
+        var again = new AppConfig(SettingsPath);
+        Assert.Equal("Ultra", SubscriptionPlans.TierOf(Assert.Single(again.Providers))!.Label);
+        Assert.Equal("ultra", again.DuplicateRoute(again.Providers[0])!.PlanTier);
+
+        // Set on a route that was saved without one (the route editor), and taken off again.
+        again.Store(again.Providers[0] with { PlanTier = null });
+        again.RemoveProvider(again.Providers[1]);
+        again.SaveNow();
+        Assert.DoesNotContain("planTier", File.ReadAllText(SettingsPath), StringComparison.OrdinalIgnoreCase);
+        again.Store(again.Providers[0] with { PlanTier = "plus" });
+        again.SaveNow();
+        Assert.Equal("plus", Assert.Single(new AppConfig(SettingsPath).Providers).PlanTier);
+    }
+
     /// <summary>Add ▾: a route filled in by hand with the name and model of one that is there changes nothing — not that
     /// route, its key, nor the primary — and says what to do instead.</summary>
     [Fact]
