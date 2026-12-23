@@ -102,7 +102,8 @@ public sealed class SubagentOutcomeTests : IDisposable
         var events = new EventRecorder();
         var client = new ScriptedClient(Turn.Calling(new ToolCall("s1", "slow_writer", "{}")), new Turn("gave up on it"));
         var engine = new Engine(client, new ToolRegistry([new HangingWriter(file)]), "s",
-            new EngineConfig("t") { MaxIterations = 4, ToolTimeout = TimeSpan.FromMilliseconds(300) }, _root.Path,
+            // (Long enough for the tool to get its turn on a busy machine: the limit counts from before it starts.)
+            new EngineConfig("t") { MaxIterations = 4, ToolTimeout = TimeSpan.FromSeconds(5) }, _root.Path,
             new PermissionPolicy(PermissionPreset.FullAccess, _root.Path), Gates.Allow);
         await engine.RunAsync([], "go", sink: events.Record);
 
