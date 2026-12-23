@@ -463,6 +463,27 @@ public sealed class GoalScreenshotHostTests : IDisposable
     }
 
     [Fact]
+    public void TheClickedPictureOpensInAWindowOfItsOwnAtTheSizeItFits() => UiThread.Run(() =>
+    {
+        // What a click on the card's picture opens (ChatView.GoalScreenshot.cs → ImageViewerWindow.Show), not shown here.
+        var path = Path.Combine(_dir, "finished-work.png");
+        File.WriteAllBytes(path, Png(1200, 700));
+        var window = ImageViewerWindow.For(path, "Finished work");
+        Assert.NotNull(window);
+        var fit = ImageFit.For(new System.Windows.Size(1200, 700),
+            new System.Windows.Size(System.Windows.SystemParameters.WorkArea.Width, System.Windows.SystemParameters.WorkArea.Height));
+        Assert.Equal(fit.Size.Width, window!.Width);
+        Assert.Equal(fit.Size.Height, window.Height);
+        Assert.Equal("Finished work", window.Title);
+        window.Close();
+        // A file that isn't a picture (or is gone) opens nothing.
+        File.WriteAllText(path, "not a picture");
+        Assert.Null(ImageViewerWindow.For(path, "Finished work"));
+        Assert.Null(ImageViewerWindow.For(Path.Combine(_dir, "gone.png"), "Finished work"));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public void TheEnlargedPictureOpensAsLargeAsThePictureAndTheScreenAllow()
     {
         var screen = new System.Windows.Size(1920, 1040);
