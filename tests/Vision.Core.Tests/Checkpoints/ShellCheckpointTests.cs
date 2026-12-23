@@ -263,22 +263,6 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(".env.local\n", File.ReadAllText(_tools.Root[".gitignore"]));
     }
 
-    [Fact]
-    public void AnIgnoredFileReplacedByAnOlderOneIsListedToo()
-    {
-        if (!OperatingSystem.IsWindows()) return; // (nothing else tells that such a file changed)
-        Repository("local.json\n");
-        var local = File_("local.json", "mine\n");
-        var other = OlderFile("the template's\n");
-        var turn = GitTurn("./lay-template.ps1", () =>
-        {
-            File_(".gitignore", "");
-            File.Copy(other, local, overwrite: true); // (keeps the date, as Copy-Item does)
-        })!;
-        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == local).Skipped);
-        Assert.Equal("the template's\n", File.ReadAllText(local));
-    }
-
     /// <summary>A file from last year, outside the project.</summary>
     private string OlderFile(string text)
     {

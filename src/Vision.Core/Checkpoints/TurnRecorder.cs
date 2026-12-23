@@ -226,7 +226,7 @@ public sealed class TurnRecorder
     }
 
     /// <summary>Made or written to since <paramref name="at"/> by the file's own times, or gone. (A copy, or a file unpacked, may have
-    /// kept an older date; only Windows says all the same that it is new there.)</summary>
+    /// kept an older date: of the files git had, its index tells, see <see cref="GitFiles.Touched"/>.)</summary>
     internal static bool WrittenSince(string full, DateTime at)
     {
         try
@@ -234,7 +234,7 @@ public sealed class TurnRecorder
             var file = new FileInfo(full);
             // (No file, but there all the same: a link to a folder. git lists it like a file.)
             var isFolder = !file.Exists && new DirectoryInfo(full).LinkTarget is not null;
-            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at || (!isFolder && FileChangeTime.Utc(full) >= at);
+            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
