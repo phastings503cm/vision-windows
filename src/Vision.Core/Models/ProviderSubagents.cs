@@ -36,6 +36,19 @@ public static class ProviderSubagents
         route.SubagentsOff = allow ? null : true;
     }
 
+    /// <summary>A route a guide saves again (a new key, another sign-in) keeps what the user set for subagents on the one it
+    /// replaces: the answer (unless the guide was told one of its own, "Subagent server"), how many at once, and their model.</summary>
+    public static void KeepSubagentSettings(this ProviderProfile route, ProviderProfile existing)
+    {
+        if (route.SubagentChoice() is null)
+        {
+            route.SubagentWorker = existing.SubagentWorker;
+            route.SubagentsOff = existing.SubagentsOff;
+        }
+        route.SubagentParallel ??= existing.SubagentParallel;
+        route.SubagentModel ??= existing.SubagentModel;
+    }
+
     /// <summary>How many subagents may work on <paramref name="route"/> at once: the user's number (4 while it leads and 2
     /// otherwise when none was chosen), from 1 to 16, and never more than its server takes at a time
     /// (<see cref="ProviderProfile.MaxParallelRequests"/>).</summary>

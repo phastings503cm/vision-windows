@@ -99,6 +99,10 @@ public sealed partial class AgentHost
             sensitive: false, shieldOn: ShieldOn, unattended: false, overflow: Config.SubagentsUsePrimary,
             homeTakes: lead.AllowsSubagents(leading: true));
 
+    /// <summary>The pool of a chat on the primary as Settings shows it (null without a primary).</summary>
+    public SubagentPool? PrimarySubagentPool() =>
+        Config.Providers.FirstOrDefault(p => p.RouteId == Config.ActiveRoute) is { } primary ? PoolLedBy(primary) : null;
+
     /// <summary>Where subagents run for chats on the primary — the card at the top of Settings › AI Models; null without one.</summary>
     public SubagentSummary? PrimarySubagentSummary() =>
         Config.Providers.FirstOrDefault(p => p.RouteId == Config.ActiveRoute) is { } primary ? SummaryFor(primary, PoolLedBy(primary)) : null;

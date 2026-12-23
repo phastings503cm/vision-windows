@@ -9,7 +9,7 @@ using Vision.Core;
 namespace Vision.App.Views;
 
 /// <summary>Drop-down menus shared by the top bar and the composer.</summary>
-public static class Menus
+public static partial class Menus
 {
     public static void Open(ContextMenu menu, FrameworkElement target, PlacementMode placement = PlacementMode.Bottom)
     {
@@ -142,6 +142,9 @@ public static class Menus
             primary.ToolTip = "The primary is what new chats and projects start with. Each chat's own model leads its subagents; other chats keep their own models.";
             menu.Items.Add(primary);
         }
+        // Where subagents run, with a tick per model, this chat's own included (Menus.Subagents.cs).
+        menu.Items.Add(new Separator());
+        menu.Items.Add(SubagentsItem(model, session));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item("Configure Models…", () => model.ShowSettings(SettingsTab.Models), Icons.Settings));
         if (!model.ClaudeCode.InMenu) menu.Items.Add(Item("Use Claude Code (your Claude plan)…", model.ShowClaudeCode, Icons.Code));

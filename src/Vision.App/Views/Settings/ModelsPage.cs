@@ -114,10 +114,6 @@ public sealed partial class ModelsPage : UserControl
 
     // MARK: - Use for subagents
 
-    /// <summary>What "Subagent" does for any route.</summary>
-    public const string SubagentHelp =
-        "Use for subagents: chats on other models can hand side tasks to this one. A chat never uses its own model's machine as a subagent server.";
-
     /// <summary>… for Claude Code.</summary>
     public const string ClaudeCodeSubagentHelp =
         "Use for subagents: each task runs as one claude -p job in the chat's folder, on your Claude plan. Never for Sensitive chats.";
@@ -125,9 +121,6 @@ public sealed partial class ModelsPage : UserControl
     /// <summary>… for a Guardian model.</summary>
     public const string GuardianSubagentHelp =
         "Use for subagents: billed to your organisation's Guardian account; needs you signed in to Guardian.";
-
-    private static string SubagentHelpFor(ProviderProfile route) =>
-        ClaudeCodeRoutes.IsClaudeCode(route) ? ClaudeCodeSubagentHelp : GuardianRoutes.IsGuardian(route) ? GuardianSubagentHelp : SubagentHelp;
 
     /// <summary>The first enlisted route listed before <paramref name="route"/> on the same machine (a Spark serves one model at a
     /// time, so a chat uses only the first of them), or null.</summary>
@@ -138,7 +131,7 @@ public sealed partial class ModelsPage : UserControl
         foreach (var other in _model.Config.Providers)
         {
             if (other.RouteId == route.RouteId) return null;
-            if (other.IsEnabled && other.SubagentWorker && MachineOf(other) == machine) return AgentHost.RouteLabel(other);
+            if (other.IsEnabled && other.AllowsSubagents(leading: false) && MachineOf(other) == machine) return AgentHost.RouteLabel(other);
         }
         return null;
     }
@@ -288,44 +281,11 @@ public sealed partial class ModelsPage : UserControl
             Dispatcher.BeginInvoke(Rebuild);
         };
         controls.Children.Add(asPrimary);
-        // Every route can serve other chats' subagents — the primary and Claude Code too (a chat never uses its own machine).
+        // Every route has the Subagent switch — the primary and Claude Code too (a chat never uses its own machine as a worker);
+        // how many at once and their model go on a line of their own below (ModelsPage.Subagents.cs).
         var claudeCode = ClaudeCodeRoutes.IsClaudeCode(provider);
-        var worker = new CheckBox
-        {
-            Content = "Subagent",
-            IsChecked = provider.SubagentWorker,
-            IsEnabled = enabled,
-            Margin = new Thickness(0, 0, 6, 4),
-            ToolTip = SubagentHelpFor(provider),
-        };
-        worker.Click += (_, _) =>
-        {
-            provider.SubagentWorker = worker.IsChecked == true;
-            Changed();
-        };
-        controls.Children.Add(worker);
-        if (provider.SubagentWorker && enabled)
-        {
-            controls.Children.Add(ParallelBox(provider.SubagentParallel ?? 2, chosen =>
-            {
-                provider.SubagentParallel = chosen;
-                config.Persist();
-                _model.Host.RefreshFleet();
-            }));
-            controls.Children.Add(WithMargin(Ui.Secondary("at a time", 12), new Thickness(0, 4, 12, 4)));
-            // A second route on a machine already enlisted (a Spark serves one model at a time): a chat uses only the first.
-            if (SameMachineAs(provider) is { } first)
-            {
-                var same = Ui.Secondary($"· the same machine as {first}: a chat uses only the first of them", 12);
-                same.Margin = new Thickness(0, 4, 12, 4);
-                same.ToolTip = "A server you run yourself serves one model at a time; a second route on it would only queue behind the first.";
-                controls.Children.Add(same);
-            }
-        }
-        else
-        {
-            controls.Children.Add(WithMargin(new Border(), new Thickness(0, 0, 10, 0)));
-        }
+        controls.Children.Add(SubagentSwitch(provider, primary, enabled));
+        controls.Children.Add(WithMargin(new Border(), new Thickness(0, 0, 10, 0)));
         var backup = new CheckBox
         {
             Content = "Backup",
@@ -387,7 +347,8 @@ public sealed partial class ModelsPage : UserControl
             ? $"{provider.Model} · Amazon Bedrock · {provider.AwsRegion ?? BedrockRegions.Default} · {(provider.AwsProfile is { } aws ? $"AWS profile {aws}" : "Bedrock API key")}"
             : $"{provider.Model} · {provider.BaseUrl}";
         if (provider.ContextWindow is { } window) detail += $" · {window:N0} ctx";
-        var row = Ui.Row(provider.Name, detail, actions, Icons.ForProvider(provider.Kind), below: controls);
+        var below = SubagentLine(provider, primary, enabled) is { } subagents ? Ui.Stack(controls, subagents) : (UIElement)controls;
+        var row = Ui.Row(provider.Name, detail, actions, Icons.ForProvider(provider.Kind), below: below);
         row.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount == 2) Edit(provider);
@@ -404,65 +365,8 @@ public sealed partial class ModelsPage : UserControl
         return element;
     }
 
-    /// <summary>How the subagent servers are arranged: each chat's own model leads, and these take its side tasks.</summary>
-    private void RebuildFleet()
-    {
-        _fleet.Children.Clear();
-        var config = _model.Config;
-        if (config.Providers.Count == 0) return;
-        var enlisted = _model.Host.EnlistedRoutes;
-        var text = new StackPanel();
-        if (enlisted.Count == 0)
-        {
-            text.Children.Add(Ui.Text("Several models? Put them all to work", 13, FontWeights.SemiBold));
-            var tip = Ui.Secondary("Each chat's own model leads. Tick “Subagent” on other models — a second DGX Spark, Amazon Bedrock, Guardian, Claude Code — " +
-                                   "and a chat's model can hand side tasks to them, choosing one by name or letting Vision pick the least busy.");
-            tip.Margin = new Thickness(0, 3, 0, 0);
-            text.Children.Add(tip);
-        }
-        else
-        {
-            text.Children.Add(Ui.Text("Each chat's own model leads · subagents can run on:", 13, FontWeights.SemiBold));
-            // "name ×N", scrolling sideways rather than wrapping or cutting when there are many; the full words are the tooltip.
-            var chips = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var route in enlisted)
-            {
-                var facts = SubagentRouteFacts.From(route, enlisted: true);
-                var entry = SubagentPool.EntryFor(facts, AgentHost.RouteLabel(route), primary: false);
-                var words = $"{AgentHost.RouteLabel(route)} · {entry.Parallel} at a time · {(entry.IsPrivate ? "private" : "not private")} · {entry.Tier.Word()}";
-                var chip = new Border
-                {
-                    Child = Ui.Text(FleetChipText(AgentHost.RouteLabel(route), entry.Parallel), 12, wrap: false),
-                    Padding = new Thickness(8, 3, 8, 3),
-                    Margin = new Thickness(0, 0, 6, 6),
-                    CornerRadius = new CornerRadius(10),
-                    ToolTip = words + "\n" + SubagentHelpFor(route),
-                };
-                chip.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-                chips.Children.Add(chip);
-            }
-            text.Children.Add(new ScrollViewer
-            {
-                Content = chips,
-                Margin = new Thickness(0, 6, 0, 0),
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            });
-            var also = Ui.Check("When those are all busy, let subagents use the chat's own model too", config.SubagentsUsePrimary, on =>
-            {
-                config.SubagentsUsePrimary = on;
-                _model.Host.RefreshFleet();
-            });
-            also.Margin = new Thickness(0, 4, 0, 0);
-            text.Children.Add(also);
-            var claude = Ui.Secondary("A chat on Claude Code uses Claude Code's own subagents.");
-            claude.Margin = new Thickness(0, 6, 0, 0);
-            text.Children.Add(claude);
-        }
-        var card = Ui.Card(text);
-        card.Margin = new Thickness(0, 0, 0, 10);
-        _fleet.Children.Add(card);
-    }
+    /// <summary>Where subagents run for chats on the primary, or that they are off (ModelsPage.Subagents.cs).</summary>
+    private void RebuildFleet() => RebuildSubagentCard();
 
     // MARK: - Sensitive data
 
@@ -706,7 +610,7 @@ public sealed partial class ModelsPage : UserControl
 }
 
 /// <summary>Edit one route: kind, address, key, model (with discovery), limits, thinking, headers.</summary>
-public sealed class ProviderEditorWindow : Window
+public sealed partial class ProviderEditorWindow : Window
 {
     private readonly AppModel _model;
     private readonly ProviderProfile _original;
@@ -894,6 +798,9 @@ public sealed class ProviderEditorWindow : Window
             use.Children.Add(pinRow);
         }
         form.Children.Add(Ui.Card(use));
+        // Allow subagents, how many at once, and their model (ModelsPage.Subagents.cs).
+        form.Children.Add(Ui.Section("Subagents"));
+        form.Children.Add(Ui.Card(SubagentsSection(profile)));
         form.Children.Add(Ui.Section("Custom headers"));
         form.Children.Add(Ui.Card(Ui.Stack(_headers, Ui.Secondary("One per line, as Name: value. Sent with every request."))));
 
@@ -1117,9 +1024,9 @@ public sealed class ProviderEditorWindow : Window
             .Select(line => line.Split(':', 2))
             .Where(parts => parts.Length == 2 && parts[0].Trim().Length > 0)
             .ToDictionary(parts => parts[0].Trim(), parts => parts[1].Trim());
-        // Everything the form doesn't show carries over (whether the route serves subagents and how many at a time, whether it
-        // is on, a backup, private) — a fresh profile would silently drop them.
-        return _original with
+        // Everything the form doesn't show carries over (whether it is on, a backup, private) — a fresh profile would silently
+        // drop them; what the Subagents section chose is added (ModelsPage.Subagents.cs).
+        return WithSubagents(_original with
         {
             Kind = SelectedKind,
             Name = _name.Text.Trim(),
@@ -1140,7 +1047,7 @@ public sealed class ProviderEditorWindow : Window
             AwsRegion = SelectedKind == ProviderKind.Bedrock ? _original.AwsRegion : null,
             InteractiveOnly = _interactiveOnly.IsChecked == true ? true : null,
             PinnedCertificate = _pin,
-        };
+        });
     }
 
     private ProviderProfile Probe()
