@@ -361,6 +361,12 @@ public sealed class ComputerGrants
         lock (_lock) _granted.Add(access);
     }
 
+    /// <summary>Take back one approval (one that was lent for a single run: the user's click on Take Screenshot).</summary>
+    public void Revoke(ComputerAccess access)
+    {
+        lock (_lock) _granted.Remove(access);
+    }
+
     public void RevokeAll()
     {
         lock (_lock) _granted.Clear();

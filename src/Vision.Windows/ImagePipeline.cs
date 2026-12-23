@@ -34,6 +34,20 @@ public static class ImagePipeline
         return (Math.Clamp((int)Math.Round(width * scale), 1, longEdge), Math.Clamp((int)Math.Round(height * scale), 1, longEdge));
     }
 
+    /// <summary>The biggest original kept beside the model's copy, in bytes.</summary>
+    public const int LargestOriginal = 40 * 1024 * 1024;
+
+    /// <summary>The whole capture as a PNG, when the model's copy (<paramref name="sent"/>) is smaller than it: what the user is
+    /// shown. Null when they are the same size, or the whole one would be huge.</summary>
+    internal static byte[]? Original(Capture capture, PreparedImage sent)
+    {
+        if (sent.ScaledFrom is null) return null;
+        // (A rough bound before encoding: a PNG of a screen is rarely more than its raw pixels.)
+        if ((long)capture.Width * capture.Height * 3 > 4L * LargestOriginal) return null;
+        var whole = Png(capture, int.MaxValue, sent.Name).Data;
+        return whole.Length <= LargestOriginal ? whole : null;
+    }
+
     /// <summary>A screen capture as a (downscaled) PNG.</summary>
     internal static PreparedImage Png(Capture capture, int longEdge, string name)
     {

@@ -455,6 +455,62 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
+        <!-- The pictures of a goal's finished work (ChatView.GoalScreenshot.cs): a click opens one as large as the picture and the
+             screen allow, with Copy and Save As…; right-click copies or saves it. -->
+        <DataTemplate DataType="{x:Type model:ShotsEntryVM}">
+            <StackPanel Margin="28,0,0,14" ToolTip="{Binding Goal}">
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Camera}" Margin="0,1,6,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource MetaText}" Text="Click to enlarge" Margin="8,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" infra:WheelBubbling.IsEnabled="True">
+                    <ItemsControl ItemsSource="{Binding Pictures}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,0,8,0" Loaded="ShotPicture_Loaded">
+                                    <Border x:Name="Placeholder" Width="{Binding PlaceholderWidth}" Height="{Binding Height}" CornerRadius="8"
+                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock x:Name="MissingNote" Text="{Binding MissingText}" Style="{StaticResource MetaText}" TextWrapping="Wrap"
+                                                   Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                                    </Border>
+                                    <Border x:Name="Frame" CornerRadius="8" BorderThickness="1" ClipToBounds="True" Visibility="Collapsed" Cursor="Hand"
+                                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" MouseLeftButtonUp="ShotPicture_Click"
+                                            ToolTip="Click to enlarge, right-click to copy or save" AutomationProperties.Name="{Binding Name}">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Open Image" Click="OpenShotPicture_Click" />
+                                                <MenuItem Header="Copy Image" Click="CopyShotPicture_Click" />
+                                                <MenuItem Header="Save As…" Click="SaveShotPicture_Click" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <Image Source="{Binding Thumbnail}" MaxHeight="{Binding Height}" MaxWidth="760" Stretch="Uniform"
+                                               RenderOptions.BitmapScalingMode="HighQuality" />
+                                    </Border>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding HasThumbnail}" Value="True">
+                                        <Setter TargetName="Frame" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="Placeholder" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Missing}" Value="True">
+                                        <Setter TargetName="MissingNote" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </DataTemplate>
+
         <!-- "Files changed (N)" under a turn that changed files: the files with their counts, each opening its diff, and
              "Rewind this turn" (10-19 #20). -->
         <DataTemplate DataType="{x:Type model:CheckpointEntryVM}">
@@ -873,6 +929,23 @@
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock x:Name="GoalResumeTitle" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                             <TextBlock x:Name="GoalResumeText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <!-- A goal finished with something to look at: Take Screenshot, or Not Now (ChatView.GoalScreenshot.cs). -->
+                <Border x:Name="ScreenshotOfferBanner" Margin="0,0,0,6" Visibility="Collapsed" infra:StatusStrip.Look="SystemFillColorAttentionBackgroundBrush">
+                    <DockPanel>
+                        <Button x:Name="NotNowButton" DockPanel.Dock="Right" Content="Not Now" Padding="10,2" Margin="6,0,0,0" FontSize="12"
+                                VerticalAlignment="Center" Click="NotNowScreenshot_Click" />
+                        <Button x:Name="TakeScreenshotButton" DockPanel.Dock="Right" Content="Take Screenshot" Padding="10,2" Margin="8,0,0,0" FontSize="12"
+                                VerticalAlignment="Center" Style="{DynamicResource AccentButtonStyle}" Click="TakeScreenshot_Click"
+                                ToolTip="The agent opens the finished work, takes a picture of it and shows it here. The picture goes to the chat's model." />
+                        <TextBlock Style="{StaticResource Glyph}" FontSize="13" Text="{x:Static infra:Icons.Camera}" Margin="0,0,8,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock FontSize="12" FontWeight="SemiBold" Text="Want to see the result?" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ScreenshotOfferText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </DockPanel>

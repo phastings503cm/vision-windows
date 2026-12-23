@@ -57,7 +57,8 @@ public sealed class SlashAndGoalTests
         Assert.Equal(new GoalStatus.Complete(), GoalProtocol.Status("All green.\nStatus: GOAL_COMPLETE"));
         Assert.Equal(new GoalStatus.Complete(), GoalProtocol.Status("All green.\nGOAL COMPLETE"));
         Assert.Equal(new GoalStatus.Complete(), GoalProtocol.Status("All green.\n<GOAL_COMPLETE>"));
-        Assert.Equal(new GoalStatus.Blocked("which database should I use"),
+        // What the agent asks keeps its question mark (Vision for macOS 0.25).
+        Assert.Equal(new GoalStatus.Blocked("which database should I use?"),
             GoalProtocol.Status("Stuck.\n**GOAL_BLOCKED**: which database should I use?"));
         Assert.Equal(new GoalStatus.Blocked("The agent needs your input."), GoalProtocol.Status("Stuck.\nGOAL_BLOCKED"));
         // The last marker line wins.
@@ -150,8 +151,9 @@ public sealed class SlashCommandParsingTests
     {
         Assert.Equal(new GoalStatus.Complete(), GoalProtocol.Status("Verified.\r\ngoal_complete\r\n"));
         Assert.Equal(new GoalStatus.Blocked("The agent needs your input."), GoalProtocol.Status("GOAL_BLOCKED"));
-        // Trailing punctuation is decoration, like markdown.
-        Assert.Equal(new GoalStatus.Blocked("which port"), GoalProtocol.Status("> GOAL_BLOCKED: which port?"));
+        // Trailing punctuation is decoration, like markdown — except the question mark of what the agent asks.
+        Assert.Equal(new GoalStatus.Blocked("which port"), GoalProtocol.Status("> GOAL_BLOCKED: which port."));
+        Assert.Equal(new GoalStatus.Blocked("which port?"), GoalProtocol.Status("> GOAL_BLOCKED: which port?"));
         // Only the closing lines and the very first line count: a marker buried mid-reply doesn't.
         Assert.Equal(new GoalStatus.Working(), GoalProtocol.Status("Plan\nGOAL_COMPLETE\nstill\nworking\non it"));
     }

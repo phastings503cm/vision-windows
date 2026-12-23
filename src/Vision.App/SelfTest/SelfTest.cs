@@ -212,6 +212,10 @@ public sealed partial class SelfTest
             await CaptureGoalResume(window, model);
             model.Select(chat.Id);
 
+            // A finished goal's "Want to see the result?", the picture it took, enlarged, and the turn cap in Settings › General.
+            await CaptureGoalScreenshot(window, model);
+            model.Select(chat.Id);
+
             // The turn's phases, the task list's "Now" card, the Prompts timeline and the background-activity menu.
             await CaptureRuns(window, model);
 

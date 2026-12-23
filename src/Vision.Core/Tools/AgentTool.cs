@@ -100,19 +100,23 @@ public sealed class AgentTool : IToolExecutor
         {
             if (context.BackgroundAgents is not { } pool)
                 return "Error: background subagents aren't available here; call agent without run_in_background.";
-            // The background run belongs to the pool (Stop / agent_stop cancel it), not to this call.
+            // The background run belongs to the pool (Stop / agent_stop cancel it), not to this call. Which files it changed is
+            // read from its trace, which has the answer when it is stopped half way, too.
+            var trace = new AttemptTrace();
             var (job, error) = pool.Launch(description, async ct =>
             {
-                var outcome = await RunCoreAsync(prompt, description, definition, background: true, context, ct, sensitive, step, pin).ConfigureAwait(false);
+                var outcome = await RunCoreAsync(prompt, description, definition, background: true, context, ct, sensitive, step, pin, trace).ConfigureAwait(false);
                 // A task that ran elsewhere than the main agent picked says so in front of its report.
                 return (outcome.Ok, outcome.FallbackLine() is { } moved ? moved + "\n\n" + outcome.Report : outcome.Report);
-            });
+            }, files: () => trace.Files);
             if (job is null) return "Error: " + (error ?? "can't start another background agent.");
             return WithLoad($"Started background agent {job.Id} “{description}”. It works while you continue — you'll be told automatically when it finishes; agent_status {{\"id\":\"{job.Id}\",\"wait_seconds\":120}} waits for it, agent_stop stops it.", context);
         }
 
         var result = await RunCoreAsync(prompt, description, definition, background: false, context, cancellationToken, sensitive, step, pin).ConfigureAwait(false);
-        return WithLoad(Present(description, result), context);
+        // What it changed shows in the chat like the chat's own changes. (Stopped half way, the engine reads the same from
+        // ToolContext.FilesSoFar, which the trace passes every change on to.)
+        return new ToolResult(WithLoad(Present(description, result), context)) { Files = result.Files };
     }
 
     /// <summary>What a <c>server</c> argument names in this chat (null when it isn't given).</summary>
@@ -156,10 +160,12 @@ public sealed class AgentTool : IToolExecutor
 
     /// <summary>The whole life of one subagent: wait for a server, run, fail over if the server dies,
     /// and keep the roster current. A <paramref name="sensitive"/> task runs only on a private server; <paramref name="pin"/>
-    /// is the server the main agent picked (<c>server</c>).</summary>
+    /// is the server the main agent picked (<c>server</c>). <paramref name="trace"/> keeps what it did over every attempt (the
+    /// files it changed, also when it is stopped half way); a foreground one passes each change on to its caller.</summary>
     internal static async Task<SubagentOutcome> RunCoreAsync(string prompt, string description, AgentDefinition definition,
                                                              bool background, ToolContext context, CancellationToken cancellationToken,
-                                                             bool sensitive = false, string? step = null, SubagentPool.Entry? pin = null)
+                                                             bool sensitive = false, string? step = null, SubagentPool.Entry? pin = null,
+                                                             AttemptTrace? trace = null)
     {
         var roster = context.Roster;
         var runId = roster?.Begin(description, definition.Name, background, prompt, step);
@@ -179,12 +185,13 @@ public sealed class AgentTool : IToolExecutor
         var task = prompt;
         string? movedNote = null;
         (PlacementReason? Reason, string? Note) placement = (null, null);
-        var trace = new AttemptTrace();
+        trace ??= new AttemptTrace(background ? null : context.FilesSoFar);
         SubagentOutcome Outcome(bool ok, string report, string? server) =>
             new(ok, report, definition.Name, Named(server), clock.Elapsed)
             {
                 Failovers = failovers, Reason = placement.Reason, Note = placement.Note,
                 Pinned = placement.Reason == PlacementReason.Fallback ? pin?.Id : null,
+                Files = trace.Files,
             };
         try
         {
@@ -352,11 +359,38 @@ public sealed class AgentTool : IToolExecutor
         "[Note: an earlier attempt at this task was cut short when its model server failed, after it had already changed things. " +
         "Look at the current state of the workspace first and do not repeat steps that are already done.]\n\n";
 
-    /// <summary>What an attempt did that a retry must know about.</summary>
-    private sealed class AttemptTrace
+    /// <summary>What a subagent did, over every attempt at its task: whether anything was changed (which a retry must know
+    /// about), and which files (which its caller is told, so that they show in the chat like the chat's own).</summary>
+    /// <param name="caller">Told of every change as it is made: the caller may stop waiting before there is an outcome. Not for
+    /// a subagent in the background, which outlives the call that started it.</param>
+    internal sealed class AttemptTrace(FilesSoFar? caller = null)
     {
         public volatile bool Mutated;
+        private readonly FilesSoFar _files = new();
+
+        /// <summary>The files changed so far, each once.</summary>
+        public IReadOnlyList<FileChange> Files => _files.All;
+
+        public void Note(IReadOnlyList<FileChange> files)
+        {
+            if (files.Count == 0) return;
+            _files.Note(files);
+            caller?.Note(files);
+        }
     }
+
+    /// <summary>The files a subagent's finished call changed, as its card says them (the shell's evident changes included).</summary>
+    internal static IReadOnlyList<FileChange> Changes(IReadOnlyList<FileEdit>? edits) =>
+        edits is { Count: > 0 }
+            ? edits.Where(e => Path.IsPathFullyQualified(e.Path))
+                .Select(e => new FileChange(e.Path, e.Operation switch
+                {
+                    FileEditOperation.Created => FileChangeKind.Created,
+                    FileEditOperation.Deleted => FileChangeKind.Deleted,
+                    _ => FileChangeKind.Modified,
+                }))
+                .ToList()
+            : [];
 
     private static async Task<(bool Ok, string Report)> RunEngineAsync(string prompt, AgentDefinition definition, FleetTarget target,
                                                                         ToolContext context, string? runId, bool boundedRetries,
@@ -425,6 +459,8 @@ public sealed class AgentTool : IToolExecutor
         {
             // Only a call that really ran can have changed anything (not one that was denied, refused or left unrun).
             if (ev is EngineEvent.ToolRunning { Name: var tool } && !ToolCache.IsReadOnlyTool(tool)) trace.Mutated = true;
+            // What it changed belongs to the chat that started it, also when it is stopped before it reports.
+            if (ev is EngineEvent.ToolFinished { Edits: { Count: > 0 } edits }) trace.Note(Changes(edits));
             if (runId is null || context.Roster is not { } roster) return;
             switch (ev)
             {
@@ -451,10 +487,27 @@ public sealed class AgentTool : IToolExecutor
         if (runId is not null && result.Usage is { } usage) context.Roster?.AddTokens(runId, usage.PromptTokens, usage.CompletionTokens);
         if (result.Stalled)
             return (false, result.LastReplyText);
-        var text = result.FinalText.Trim().Length > 0 ? result.FinalText : result.LastReplyText;
-        return text.Trim().Length > 0
-            ? (true, text)
-            : (true, "Subagent completed without a final report. Its tool work (if any) has already been applied in the workspace.");
+        return Outcome(result);
+    }
+
+    /// <summary>What a subagent's run comes to for whoever gave it the task. One that was asked to go on and didn't must not be
+    /// taken for the finished work: it stopped answering, or ran into its output limit before it wrote a report.</summary>
+    internal static (bool Ok, string Report) Outcome(RunResult result)
+    {
+        var reported = result.FinalText.Trim().Length > 0;
+        var text = reported ? result.FinalText : result.LastReplyText;
+        var blank = text.Trim().Length == 0;
+        const string applied = "Its tool work (if any) has already been applied in the workspace.";
+        (bool, string) Stopped(string how) => (false, how + " " + applied + (blank ? "" : " The last it said:\n" + text));
+        return result.Unfinished switch
+        {
+            FollowThrough.Gap.Silent or FollowThrough.Gap.UnreadableToolCall => Stopped("It stopped answering before it was done."),
+            FollowThrough.Gap.CutOff => reported
+                ? (true, text + "\n\n[The report was cut off here by the output-token limit.]")
+                : Stopped("It ran into the output-token limit before it was done."),
+            FollowThrough.Gap.Announced => (true, text + "\n\n[It ended here, without doing what it says last.]"),
+            _ => (true, blank ? "Subagent completed without a final report. " + applied : text),
+        };
     }
 
     public static string SubagentPrompt(string workspace, PermissionPreset preset, AgentShell shell, AgentDefinition? definition = null)
@@ -480,6 +533,8 @@ internal sealed record SubagentOutcome(bool Ok, string Report, string AgentType,
     public string? Note { get; init; }
     /// <summary>The server the main agent picked, when it ran somewhere else.</summary>
     public string? Pinned { get; init; }
+    /// <summary>The files it changed, each once, in the order it first touched them — also when it failed half way.</summary>
+    public IReadOnlyList<FileChange> Files { get; init; } = [];
 
     /// <summary>"Ran on bedrock instead of spark-2: spark-2 stayed busy for 2 minutes." — when it didn't run where the main
     /// agent picked.</summary>
@@ -583,7 +638,11 @@ public sealed class DelegateTool : IToolExecutor
                 gate.Release();
             }
         }).ToArray();
+        // (Stopped half way, the engine reads what the subtasks had changed from ToolContext.FilesSoFar: each one's trace passes
+        // its changes on.)
         var outcomes = await Task.WhenAll(runs).ConfigureAwait(false);
+        var changed = new MergedFileChanges();
+        foreach (var outcome in outcomes) changed.Add(outcome.Files);
 
         var done = outcomes.Count(o => o.Ok);
         var text = new StringBuilder($"Delegated {tasks.Count} task{(tasks.Count == 1 ? "" : "s")}: {done} finished, {tasks.Count - done} failed.\n");
@@ -598,6 +657,6 @@ public sealed class DelegateTool : IToolExecutor
             var report = outcome.Report;
             text.Append(report.Length > ReportChars ? report[..ReportChars] + "\n[… report truncated]" : report).Append('\n');
         }
-        return text.ToString().TrimEnd();
+        return new ToolResult(text.ToString().TrimEnd()) { Files = changed.All.ToList() };
     }
 }

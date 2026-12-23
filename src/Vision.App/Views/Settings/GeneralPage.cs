@@ -36,6 +36,8 @@ public sealed class GeneralPage : UserControl
 
         // How the agent answers: Planning (Automatic, Always plan, Just talk)
         TurnStyleSection.AddTo(page, config);
+        // How long a turn may run, and the picture of a finished goal
+        TurnCapSection.AddTo(page, config);
 
         // Permissions
         page.Children.Add(Ui.Section("Permissions (every chat, open ones included)"));

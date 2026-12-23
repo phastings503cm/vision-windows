@@ -1,0 +1,87 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Input;
+using Vision.App.Infrastructure;
+using Vision.App.Model;
+
+namespace Vision.App.Views.Chat;
+
+// MARK: - A picture of a finished goal
+//
+// Above the prompt box when a goal has just finished with something to look at: "Want to see the result?", why there is something
+// to see on one line, Take Screenshot and Not Now (AgentHost.GoalScreenshot.cs). In the transcript, the pictures the agent then
+// took: a click on one opens it as large as the picture and the screen allow, with Copy and Save As… (ImageViewerWindow); the
+// right-click menu copies or saves it without opening it. Vision for macOS: ScreenshotOfferBanner and WorkShotsCard.
+
+public partial class ChatView
+{
+    /// <summary>The bar follows the open chat's offer, and steps aside while it works.</summary>
+    private void OnScreenshotOfferChanged(string? property)
+    {
+        if (property is nameof(SessionVM.ScreenshotOffer) or nameof(SessionVM.Running)) UpdateScreenshotOffer();
+    }
+
+    private void UpdateScreenshotOffer()
+    {
+        var offer = _session is { Running: false } session ? session.ScreenshotOffer : null;
+        ScreenshotOfferBanner.Visibility = offer is null ? Visibility.Collapsed : Visibility.Visible;
+        if (offer is null) return;
+        ScreenshotOfferText.Text = offer.Line;
+        ScreenshotOfferBanner.ToolTip = offer.Goal;
+    }
+
+    private void TakeScreenshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is { } session) _model.Host.TakeGoalScreenshot(session);
+    }
+
+    private void NotNowScreenshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is { } session) _model.Host.DismissScreenshotOffer(session);
+    }
+
+    /// <summary>A picture of the card comes into view: its preview is decoded now, off the UI thread.</summary>
+    private void ShotPicture_Loaded(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is ShotThumbnailVM picture) _ = picture.LoadAsync();
+    }
+
+    private void ShotPicture_Click(object sender, MouseButtonEventArgs e)
+    {
+        EnlargeShot(sender);
+        e.Handled = true;
+    }
+
+    private void OpenShotPicture_Click(object sender, RoutedEventArgs e) => EnlargeShot(sender);
+
+    private void CopyShotPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (ShotOf(sender) is { Path: { } path } && File.Exists(path) && ImageTools.Load(File.ReadAllBytes(path)) is { } image)
+            ImageClipboard.Copy(image, path);
+    }
+
+    private void SaveShotPicture_Click(object sender, RoutedEventArgs e)
+    {
+        if (ShotOf(sender) is { Path: { } path } picture && File.Exists(path))
+            _ = ImageClipboard.SaveAsync(Window.GetWindow(this), picture.Name + Path.GetExtension(path), path);
+    }
+
+    /// <summary>The picture whole, at the size it was captured, in a popup of its own.</summary>
+    private void EnlargeShot(object sender)
+    {
+        if (ShotOf(sender) is not { Path: { } path } picture) return;
+        if (!File.Exists(path))
+        {
+            picture.Missing = true;
+            return;
+        }
+        ImageViewerWindow.Show(Window.GetWindow(this), path, picture.Name);
+    }
+
+    /// <summary>The picture a row or its menu item belongs to.</summary>
+    private static ShotThumbnailVM? ShotOf(object sender) => sender switch
+    {
+        FrameworkElement { DataContext: ShotThumbnailVM picture } => picture,
+        _ => null,
+    };
+}

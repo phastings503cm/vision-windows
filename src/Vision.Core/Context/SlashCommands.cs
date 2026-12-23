@@ -272,7 +272,12 @@ public static class GoalProtocol
             }
             if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal) || inFence)
                 continue;
-            var line = TrimDecoration(trimmed.Replace("*", "").Replace("`", ""));
+            var plain = trimmed.Replace("*", "").Replace("`", "");
+            var line = TrimDecoration(plain);
+            // What the agent asks the user keeps its question mark: "GOAL_BLOCKED: which database?"
+            var upper = line.ToUpperInvariant();
+            if (plain.EndsWith('?') && upper.Contains(BlockedMarker, StringComparison.Ordinal)
+                && !upper.EndsWith(BlockedMarker, StringComparison.Ordinal)) line += "?";
             if (line.Length > 0) output.Add(line);
         }
         return output;

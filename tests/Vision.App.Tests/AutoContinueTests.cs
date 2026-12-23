@@ -325,7 +325,8 @@ public sealed class AutoContinueTests : IDisposable
 
         const string capNote = "Background agents finished — reply to continue.";
         await WaitUntil("the cap", () => !vm.Running && Notes(vm).Contains(capNote), 90);
-        Assert.Equal(AgentHost.MaxAutoContinuations, _server.Seen.Count(r => r.Fresh && r.LastUser.Contains("Your background agents finished")));
+        // The first report is news; the ones that only say the same again count, three in a row at most (Vision for macOS 0.25).
+        Assert.Equal(AgentHost.MaxAutoContinuations + 1, _server.Seen.Count(r => r.Fresh && r.LastUser.Contains("Your background agents finished")));
 
         // Said once, and nothing more happens by itself.
         var requests = _server.Seen.Count;
@@ -343,7 +344,7 @@ public sealed class AutoContinueTests : IDisposable
 
         // The user's next message starts the count again.
         host.Send("carry on", vm.Id);
-        await WaitUntil("woken again", () => _server.Seen.Count(r => r.Fresh && r.LastUser.Contains("Your background agents finished")) > AgentHost.MaxAutoContinuations, 90);
+        await WaitUntil("woken again", () => _server.Seen.Count(r => r.Fresh && r.LastUser.Contains("Your background agents finished")) > AgentHost.MaxAutoContinuations + 1, 90);
         host.StopSession(vm.Id);
         await WaitUntil("stopped", () => !vm.Running);
     });
@@ -938,16 +939,18 @@ public sealed class AutoContinueTests : IDisposable
     });
 
     [Fact]
-    public void ARunThatEndsAtTheSafetyLimitSaysSoOnceAndAMessageCarriesOn() => Run(async host =>
+    public void ARunThatEndsAtTheTurnCapSaysSoOnceAndAMessageCarriesOn() => Run(async host =>
     {
-        // Every step is different, so no repeat detector fires; only the backstop can end this run.
+        // Every step is different, so no repeat detector fires: a chat has no step cap unless one is set (Settings › General ›
+        // Cap how long a turn can run), and then only the cap ends this run.
+        host.Config.TurnStepCap = 40;
         _server.Reset((_, n) => new FakeReply.ToolCall("todo_write", $$"""{"todos":[{"content":"step {{n}}","status":"in_progress"}]}"""));
         var vm = host.NewSession(Project("main"));
         host.Send("never finish", vm.Id);
-        await WaitUntil("stopped", () => !vm.Running && _server.Seen.Count >= 360, 60);
+        await WaitUntil("stopped", () => !vm.Running && _server.Seen.Count >= 40, 60);
 
-        Assert.Equal(12 * 30, _server.Seen.Count);
-        Assert.Contains(Notes(vm), n => n.Contains("Stopped after 360 steps"));
+        Assert.Equal(40, _server.Seen.Count);
+        Assert.Single(Notes(vm), n => n.StartsWith("Paused after 40 steps, the turn cap in Settings › General.", StringComparison.Ordinal));
 
         _server.Reset((_, _) => new FakeReply.Text("Carrying on, and done."));
         host.Send("keep going", vm.Id);

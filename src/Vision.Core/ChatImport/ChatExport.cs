@@ -63,7 +63,8 @@ public static class ChatExport
     /// notices quoted, errors and summaries headed.</summary>
     public static string Markdown(LogSession session, IEnumerable<LogItemRow> rows, DateTimeOffset? exportedAt = null)
     {
-        var list = rows.Where(r => Kinds.Contains(r.Kind)).ToList();
+        // (The pictures of a finished goal are named in the Markdown; the chat file for another harness leaves them out.)
+        var list = rows.Where(r => Kinds.Contains(r.Kind) || r.Kind == "shots").ToList();
         var lines = new List<string> { "# " + session.Title, "", "- Exported from Vision on " + Stamp(exportedAt ?? DateTimeOffset.Now) };
         if (session.Imported is { Source.Length: > 0 } origin)
             lines.Add($"- Imported from {(ChatSources.FromRaw(origin.Source) ?? ChatSource.Vision).Label()}" + (origin.Id.Length > 0 ? $" ({origin.Id})" : ""));
@@ -111,9 +112,33 @@ public static class ChatExport
                 case "compaction":
                     lines.AddRange([$"**Earlier conversation, summarized**{When(row.At)}", "", row.Text ?? "", ""]);
                     break;
+                case "shots":
+                    foreach (var picture in ShotPaths(session.Id, row.Output)) lines.AddRange([$"*Screenshot of the finished work: {picture}*", ""]);
+                    break;
             }
         }
         return string.Join("\n", lines);
+    }
+
+    /// <summary>Where the pictures of a "shots" row are kept on this PC: the JSON array of {name, path} its output holds, each path
+    /// relative to the chat's attachments folder, given in full (a picture that would point outside it by its name).</summary>
+    private static IEnumerable<string> ShotPaths(string chatId, string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored)) return [];
+        try
+        {
+            var store = AttachmentStore.ForChat(chatId, AppPaths.Attachments);
+            return (System.Text.Json.Nodes.JsonNode.Parse(stored) as System.Text.Json.Nodes.JsonArray ?? [])
+                .OfType<System.Text.Json.Nodes.JsonObject>()
+                .Select(picture => JsonArgs.String(picture, "path") is { Length: > 0 } kept
+                    ? store.ImagePathUnchecked(kept) ?? JsonArgs.String(picture, "name") ?? kept
+                    : JsonArgs.String(picture, "name"))
+                .OfType<string>().ToList();
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)
+        {
+            return [];
+        }
     }
 
     /// <summary>"2026-10-19 14:02", local time.</summary>

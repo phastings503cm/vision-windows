@@ -119,7 +119,8 @@ public sealed partial class SessionVM
     }
 
     /// <summary>Rebuild <see cref="EditRecords"/> from the timeline (after it was replayed from disk). A tool row stored before
-    /// edits were kept falls back to what its name and preview tell; a failed one changed nothing.</summary>
+    /// edits were kept falls back to what its name and preview tell; a failed one changed nothing, unless it kept what it changed
+    /// before it stopped (a subagent).</summary>
     public void RebuildFileEdits(string? baseFolder, ShellKind shell)
     {
         EditRecords.Clear();
@@ -131,7 +132,7 @@ public sealed partial class SessionVM
                 case MessageEntryVM { Role: MessageRole.User, Steering: null } message:
                     prompt = message.Id;
                     break;
-                case ToolEntryVM { IsOk: true } tool:
+                case ToolEntryVM tool when tool.IsOk == true || tool.Edits.Count > 0:
                     var edits = tool.Edits.Count > 0 ? tool.Edits : FileEdits.Fallback(tool.Name, tool.Preview, baseFolder, shell);
                     EditRecords.AddRange(edits.Select(e => new FileEditRecord(e, prompt, entry.At)));
                     break;
