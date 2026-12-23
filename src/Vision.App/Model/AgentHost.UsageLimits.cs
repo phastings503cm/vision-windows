@@ -16,12 +16,14 @@ public sealed partial class AgentHost
     /// subagents it starts) retries model calls with.</summary>
     private RetryPolicy UsageAwareRetry => RetryPolicy with { WaitsOutUsageLimits = Config.WaitOutUsageLimits };
 
-    /// <summary>Turn "Wait out usage limits and carry on" on or off. Every chat's engine is rebuilt with it at its next turn.</summary>
+    /// <summary>Turn "Wait out usage limits and carry on" on or off. Every chat's engine is rebuilt with it at its next turn (the
+    /// way a change to the shield or the browser tools reaches them); what each engine was built from stays, so a turn waiting
+    /// right now doesn't take its route for a new one.</summary>
     public void SetWaitOutUsageLimits(bool on)
     {
         if (Config.WaitOutUsageLimits == on) return;
         Config.WaitOutUsageLimits = on;
-        _engineKeys.Clear();
+        _engines.Clear();
     }
 
     /// <summary>The note a model call's first retry puts in the chat: paused for a used-up usage window, or the model not

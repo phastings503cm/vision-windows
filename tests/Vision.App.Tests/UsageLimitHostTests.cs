@@ -118,6 +118,35 @@ public sealed class UsageLimitHostTests : IDisposable
         }
     });
 
+    /// <summary>Turning the setting off reaches a chat whose engine was already built: its next turn ends at the first refusal.</summary>
+    [Fact]
+    public void TurningTheSettingOffReachesAChatThatAlreadyRan() => UiThread.Run(async () =>
+    {
+        var host = MakeHost();
+        try
+        {
+            _server.Reset((_, _) => new FakeReply.Text("First answer."));
+            var vm = host.NewSession(null);
+            host.Send("hello", vm.Id);
+            await WaitUntil("first turn", () => !vm.Running && _server.Seen.Count >= 1);
+            Assert.True(host.HoldsEngine(vm.Id));
+
+            host.SetWaitOutUsageLimits(false);
+            Assert.False(host.HoldsEngine(vm.Id)); // rebuilt with the setting at the next turn
+            _server.Reset((_, _) => new FakeReply.Http(403, KimiFiveHour));
+            host.Send("keep going", vm.Id);
+            await WaitUntil("failed", () => !vm.Running && _server.Seen.Count >= 1);
+            Assert.Single(_server.Seen);
+            Assert.DoesNotContain(Texts(vm, MessageRole.Notice), t => t.StartsWith("⏸ Paused", StringComparison.Ordinal));
+            Assert.Contains(Texts(vm, MessageRole.Error), t => t.Contains("403", StringComparison.Ordinal));
+        }
+        finally
+        {
+            host.StopAll();
+            await Task.Delay(50);
+        }
+    });
+
     [Fact]
     public void TheWorkingLineSaysItIsPausedAndCountsDown()
     {
