@@ -60,6 +60,11 @@ public sealed partial class PhaseFooter : ObservableObject
 /// the Mac's PhaseCard.</summary>
 public sealed class PhaseCardView : UserControl
 {
+    /// <summary>Raised (bubbling) when the person opens or shuts the draft or the steps, before the card is drawn again, so the
+    /// transcript keeps what they opened in view.</summary>
+    public static readonly RoutedEvent ToggledEvent = EventManager.RegisterRoutedEvent(
+        "Toggled", RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(PhaseCardView));
+
     private PhaseFooter? _footer;
     private readonly Border _card = new() { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(10, 9, 10, 10), Margin = new Thickness(28, 0, 0, 14) };
     private readonly StackPanel _root = new();
@@ -105,6 +110,9 @@ public sealed class PhaseCardView : UserControl
     }
 
     private TurnPhaseState? State => _footer?.Session?.TurnPhase;
+
+    /// <summary>What its line opens is showing: the whole draft while it plans, the steps from then on.</summary>
+    internal bool IsOpen => State is { EndedReason: null, Phase: TurnPhase.Planning } ? _showDraft : _showSteps;
 
     private void Tick()
     {
@@ -418,6 +426,7 @@ public sealed class PhaseCardView : UserControl
         var button = Ui.LinkButton(text, () =>
         {
             flip();
+            RaiseEvent(new RoutedEventArgs(ToggledEvent, this));
             Redraw();
         });
         button.HorizontalAlignment = HorizontalAlignment.Left;

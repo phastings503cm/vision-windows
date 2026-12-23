@@ -735,10 +735,11 @@ unsent text*.
 
 **Following the newest output.** The transcript follows a streaming reply until you scroll up yourself (wheel,
 scrollbar, keys, or dragging a selection past its edge); a nudge of less than about 32 pixels springs back. Opening a
-tool line, a plan or **Show more** near the end keeps what you opened in place. While it isn't following, a **Jump to
-latest** pill floats over the bottom (*Jump to end* when the chat is idle, *Jump to latest · Run dotnet test* while a
-tool runs). Sending, steering, **Add to tasks** or a starter suggestion goes back to the end; messages the app sends
-by itself (a `/goal` round, a queued task starting) leave you where you are.
+tool line, a plan or **Show more** near the end, with the mouse or the keyboard, keeps what you opened in place; a click
+that opens nothing leaves it following. While it isn't following, a **Jump to latest** pill floats over the bottom
+(*Jump to end* when the chat is idle, *Jump to latest · Run dotnet test* while a tool runs). Sending, steering,
+**Add to tasks** or a starter suggestion goes back to the end; messages the app sends by itself (a `/goal` round, a
+queued task starting) leave you where you are.
 
 **Chats never open blank.** Sometimes the transcript is following the end of the chat but that end hasn't been laid
 out, for example when a chat is opened just as its messages arrive from disk. Vision then rebuilds the transcript's

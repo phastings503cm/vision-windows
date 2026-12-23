@@ -1391,14 +1391,16 @@ public partial class ChatView : UserControl
 
     private void ToolHeader_Click(object sender, MouseButtonEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is ToolEntryVM { HasOutput: true, IsFinished: true } tool)
-            tool.IsExpanded = !tool.IsExpanded;
+        if ((sender as FrameworkElement)?.DataContext is not ToolEntryVM { HasOutput: true, IsFinished: true } tool) return;
+        _follow.ReaderToggled(opening: !tool.IsExpanded);
+        tool.IsExpanded = !tool.IsExpanded;
     }
 
     private void Compaction_Click(object sender, MouseButtonEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is CompactionEntryVM note)
-            note.IsExpanded = !note.IsExpanded;
+        if ((sender as FrameworkElement)?.DataContext is not CompactionEntryVM note) return;
+        _follow.ReaderToggled(opening: !note.IsExpanded);
+        note.IsExpanded = !note.IsExpanded;
     }
 
     private void ToolImage_Click(object sender, MouseButtonEventArgs e) => OpenToolImage_Click(sender, e);
