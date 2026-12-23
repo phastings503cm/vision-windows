@@ -295,6 +295,7 @@ public sealed class PlanGuide : IWizardGuide
         _checked = false;
         _checkError = null;
         _listed = null;
+        _only = null;
         _chosen = null;
         _saved = false;
         _hello = null;
@@ -365,6 +366,9 @@ public sealed class PlanGuide : IWizardGuide
     private string? _worksOn;
     /// <summary>What /models listed (null when it wasn't asked or didn't work).</summary>
     private IReadOnlyList<string>? _listed;
+    /// <summary>The one model of the plan the membership has, when the check found it lacks the recommended one (Kimi's older
+    /// Andante); null = all the membership picked here includes.</summary>
+    private string? _only;
     private CancellationTokenSource? _work;
 
     private ProviderProfile Probe(string model)
@@ -382,6 +386,7 @@ public sealed class PlanGuide : IWizardGuide
         _checkError = null;
         _worksOn = null;
         _listed = null;
+        _only = null;
         RenderIf(PlanPage.Check);
         _work?.Cancel();
         _work = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -407,7 +412,7 @@ public sealed class PlanGuide : IWizardGuide
             {
                 // Z.ai lists models for any valid key on any endpoint, while only the right endpoint can chat: a one-token
                 // reply proves it — and when the key or account doesn't fit, the other endpoints say which one it belongs to.
-                var result = await ZaiDiagnosis.RunAsync(endpoint, plan.Recommended.Id, (where, token) => PingAsync(plan, where.RawValue(), token), ct);
+                var result = await ZaiDiagnosis.RunAsync(endpoint, plan.Recommended.Id, (where, token) => PingAsync(plan, where.RawValue(), plan.Recommended.Id, token), ct);
                 if (!result.Ok)
                 {
                     _checkError = result.Message;
@@ -417,7 +422,7 @@ public sealed class PlanGuide : IWizardGuide
             }
             else if (!listed || plan.ChecksWithChat)
             {
-                await PingAsync(plan, _region, ct);
+                _only = await SubscriptionPlans.CheckWithReplyAsync(plan, model => PingAsync(plan, region.Id, model, ct));
             }
             _checked = true;
             _chosen ??= Recommend();
@@ -449,12 +454,13 @@ public sealed class PlanGuide : IWizardGuide
         }
     }
 
-    /// <summary>A one-token reply from <paramref name="region"/>: proves the key works there (throws what the server said).</summary>
-    private async Task PingAsync(SubscriptionPlan plan, string region, CancellationToken ct)
+    /// <summary>A one-token reply from <paramref name="model"/> in <paramref name="region"/>: proves the key works there (throws
+    /// what the server said).</summary>
+    private async Task PingAsync(SubscriptionPlan plan, string region, string model, CancellationToken ct)
     {
-        var route = plan.Route(region, plan.Recommended.Id);
+        var route = plan.Route(region, model);
         route.ApiKey = Key;
-        var request = new LlmRequest("", [LlmMessage.User("Reply with OK.")], [], plan.Recommended.Id, MaxTokens: 1);
+        var request = new LlmRequest("", [LlmMessage.User("Reply with OK.")], [], model, MaxTokens: 1);
         await foreach (var _ in ProviderClients.Create(route).StreamAsync(request, ct)) { }
     }
 
@@ -479,7 +485,9 @@ public sealed class PlanGuide : IWizardGuide
                 Ui.Buttons(switchTo, Ui.Button("Try again", () => _ = CheckAsync(), accent: switchTo is null))));
         }
         else if (_checked)
-            panel.Children.Add(Note(Tone.Success, _listed is { Count: > 0 } ? $"Your key works — {Offered().Count} model(s) available." : "Your key works.", "It's accepted"));
+            panel.Children.Add(Note(Tone.Success, _listed is { Count: > 0 } ? $"Your key works — {Offered().Count} model(s) available."
+                : _only is { } only ? $"Your key works. Your membership doesn't include {plan.Recommended.Id}, so Vision offers {only}."
+                : "Your key works.", "It's accepted"));
         return panel;
     }
 
@@ -488,8 +496,8 @@ public sealed class PlanGuide : IWizardGuide
     private string? _chosen;
 
     /// <summary>The models to offer: what /models listed (chat models only; the plan's own first), else the plan's presets —
-    /// those the membership includes (<see cref="SubscriptionPlans.Offered"/>).</summary>
-    private IReadOnlyList<string> Offered() => SubscriptionPlans.Offered(_plan!, _listed, _tier);
+    /// those the membership includes (<see cref="SubscriptionPlans.Offered"/>), or the only one the check found it has.</summary>
+    private IReadOnlyList<string> Offered() => _only is { } only ? [only] : SubscriptionPlans.Offered(_plan!, _listed, _tier);
 
     private string Recommend()
     {
@@ -515,7 +523,8 @@ public sealed class PlanGuide : IWizardGuide
         var recommended = Recommend();
         var panel = Ui.Stack(
             Heading("Pick the model"),
-            Lead(_listed is { Count: > 0 } ? "These are the models your key can use. The recommended one is chosen."
+            Lead(_only is not null ? $"Your membership doesn't include {plan.Recommended.Id}. This is the model it has."
+                : _listed is { Count: > 0 } ? "These are the models your key can use. The recommended one is chosen."
                 : Tier is { } tier ? $"The models a {tier.Label} membership includes. The recommended one is chosen."
                 : "The models this plan offers. The recommended one is chosen."));
         var list = new StackPanel();
