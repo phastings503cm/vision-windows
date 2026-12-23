@@ -106,10 +106,13 @@ public sealed class WorkPicturesHostTests : IDisposable
     }
 
     /// <summary>"Draws" the chart: a command copies a picture into the project. (The picture is written just before, so the copy is
-    /// new whether the shell keeps the original's time or not.)</summary>
+    /// new whether the shell keeps the original's time or not. And its time is set from the clock the app reads: Windows stamps a
+    /// write with a time that moves in ticks of up to 15.6 ms, and the fake model answers within milliseconds of the turn's start, so
+    /// the stamp alone can be from before the turn began. A real model takes longer than a tick to answer.)</summary>
     private FakeReply Draw()
     {
         File.WriteAllBytes(Source, Png());
+        File.SetLastWriteTimeUtc(Source, DateTime.UtcNow);
         return new FakeReply.ToolCall("run_shell_command", Json(new { command = $"copy \"{Source}\" chart.png" }));
     }
 
@@ -121,13 +124,14 @@ public sealed class WorkPicturesHostTests : IDisposable
     /// <summary>The run was about to end and is asked to show its work.</summary>
     private static bool AsksForAPicture(SeenRequest request) => request.Fresh && request.LastUser.Contains(Question, StringComparison.Ordinal);
 
-    /// <summary>Where the last thing it was told is, the pictures its own tools took left out (they go back as a user message).</summary>
+    /// <summary>Where the last thing it was told is, the pictures its own tools took left out (they go back as a user message, which
+    /// carries them as parts beside its text: the fake server sees no plain text in it, as Vision for macOS's doesn't).</summary>
     private static int LastTold(SeenRequest request)
     {
         for (var i = request.Messages.Count - 1; i >= 0; i--)
         {
             var (role, content) = request.Messages[i];
-            if (role == "user" && !(content ?? "").Contains("image(s) captured by", StringComparison.Ordinal)) return i;
+            if (role == "user" && content is { } text && !text.Contains("image(s) captured by", StringComparison.Ordinal)) return i;
         }
         return 0;
     }
@@ -196,7 +200,10 @@ public sealed class WorkPicturesHostTests : IDisposable
         var again = MakeHost();
         var reopened = again.Sessions.Single(s => s.Id == vm.Id);
         again.Hydrate(reopened);
-        Assert.Equal([card], Cards(reopened));
+        // (A card is compared by what it holds: WorkShots keeps its pictures in a list, which a record compares by reference.)
+        var back = Assert.Single(Cards(reopened));
+        Assert.Equal((card.Goal, card.Subject), (back.Goal, back.Subject));
+        Assert.Equal(card.Pictures, back.Pictures);
         again.StopAll();
 
         // Until the chat goes.
