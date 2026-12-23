@@ -61,7 +61,8 @@ internal static class KimiMemberships
     /// <summary>Said under the choice.</summary>
     public const string Note =
         "The membership decides which models Vision offers, and how long a chat may get before Vision summarizes it. On one of " +
-        "Kimi's older plans, pick Plus for Moderato, and Pro for Allegretto or anything above it. Not sure? Plus works with every " +
+        "Kimi's older plans, pick Plus for Andante or Moderato, and Pro for Allegretto or anything above it (Andante doesn't have " +
+        "K3.1 Pro: Vision notices, and offers K2.8). Not sure? Plus works with every " +
         "membership, and you can change it later in Settings › AI Models › Edit…. The quota is a monthly one, " +
         "shared with the rest of your Kimi membership; Kimi Code also has a limit that resets every 5 hours. Prices are from " +
         "December 2026 — the next page's Subscribe button has today's.";
@@ -88,4 +89,25 @@ public static partial class SubscriptionPlans
                 .OrderByDescending(r => r.RouteId == primaryRouteId)
                 .Select(r => plan.Tier(r.PlanTier))
                 .FirstOrDefault(t => t is not null);
+
+    /// <summary>Check a key with a one-token reply: <paramref name="ping"/> asks a model for one, and throws what the server said.
+    /// A key refused only because its membership lacks the recommended model (Kimi's older Andante has Kimi Code, but not K3.1
+    /// Pro) is a good key: <see cref="SubscriptionPlan.BasicModel"/> is asked instead. Returns that model when it is the one the
+    /// membership has, null when the recommended one answered. (It goes on on the caller's thread: the guide reads the key from
+    /// its password box.)</summary>
+    public static async Task<string?> CheckWithReplyAsync(SubscriptionPlan plan, Func<string, Task> ping)
+    {
+        try
+        {
+            await ping(plan.Recommended.Id);
+            return null;
+        }
+        catch (LlmException error) when (plan.BasicModel is not null && error.Kind == LlmErrorKind.Http
+                                         && KimiErrors.IsMissingFromMembership(error.StatusCode, error.Body))
+        {
+            // Asked below, outside the catch.
+        }
+        await ping(plan.BasicModel!);
+        return plan.BasicModel;
+    }
 }

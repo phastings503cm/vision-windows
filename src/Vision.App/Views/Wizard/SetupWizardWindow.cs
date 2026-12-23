@@ -382,11 +382,12 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
         }
     }
 
-    private ProviderProfile Draft()
+    /// <summary>The route as the steps have it now: their answers on <paramref name="from"/>, else on the one being edited.</summary>
+    private ProviderProfile Draft(ProviderProfile? from = null)
     {
         // Re-running the wizard edits the existing route in place, so settings it doesn't show
         // (headers, temperature, max tokens) are kept.
-        var profile = _existing is { } existing && existing.Kind == _kind
+        var profile = (from ?? _existing) is { } existing && existing.Kind == _kind
             ? existing.DeepCopy()
             : new ProviderProfile(_kind, _kind == ProviderKind.OpenAICompat ? "DGX Spark / server" : _kind.Label(), BaseUrl, _modelId);
         profile.BaseUrl = BaseUrl;
@@ -407,17 +408,7 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
     {
         // A Bedrock route is made and changed by its guide; the plain steps leave it as it is.
         if (_kind == ProviderKind.Bedrock) return;
-        var profile = Draft();
-        var key = _apiKey;
-        profile.ApiKey = null;
-        var config = _model.Config;
-        // Another route of that name and model is left as it is, with its key: this one gets a name of its own.
-        profile.Name = config.UniqueRouteName(profile.Name, profile.Model, _existing?.RouteId);
-        if (_existing is { } existing && existing.RouteId != profile.RouteId && config.Providers.Any(p => p.RouteId == existing.RouteId))
-            config.RemoveProvider(existing);
-        config.Activate(profile);
-        _existing = profile;
-        if (key.Length > 0) config.SetApiKey(key, profile);
+        (_existing, _apiKey) = _model.Config.SetUpRoute(Draft, _apiKey, _existing);
         _model.Host.ResetRouteCache();
     }
 
@@ -752,6 +743,7 @@ public sealed partial class SetupWizardWindow : Window, IGuideHost
                 {
                     _kind = chosen;
                     ApplyDefaults(chosen);
+                    _apiKey = ""; // the other server's key is no key here
                 }
                 Render();
             }));

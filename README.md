@@ -221,7 +221,8 @@ rows have only **Remove…** (their **Edit…** opens **Settings › Claude Code
 or model keeps its place in the list (and the primary stays the primary); if another route already has that
 name and model, the saved one gets a number instead of replacing it. A route you add by hand with the name and
 model of one you have isn't saved: Vision says so, suggests a free name, and leaves the route you have, its key
-and the primary as they were. The model menu under the composer
+and the primary as they were. The setup wizard updates the route when it is the same server's, and gives the new one
+a number when it isn't. The model menu under the composer
 groups routes the same way (Primary, Subagents, Backups, Other), with a lock or a shield beside each, and —
 while you are signed in to Guardian — Guardian's models under **Guardian** (see *Guardian*).
 
@@ -520,7 +521,9 @@ keys start with `sk-sp-` but work only on their own plan's address.
 | Ultra | $199 | ¥1,399 | The same models as Pro; 10 times Plus's quota (14 times in China) |
 
 (Prices as Kimi listed them in December 2026, paid monthly; paid yearly they are about a fifth lower.) The guide offers
-the models your membership includes and sets the context window it gets. The route keeps the membership, and its row in
+the models your membership includes and sets the context window it gets. On one of Kimi's older plans, pick Plus for
+Andante or Moderato and Pro for anything above; Andante has no K3.1 Pro, which the key check notices, and the guide goes
+on with `kimi-for-coding`. The route keeps the membership, and its row in
 **Settings › AI Models** shows it. To set it on a route you already have, or after an upgrade, open **Edit…** and pick
 it under **Membership**: the context window follows, unless you had typed one of your own. A route without a membership
 works as before. When Kimi refuses a chat for being longer than the membership allows, Vision summarizes it and carries

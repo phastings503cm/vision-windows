@@ -23,8 +23,9 @@ public sealed class PlanTiersTests
         // Named on the plan's card, so somebody looking for their Ultra plan finds it.
         Assert.Contains("Plus, Pro, Max or Ultra", Kimi.Summary);
         Assert.Contains("older plans", Kimi.TierNote);
-        Assert.Contains("Moderato", Kimi.TierNote);
-        // Somebody who can't tell isn't stuck: what Plus includes, every membership does, with at least its window.
+        Assert.Contains("Andante or Moderato", Kimi.TierNote);
+        // Somebody who can't tell isn't stuck: what Plus includes, every membership of today does, with at least its window (and
+        // the key check finds out about Andante's: ProviderRulesTests).
         Assert.Contains("Not sure? Plus works with every membership", Kimi.TierNote);
         Assert.All(Kimi.Tiers, t => Assert.All(Kimi.Tier("plus")!.Models, m => Assert.True(Kimi.Window(m.Id, t.Id) >= m.Context)));
         Assert.Equal("Ultra", Kimi.Tier(" ULTRA ")!.Label);

@@ -595,6 +595,55 @@ public sealed class ProviderRulesTests
         Assert.Null(KimiErrors.Explain(429, """{"error":{"message":"The engine is currently overloaded"}}""", KnownProvider.KimiCode, "k3"));
     }
 
+    // MARK: Checking a Kimi Code key
+
+    private const string NoK31Pro = """{"error":{"message":"Your current subscription does not have access to k3.1-pro."}}""";
+
+    /// <summary>Kimi's older Andante plan has Kimi Code, but not K3.1 Pro (kimi.com/code/docs, models): its key is good, and the
+    /// guide goes on with the model it has.</summary>
+    [Fact]
+    public async Task AKeyWhoseMembershipLacksTheFlagshipIsCheckedWithTheModelItHas()
+    {
+        var kimi = SubscriptionPlans.Find(SubscriptionPlans.KimiCode)!;
+        Assert.All(kimi.Tiers, t => Assert.Contains(t.Models, m => m.Id == kimi.BasicModel));
+        var asked = new List<string>();
+        var has = await SubscriptionPlans.CheckWithReplyAsync(kimi, model =>
+        {
+            asked.Add(model);
+            return model == "k3.1-pro"
+                ? throw LlmException.Rejected(403, KimiErrors.Explain(403, NoK31Pro, KnownProvider.KimiCode, model)!.Message, NoK31Pro, permanent: true)
+                : Task.CompletedTask;
+        });
+        Assert.Equal("kimi-for-coding", has);
+        Assert.Equal(["k3.1-pro", "kimi-for-coding"], asked);
+
+        asked.Clear();
+        Assert.Null(await SubscriptionPlans.CheckWithReplyAsync(kimi, model =>
+        {
+            asked.Add(model);
+            return Task.CompletedTask;
+        }));
+        Assert.Equal(["k3.1-pro"], asked);
+    }
+
+    /// <summary>Any other refusal is the answer: a key Kimi doesn't accept, a used-up quota, a plan without a second model.</summary>
+    [Theory]
+    [InlineData("kimi-code", 401, "Invalid Authentication")]
+    [InlineData("kimi-code", 429, "You've reached your 5-hour usage limit")]
+    [InlineData("deepseek", 403, "Your current subscription does not have access to deepseek-v4-pro")]
+    public async Task AnyOtherRefusalStandsAsItIs(string plan, int status, string message)
+    {
+        var asked = 0;
+        var refused = LlmException.Http(status, "{\"error\":{\"message\":\"" + message + "\"}}");
+        var thrown = await Assert.ThrowsAsync<LlmException>(() => SubscriptionPlans.CheckWithReplyAsync(SubscriptionPlans.Find(plan)!, _ =>
+        {
+            asked++;
+            throw refused;
+        }));
+        Assert.Same(refused, thrown);
+        Assert.Equal(1, asked);
+    }
+
     // MARK: Testing a Z.ai key
 
     [Fact]

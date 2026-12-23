@@ -64,6 +64,9 @@ public sealed record SubscriptionPlan
     public IReadOnlyList<PlanTier> Tiers { get; init; } = [];
     /// <summary>Said under the choice of membership: what else to know before picking one.</summary>
     public string? TierNote { get; init; }
+    /// <summary>The model every membership has, older ones included, when the recommended one isn't in them all: what a key refused
+    /// only for the recommended model is checked with (<see cref="SubscriptionPlans.CheckWithReplyAsync"/>).</summary>
+    public string? BasicModel { get; init; }
     /// <summary>What the guide calls the choice between regions: "Region", or "Endpoint" (Z.ai).</summary>
     public string RegionLabel { get; init; } = "Region";
     /// <summary>Checking the key takes a one-token reply even when /models answers (Z.ai lists models for any valid key, on any
@@ -267,6 +270,7 @@ public static partial class SubscriptionPlans
             Models = KimiMemberships.Models,
             Tiers = KimiMemberships.Tiers,
             TierNote = KimiMemberships.Note,
+            BasicModel = "kimi-for-coding",
             TermsNote = "Kimi Code checks which app is calling. Vision identifies itself honestly as Vision and never pretends to be another tool — Kimi's terms call that a violation.",
             Note = "If Kimi says the plan is only for certain coding agents, use the Moonshot pay-as-you-go API instead.",
         },

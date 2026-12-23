@@ -254,10 +254,14 @@ public sealed partial record ModelRequestRules
 
     /// <summary>Kimi K3.1 Pro, whoever serves it: Moonshot's "kimi-k3.1-pro", Kimi Code's "k3.1-pro", Fireworks'
     /// "accounts/fireworks/models/kimi-k3p1-pro", "moonshotai/Kimi-K3.1-Pro" on a server you run, and what a host adds after the
-    /// name (-highspeed, a quantisation, a deployment). It always thinks, and refuses a request that switches thinking off.</summary>
-    public static bool IsKimiK31Pro(string? model) => KimiK31Pro().IsMatch(model ?? "");
+    /// name (-highspeed, a quantisation, a deployment). It always thinks, and refuses a request that switches thinking off. A
+    /// smaller model taught by it ("Qwen3-14B-Kimi-K3.1-Pro-Distill") is not it: that one thinks, or doesn't, as its base does.</summary>
+    public static bool IsKimiK31Pro(string? model) =>
+        KimiK31Pro().IsMatch(model ?? "") && !model!.Contains("distill", StringComparison.OrdinalIgnoreCase);
 
-    [GeneratedRegex(@"(?:^|[^a-z0-9])k3[._p-]1[-_]?pro(?![a-z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    /// <summary>The name has to start with it, after an owner or a folder at most ("moonshotai/", "moonshotai_", "models--moonshotai--"):
+    /// further on, it says what another model was trained on.</summary>
+    [GeneratedRegex(@"(?:^|[/\\.:_]|--)(?:kimi[-_])?k3[._p-]1[-_]?pro(?![a-z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex KimiK31Pro();
 
     /// <summary>low / high / max, no Off: GLM-5.3, Kimi K3 (and GLM-5 and Kimi K3.1 Pro elsewhere).</summary>
