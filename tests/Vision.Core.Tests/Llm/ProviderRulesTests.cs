@@ -145,6 +145,7 @@ public sealed class ProviderRulesTests
     [InlineData("k3", 1_000_000)]
     [InlineData("k3-256k", 262_144)]
     [InlineData("kimi-for-coding", 1_000_000)]
+    [InlineData("kimi-for-coding-highspeed", 262_144)]
     public void KimiAndGlmWindowsAreKnown(string model, int window) => Assert.Equal(window, FallbackContextWindow.Limit(model));
 
     /// <summary>The reasoning a thinking model streamed rides on the Done event, so the engine stores it on the message.</summary>

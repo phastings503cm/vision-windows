@@ -227,7 +227,7 @@ public static partial class SubscriptionPlans
                 new("k3.1-pro", "K3.1 Pro, the flagship; always thinks; up to 1M on Allegretto and up", 1_048_576),
                 new("k3.1-pro-highspeed", "K3.1 Pro, 2–3× faster for about twice the quota; Allegretto and up", 1_048_576),
                 new("kimi-for-coding", "K2.8 Preview, up to 1M", 1_000_000),
-                new("kimi-for-coding-highspeed", "K2.7 Code HighSpeed; Allegretto and up"),
+                new("kimi-for-coding-highspeed", "K2.7 Code HighSpeed; Allegretto and up", 262_144),
             ],
             TermsNote = "Kimi Code checks which app is calling. Vision identifies itself honestly as Vision and never pretends to be another tool — Kimi's terms call that a violation.",
             Note = "If Kimi says the plan is only for certain coding agents, use the Moonshot pay-as-you-go API instead.",

@@ -1141,7 +1141,7 @@ public static class FallbackContextWindow
         ["glm-4.5"] = 131_072, ["glm-4.5-air"] = 131_072, ["glm-4.6"] = 131_072,
         // The subscription plans' models (see SubscriptionPlans).
         ["glm-5.4"] = 1_000_000, ["glm-5.3"] = 1_000_000, ["glm-5.3-flash"] = 1_000_000, ["glm-5"] = 202_752,
-        ["kimi-for-coding"] = 1_000_000, ["k3-256k"] = 262_144, ["k3"] = 1_000_000, ["k3.1-pro"] = 1_048_576, ["k3.1-pro-highspeed"] = 1_048_576,
+        ["kimi-for-coding"] = 1_000_000, ["kimi-for-coding-highspeed"] = 262_144, ["k3-256k"] = 262_144, ["k3"] = 1_000_000, ["k3.1-pro"] = 1_048_576, ["k3.1-pro-highspeed"] = 1_048_576,
         ["kimi-k3.1-pro"] = 1_048_576, ["kimi-k3.1-pro-highspeed"] = 1_048_576, ["kimi-k2.5"] = 262_144,
         ["qwen3.7-plus"] = 1_000_000, ["qwen3.6-plus"] = 1_000_000, ["qwen3.5-plus"] = 1_000_000, ["minimax-m2.5"] = 196_608,
         // Moonshot's platform (platform.kimi.ai/docs/models, 2026-10-18; K3 is 1M as Moonshot and Fireworks serve it).

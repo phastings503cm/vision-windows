@@ -152,7 +152,10 @@ public sealed class SubscriptionPlansTests
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Route("coding", "glm-5.3").ContextWindow);
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Route("coding", "glm-5.4").ContextWindow);
         Assert.Equal(1_048_576, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3.1-pro").ContextWindow);
-        Assert.Null(SubscriptionPlans.Find("kimi-code")!.Route("intl", "kimi-for-coding-highspeed").ContextWindow);
+        // K2.7 Code HighSpeed: 262,144 (kimi.com/code/docs, 2026-12-23), so its chats aren't budgeted at the 32K default.
+        Assert.Equal(262_144, SubscriptionPlans.Find("kimi-code")!.Route("intl", "kimi-for-coding-highspeed").ContextWindow);
+        // Every Kimi Code model's window is known from its id alone too, for a route typed by hand.
+        Assert.All(SubscriptionPlans.Find("kimi-code")!.Models, m => Assert.Equal(m.Context, FallbackContextWindow.Limit(m.Id)));
     }
 
     /// <summary>Fireworks AI and DigitalOcean: hosts of open models billed per token, their lists read live, every preset's
