@@ -113,23 +113,26 @@ public static class ChatExport
                     lines.AddRange([$"**Earlier conversation, summarized**{When(row.At)}", "", row.Text ?? "", ""]);
                     break;
                 case "shots":
-                    foreach (var picture in ShotPaths(row.Output)) lines.AddRange([$"*Screenshot of the finished work: {picture}*", ""]);
+                    foreach (var picture in ShotPaths(session.Id, row.Output)) lines.AddRange([$"*Screenshot of the finished work: {picture}*", ""]);
                     break;
             }
         }
         return string.Join("\n", lines);
     }
 
-    /// <summary>Where the pictures of a "shots" row are kept (relative to the chat's folder): the JSON array of {name, path} its
-    /// output holds.</summary>
-    private static IEnumerable<string> ShotPaths(string? stored)
+    /// <summary>Where the pictures of a "shots" row are kept on this PC: the JSON array of {name, path} its output holds, each path
+    /// relative to the chat's attachments folder, given in full (a picture that would point outside it by its name).</summary>
+    private static IEnumerable<string> ShotPaths(string chatId, string? stored)
     {
         if (string.IsNullOrWhiteSpace(stored)) return [];
         try
         {
+            var store = AttachmentStore.ForChat(chatId, AppPaths.Attachments);
             return (System.Text.Json.Nodes.JsonNode.Parse(stored) as System.Text.Json.Nodes.JsonArray ?? [])
                 .OfType<System.Text.Json.Nodes.JsonObject>()
-                .Select(picture => JsonArgs.String(picture, "path") ?? JsonArgs.String(picture, "name"))
+                .Select(picture => JsonArgs.String(picture, "path") is { Length: > 0 } kept
+                    ? store.ImagePathUnchecked(kept) ?? JsonArgs.String(picture, "name") ?? kept
+                    : JsonArgs.String(picture, "name"))
                 .OfType<string>().ToList();
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or InvalidOperationException)

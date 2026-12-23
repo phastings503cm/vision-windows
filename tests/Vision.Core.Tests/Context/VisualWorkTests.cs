@@ -210,6 +210,21 @@ public sealed class VisualWorkTests : IDisposable
     }
 
     [Fact]
+    public void TheMarkdownExportSaysWhereThePicturesAreKept()
+    {
+        var session = new LogSession { Id = "chat-1", Title = "Bakery" };
+        const string stored = """[{"name":"finished-work.png","path":"images/0123456789abcdef/finished-work.png","kind":"image"}]""";
+        var markdown = ChatExport.Markdown(session, [new LogItemRow("chat-1", 0, "shots", "build the page", null, null, stored, false, DateTimeOffset.Now)]);
+        var kept = Path.Combine(AppPaths.Attachments, "chat-1", "images", "0123456789abcdef", "finished-work.png");
+        Assert.Contains($"*Screenshot of the finished work: {kept}*", markdown);
+        // A path that would lead out of the chat's folder is named by the picture's name; a row with nothing readable, not at all.
+        var outside = ChatExport.Markdown(session, [new LogItemRow("chat-1", 0, "shots", "g", null, null,
+            """[{"name":"x.png","path":"../../elsewhere/x.png"}]""", false, DateTimeOffset.Now)]);
+        Assert.Contains("*Screenshot of the finished work: x.png*", outside);
+        Assert.DoesNotContain("Screenshot", ChatExport.Markdown(session, [new LogItemRow("chat-1", 0, "shots", "g", null, null, "not json", false, DateTimeOffset.Now)]));
+    }
+
+    [Fact]
     public void AtMostAFewPicturesAreKept()
     {
         var kept = GoalScreenshot.Keep(Enumerable.Range(1, 7).Select(i => Shot("screenshot", $"view {i}", (byte)i)).ToList());
