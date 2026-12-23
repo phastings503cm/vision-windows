@@ -54,6 +54,7 @@ public sealed class TurnRecorder
     }
 
     public string TurnId => _turn.Id;
+    internal string ChatId => _turn.ChatId;
     public CheckpointStore Store => _store;
 
     /// <summary>How many files the turn has touched so far.</summary>
@@ -259,7 +260,7 @@ public sealed class TurnRecorder
             snapshot = _turn.Clone();
         }
         _store.Track(this, live: false);
-        if (snapshot.Files.Count > 0) TrySave(snapshot);
+        if (snapshot.Files.Count > 0) TrySave(() => _store.Save(snapshot));
         return snapshot.Changed.Count == 0 ? null : snapshot;
     }
 
@@ -347,23 +348,17 @@ public sealed class TurnRecorder
             late = _finished;
         }
         if (!late) return;
-        // A background agent of a turn that is already over: it joins the turn, what it leaves unknown.
+        // A background agent of a turn that is already over: it joins the turn, what it leaves unknown. The saved record may say more
+        // by now than this copy of it (that the turn was rewound), and is gone when its chat was deleted.
         file.Late = true;
-        TurnCheckpoint snapshot;
-        lock (_lock)
-        {
-            _turn.UpdatedAt = DateTimeOffset.Now;
-            _turn.Files = _files.Values.OrderBy(f => f.Path, PathComparer).Select(f => f.Clone()).ToList();
-            snapshot = _turn.Clone();
-        }
-        TrySave(snapshot);
+        TrySave(() => _store.AddLate(Snapshot, file, DateTimeOffset.Now));
     }
 
-    private void TrySave(TurnCheckpoint turn)
+    private void TrySave(Action save)
     {
         try
         {
-            _store.Save(turn);
+            save();
             _store.NoteWriteLanded();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

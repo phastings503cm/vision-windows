@@ -126,12 +126,9 @@ public static class CheckpointRewind
                 result.Failed[item.Path] = ex.Message;
             }
         }
-        var turn = plan.Turn;
-        turn.RewoundAt = at ?? DateTimeOffset.Now;
-        turn.UpdatedAt = turn.RewoundAt.Value;
         try
         {
-            store.Save(turn);
+            store.MarkRewound(plan.Turn, at ?? DateTimeOffset.Now);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

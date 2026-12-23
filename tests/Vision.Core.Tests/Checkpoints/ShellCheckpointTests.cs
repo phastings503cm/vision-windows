@@ -297,6 +297,62 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Fact]
+    public void WhatABackgroundCommandDoesLaterLeavesTheTurnRewound()
+    {
+        var log = File_("out.log", "old\n");
+        var env = File_(".env", "KEY=1\n");
+        var held = _recorder.BeforeShell(Root, Line("rm .env; tool > out.log", background: true))!;
+        File.Delete(env);
+        Rewind(_recorder.Finish()!);
+        Assert.True(_store.Load("chat-1", "turn-1")!.IsRewound);
+        File.WriteAllText(log, "new\n");
+        _recorder.AfterBackground(held);
+        var turn = _store.Load("chat-1", "turn-1")!;
+        Assert.True(turn.IsRewound);
+        Assert.Equal([env, log], turn.Files.Select(f => f.Path));
+        Assert.True(turn.Files[1].IsLate);
+    }
+
+    [Fact]
+    public void WhatJoinedATurnWhileThePersonDecidedStaysInItsRecord()
+    {
+        var log = File_("out.log", "old\n");
+        var env = File_(".env", "KEY=1\n");
+        var held = _recorder.BeforeShell(Root, Line("rm .env; tool > out.log", background: true))!;
+        File.Delete(env);
+        var plan = CheckpointRewind.Plan(_store, _recorder.Finish()!); // the window asks
+        File.WriteAllText(log, "new\n");
+        _recorder.AfterBackground(held);
+        CheckpointRewind.Apply(_store, plan, includeConflicts: false);
+        var turn = _store.Load("chat-1", "turn-1")!;
+        Assert.True(turn.IsRewound);
+        Assert.Contains(turn.Files, f => f.Path == log);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ADeletedChatsBackgroundCommandLeavesNothingBehind(bool saved)
+    {
+        var log = File_("out.log", "old\n");
+        var env = File_(".env", "KEY=1\n");
+        var held = _recorder.BeforeShell(Root, Line("rm .env; tool > out.log", background: true))!;
+        if (saved) File.Delete(env);
+        Assert.Equal(saved, _recorder.Finish() is not null);
+        _store.DeleteChat("chat-1");
+        File.WriteAllText(log, "new\n");
+        _recorder.AfterBackground(held);
+        Assert.Empty(_store.List("chat-1"));
+
+        // A chat that is there again (an archived one brought back) is recorded as before.
+        var again = new TurnRecorder(_store, "chat-1", "turn-2", Root, "Back");
+        again.BeforeChange(log, "edit");
+        File.WriteAllText(log, "newer\n");
+        again.Finish();
+        Assert.Equal("turn-2", Assert.Single(_store.List("chat-1")).Id);
+    }
+
+    [Fact]
     public void AFileABackgroundCommandChangedFirstGoesBackToBeforeThatCommand()
     {
         var env = File_(".env", "KEY=1\n");
