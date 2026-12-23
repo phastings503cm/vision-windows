@@ -288,6 +288,7 @@ public sealed class ShellCheckpointTests : IDisposable
         Git("-C", "vendor", "add", ".");
         Git("-C", "vendor", "commit", "-q", "-m", "lib");
         if (added) Git("-c", "advice.addEmbeddedRepo=false", "add", "vendor");
+        Wait();
         var turn = Turn("./absorb.sh", () =>
         {
             DeleteFolder("vendor/.git");
@@ -404,6 +405,25 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("mine\n", File.ReadAllText(settings));
     }
 
+    [Fact]
+    public void AFileGitWasToldNotToLookAtIsNeverPutBackToTheCommits()
+    {
+        Repository("");
+        var settings = File_("appsettings.json", "shared\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "settings");
+        Git("update-index", "--assume-unchanged", "appsettings.json");
+        File.WriteAllText(settings, "mine\n");
+        // (Nobody kept what the person had in it.)
+        var turn = GitTurn("./configure.sh", () =>
+        {
+            Git("update-index", "--no-assume-unchanged", "appsettings.json");
+            File.WriteAllText(settings, "the script's\n");
+        })!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, Assert.Single(turn.Files).Skipped);
+        Assert.Equal("the script's\n", File.ReadAllText(settings));
+    }
+
     [Theory]
     [InlineData("rm -rf win")] // the folder takes its own .gitattributes along
     [InlineData("git config core.eol lf && rm win/run.bat")]
@@ -455,11 +475,13 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("picture\n", File.ReadAllText(file));
     }
 
-    [Fact]
-    public void ACleanFileReplacedByAnOlderOneGoesBack()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // (as in a linked worktree)
+    public void ACleanFileReplacedByAnOlderOneGoesBack(bool gitElsewhere)
     {
-        if (!OperatingSystem.IsWindows()) return; // (nothing else tells that such a file changed)
         Repository("");
+        if (gitElsewhere) Git("init", "-q", "--separate-git-dir", Path.Combine(Path.GetFullPath(_data.Path), "git"));
         var app = _tools.Root["src/app.cs"];
         var other = Path.GetFullPath(_data.Write("other.cs", "class Other;\n"));
         File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddYears(-1));

@@ -12,8 +12,9 @@ namespace Vision.Core;
 // command may have changed), written out as git would have before the command, else nothing (the command created it). Being
 // listed only afterwards doesn't make a file new, nor changed: the command may have taken it out of the index (`git rm
 // --cached`), or changed what git ignores or how it compares files, or removed a repository inside this one, so what git left
-// out before is noted too (GitListing), and a file nobody wrote to counts as untouched. Git says nothing of what ignored files
-// hold, nor outside a repository: there only the files the command line itself names are kept (ShellTargets).
+// out before is noted too (GitListing), and a file nobody wrote to counts as untouched: one that still looks as git's index from
+// before the command says (Touched). Git says nothing of what ignored files hold, nor outside a repository: there only the files
+// the command line itself names are kept (ShellTargets).
 
 /// <summary>What is known of the files a tool may be about to change, as they were before it ran.</summary>
 public sealed class ShellSnapshot
@@ -26,6 +27,9 @@ public sealed class ShellSnapshot
     public string? Head { get; init; }
     /// <summary>How git wrote files out before the turn's commands (null = git couldn't say).</summary>
     public GitConversion? Conversion { get; init; }
+    /// <summary>Git's index as it was before the command: what each file it had checked looked like (<see cref="GitFiles.Touched"/>).
+    /// Null when it couldn't be read.</summary>
+    public byte[]? Index { get; init; }
     /// <summary>When this was taken: the command had not begun.</summary>
     public DateTime TakenAtUtc { get; } = DateTime.UtcNow;
     /// <summary>Full path → what was there before the command, for files git listed as changed (and those that links among them lead to).</summary>
@@ -282,6 +286,56 @@ public static class GitFiles
         return new GitConversion(options, links);
     }
 
+    /// <summary>Where git keeps the index of the repository checked out at <paramref name="root"/> (a linked worktree has its own).</summary>
+    public static string? IndexFile(string root) =>
+        Run(root, ["rev-parse", "--git-path", "index"]) is { } output && Encoding.UTF8.GetString(output).TrimEnd('\r', '\n') is { Length: > 0 } path
+            ? Full(root, path) : null;
+
+    /// <summary>What the index holds now, or null when there is none, or it is too large to keep for each command.</summary>
+    public static byte[]? ReadIndex(string? file)
+    {
+        try
+        {
+            if (file is null) return null;
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length is 0 or > MaxIndexBytes) return null;
+            var bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            return bytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private const int MaxIndexBytes = 64 * 1024 * 1024;
+
+    /// <summary>The files git had that something replaced, wrote to or deleted since <paramref name="before"/>: those that no longer look
+    /// (size, times) as its index from then says, whatever their own date claims (a copy often keeps its source's). A file git was told
+    /// not to look at (`git update-index --assume-unchanged`) is never among them. Null when git can't say.</summary>
+    public static IReadOnlySet<string>? Touched(ShellSnapshot before)
+    {
+        if (before is not { Git.Root: var root, Index: { } index }) return null;
+        var file = Path.Combine(Path.GetTempPath(), $"vision-index-{Guid.NewGuid():N}");
+        try
+        {
+            File.WriteAllBytes(file, index);
+            IReadOnlyList<string> asThen = before.Conversion?.Options ?? [];
+            if (Run(root, [.. asThen, "-c", "core.fsmonitor=false", "diff-files", "--name-only", "-z", "--ignore-submodules=all"], index: file) is not { } output) return null;
+            return Encoding.UTF8.GetString(output).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()
+                .ToHashSet(TurnRecorder.PathComparer);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        finally
+        {
+            try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* in the temp folder */ }
+        }
+    }
+
     /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
     /// read any more.</summary>
     /// <param name="began">From when on a file's time may be the command's.</param>
@@ -319,7 +373,8 @@ public static class GitFiles
 
     /// <summary>Run git in <paramref name="folder"/>, with <paramref name="input"/> on its standard input, and return its standard
     /// output; null on any failure.</summary>
-    internal static byte[]? Run(string folder, IReadOnlyList<string> arguments, string? input = null)
+    /// <param name="index">An index to go by instead of the repository's own.</param>
+    internal static byte[]? Run(string folder, IReadOnlyList<string> arguments, string? input = null, string? index = null)
     {
         try
         {
@@ -336,6 +391,7 @@ public static class GitFiles
             // Reading status must not take the index lock another git (or the person's editor) may be using.
             start.Environment["GIT_OPTIONAL_LOCKS"] = "0";
             start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+            if (index is not null) start.Environment["GIT_INDEX_FILE"] = index;
             using var process = Process.Start(start);
             if (process is null) return null;
             using var buffer = new MemoryStream();

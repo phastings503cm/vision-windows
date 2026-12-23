@@ -47,6 +47,7 @@ public sealed class TurnRecorder
     private string? _repoRoot;
     private bool _repoLooked;
     private GitConversion? _conversion;
+    private string? _indexFile;
 
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -115,7 +116,7 @@ public sealed class TurnRecorder
         if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var full in git.Changed) Keep(full, dirty, named);
-        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Conversion = Conversion(git.Root), Dirty = dirty, Named = named, By = by });
+        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Conversion = Conversion(git.Root), Index = GitFiles.ReadIndex(IndexFile(git.Root)), Dirty = dirty, Named = named, By = by });
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
@@ -162,15 +163,17 @@ public sealed class TurnRecorder
         // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
         // taken out of the index, or git compares it in another way (line endings, LFS), or was told to look at it after all
         // (`git update-index --assume-unchanged`: it may hold something else than the commit).
-        // (On a share, only one the commit has gets the minutes too: it is compared, where any other would just be listed.)
-        candidates.RemoveWhere(full => WasThere(full) && !WrittenSince(full, commit?.Has(full) == true ? began : before.TakenAtUtc - ClockStep));
+        var touched = commit is null ? null : GitFiles.Touched(before);
+        // (Without git's word on it, the file's own times: on a share they may be minutes off.)
+        bool HeldTheCommits(string full) => commit?.Has(full) == true && (touched?.Contains(full) ?? WrittenSince(full, began));
+        candidates.RemoveWhere(full => WasThere(full) && !HeldTheCommits(full) && !WrittenSince(full, before.TakenAtUtc - ClockStep));
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
         // (New ones last: what the command took away is known by then.)
         foreach (var full in candidates.OrderBy(full => !WasThere(full)).ToList())
         {
             if (unchanged.Contains(full)) continue; // the command only made git list it
             if (!WasThere(full)) Changed(full, null, MovedHere(full, git.Root) ? WasElsewhere : null, before.TakenAtUtc);
-            else if (commit?.Has(full) != true) Unknown(full); // (it may have held anything)
+            else if (commit is null || !HeldTheCommits(full)) Unknown(full); // (it may have held anything)
             else if (commit.IsLink(full))
             {
                 if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
@@ -218,7 +221,8 @@ public sealed class TurnRecorder
         }
     }
 
-    /// <summary>Made, written to or moved there since <paramref name="at"/>, or gone.</summary>
+    /// <summary>Made or written to since <paramref name="at"/> by the file's own times, or gone. (A copy, or a file unpacked, may have
+    /// kept an older date.)</summary>
     internal static bool WrittenSince(string full, DateTime at)
     {
         try
@@ -226,7 +230,7 @@ public sealed class TurnRecorder
             var file = new FileInfo(full);
             // (No file, but there all the same: a link to a folder. git lists it like a file.)
             var isFolder = !file.Exists && new DirectoryInfo(full).LinkTarget is not null;
-            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at || (!isFolder && FileChangeTime.Utc(full) >= at);
+            return (!file.Exists && !isFolder) || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -606,6 +610,17 @@ public sealed class TurnRecorder
         }
         var conversion = GitFiles.Conversion(root);
         lock (_lock) return _conversion ??= conversion;
+    }
+
+    /// <summary>Asked for once: it stays where it is.</summary>
+    private string? IndexFile(string root)
+    {
+        lock (_lock)
+        {
+            if (_indexFile is not null) return _indexFile;
+        }
+        var file = GitFiles.IndexFile(root);
+        lock (_lock) return _indexFile ??= file;
     }
 
     /// <summary>The full path, in the project's own spelling when the project was opened through a link.</summary>
