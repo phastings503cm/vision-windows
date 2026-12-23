@@ -117,16 +117,19 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         return index < 0 ? "" : process.Args[index + 1];
     }
 
-    private static ScriptedClaudeProcess Reply(string session, string text)
+    /// <param name="holdUntil">The reply waits until this is true: the turn is at work until then.</param>
+    private static ScriptedClaudeProcess Reply(string session, string text, Func<bool>? holdUntil = null)
     {
         var quoted = System.Text.Json.JsonSerializer.Serialize(text);
         string Fill(string line) => line.Replace("SESSION", session).Replace("\"TEXT\"", quoted);
-        return ScriptedClaudeProcess.Replay(new[]
+        var lines = new[]
         {
             """{"type":"system","subtype":"init","cwd":"/work","session_id":"SESSION","tools":["Bash"],"mcp_servers":[],"model":"claude-sonnet-5-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.299","uuid":"i"}""",
             """{"type":"assistant","message":{"id":"m","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[{"type":"text","text":"TEXT"}],"usage":{"input_tokens":10,"output_tokens":5}},"parent_tool_use_id":null,"session_id":"SESSION","uuid":"a"}""",
             """{"type":"result","subtype":"success","is_error":false,"result":"TEXT","session_id":"SESSION","num_turns":1,"total_cost_usd":0.02,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"modelUsage":{"claude-sonnet-5-5":{"contextWindow":1000000}},"permission_denials":[]}""",
-        }.Select(Fill));
+        }.Select(Fill);
+        return new ScriptedClaudeProcess(lines.Select((line, i) =>
+            new ScriptedClaudeProcess.Step(line, i == 1 && holdUntil is not null ? _ => holdUntil() : null)));
     }
 
     [Fact]
@@ -198,6 +201,27 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         Assert.Equal("s-goal", ArgAfter(second, "--resume"));
         Assert.Contains("[Goal round 2]", PromptOf(second));
         Assert.Contains(Texts(vm, MessageRole.Notice), n => n.StartsWith("✅ Goal complete after 2 rounds", StringComparison.Ordinal));
+    });
+
+    /// <summary>Claude Code reads nothing sent while it works. A message sent into the round that finishes a goal goes next, once the
+    /// goal is over, as after any turn: it doesn't keep the goal going round after round, none of which would read it.</summary>
+    [Fact]
+    public void AMessageSentIntoAClaudeCodeGoalGoesNextOnceTheGoalIsDone() => UiThread.Run(async () =>
+    {
+        var sent = new TaskCompletionSource();
+        var round = Reply("s-goal", "Tests pass.\nGOAL_COMPLETE", holdUntil: () => sent.Task.IsCompleted);
+        var next = Reply("s-goal", "The readme says so now.");
+        var host = MakeHost(PermissionPreset.FullAccess, round, next);
+        host.StatusReplyGrace = TimeSpan.FromMinutes(5); // (a status reply would start a CLI of its own)
+        var vm = ClaudeChat(host);
+        host.Send("/goal make the tests pass", vm.Id);
+        await WaitUntil("the round to be at work", () => vm.Running && round.Written.Count > 0);
+        Assert.NotNull(host.Steer(vm.Id, "and say so in the readme"));
+        sent.SetResult();
+        await WaitUntil("the message's own turn", () => !vm.Running && Texts(vm, MessageRole.Assistant).Contains("The readme says so now."));
+        Assert.Contains(Texts(vm, MessageRole.Notice), n => n.StartsWith("✅ Goal complete after 1 round", StringComparison.Ordinal));
+        Assert.EndsWith("and say so in the readme", PromptOf(next)); // the user's words, not a goal's next round
+        host.StopAll();
     });
 
     private static string ClaudeCodeGoalNote() => AgentHost.ClaudeCodeGoalNote;

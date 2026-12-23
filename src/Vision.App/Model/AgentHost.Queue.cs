@@ -713,8 +713,14 @@ public sealed partial class AgentHost
                     hitLimit = result.HitIterationLimit;
                     stalled = result.Stalled;
                     stalledInARow = stalled ? stalledInARow + 1 : 0;
+                    // A message the user sent while the round ended outranks its verdict: they asked for more (or for something
+                    // else), so the goal goes another round, which reads the message first. (A round that only showed its work at
+                    // the end, or whose last step had already looked for messages, leaves it waiting. Vision for macOS: goalLoop.)
+                    // Not on Claude Code, which reads no messages while it works: no round would take it, so there it goes next once
+                    // the goal is over, as after any turn, rather than send the goal round after round.
+                    var steered = HasWaitingSteers(vm.Id) && !IsClaudeCodeChat(vm);
                     // A run cut off by the step limit is mid-work whatever it said.
-                    if (!result.HitIterationLimit)
+                    if (!result.HitIterationLimit && !steered)
                     {
                         // The model's own signal (goal_complete / goal_blocked) first; the text markers are the
                         // fallback for models that don't call tools well.
@@ -748,14 +754,14 @@ public sealed partial class AgentHost
                         }
                     }
                     // Going in circles round after round: ask for a new direction rather than spin for ever.
-                    if (stalledInARow >= MaxStalledRounds)
+                    if (stalledInARow >= MaxStalledRounds && !steered)
                     {
                         const string why = "I kept repeating the same action without getting anywhere. Tell me what to try differently.";
                         if (!auto) Notice($"⏸ Goal paused — the agent was going in circles.\nReply with a new direction and it carries on (or send `/goal stop` to drop it).");
                         return new GoalOutcome.Blocked(why);
                     }
                     // Named the marker but not where it counts: ask for it plainly.
-                    markerMisplaced = !result.HitIterationLimit && GoalProtocol.MentionsMarker(result.LastReplyText);
+                    markerMisplaced = !steered && !result.HitIterationLimit && GoalProtocol.MentionsMarker(result.LastReplyText);
                     // A model that keeps answering with nothing gets a growing pause between rounds
                     // instead of a hot loop.
                     if (string.IsNullOrWhiteSpace(result.LastReplyText) && !result.HitIterationLimit)

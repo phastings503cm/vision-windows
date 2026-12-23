@@ -36,6 +36,13 @@ public sealed partial class AgentHost
         }
     }
 
+    /// <summary>Whether something the user sent into the chat's run is still waiting for the agent to read it. (No inbox is made for
+    /// asking.)</summary>
+    private bool HasWaitingSteers(string sessionId)
+    {
+        lock (_steering) return _steering.TryGetValue(sessionId, out var inbox) && inbox.HasWaiting;
+    }
+
     /// <summary>Whether the chat's current run takes messages sent while it works.</summary>
     public bool AcceptsSteering(string sessionId) =>
         Session(sessionId) is { Running: true, Activity: not "Compacting conversation…" } && !_queueSessions.ContainsKey(sessionId);
