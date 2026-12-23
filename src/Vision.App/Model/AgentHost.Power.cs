@@ -115,20 +115,29 @@ public sealed partial class AgentHost
     /// <summary>The chat's recent turns that changed files, newest first.</summary>
     public IReadOnlyList<TurnCheckpoint> CheckpointsOf(SessionVM vm, int limit = 30) => Checkpoints.List(vm.Id).Take(limit).ToList();
 
-    /// <summary>What the chat's latest prompt (or, with <paramref name="wholeChat"/>, every turn on record) has changed so far, one
-    /// row per file, the most recently touched first — subagents' files, shell commands' and Claude Code's included, and without
-    /// what a rewind put back. Read off the UI thread, while a turn runs too. A row's diff: <see cref="CheckpointRewind.Diff"/> of its
-    /// file, off the UI thread as well.</summary>
-    public async Task<IReadOnlyList<SpanChange>> SpanChangesAsync(SessionVM vm, bool wholeChat)
+    /// <summary>What the chat's latest prompt (or, with <paramref name="wholeChat"/>, the chat) has changed so far, one row per file,
+    /// the most recently touched first — subagents' files, shell commands' and Claude Code's included, and without what a rewind
+    /// put back. From the turns' checkpoints, and from the chat's own records where there is none (see <see cref="ChangedFiles"/>).
+    /// Read off the UI thread, while a turn runs too. A row's diff: <see cref="ChangedFileDiff"/>, off the UI thread as well.</summary>
+    public async Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(SessionVM vm, bool wholeChat)
     {
-        var prompt = PromptsOf(vm).LastOrDefault();
-        if (!wholeChat && prompt is null) return [];
+        // (Neither the timeline nor the prompts are read from disk for this: a chat that is opened has them in a moment.)
+        var prompt = vm.PromptHistoryLoaded ? vm.PromptHistory.LastOrDefault() : null;
+        IReadOnlyList<FileEditRecord> told = wholeChat ? vm.EditRecords.ToList() : vm.EditsSince(prompt?.At);
+        if (!vm.Loaded || (!wholeChat && prompt is null)) return FileEdits.Summarize(told, null);
+        (string, DateTimeOffset)? since = wholeChat ? null : (prompt!.Id, prompt.At);
         var (store, chat) = (Checkpoints, vm.Id);
         var running = _checkpointSlots.GetValueOrDefault(chat)?.Current;
         return await Task.Run(() =>
         {
-            var turns = CheckpointSpan.Turns(store, chat, running);
-            return CheckpointSpan.Changes(store, wholeChat ? turns : CheckpointSpan.Since(turns, prompt!.Id, prompt.At));
+            try
+            {
+                return ChangedFiles.Rows(store, chat, running, told, since);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return FileEdits.Summarize(told, null);
+            }
         });
     }
 

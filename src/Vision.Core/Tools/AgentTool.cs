@@ -491,7 +491,11 @@ public sealed class AgentTool : IToolExecutor
             },
             NoteMutation = () => trace.Mutated = true,
             Checkpoint = context.Checkpoint,
-            Changed = trace.Note,
+            Changed = files =>
+            {
+                trace.Note(files);
+                if (runId is not null) roster?.NoteEdit(runId);
+            },
             RequestPermission = context.RequestPermission,
         };
         var result = await external.RunAsync(job, cancellationToken).ConfigureAwait(false);
@@ -645,6 +649,9 @@ public sealed class AgentTool : IToolExecutor
             if (runId is null || context.Roster is not { } roster) return;
             switch (ev)
             {
+                case EngineEvent.ToolFinished { Edits.Count: > 0 }:
+                    roster.NoteEdit(runId);
+                    break;
                 case EngineEvent.ToolStarted started:
                     roster.Note(runId, $"{started.Name}: {TextUtil.Prefix(started.Preview, 60)}", step: true);
                     break;

@@ -12,6 +12,8 @@ public sealed record AgentRunInfo(string Id, string Description, string AgentTyp
     public string Activity { get; init; } = "starting";
     /// <summary>Tool calls made so far.</summary>
     public int Steps { get; init; }
+    /// <summary>How many of them changed files (the chat's Changed Files panel looks again at each).</summary>
+    public int Edits { get; init; }
     public DateTimeOffset? FinishedAt { get; init; }
     public string? Report { get; init; }
     /// <summary>The task it was given (the start of it), for its log.</summary>
@@ -183,6 +185,9 @@ public sealed class AgentRoster
         if (prompt <= 0 && completion <= 0) return;
         Update(id, r => r with { PromptTokens = r.PromptTokens + prompt, CompletionTokens = r.CompletionTokens + completion });
     }
+
+    /// <summary>A tool call of it changed files.</summary>
+    public void NoteEdit(string id) => Update(id, r => r with { Edits = r.Edits + 1 });
 
     /// <summary>What the run is doing now; <paramref name="step"/> counts it as a tool call (and writes it to the run's log).</summary>
     public void Note(string id, string activity, bool step = false)

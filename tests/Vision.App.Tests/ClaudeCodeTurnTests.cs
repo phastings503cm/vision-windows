@@ -229,9 +229,9 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         host.Send("update the notes", vm.Id);
         await WaitUntil("the edit", () => Volatile.Read(ref edited));
         // While the turn is still at work, what it has done so far can be read already.
-        var soFar = Assert.Single(await host.SpanChangesAsync(vm, wholeChat: false));
+        var soFar = Assert.Single(await host.ChangedFilesAsync(vm, wholeChat: false));
         Assert.True(vm.Running);
-        Assert.Equal(("notes.md", CheckpointChange.Modified, 2, 1), (Path.GetFileName(soFar.File.Path), soFar.File.Change, soFar.File.Added, soFar.File.Removed));
+        Assert.Equal(("notes.md", FileEditOperation.Modified, 2, 1), (Path.GetFileName(soFar.Path), soFar.Operation, soFar.Added ?? 0, soFar.Removed ?? 0));
         Volatile.Write(ref goOn, true);
         await Finish(vm);
 
@@ -240,19 +240,19 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         Assert.Equal("update the notes", row.TurnTitle);
         Assert.Equal("+2 −1", row.LineSummary);
         Assert.True(row.CanRewind);
-        Assert.Single(await host.SpanChangesAsync(vm, wholeChat: true));
+        Assert.Single(await host.ChangedFilesAsync(vm, wholeChat: true));
 
         host.Rewind(vm, host.PlanRewind(vm, row.TurnId)!, includeConflicts: false);
         Assert.Equal("v1\n", File.ReadAllText(file));
         Assert.True(row.IsRewound);
-        Assert.Empty(await host.SpanChangesAsync(vm, wholeChat: false));
-        Assert.Empty(await host.SpanChangesAsync(vm, wholeChat: true));
+        Assert.Empty(await host.ChangedFilesAsync(vm, wholeChat: false));
+        Assert.Empty(await host.ChangedFilesAsync(vm, wholeChat: true));
 
         // Claude Code hears of it with the next message, in the session it carries on.
         host.Send("what now?", vm.Id);
         await Finish(vm);
         Assert.Contains("the user rewound the file changes of an earlier turn (“update the notes”)", PromptOf(second));
-        Assert.Empty(await host.SpanChangesAsync(vm, wholeChat: false));
+        Assert.Empty(await host.ChangedFilesAsync(vm, wholeChat: false));
         host.StopAll();
     });
 
