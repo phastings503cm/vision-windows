@@ -35,7 +35,7 @@ public sealed partial class CheckpointStore
     private readonly Lock _lock = new();
     /// <summary>Turns still recording: their contents are in use even before their record is saved.</summary>
     private readonly HashSet<TurnRecorder> _live = [];
-    /// <summary>Full path → the turns whose file tools wrote there, or whose commands named it and changed it, and when, in that order.</summary>
+    /// <summary>Full path → the turns that wrote there, and when, in that order.</summary>
     private readonly Dictionary<string, List<Written>> _writers = new(TurnRecorder.PathComparer);
     /// <summary>The commands at work now whose repository git is asked about, each with its turn, and whether another turn's has been at
     /// work there too meanwhile.</summary>
@@ -97,22 +97,24 @@ public sealed partial class CheckpointStore
 
     /// <summary>A turn writes to a file (or has, by <paramref name="AtUtc"/>), which <paramref name="Held"/> something before that; null =
     /// nobody can say what.</summary>
-    internal sealed record Written(string Turn, DateTime AtUtc, HeldFile? Held);
+    /// <param name="Sure">Its file tools did, or its command named the file; else it only changed while a command of the turn ran.</param>
+    internal sealed record Written(string Turn, DateTime AtUtc, HeldFile? Held, bool Sure);
 
     /// <summary>A turn writes to a file: another chat's command at work in the same folder didn't.</summary>
-    internal void NoteWriter(TurnRecorder recorder, string full, HeldFile? held)
+    internal void NoteWriter(TurnRecorder recorder, string full, HeldFile? held, bool sure = true)
     {
         lock (_lock)
         {
             if (!_writers.TryGetValue(full, out var known)) _writers[full] = known = [];
-            known.Add(new Written(recorder.Key, DateTime.UtcNow, held));
+            known.Add(new Written(recorder.Key, DateTime.UtcNow, held, sure));
         }
     }
 
-    /// <summary>The first another turn is known to have written to a file since then, if any has.</summary>
-    internal Written? FirstWritten(string full, DateTime sinceUtc, TurnRecorder except)
+    /// <summary>The first another turn is known to have written to a file since then, if any has — or, with <paramref name="sure"/> false,
+    /// may have.</summary>
+    internal Written? FirstWritten(string full, DateTime sinceUtc, TurnRecorder except, bool sure = true)
     {
-        lock (_lock) return _writers.GetValueOrDefault(full)?.Find(w => w.AtUtc >= sinceUtc && w.Turn != except.Key);
+        lock (_lock) return _writers.GetValueOrDefault(full)?.Find(w => w.AtUtc >= sinceUtc && w.Turn != except.Key && (w.Sure || !sure));
     }
 
     /// <summary>A command is about to run.</summary>

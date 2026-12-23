@@ -1021,6 +1021,35 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatTwoChatsCommandsMayBothHaveChangedGoesBackOnlyWhenConfirmed(bool theOthersDidIt)
+    {
+        Repository("");
+        var (app, made) = (_tools.Root["src/app.cs"], _tools.Root["made.cs"]);
+        void Change()
+        {
+            File.WriteAllText(app, "class App2;\n");
+            File.WriteAllText(made, "class Made;\n");
+        }
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Generate it");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line(theOthersDidIt ? "npm test" : "python gen.py && npm test"));
+        var brief = other.BeforeShell(Root, theOthersDidIt ? Line("python gen.py") : null); // (null: an MCP server's tool)
+        Change();
+        Assert.Equal(2, other.AfterShell(brief, "run_shell_command").Count);
+        _recorder.AfterShell(before, "run_shell_command");
+
+        // Nothing falls out of either turn, and rewinding the one that was done last asks.
+        var (turn, others) = (_recorder.Finish()!, other.Finish()!);
+        Assert.Equal(2, CheckpointRewind.Plan(_store, others).Safe.Count);
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Equal((0, 2), (plan.Safe.Count, plan.Conflicts.Count));
+        Rewind(turn);
+        Assert.Equal(("class App2;\n", "class Made;\n"), (File.ReadAllText(app), File.ReadAllText(made)));
+    }
+
+    [Theory]
     [InlineData(null, false)]
     [InlineData(null, true)]
     [InlineData("sed -i s/one/uno/ notes.md && npm test", false)]
