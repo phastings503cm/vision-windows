@@ -716,7 +716,9 @@ public sealed partial class AgentHost
                     // A message the user sent while the round ended outranks its verdict: they asked for more (or for something
                     // else), so the goal goes another round, which reads the message first. (A round that only showed its work at
                     // the end, or whose last step had already looked for messages, leaves it waiting. Vision for macOS: goalLoop.)
-                    var steered = HasWaitingSteers(vm.Id);
+                    // Not on Claude Code, which reads no messages while it works: no round would take it, so there it goes next once
+                    // the goal is over, as after any turn, rather than send the goal round after round.
+                    var steered = HasWaitingSteers(vm.Id) && !IsClaudeCodeChat(vm);
                     // A run cut off by the step limit is mid-work whatever it said.
                     if (!result.HitIterationLimit && !steered)
                     {
