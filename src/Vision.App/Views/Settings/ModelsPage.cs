@@ -84,7 +84,7 @@ public sealed partial class ModelsPage : UserControl
         page.Children.Add(_list);
         page.Children.Add(_guardianRows);
         var roles = Ui.Secondary("Primary is what new chats start with — each chat can pick its own model, which leads that chat. Subagents take its " +
-                                 "side tasks in parallel. Backups take over if a chat's model stops answering. Private models may see sensitive data; " +
+                                 "side tasks in parallel, on every model you tick, the primary too. Backups take over if a chat's model stops answering. Private models may see sensitive data; " +
                                  "the others get it masked.");
         roles.Margin = new Thickness(2, 6, 0, 10);
         page.Children.Add(roles);
@@ -100,6 +100,8 @@ public sealed partial class ModelsPage : UserControl
         {
             if (e.PropertyName is nameof(GuardianService.Models) or nameof(GuardianService.Client)) Dispatcher.BeginInvoke(Rebuild);
         };
+        // Subagents allowed, how many at once or their model changed elsewhere too (the model menu): ModelsPage.Subagents.cs.
+        WatchSubagentSettings();
     }
 
     private void Rebuild()

@@ -27,6 +27,29 @@ public sealed partial class ModelsPage
     public const string OtherSubagentHelp =
         "Allow subagents here: this model takes side tasks from chats on other models, in parallel. A chat never uses its own model's machine as a subagent server.";
 
+    private bool _watchingSubagents;
+
+    /// <summary>The page follows subagent settings changed anywhere (the model menu's ticks, a number picked here that the card
+    /// counts): it is drawn again. Only while it is shown, so a closed Settings window isn't kept alive by the settings.</summary>
+    private void WatchSubagentSettings()
+    {
+        Loaded += (_, _) =>
+        {
+            if (_watchingSubagents) return;
+            _watchingSubagents = true;
+            _model.Config.SubagentSettingsChanged += OnSubagentSettingsChanged;
+        };
+        Unloaded += (_, _) =>
+        {
+            if (!_watchingSubagents) return;
+            _watchingSubagents = false;
+            _model.Config.SubagentSettingsChanged -= OnSubagentSettingsChanged;
+        };
+    }
+
+    // (After the control that changed it has finished with its own event.)
+    private void OnSubagentSettingsChanged() => Dispatcher.BeginInvoke(Rebuild);
+
     /// <summary>The Subagent switch's words for a route: what ticking it does there, and — for a route nobody decided about — what
     /// it does until then.</summary>
     private string SubagentToolTip(ProviderProfile route, bool primary)
