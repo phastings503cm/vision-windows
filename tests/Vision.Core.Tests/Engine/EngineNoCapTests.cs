@@ -197,6 +197,104 @@ public sealed class EngineNoCapTests : IDisposable
     }
 
     [Fact]
+    public void WaitingAndTryingNewThingsAreNotGoingInCircles()
+    {
+        var watch = new CircleWatch();
+        // A call that works the same way each time is how a build is waited for.
+        for (var i = 0; i < 500; i++) watch.Note("process_read", "{}", "still building", failed: false);
+        Assert.False(watch.IsStuck);
+        // Each of these is something new.
+        for (var attempt = 0; attempt < 500; attempt++) watch.Note("edit", $$"""{"try":{{attempt}}}""", "Error: no match", failed: true);
+        Assert.False(watch.IsStuck);
+        Assert.Equal(1, watch.SameFailureInARow);
+        for (var i = 0; i <= CircleWatch.Limit; i++) watch.Note("process_read", "{}", "Error: gone", failed: true);
+        Assert.True(watch.IsStuck);
+        Assert.Equal(CircleWatch.Limit + 1, watch.SameFailureInARow);
+        // The user said something: worth another try.
+        watch.StartOver();
+        Assert.False(watch.IsStuck);
+    }
+
+    [Fact]
+    public void AFailuresTimingsDontMakeItANewOneButItsArgumentsDo()
+    {
+        var watch = new CircleWatch();
+        const string test = """{"command":"dotnet test"}""";
+        for (var run = 0; run <= CircleWatch.Limit; run++) watch.Note("run_shell_command", test, $"failed in {run}.21s", failed: true);
+        Assert.Equal(CircleWatch.Limit + 1, watch.SameFailureInARow); // the same failure…
+        Assert.False(watch.IsStuck); // …but it may be a wait that is getting somewhere
+        for (var run = CircleWatch.Limit + 1; run <= CircleWatch.MovingLimit; run++)
+        {
+            Assert.False(watch.IsStuck, $"{run}");
+            watch.Note("run_shell_command", test, $"failed in {run}.21s", failed: true);
+        }
+        Assert.True(watch.IsStuck); // not for ever, though
+        // The same to the letter is no wait.
+        watch.StartOver();
+        for (var run = 0; run <= CircleWatch.Limit; run++) watch.Note("run_shell_command", test, "failed in 3.21s", failed: true);
+        Assert.True(watch.IsStuck);
+        // Another line is another try.
+        watch.StartOver();
+        for (var line = 0; line <= CircleWatch.Limit; line++) watch.Note("edit", $$"""{"line":{{line}}}""", "Error: no match", failed: true);
+        Assert.False(watch.IsStuck);
+    }
+
+    [Fact]
+    public void TheSameLookOverAndOverIsACircleUnlessSomethingElseHappens()
+    {
+        var watch = new CircleWatch();
+        const string read = """{"file_path":"a.txt"}""";
+        for (var i = 0; i < CircleWatch.Limit; i++) watch.Note("read_file", read, "hello", failed: false);
+        Assert.Equal(CircleWatch.Limit, watch.SameResultTimes);
+        Assert.False(watch.IsStuck);
+        watch.Note("read_file", read, "hello", failed: false);
+        Assert.True(watch.IsStuck);
+        // The file changed: that is news, and the count starts again.
+        watch.Note("read_file", read, "hello, world", failed: false);
+        Assert.False(watch.IsStuck);
+        Assert.Equal(1, watch.SameResultTimes);
+        watch.StartOver();
+        Assert.Equal(0, watch.SameResultTimes);
+
+        // Waiting for a file: the same glob after each sleep.
+        for (var i = 0; i < 200; i++)
+        {
+            watch.Note("run_shell_command", """{"command":"Start-Sleep 60"}""", "(no output)", failed: false);
+            watch.Note("glob", """{"pattern":"dist/*"}""", "No files match.", failed: false);
+            Assert.Equal(1, watch.SameResultTimes);
+        }
+        Assert.False(watch.IsStuck);
+    }
+
+    [Fact]
+    public async Task AnAgentThatFailsEachTimeItIsStartedIsACircle()
+    {
+        // It can't run at all (its data may only go to a private server, and there is none), and each start and each report has
+        // another number.
+        var start = new ToolCall("a", AgentTool.ToolName, """{"description":"audit","prompt":"p","run_in_background":true,"sensitive":true}""");
+        var inFront = new ToolCall("f", AgentTool.ToolName, """{"description":"audit","prompt":"p","sensitive":true}""");
+        ToolCall AskAfter(int number) => new("s", AgentStatusTool.ToolName, $$"""{"id":"bg-{{number}}","wait_seconds":5}""");
+        IEnumerable<ToolCall>[] ways =
+        [
+            Enumerable.Repeat(start, 1_000), Enumerable.Repeat(inFront, 1_000),
+            // Waiting for its report, as the tool suggests.
+            Enumerable.Range(1, 500).SelectMany(n => new[] { start, AskAfter(n) }),
+        ];
+        foreach (var calls in ways)
+        {
+            var client = new ScriptedClient(calls.Select(c => Turn.Calling(c)));
+            var engine = new Engine(client, new ToolRegistry([new AgentTool(), .. ToolRegistry.BackgroundAgentTools()]), "system", NoCap(),
+                _root.Path, new PermissionPolicy(PermissionPreset.WorkspaceWrite, _root.Path), Gates.Allow)
+            {
+                BackgroundAgents = new BackgroundAgents(),
+            };
+            var result = await engine.RunAsync([], "go");
+            Assert.True(result.Stalled);
+            Assert.True(client.Requests.Count < 1_000, $"{client.Requests.Count} requests");
+        }
+    }
+
+    [Fact]
     public void AFailureWhoseNumbersKeepChangingHasMoreRope()
     {
         var watch = new CircleWatch();
