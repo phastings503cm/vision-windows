@@ -107,7 +107,8 @@ public partial class ChatView
             picture.Missing = true;
             return;
         }
-        if (picture.IsClip) ClipWindow.Show(Window.GetWindow(this), path, picture.Name);
+        // (A GIF the work made plays there too.)
+        if (picture.IsClip || picture.Plays) ClipWindow.Show(Window.GetWindow(this), path, picture.Name);
         else ImageViewerWindow.Show(Window.GetWindow(this), path, picture.Name);
     }
 

@@ -9,13 +9,15 @@ namespace Vision.App.Views;
 
 /// <summary>A clip in a popup of its own, playing round and round, with Save… and Done (Vision for macOS 0.26: ClipSheet). The popup opens
 /// as large as the clip, as far as the screen has room for it; the file stays where the chat keeps it and is played from there. Windows'
-/// own player plays it (WPF's MediaElement, on Media Foundation).</summary>
+/// own player plays it (WPF's MediaElement, on Media Foundation); a GIF plays as its own pictures (GifPlayer).</summary>
 public sealed class ClipWindow : Window
 {
     private readonly string _file;
     private readonly string _name;
     private readonly MediaElement _player;
     private readonly TextBlock _problem;
+    private readonly Border _stage = new() { CornerRadius = new CornerRadius(8), ClipToBounds = true };
+    private readonly bool _isGif;
 
     private ClipWindow(string file, string name)
     {
@@ -55,8 +57,10 @@ public sealed class ClipWindow : Window
         buttons.Children.Add(save);
         buttons.Children.Add(done);
 
+        _isGif = string.Equals(Path.GetExtension(file), ".gif", StringComparison.OrdinalIgnoreCase);
+        _stage.Child = _isGif ? null : _player;
         var stage = new Grid();
-        stage.Children.Add(new Border { CornerRadius = new CornerRadius(8), ClipToBounds = true, Child = _player });
+        stage.Children.Add(_stage);
         stage.Children.Add(_problem);
         var root = new DockPanel { Margin = new Thickness(14) };
         DockPanel.SetDock(buttons, Dock.Bottom);
@@ -71,7 +75,8 @@ public sealed class ClipWindow : Window
                 save.IsEnabled = false;
                 return;
             }
-            _player.Play();
+            if (_isGif) _ = PlayGifAsync();
+            else _player.Play();
         };
         Closed += (_, _) =>
         {
@@ -87,19 +92,35 @@ public sealed class ClipWindow : Window
         window.Show();
     }
 
+    /// <summary>A GIF: its pictures are read off the UI thread, then go round.</summary>
+    private async Task PlayGifAsync()
+    {
+        var file = _file;
+        var read = await Task.Run(() => GifPlayer.Read(file));
+        if (read is not { } gif)
+        {
+            ShowProblem(ClipFiles.Unreadable);
+            return;
+        }
+        _stage.Child = GifPlayer.Playing(gif.Frames, gif.Delays);
+        FitTo(gif.Frames[0].PixelWidth, gif.Frames[0].PixelHeight);
+    }
+
     private void ShowProblem(string text)
     {
         _problem.Text = text;
         _problem.Visibility = Visibility.Visible;
-        _player.Visibility = Visibility.Collapsed;
+        _stage.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>As large as the clip, as far as the screen has room for it.</summary>
-    private void FitToClip()
+    private void FitToClip() => FitTo(_player.NaturalVideoWidth, _player.NaturalVideoHeight);
+
+    private void FitTo(int width, int height)
     {
-        if (_player.NaturalVideoWidth <= 0 || _player.NaturalVideoHeight <= 0) return;
+        if (width <= 0 || height <= 0) return;
         var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var fit = ImageFit.For(new Size(_player.NaturalVideoWidth / dpi, _player.NaturalVideoHeight / dpi + 50),
+        var fit = ImageFit.For(new Size(width / dpi, height / dpi + 50),
                                new Size(SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height));
         Width = fit.Size.Width;
         Height = fit.Size.Height;
@@ -113,7 +134,7 @@ public sealed class ClipWindow : Window
         var dialog = new SaveFileDialog
         {
             FileName = (stem.Length == 0 ? "Video" : stem) + extension,
-            Filter = $"Video (*{extension})|*{extension}",
+            Filter = _isGif ? "GIF image (*.gif)|*.gif" : $"Video (*{extension})|*{extension}",
             DefaultExt = extension,
         };
         if (dialog.ShowDialog(this) != true) return;
