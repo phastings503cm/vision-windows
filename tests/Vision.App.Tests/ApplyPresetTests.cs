@@ -132,6 +132,26 @@ public sealed class ApplyPresetTests : IDisposable
         return Task.CompletedTask;
     });
 
+    /// <summary>One chat moved to full access on its own (the top bar's "Move this chat to …") stops asking too: the question it
+    /// was waiting on is answered yes. Another chat's question still waits.</summary>
+    [Fact]
+    public void MovingOneChatToFullAccessAnswersItsWaitingQuestion() => UiThread.Run(() =>
+    {
+        var host = MakeHost();
+        var moved = host.NewSession(null, select: false);
+        var other = host.NewSession(null, select: false);
+        moved.PendingGates.Add(new GateVM("g1", "run_shell_command", "rm -rf build"));
+        other.PendingGates.Add(new GateVM("g2", "run_shell_command", "rm -rf dist"));
+        host.SetSessionPreset(moved, PermissionPreset.FullAccess);
+        Assert.Empty(moved.PendingGates);
+        Assert.Single(other.PendingGates);
+        // Any other preset leaves a waiting question alone.
+        host.SetSessionPreset(other, PermissionPreset.Plan);
+        Assert.Single(other.PendingGates);
+        host.StopAll();
+        return Task.CompletedTask;
+    });
+
     /// <summary>A turn stalled on a question carries on when the chat is switched to full access: the question is answered yes,
     /// and the write it asked about happens.</summary>
     [Fact]

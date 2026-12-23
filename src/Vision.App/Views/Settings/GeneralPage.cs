@@ -16,7 +16,8 @@ public sealed class GeneralPage : UserControl
 
     /// <summary>Under the presets: what choosing one does (Vision for macOS 0.24's words, with the Windows-only modes).</summary>
     private const string EveryChatNote =
-        "Choosing one moves every chat to it, the ones already open included, and new chats start with it. Under Full access " +
+        "Choosing one moves every chat to it, the ones already open included; new chats start with it, and Code mode, Agent " +
+        "mode and Automations follow it again. Under Full access " +
         "nothing asks, ever — in the chat and in every subagent it starts — and a question already waiting is answered yes; " +
         "credentials marked Never in the vault stay off-limits. One chat can still be moved from the top bar's permission " +
         "menu, and a mode set apart below.";

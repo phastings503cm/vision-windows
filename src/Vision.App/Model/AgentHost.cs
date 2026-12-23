@@ -250,6 +250,8 @@ public sealed partial class AgentHost : ObservableObject
             : $"Permissions for this chat are now {preset.Label().ToLowerInvariant()} (was {was.Label().ToLowerInvariant()}).";
         vm.Note(text);
         Log.RecordItem(vm.Id, "notice", text);
+        // Full access never asks: a question the chat is already waiting on is answered yes (AgentHost.Permissions.cs).
+        if (preset == PermissionPreset.FullAccess) AnswerWaitingQuestionsYes(vm);
     }
 
     public void DeleteSession(string id)

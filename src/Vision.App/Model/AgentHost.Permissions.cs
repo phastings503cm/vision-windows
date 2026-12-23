@@ -8,7 +8,7 @@ namespace Vision.App.Model;
 // already open included, and new chats (in every mode) start with it. A chat once kept the preset it was created with, so
 // turning on full access left every chat already open asking. Under full access nothing asks — the engine answers every tool's
 // question yes (Engine/PermissionPolicy.Gate), subagents too, and the gate here reads the chat's preset live — and switching
-// to full access answers the questions already waiting. UI thread only.
+// to full access answers the questions already waiting (one chat moved there on its own too). UI thread only.
 
 public sealed partial class AgentHost
 {
@@ -32,20 +32,26 @@ public sealed partial class AgentHost
         foreach (var section in PresetSections.All)
             if (Config.RawPresetFor(section) != PresetSections.Inherit) Config.SetPresetFor(section, PresetSections.Inherit);
         var raw = preset.RawValue();
-        foreach (var vm in Sessions)
+        // A copy: a chat's preset changing may redraw (and re-sort) what lists the chats.
+        foreach (var vm in Sessions.ToList())
         {
             if (vm.Preset == preset) continue;
+            // Its engine is rebuilt with the new preset at its next turn (the preset is part of EngineKey); until then the gate
+            // reads the preset live.
             vm.Preset = preset;
             // Saved with the chat without touching its time: a relaunch keeps the preset and the sidebar keeps its order.
             Log.SetPreset(vm.Id, raw);
-            // Its engine is rebuilt with the new preset at the next turn; until then the gate reads the preset live.
-            _engineKeys.Remove(vm.Id);
         }
         if (preset != PermissionPreset.FullAccess) return;
-        foreach (var vm in Sessions.Where(s => s.PendingGates.Count > 0).ToList())
-        {
-            ResolveAllGates(vm.Id, true);
-            vm.PendingGates.Clear();
-        }
+        foreach (var vm in Sessions.Where(s => s.PendingGates.Count > 0).ToList()) AnswerWaitingQuestionsYes(vm);
+    }
+
+    /// <summary>A chat now on full access: the questions it is waiting on are answered yes and their cards come down, so a turn
+    /// stalled on one carries on (full access never asks, and that includes a question asked a moment before the switch).</summary>
+    private void AnswerWaitingQuestionsYes(SessionVM vm)
+    {
+        if (vm.PendingGates.Count == 0) return;
+        ResolveAllGates(vm.Id, true);
+        vm.PendingGates.Clear();
     }
 }
