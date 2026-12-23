@@ -27,6 +27,21 @@ public sealed class PeriscopeTool : IToolExecutor
     /// <summary>How long a job is polled between looks while the tool waits for it (two seconds).</summary>
     internal TimeSpan JobPoll { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>The longest a call may wait for its job (the <c>wait</c> argument), in seconds.</summary>
+    public const int MaxWait = 900;
+
+    /// <summary>The seconds a call asked to wait for its job, within 0–<see cref="MaxWait"/>.</summary>
+    internal static int WaitSeconds(JsonObject args) => Math.Min(MaxWait, Math.Max(0, KnowledgeJson.Int(args, "wait") ?? 0));
+
+    /// <summary>The engine's time limit for a periscope call: the usual one, with the time the call asked to wait for its job on
+    /// top, so a long wait (up to 15 minutes) isn't cut off at the usual five while the job is still running. Other tools keep
+    /// <paramref name="timeout"/>.</summary>
+    public static TimeSpan Watchdog(string toolName, string arguments, TimeSpan timeout)
+    {
+        if (toolName != ToolName || timeout == Timeout.InfiniteTimeSpan) return timeout;
+        return timeout + TimeSpan.FromSeconds(WaitSeconds(JsonArgs.Object(arguments)));
+    }
+
     public PeriscopeTool(Func<PeriscopeEngine.Info?>? discover = null, Transport? transport = null)
     {
         _discover = discover ?? (() => PeriscopeEngine.Discover());
@@ -142,7 +157,7 @@ public sealed class PeriscopeTool : IToolExecutor
         {
             var result = await CallAsync(engine.Port, method, path, body, cancellationToken).ConfigureAwait(false);
             // A job: wait for it when asked.
-            var wait = Math.Min(900, Math.Max(0, KnowledgeJson.Int(dict, "wait") ?? 0));
+            var wait = WaitSeconds(dict);
             if (wait > 0 && result.Json is JsonObject job && KnowledgeJson.StrOrNull(job, "id") is { } id && KnowledgeJson.Bool(job, "done") == false)
             {
                 var deadline = DateTime.UtcNow.AddSeconds(wait);

@@ -838,4 +838,30 @@ public sealed class WorkshopSkillsTests : IDisposable
         // An error from Periscope is said as one.
         Assert.StartsWith("Error (HTTP 404):", await Run(fake.Tool, """{"method":"GET","path":"/nowhere"}""", nobody));
     }
+
+    [Fact]
+    public async Task AWaitForAJobComesOnTopOfTheToolTimeLimit()
+    {
+        // The engine stops a call at its time limit (one second here): a call that asked to wait ten seconds for its job gets
+        // those ten on top, so a job that finishes after a second and a half is still answered, not "tool timed out".
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var tool = new PeriscopeTool(() => new PeriscopeEngine.Info(1, 0, null), (_, _, path, _, _) =>
+        {
+            var done = path == "/jobs/j1" && clock.Elapsed > TimeSpan.FromSeconds(1.5);
+            return Task.FromResult((200, Encoding.UTF8.GetBytes($$"""{"id":"j1","done":{{(done ? "true" : "false")}}}""")));
+        }) { JobPoll = TimeSpan.FromMilliseconds(50) };
+        var call = new ToolCall("c1", PeriscopeTool.ToolName, """{"method":"POST","path":"/packs/godot/compile","body":{"steps":40},"wait":10}""");
+        var client = new ScriptedClient(Turn.Calling(call), new Turn("done"));
+        var engine = new Engine(client, new ToolRegistry([tool]), "system",
+            new EngineConfig("test") { MaxIterations = 5, ToolTimeout = TimeSpan.FromSeconds(1) },
+            _temp.Path, new PermissionPolicy(PermissionPreset.FullAccess, _temp.Path), Gates.Allow);
+        var result = await engine.RunAsync([], "compile the pack");
+        Assert.Contains("\"done\": true", result.Messages[2].Content);
+
+        var five = TimeSpan.FromMinutes(5);
+        Assert.Equal(five, PeriscopeTool.Watchdog(PeriscopeTool.ToolName, """{"method":"GET","path":"/status"}""", five));
+        Assert.Equal(five + TimeSpan.FromSeconds(PeriscopeTool.MaxWait), PeriscopeTool.Watchdog(PeriscopeTool.ToolName, """{"wait":99999}""", five));
+        Assert.Equal(five, PeriscopeTool.Watchdog("read_file", """{"wait":600}""", five));
+        Assert.Equal(Timeout.InfiniteTimeSpan, PeriscopeTool.Watchdog(PeriscopeTool.ToolName, """{"wait":60}""", Timeout.InfiniteTimeSpan));
+    }
 }
