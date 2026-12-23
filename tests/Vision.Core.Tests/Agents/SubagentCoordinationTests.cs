@@ -215,6 +215,75 @@ public sealed class SubagentCoordinationTests : IDisposable
     }
 
     [Fact]
+    public async Task ATaskHasTheFilesThatGotFreeWhileItWaitedForAServer()
+    {
+        var claims = new WorkspaceClaims(TimeSpan.FromMilliseconds(20));
+        var gate = Gate();
+        var client = new TaskClient(new() { ["ONE"] = [new(Text: "done", Gate: gate)] });
+        var fleet = new AgentFleet();
+        fleet.Configure([FleetTestSupport.Server("main", client, primary: true, max: 1)]);
+        var busy = await fleet.AcquireAsync(null, default);
+        var other = new Claimant("other", "other", "chat");
+        claims.Begin(other, _root.Path);
+        claims.TakeNow([ClaimPath.Of(_root["a.txt"], _root.Path)], other);
+        var context = Context(new ScriptedClient(), claims, fleet);
+        var run = Run(new AgentTool(), """{"description":"one","prompt":"ONE","files":["a.txt"]}""", context);
+        Assert.True(await Eventually(() => fleet.Waiting == 1));
+        claims.End(other);
+        busy.Dispose();
+        Assert.True(await Eventually(() => client.Requests("ONE").Count == 1));
+        Assert.Equal(["a.txt"], claims.Working.Single(w => w.Claimant.Name == "one").Files);
+        var told = client.Requests("ONE")[0].SystemPrompt;
+        Assert.Contains("Kept for you until you finish: a.txt", told);
+        Assert.DoesNotContain("Another agent is still changing files", told);
+        gate.SetResult();
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task AFileRefusedAtFirstAndChangedLaterIsntLeftOver()
+    {
+        var claims = new WorkspaceClaims(TimeSpan.FromSeconds(4));
+        var client = new TaskClient(new() { ["ONE"] = [new([Write("a.txt", "x")]), new([Write("a.txt", "y")]), new(Text: "done")] });
+        var other = new Claimant("other", "other", "chat");
+        claims.Begin(other, _root.Path);
+        claims.TakeNow([ClaimPath.Of(_root["a.txt"], _root.Path)], other);
+        var run = Run(new AgentTool(), """{"description":"one","prompt":"ONE"}""", Context(client, claims));
+        // The second time it asks, it waits; then the other one is done.
+        Assert.True(await Eventually(() => claims.WaitingCount == 1));
+        claims.End(other);
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("y", Text("a.txt"));
+        Assert.EndsWith("Files changed: a.txt (new)", result.Output);
+        Assert.DoesNotContain("Not changed", result.Output);
+    }
+
+    /// <summary>The claim is the task's: the attempt on the next server goes on with the file the first one began.</summary>
+    [Fact]
+    public async Task ATaskKeepsItsFilesWhenItMovesToAnotherServer()
+    {
+        var claims = new WorkspaceClaims();
+        var gate = Gate();
+        var dying = new TaskClient(new()
+        {
+            ["ONE"] = [new([Write("a.txt", "x")]), new(Error: LlmException.Connection("gone")), new(Error: LlmException.Connection("gone")),
+                       new(Error: LlmException.Connection("gone"))],
+        });
+        var next = new TaskClient(new() { ["ONE"] = [new([Write("a.txt", "y")], Gate: gate), new(Text: "done after all")] });
+        var fleet = new AgentFleet();
+        fleet.Configure([FleetTestSupport.Server("main", next, primary: true), FleetTestSupport.Server("spark-2", dying)]);
+        var run = Run(new AgentTool(), """{"description":"one","prompt":"ONE"}""", Context(new ScriptedClient(), claims, fleet));
+        Assert.True(await Eventually(() => next.Requests("ONE").Count == 1));
+        Assert.Equal(["a.txt"], Assert.Single(claims.Working).Files); // between two attempts it is still its file
+        gate.SetResult();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Contains("done after all", result.Output);
+        Assert.DoesNotContain("Not changed", result.Output);
+        Assert.Equal("y", Text("a.txt"));
+        Assert.Empty(claims.Working);
+    }
+
+    [Fact]
     public async Task ATaskDoesntSitOutALongRestWhenAnotherServerMayTakeIt()
     {
         var resting = new FlakyClient(() => LlmException.Throttled(429, TimeSpan.FromSeconds(600), "slow down"));

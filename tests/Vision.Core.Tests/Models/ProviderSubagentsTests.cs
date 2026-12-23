@@ -337,6 +337,61 @@ public sealed class ProviderSubagentsTests
         Assert.Equal(0, gate.Load(key).Running);
     }
 
+    [Fact]
+    public async Task AStoppedChatRequestLetsTheSubagentsBehindItMoveUp()
+    {
+        var gate = new ModelRequestGate();
+        const string key = "polite-stop.test:80";
+        var blocker = await gate.AcquireAsync(key, 1);
+        var heard = new List<int?>();
+        List<int?> Heard()
+        {
+            lock (heard) return [.. heard];
+        }
+        async Task Until(Func<bool> condition)
+        {
+            for (var i = 0; i < 500 && !condition(); i++) await Task.Delay(10);
+            Assert.True(condition());
+        }
+        var sub = Task.Run(async () =>
+        {
+            ModelRequestGate.IsSubagent = true;
+            using var slot = await gate.AcquireAsync(key, 1, ahead =>
+            {
+                lock (heard) heard.Add(ahead);
+            });
+        });
+        await Until(() => Heard().SequenceEqual([0]));
+        using var stop = new CancellationTokenSource();
+        var chat = Task.Run(async () =>
+        {
+            using var slot = await gate.AcquireAsync(key, 1, cancellationToken: stop.Token);
+        });
+        await Until(() => Heard().SequenceEqual([0, 1]));
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => chat.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Until(() => Heard().SequenceEqual([0, 1, 0]));
+        blocker.Dispose();
+        await sub.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(new int?[] { 0, 1, 0, null }, Heard());
+    }
+
+    [Fact]
+    public async Task ASubagentTakesAFreeSlotLikeAnyOther()
+    {
+        var gate = new ModelRequestGate();
+        Assert.False(ModelRequestGate.IsSubagent); // a request is the chat's own unless it says otherwise
+        var slot = await Task.Run(async () =>
+        {
+            ModelRequestGate.IsSubagent = true;
+            return await gate.AcquireAsync("free.test:80", 1);
+        });
+        Assert.Equal(1, gate.Load("free.test:80").Running);
+        slot.Dispose();
+        Assert.Equal(0, gate.Load("free.test:80").Running);
+        Assert.False(ModelRequestGate.IsSubagent); // and it stays with the flow that set it
+    }
+
     // MARK: Background agents
 
     [Fact]
