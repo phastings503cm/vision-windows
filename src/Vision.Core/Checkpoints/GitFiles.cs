@@ -5,18 +5,31 @@ namespace Vision.Core;
 
 // MARK: - What a shell command changed, through git
 //
-// A shell command names no files, so its changes are found through git when the project is a repository: before it runs,
+// A shell command doesn't say what it changes, so that is found through git when the project is a repository: before it runs,
 // every file `git status` lists (changed, and new files git doesn't ignore) is kept as it is; after it, every file listed
 // before or after whose content moved is one it changed, and its content before the command is what was kept, else — for a
-// file that was clean — git's own copy, else nothing (the command created it). Ignored files (build output) are never
-// looked at. The same rules and git flags as Vision for macOS (GitChanges.swift).
+// file that was clean — git's own copy, else nothing (the command created it). The same rules and git flags as Vision for
+// macOS (GitChanges.swift). Git says nothing about ignored files, nor outside a repository: there only the files the command
+// line itself names are kept (ShellTargets).
 
-/// <summary>The files of a repository git listed before a shell command, as they were then.</summary>
+/// <summary>What is known of the files a tool may be about to change, as they were before it ran.</summary>
 public sealed class ShellSnapshot
 {
-    public required string RepoRoot { get; init; }
-    /// <summary>Full path → SHA-256 of the file before the command (null = it was missing), for files git listed as changed.</summary>
-    public required IReadOnlyDictionary<string, string?> Dirty { get; init; }
+    /// <summary>The repository git is asked about again afterwards; null = none, and only <see cref="Named"/> counts.</summary>
+    public string? RepoRoot { get; init; }
+    /// <summary>Full path → what was there before the command, for files git listed as changed.</summary>
+    public IReadOnlyDictionary<string, HeldFile> Dirty { get; init; } = new Dictionary<string, HeldFile>();
+    /// <summary>Full path → what was there, for the files the call itself names.</summary>
+    public IReadOnlyDictionary<string, HeldFile> Named { get; init; } = new Dictionary<string, HeldFile>();
+    /// <summary>The tool whose call this is.</summary>
+    public string By { get; init; } = "";
+}
+
+/// <summary>A file as it was: its content's hash (null = there was no file) and why the content wasn't kept (null = it was).</summary>
+public sealed record HeldFile(string? Hash, string? Skipped)
+{
+    /// <summary>It was there but couldn't be read (another program had it open): whether it changed since can't be told.</summary>
+    public bool IsUnknown => Hash is null && Skipped is not null;
 }
 
 /// <summary>The git commands checkpoints need, with a short timeout each. Every method answers null when git isn't installed,
@@ -89,6 +102,20 @@ public static class GitFiles
     /// <summary>What git's index has for <paramref name="relative"/> (a clean file's content, as checked out: smudge filters and
     /// line endings applied), or null when git can't say.</summary>
     public static byte[]? IndexContent(string root, string relative) => Run(root, ["--literal-pathspecs", "cat-file", "--filters", ":" + relative]);
+
+    /// <summary>Whether git ignores a folder as a whole (build output, node_modules).</summary>
+    public static bool IsIgnored(string root, string folder) => Run(root, ["check-ignore", "-q", "--", Path.GetRelativePath(root, folder)]) is not null;
+
+    /// <summary>The files in <paramref name="folder"/> git ignores one by one (.env, *.local), as full paths — not those of a folder
+    /// it ignores as a whole. Null when git can't say.</summary>
+    public static IReadOnlyList<string>? IgnoredFiles(string root, string folder)
+    {
+        if (Run(root, ["--literal-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--",
+                Path.GetRelativePath(root, folder)]) is not { } output)
+            return null;
+        return Encoding.UTF8.GetString(output).Split('\0').Where(p => p.Length > 0 && !p.EndsWith('/'))
+            .Select(p => Path.GetFullPath(Path.Combine(root, p.Replace('/', Path.DirectorySeparatorChar)))).ToList();
+    }
 
     /// <summary>Run git in <paramref name="folder"/> and return its standard output; null on any failure.</summary>
     internal static byte[]? Run(string folder, IReadOnlyList<string> arguments)

@@ -25,8 +25,8 @@ public sealed class CheckpointFile
     public string? Before { get; set; }
     /// <summary>SHA-256 of what the turn left; null = the turn deleted it.</summary>
     public string? After { get; set; }
-    /// <summary>What changed it: the tool ("edit", "write_file", "run_shell_command" — a shell command's change found through git — an
-    /// MCP tool, "rewind").</summary>
+    /// <summary>What changed it: the tool ("edit", "write_file", "run_shell_command" — a shell command's change, found through git or by
+    /// the files it names — an MCP tool, "rewind").</summary>
     public string By { get; set; } = "";
     /// <summary>Why it can't be rewound (its content wasn't kept: too large, unreadable); null = it can.</summary>
     public string? Skipped { get; set; }
@@ -35,7 +35,7 @@ public sealed class CheckpointFile
     public int Removed { get; set; }
     /// <summary>Not text: no line diff. Windows only.</summary>
     public bool Binary { get; set; }
-    /// <summary>Changed after its turn had ended (a background agent of that turn): what it left can't be told apart from a later
+    /// <summary>Changed after its turn had ended (a background agent or command of that turn): what it left can't be told apart from a later
     /// edit, so rewinding it asks first. Windows only.</summary>
     public bool? Late { get; set; }
 

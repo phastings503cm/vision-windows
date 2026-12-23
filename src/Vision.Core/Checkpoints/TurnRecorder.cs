@@ -3,11 +3,12 @@ namespace Vision.Core;
 // MARK: - Recording a turn's checkpoint
 //
 // The file tools call BeforeChange just before they write; a shell command (and a local MCP server's tool that isn't
-// read-only) takes a git snapshot before it runs and hands it back after. The first time a turn touches a file, the file
-// as it was is kept; later touches in the same turn change nothing (the checkpoint is "before the turn", not "before each
-// step"). Finish takes each file's state at the end of the turn and saves the record. Subagents write through their parent
-// turn's recorder, so their edits rewind with it; a background agent still writing after the turn ended adds to it, marked
-// as changed after the turn.
+// read-only) takes a git snapshot before it runs and hands it back after, with the files its command line names (git says
+// nothing about ignored files, nor outside a repository). Claude Code's own tools hold the files they name the same way
+// (ClaudeCodeCheckpoints). The first time a turn touches a file, the file as it was is kept; later touches in the same turn
+// change nothing (the checkpoint is "before the turn", not "before each step"). Finish takes each file's state at the end of
+// the turn and saves the record. Subagents write through their parent turn's recorder, so their edits rewind with it; a
+// background agent, or a command, still at work after the turn ended adds to it, marked as changed after the turn.
 
 /// <summary>Where a chat's engine finds the recorder of the turn running now (the engine is built once and reused).</summary>
 public sealed class CheckpointSlot
@@ -27,7 +28,13 @@ public sealed class TurnRecorder
     private readonly CheckpointStore _store;
     private readonly TurnCheckpoint _turn;
     private readonly Dictionary<string, CheckpointFile> _files;
+    /// <summary>Calls at work now, oldest first, with the files each one names as they were before it.</summary>
+    private readonly List<ShellSnapshot> _open = [];
+    /// <summary>What each file looked like when its state was last read: one that looks the same isn't read again.</summary>
+    private readonly Dictionary<string, (long Length, DateTime Written)> _read;
     private readonly Lock _lock = new();
+    /// <summary>One reading of the files' state at a time (taken before <see cref="_lock"/>, never after).</summary>
+    private readonly Lock _reading = new();
     private bool _finished;
     private string? _repoRoot;
     private bool _repoLooked;
@@ -39,6 +46,7 @@ public sealed class TurnRecorder
     {
         _store = store;
         _files = new Dictionary<string, CheckpointFile>(PathComparer);
+        _read = new Dictionary<string, (long, DateTime)>(PathComparer);
         var started = at ?? DateTimeOffset.Now;
         _turn = new TurnCheckpoint { Id = turnId, ChatId = chatId, Workspace = workspace, Title = title, StartedAt = started, UpdatedAt = started };
         store.Track(this, live: true);
@@ -56,77 +64,91 @@ public sealed class TurnRecorder
         }
     }
 
+    /// <summary>Nothing touched so far, and no call at work that names a file.</summary>
+    public bool IsEmpty
+    {
+        get
+        {
+            lock (_lock) return _files.Count == 0 && _open.Count == 0;
+        }
+    }
+
     /// <summary>A tool is about to change <paramref name="path"/>: keep it as it is now, unless this turn already did.</summary>
     public void BeforeChange(string path, string by)
     {
-        string full;
-        try
-        {
-            full = Path.GetFullPath(path);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return;
-        }
+        if (FullPath(path) is not { } full) return;
         lock (_lock)
         {
             if (_files.ContainsKey(full)) return;
         }
         if (Directory.Exists(full)) return;
-        var (hash, skipped) = Keep(full);
-        Add(new CheckpointFile { Path = full, Before = hash, After = hash, By = by, Skipped = skipped });
+        var was = EarliestHeld(full) ?? Keep(full);
+        Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped });
     }
 
-    /// <summary>Before a shell command: the repository's changed tracked files as they are now. Null when the folder isn't in a git
-    /// repository (or git isn't there, or too much is already changed to keep).</summary>
-    public ShellSnapshot? BeforeShell(string workspace)
+    /// <summary>A call is about to run that may change these files: keep them as they are now. They join the turn only once they
+    /// have changed (<see cref="AfterShell"/>, or the end of the turn if that comes first); until then the call is open.</summary>
+    public ShellSnapshot Hold(IEnumerable<string> paths, string by) => Open(new ShellSnapshot { Named = Held(paths), By = by });
+
+    /// <summary>Before a shell command: the repository's changed tracked files as they are now, and with <paramref name="command"/>
+    /// the files it names (<see cref="ShellTargets"/>). Null when that is nothing: a folder that isn't in a git repository (or git
+    /// isn't there, or too much is already changed to keep), and a command that names no files.</summary>
+    public ShellSnapshot? BeforeShell(string workspace, ShellCommandLine? command = null)
     {
         var root = RepoRoot(workspace);
-        if (root is null || GitFiles.ChangedTracked(root) is not { } changed || changed.Count > GitFiles.MaxDirtyFiles) return null;
-        var dirty = new Dictionary<string, string?>(PathComparer);
+        var named = Held(command is null ? [] : ShellTargets.Of(command, root));
+        var by = command?.By ?? "";
+        if (root is null || command is { Background: true } || GitFiles.ChangedTracked(root) is not { } changed || changed.Count > GitFiles.MaxDirtyFiles)
+            return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
+        var dirty = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var relative in changed)
         {
             if (Full(root, relative) is not { } full) continue;
-            dirty[full] = Keep(full).Hash;
+            dirty[full] = named.GetValueOrDefault(full) ?? Keep(full);
         }
-        return new ShellSnapshot { RepoRoot = root, Dirty = dirty };
+        return Open(new ShellSnapshot { RepoRoot = root, Dirty = dirty, Named = named, By = by });
     }
 
-    /// <summary>After a shell command: every tracked file whose status or content moved since <paramref name="before"/> is one it
-    /// changed (unless this turn already kept it). Returns the changes found, for the editor and the chat's file chips.</summary>
-    public IReadOnlyList<FileChange> AfterShell(ShellSnapshot? before, string by)
+    /// <summary>After a shell command: every tracked file whose status or content moved since <paramref name="before"/>, and every
+    /// file it named that did, is one it changed (unless this turn already kept it). Returns the changes found, for the editor and
+    /// the chat's file chips. <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the
+    /// files it names stay held.</summary>
+    public IReadOnlyList<FileChange> AfterShell(ShellSnapshot? before, string by, bool stillRunning = false)
     {
-        var found = new List<FileChange>();
-        if (before is null || GitFiles.Status(before.RepoRoot) is not { } changed) return found;
+        if (before is null) return [];
+        var found = NamedChanges(before, by);
+        if (!stillRunning) Release(before);
+        if (before.RepoRoot is not { } root || GitFiles.Status(root) is not { } changed) return found;
         var candidates = new HashSet<string>(before.Dirty.Keys, PathComparer);
         var relativeOf = new Dictionary<string, string>(PathComparer);
         var untracked = new HashSet<string>(PathComparer);
         foreach (var (status, relative) in changed)
         {
-            if (Full(before.RepoRoot, relative) is not { } full) continue;
+            if (Full(root, relative) is not { } full) continue;
             candidates.Add(full);
             relativeOf[full] = relative;
             if (status == "??") untracked.Add(full);
         }
+        candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         foreach (var full in candidates)
         {
             lock (_lock)
             {
                 if (_files.ContainsKey(full)) continue;
             }
-            var now = CurrentHash(full);
+            var now = Look(full).Hash;
             string? was;
             string? skipped = null;
             if (before.Dirty.TryGetValue(full, out var kept))
             {
-                was = kept;
-                if (was is not null && !_store.Has(was)) skipped = "it was too large to keep";
+                if (kept.IsUnknown) continue;
+                (was, skipped) = (kept.Hash, kept.Skipped);
             }
             else
             {
                 // Clean before the command: what git has is what it was — or, when git has nothing, the command created it.
-                var relative = relativeOf.GetValueOrDefault(full) ?? Path.GetRelativePath(before.RepoRoot, full).Replace('\\', '/');
-                var content = untracked.Contains(full) ? null : GitFiles.IndexContent(before.RepoRoot, relative);
+                var relative = relativeOf.GetValueOrDefault(full) ?? Path.GetRelativePath(root, full).Replace('\\', '/');
+                var content = untracked.Contains(full) ? null : GitFiles.IndexContent(root, relative);
                 if (content is null && !untracked.Contains(full))
                 {
                     // git couldn't say what it held: recorded, but never touched by a rewind.
@@ -152,17 +174,80 @@ public sealed class TurnRecorder
         return found;
     }
 
+    /// <summary>A command that went on in the background has ended: what it changed of the files it names joins the turn (marked, when
+    /// the turn is over already).</summary>
+    public IReadOnlyList<FileChange> AfterBackground(ShellSnapshot before)
+    {
+        var found = NamedChanges(before, before.By);
+        Release(before);
+        return found;
+    }
+
+    /// <summary>The call won't run after all (it was refused), or not before somebody has said so: what changes in its files meanwhile
+    /// isn't its doing.</summary>
+    public void Release(ShellSnapshot before)
+    {
+        lock (_lock) _open.Remove(before);
+    }
+
+    /// <summary>A call that was let go of runs now, its files still as they were kept.</summary>
+    public void Resume(ShellSnapshot before)
+    {
+        lock (_lock)
+            if (before.Named.Count > 0 && !_open.Contains(before)) _open.Add(before);
+    }
+
+    /// <summary>A change Vision heard of only once it was made. A file it created can still be removed again; of one it changed,
+    /// <paramref name="was"/> is the text the tool says it held: enough to show the change, not to put the file back byte for byte.</summary>
+    public void Reported(string path, string by, bool created, string? was = null)
+    {
+        if (FullPath(path) is not { } full) return;
+        lock (_lock)
+        {
+            if (_files.ContainsKey(full)) return;
+        }
+        if (!File.Exists(full)) return;
+        var file = EarliestHeld(full) is { } held ? new CheckpointFile { Path = full, Before = held.Hash, Skipped = held.Skipped }
+            : created ? new CheckpointFile { Path = full }
+            : new CheckpointFile { Path = full, Before = was is null ? null : Put(TextUtil.Utf8NoBom.GetBytes(was)), Skipped = HeardLate };
+        file.By = by;
+        file.After = file.Before;
+        Add(file);
+    }
+
+    /// <summary>Bring the record up to date while the turn runs: what the calls at work have changed so far joins it, and each file's
+    /// state is read. <see cref="Finish"/> does the same but leaves a file alone that hasn't moved since, so doing this first, off
+    /// the UI thread, spares that thread the reading.</summary>
+    public void TakeStock()
+    {
+        lock (_reading)
+        {
+            lock (_lock)
+            {
+                if (_finished) return;
+            }
+            TakeOpen();
+            List<CheckpointFile> files;
+            lock (_lock) files = _files.Values.ToList();
+            foreach (var file in files) TakeAfter(file);
+        }
+    }
+
     /// <summary>The turn is over: take each file's state now, count the lines, save the record. Null when the turn changed nothing
     /// (a file changed and put back counts as nothing).</summary>
     public TurnCheckpoint? Finish(DateTimeOffset? at = null)
     {
-        List<CheckpointFile> files;
-        lock (_lock)
+        lock (_reading)
         {
-            _finished = true;
-            files = _files.Values.ToList();
+            TakeOpen();
+            List<CheckpointFile> files;
+            lock (_lock)
+            {
+                _finished = true;
+                files = _files.Values.ToList();
+            }
+            foreach (var file in files) TakeAfter(file);
         }
-        foreach (var file in files) TakeAfter(file);
         TurnCheckpoint snapshot;
         lock (_lock)
         {
@@ -190,7 +275,64 @@ public sealed class TurnRecorder
         }
     }
 
+    /// <summary>The contents held for calls at work now (a prune leaves them alone).</summary>
+    internal IReadOnlyList<string> HeldHashes
+    {
+        get
+        {
+            lock (_lock) return _open.SelectMany(s => s.Named.Values).Select(h => h.Hash).OfType<string>().ToList();
+        }
+    }
+
     // MARK: Helpers
+
+    private Dictionary<string, HeldFile> Held(IEnumerable<string> paths)
+    {
+        var held = new Dictionary<string, HeldFile>(PathComparer);
+        foreach (var path in paths)
+            if (FullPath(path) is { } full && !Directory.Exists(full)) held[full] = Keep(full);
+        return held;
+    }
+
+    private ShellSnapshot Open(ShellSnapshot snapshot)
+    {
+        Resume(snapshot);
+        return snapshot;
+    }
+
+    /// <summary>What a file held before the first call at work now that names it — a command in the background may have changed it
+    /// already, without the turn having noticed.</summary>
+    private HeldFile? EarliestHeld(string full)
+    {
+        lock (_lock)
+        {
+            foreach (var snapshot in _open)
+                if (snapshot.Named.TryGetValue(full, out var held)) return held;
+            return null;
+        }
+    }
+
+    private List<FileChange> NamedChanges(ShellSnapshot before, string by)
+    {
+        var found = new List<FileChange>();
+        foreach (var (full, held) in before.Named)
+        {
+            var now = Look(full);
+            if (now.Hash == held.Hash || held.IsUnknown) continue;
+            var was = EarliestHeld(full) ?? held;
+            Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped });
+            found.Add(new FileChange(full, held.Hash is null ? FileChangeKind.Created : now.Hash is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
+        }
+        return found;
+    }
+
+    /// <summary>The turn ends (or is looked at) while calls are at work: what they have changed so far is the turn's.</summary>
+    private void TakeOpen()
+    {
+        List<ShellSnapshot> open;
+        lock (_lock) open = [.. _open];
+        foreach (var snapshot in open) NamedChanges(snapshot, snapshot.By);
+    }
 
     private void Add(CheckpointFile file)
     {
@@ -230,33 +372,68 @@ public sealed class TurnRecorder
     private void TakeAfter(CheckpointFile file)
     {
         if (file.IsLate) return;
-        var bytes = ReadOrNull(file.Path);
-        if (bytes is null) file.After = null;
-        else if (bytes.LongLength > CheckpointStore.MaxFileBytes)
+        var stamp = Stamp(file.Path);
+        lock (_lock)
         {
-            file.After = CheckpointStore.Hash(bytes);
-            file.Skipped ??= TooLarge(bytes.LongLength);
+            if (_read.TryGetValue(file.Path, out var known) && known == stamp) return;
         }
-        else file.After = Put(bytes);
-        if (file.Skipped is not null) return;
-        var before = file.Before is { } b ? _store.Get(b) : [];
-        var beforeText = before is null ? null : FileText.Decode(before)?.Text;
-        var afterText = bytes is null ? "" : FileText.Decode(bytes)?.Text;
-        if (beforeText is null || afterText is null)
+        var now = Look(file.Path);
+        var after = now.Bytes is { } kept ? Put(kept) : now.Hash;
+        // (One that can't be read just now can still be put back.)
+        var skipped = file.Skipped ?? (now.Bytes is null && now.Hash is not null ? now.Skipped : null);
+        var (binary, added, removed) = (false, 0, 0);
+        if (skipped is null)
         {
-            file.Binary = true;
-            return;
+            var before = file.Before is { } b ? _store.Get(b) : [];
+            var beforeText = before is null ? null : FileText.Decode(before)?.Text;
+            var afterText = now.Bytes is null ? "" : FileText.Decode(now.Bytes)?.Text;
+            if (beforeText is null || afterText is null) binary = true;
+            else (added, removed) = LineDiff.Count(beforeText, afterText);
         }
-        (file.Added, file.Removed) = LineDiff.Count(beforeText, afterText);
+        lock (_lock)
+        {
+            (file.After, file.Skipped, file.Binary, file.Added, file.Removed) = (after, skipped, binary, added, removed);
+            if (now.Skipped is null || now.Hash is not null) _read[file.Path] = stamp; // (unreadable just now: tried again next time)
+        }
     }
 
-    /// <summary>What is at <paramref name="full"/> now: its hash once kept (null when there is no file), or why it can't be kept.</summary>
-    private (string? Hash, string? Skipped) Keep(string full)
+    private static (long Length, DateTime Written) Stamp(string full)
     {
-        var bytes = ReadOrNull(full);
-        if (bytes is null) return (null, File.Exists(full) ? "it couldn't be read" : null);
-        if (bytes.LongLength > CheckpointStore.MaxFileBytes) return (CheckpointStore.Hash(bytes), TooLarge(bytes.LongLength));
-        return (Put(bytes), null);
+        try
+        {
+            var info = new FileInfo(full);
+            return info.Exists ? (info.Length, info.LastWriteTimeUtc) : (-1, default);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (-1, default);
+        }
+    }
+
+    /// <summary>What is at <paramref name="full"/> now, its content put in the store.</summary>
+    private HeldFile Keep(string full)
+    {
+        var now = Look(full);
+        return new HeldFile(now.Bytes is { } bytes ? Put(bytes) : now.Hash, now.Skipped);
+    }
+
+    /// <summary>What is at <paramref name="full"/> now: its content and hash (null when there is no file), or why it can't be kept. A
+    /// file too large to keep isn't read: its size and date stand in for its hash, which is enough to tell that it changed.</summary>
+    private static (byte[]? Bytes, string? Hash, string? Skipped) Look(string full)
+    {
+        try
+        {
+            var info = new FileInfo(full);
+            if (!info.Exists) return default;
+            if (info.Length > CheckpointStore.MaxFileBytes)
+                return (null, CheckpointStore.Hash(TextUtil.Utf8NoBom.GetBytes($"{info.Length} {info.LastWriteTimeUtc.Ticks}")), TooLarge(info.Length));
+            var bytes = File.ReadAllBytes(full);
+            return (bytes, CheckpointStore.Hash(bytes), null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, null, "it couldn't be read");
+        }
     }
 
     private static string TooLarge(long bytes) => $"too large to keep ({AttachmentFormat.Bytes(bytes)})";
@@ -264,7 +441,8 @@ public sealed class TurnRecorder
     /// <summary>A shell command changed a file git couldn't give the earlier content of (the Mac's words).</summary>
     public const string GitCouldntSay = "git couldn't say what it held before";
 
-    private static string? CurrentHash(string full) => ReadOrNull(full) is { } bytes ? CheckpointStore.Hash(bytes) : null;
+    /// <summary>A tool of Claude Code's changed it before Vision could keep it.</summary>
+    public const string HeardLate = "Vision heard of the change only once it was made";
 
     private string Put(byte[] bytes)
     {
@@ -306,11 +484,13 @@ public sealed class TurnRecorder
         return root;
     }
 
-    private static string? Full(string root, string relative)
+    private static string? Full(string root, string relative) => FullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+
+    private static string? FullPath(string path)
     {
         try
         {
-            return Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+            return Path.GetFullPath(path);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {

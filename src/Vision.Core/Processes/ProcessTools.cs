@@ -89,6 +89,9 @@ public sealed class ProcessStartTool(ProcessManager? manager = null) : IToolExec
         var cols = Math.Clamp(JsonArgs.Int(args, "cols", 160), 20, 400);
         var rows = Math.Clamp(JsonArgs.Int(args, "rows", 50), 8, 200);
 
+        // The program goes on after this call, so nobody can say when it is done: the files its command line names are kept, and
+        // looked at when the turn ends and when the program does.
+        var held = context.Checkpoint?.BeforeShell(context.Workspace, new ShellCommandLine(command, cwd, context.Shell.Kind, ToolName, Background: true));
         BackgroundProcess process;
         try
         {
@@ -97,12 +100,16 @@ public sealed class ProcessStartTool(ProcessManager? manager = null) : IToolExec
         }
         catch (ProcessLimitException limit)
         {
+            if (held is not null) context.Checkpoint!.Release(held);
             return limit.Message;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (held is not null) context.Checkpoint!.Release(held);
             return $"Error: could not start the process ({ex.Message}).";
         }
+        if (held is not null)
+            _ = process.Exit.ContinueWith(_ => context.Checkpoint!.AfterBackground(held), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
 
         // A short settle so the reply carries the first output (a banner, an immediate error); a
         // process that exits sooner returns sooner.

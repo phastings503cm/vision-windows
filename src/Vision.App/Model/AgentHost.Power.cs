@@ -50,6 +50,21 @@ public sealed partial class AgentHost
             TurnCheckpoint.TitleOf(prompt));
     }
 
+    /// <summary>The turn is about to end: its files' last state is read here, off the UI thread, so <see cref="FinishCheckpoint"/>
+    /// only has to look at what moved since.</summary>
+    private async Task TakeCheckpointStockAsync(SessionVM vm)
+    {
+        if (!_checkpointSlots.TryGetValue(vm.Id, out var slot) || slot.Current is not { IsEmpty: false } recorder) return;
+        try
+        {
+            await Task.Run(recorder.TakeStock);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // FinishCheckpoint tries again.
+        }
+    }
+
     /// <summary>The turn is over: its checkpoint is saved and, when it changed files, "Files changed (N)" goes under it.</summary>
     private void FinishCheckpoint(SessionVM vm)
     {
@@ -182,7 +197,7 @@ public sealed partial class AgentHost
     }
 
     public const string NothingToRewind =
-        "No turn in this chat has changed files yet — nothing to rewind. (Changes made by shell commands are tracked in git repositories only.)";
+        "No turn in this chat has changed files yet — nothing to rewind. (Outside a git repository, a shell command's changes are kept only for the files its command line names.)";
 
     // MARK: MCP servers
 

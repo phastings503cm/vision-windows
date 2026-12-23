@@ -194,6 +194,7 @@ public sealed partial class CheckpointStore
                 }
             }
             var inMemory = _live.Select(r => r.Snapshot).ToList();
+            var held = _live.SelectMany(r => r.HeldHashes).ToHashSet(StringComparer.Ordinal);
             HashSet<string> Referenced(IEnumerable<TurnCheckpoint> turns) =>
                 turns.Concat(inMemory).SelectMany(t => t.Files).SelectMany(f => new[] { f.Before, f.After }).OfType<string>().ToHashSet(StringComparer.Ordinal);
             // Newest first; the oldest go while over budget (the newest always stays).
@@ -212,7 +213,7 @@ public sealed partial class CheckpointStore
             var objects = 0;
             foreach (var (hash, _) in sizes)
             {
-                if (live.Contains(hash) || recent.Contains(hash) || hash.Length < 3) continue;
+                if (live.Contains(hash) || held.Contains(hash) || recent.Contains(hash) || hash.Length < 3) continue;
                 if (TryDelete(ObjectPath(hash))) objects++;
             }
             return new PruneResult(removed, objects, total);

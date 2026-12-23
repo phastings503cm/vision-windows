@@ -43,8 +43,9 @@ public sealed class RunShellCommandTool : IToolExecutor
         // A timeout the model chose says how long it expects this to take, quiet stretches included.
         var idle = ShellRunner.IdleLimit(timeout, explicitTimeout: args["timeout"] is not null);
 
-        // What the command changes is found through git afterwards (its tracked files), so the turn can be rewound.
-        var snapshot = context.Checkpoint?.BeforeShell(context.Workspace);
+        // What the command changes is found through git afterwards, and by the files it names where git doesn't look, so the turn
+        // can be rewound.
+        var snapshot = context.Checkpoint?.BeforeShell(context.Workspace, new ShellCommandLine(command, context.Workspace, context.Shell.Kind, ToolName));
         IReadOnlyList<FileChange> changed = [];
         ShellResult result;
         try

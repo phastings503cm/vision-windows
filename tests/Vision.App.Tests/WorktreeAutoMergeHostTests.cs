@@ -47,6 +47,22 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
     });
 
     [Fact]
+    public void ATurnThatChangedFilesIsOverWhenItsAutoMergeLooks() => Run(async host =>
+    {
+        if (Repo() is not { } repo) return;
+        var vm = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
+        host.SetWorktreeAutoMerge(vm, true);
+        // Reading what the turn left of its files takes a moment, and the merge gives up when the chat is still at work by then.
+        Server.Reset((seen, _) => seen.Fresh
+            ? new FakeReply.ToolCall("write_file", """{"file_path":"notes.txt","content":"draft\n"}""")
+            : new FakeReply.Text("Done."));
+        host.Send("write a draft", vm.Id);
+        await WaitUntil("the merge's word", () => Said(vm, "🔀 Auto-merge waited: 1 file has uncommitted changes in the worktree."));
+        Assert.Equal("Files changed (1)", Assert.Single(vm.Entries.OfType<CheckpointEntryVM>()).Title);
+    });
+
+    [Fact]
     public void AFailedTurnDoesNotMerge() => Run(async host =>
     {
         if (Repo() is not { } repo) return;
