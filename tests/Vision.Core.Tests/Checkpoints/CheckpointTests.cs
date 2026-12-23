@@ -197,6 +197,23 @@ public sealed class CheckpointTests : IDisposable
     }
 
     [Fact]
+    public async Task AFileChangedJustAsTheTurnEndsIsInItsRecordAllTheSame()
+    {
+        var store = Store;
+        var files = Enumerable.Range(0, 12).Select(i => _tools.Root.Write($"late/{i}.txt", "before")).ToList();
+        var first = _tools.Root.Write("first.txt", "1");
+        for (var i = 0; i < 100; i++)
+        {
+            var recorder = new TurnRecorder(store, "chat-1", $"turn-{i}", _tools.Root.Path, "Two at work");
+            recorder.BeforeChange(first, "edit");
+            var agent = Task.Run(() => files.ForEach(file => recorder.BeforeChange(file, "edit")));
+            recorder.Finish();
+            await agent;
+            Assert.Equal(13, store.Load("chat-1", $"turn-{i}")!.Files.Count);
+        }
+    }
+
+    [Fact]
     public void PruningDropsOldRecordsThenTheOldestPastTheCapButNeverRecentContents()
     {
         var store = Store;

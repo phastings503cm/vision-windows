@@ -82,12 +82,11 @@ public sealed partial class CheckpointStore
 
     public bool Has(string hash) => hash.Length > 2 && File.Exists(ObjectPath(hash));
 
-    internal void Track(TurnRecorder recorder, bool live)
+    internal void Track(TurnRecorder recorder)
     {
         lock (_lock)
         {
-            if (!live) _live.Remove(recorder);
-            else if (_live.Add(recorder)) _deleted.Remove(recorder.ChatId); // (a chat with a turn is there, or there again)
+            if (_live.Add(recorder)) _deleted.Remove(recorder.ChatId); // (a chat with a turn is there, or there again)
         }
     }
 
@@ -113,6 +112,19 @@ public sealed partial class CheckpointStore
             var temp = path + ".tmp";
             File.WriteAllText(temp, json);
             File.Move(temp, path, overwrite: true);
+        }
+    }
+
+    /// <summary>A turn is over. Its <paramref name="record"/> is made and saved in one step: a file that joins the turn meanwhile is in it,
+    /// or finds it on disk (<see cref="AddLate"/>). False when there was nothing to save.</summary>
+    internal bool End(TurnRecorder recorder, Func<TurnCheckpoint> record)
+    {
+        lock (_lock)
+        {
+            _live.Remove(recorder);
+            if (record() is not { Files.Count: > 0 } turn) return false;
+            Save(turn);
+            return true;
         }
     }
 

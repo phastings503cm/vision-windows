@@ -59,7 +59,7 @@ public sealed class TurnRecorder
         var started = at ?? DateTimeOffset.Now;
         _turn = new TurnCheckpoint { Id = turnId, ChatId = chatId, Workspace = workspace, Title = title, StartedAt = started, UpdatedAt = started };
         _asOpened = new Lazy<Func<string, string>?>(() => ClaudeCodePaths.AsOpened(workspace));
-        store.Track(this, live: true);
+        store.Track(this);
     }
 
     public string TurnId => _turn.Id;
@@ -290,15 +290,16 @@ public sealed class TurnRecorder
             }
             foreach (var file in files) TakeAfter(file, keep: true);
         }
-        TurnCheckpoint snapshot;
-        lock (_lock)
+        TurnCheckpoint snapshot = null!;
+        TrySave(() => _store.End(this, () =>
         {
-            _turn.UpdatedAt = at ?? DateTimeOffset.Now;
-            _turn.Files = _files.Values.OrderBy(f => f.Path, PathComparer).Select(f => f.Clone()).ToList();
-            snapshot = _turn.Clone();
-        }
-        _store.Track(this, live: false);
-        if (snapshot.Files.Count > 0) TrySave(() => _store.Save(snapshot));
+            lock (_lock)
+            {
+                _turn.UpdatedAt = at ?? DateTimeOffset.Now;
+                _turn.Files = _files.Values.OrderBy(f => f.Path, PathComparer).Select(f => f.Clone()).ToList();
+                return snapshot = _turn.Clone();
+            }
+        }));
         return snapshot.Changed.Count == 0 ? null : snapshot;
     }
 
@@ -384,21 +385,24 @@ public sealed class TurnRecorder
         lock (_lock)
         {
             if (!_files.TryAdd(file.Path, file)) return;
-            late = _finished;
+            // A background agent of a turn that is already over: it joins the turn, what it leaves unknown.
+            if (late = _finished) file.Late = true;
         }
         if (!late) return;
-        // A background agent of a turn that is already over: it joins the turn, what it leaves unknown. The saved record may say more
-        // by now than this copy of it (that the turn was rewound), and is gone when its chat was deleted.
-        file.Late = true;
-        TrySave(() => _store.AddLate(Snapshot, file, DateTimeOffset.Now));
+        // The saved record may say more by now than this copy of it (that the turn was rewound), and is gone when its chat was deleted.
+        TrySave(() =>
+        {
+            _store.AddLate(Snapshot, file, DateTimeOffset.Now);
+            return true;
+        });
     }
 
-    private void TrySave(Action save)
+    /// <param name="save">Says whether it wrote anything.</param>
+    private void TrySave(Func<bool> save)
     {
         try
         {
-            save();
-            _store.NoteWriteLanded();
+            if (save()) _store.NoteWriteLanded();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
