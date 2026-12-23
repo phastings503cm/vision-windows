@@ -55,13 +55,12 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         WorktreeGit.Commit(vm.Worktree!.WorktreePath, "feature.txt", "f\n", "feature");
         host.SetWorktreeAutoMerge(vm, true);
         // Reading what the turn left of its files takes a moment, and the merge gives up when the chat is still at work by then.
+        // (A file git has: a new one doesn't hold the merge back.)
         Server.Reset((seen, _) => seen.Fresh
-            ? new FakeReply.ToolCall("write_file", """{"file_path":"notes.txt","content":"draft\n"}""")
+            ? new FakeReply.ToolCall("write_file", """{"file_path":"README.md","content":"draft\n"}""")
             : new FakeReply.Text("Done."));
         host.Send("write a draft", vm.Id);
-        // (The new file isn't tracked, so it doesn't hold the merge up.)
-        await WaitUntil("the merge's word", () => Said(vm, "🔀 Auto-merge: fast-forwarded “main” to “dsh/feature” (1 commit). Nothing was pushed."));
-        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
+        await WaitUntil("the merge's word", () => Said(vm, "🔀 Auto-merge waited: 1 file has uncommitted changes in the worktree."));
         Assert.Equal("Files changed (1)", Assert.Single(vm.Entries.OfType<CheckpointEntryVM>()).Title);
     });
 
@@ -356,7 +355,8 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         await WaitUntil("the late message's failure", () => !vm.Running && Texts(vm, MessageRole.Error).Count > 0);
         await Task.Delay(300);
         Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
-        // (The model never took the message, so its bubble says so.)
+        Assert.Contains(Server.Seen, s => s.LastUser.Contains("and the second", StringComparison.Ordinal));
+        // (A prompt whose turn failed before the model read it stays in the chat as a notice.)
         Assert.Equal(["do the first"], Texts(vm, MessageRole.User));
         var messages = vm.Entries.OfType<MessageEntryVM>().Select(m => m.Text).ToList();
         var merged = messages.FindIndex(t => t.StartsWith("🔀 Auto-merge: fast-forwarded “main”", StringComparison.Ordinal));
