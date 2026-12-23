@@ -172,13 +172,8 @@ public sealed partial class AgentHost : ObservableObject
         "Keep going until the job is done. Don't stop to ask whether you should continue, or for permission to take\n" +
         "the obvious next step. Stop only when the work is finished, when you need something only the user can give,\n" +
         "or when a decision is genuinely theirs.\n\n" +
-        "Parallel and background work: for a well-scoped side task, launch a subagent with `agent` — pick an\n" +
-        "`agent_type` (explore: read-only research; plan; review; worker: makes changes). To fan several independent\n" +
-        "tasks out at once use `delegate`; with several model servers configured they run on different machines.\n" +
-        "With run_in_background: true a subagent works while you continue (several can run at once); you're told\n" +
-        "when each finishes, and agent_status / agent_stop manage them. Long-running programs (dev servers, game\n" +
-        "engines, REPLs) go in `process_start`. Follow-up work for later goes on this chat's task list with\n" +
-        "`queue_task`; the chat works through the list, task by task, unattended.\n\n" +
+        // What it says of subagents goes when no model allows them (AgentHost.Subagents.cs).
+        ParallelWork + "\n\n" +
         "Rules that matter:\n" +
         "- Never claim a command succeeded unless you ran it and saw the output.\n" +
         "- Prefer `edit` over `write_file` for changes to an existing file; rewriting a whole file loses work.\n" +
@@ -523,6 +518,8 @@ public sealed partial class AgentHost : ObservableObject
         if (sensitive) prompt += "\n\n" + SensitivePrompt;
         // Agent mode: the habits that make this a personal agent rather than a one-off session.
         if (vm.IsAgent) prompt += "\n\n" + Vision.Core.AgentModePrompt.Section;
+        // No model allows subagents here: the chat isn't offered their tools and isn't told about them (AgentHost.Subagents.cs).
+        (prompt, var takesSubagents) = SubagentPrompt(prompt, pool, sessionId);
         _systemPrompts[sessionId] = prompt;
 
         // Background processes: the model's own long-running programs (game engines, dev servers,
@@ -540,7 +537,7 @@ public sealed partial class AgentHost : ObservableObject
         extra.Add(new VaultSearchTool(Vault));
         // Long attachments are read in parts; any attachment again after a restart.
         extra.Add(new ReadAttachmentTool(AttachmentStoreFor(sessionId)));
-        extra.AddRange(ToolRegistry.BackgroundAgentTools());
+        if (takesSubagents) extra.AddRange(ToolRegistry.BackgroundAgentTools());
         if (Config.MemoryEnabled)
         {
             // Plan only mode changes nothing — including what is remembered — so there the agent can only look things up.
@@ -589,6 +586,7 @@ public sealed partial class AgentHost : ObservableObject
         // The person's MCP servers' tools (built-ins and the tools above keep their names).
         extra.AddRange(Mcp.ToolsFor(vm.WorkspacePath, builtins.Names.Concat(extra.Select(t => t.Name)).ToList()));
         var registry = builtins.Adding(extra);
+        if (!takesSubagents) registry = registry.Removing(SubagentTools);
 
         if (!_grants.TryGetValue(sessionId, out var grants)) _grants[sessionId] = grants = new ComputerGrants();
         var engine = new Engine(client, registry, prompt,
@@ -638,6 +636,9 @@ public sealed partial class AgentHost : ObservableObject
             Checkpoints = CheckpointSlotFor(sessionId),
             Sensitive = sensitive,
             PrivateSubagentsOnly = PrivateSubagentsOnly(vm),
+            // Which files agents are changing, in every chat; what this chat's agent has looked at.
+            Claims = Claims,
+            Seen = SeenFor(sessionId),
         };
         _engines[sessionId] = engine;
         return engine;

@@ -43,6 +43,7 @@ public sealed partial class AgentHost
         };
         Config.Providers.CollectionChanged += (_, _) => RefreshFleet();
         Config.GuardianSubagentsChanged += RefreshFleet;
+        InitSubagents(); // "Allow subagents", how many at once, their model (AgentHost.Subagents.cs)
         RefreshFleet();
     }
 
@@ -70,10 +71,12 @@ public sealed partial class AgentHost
                 // Private as a Sensitive chat counts it: own hardware, Guardian, Bedrock in your account — never Claude Code.
                 IsPrivate = SensitivityPolicy.Admission(route, shieldOn: false) is RouteAdmission.Private,
                 InteractiveOnly = route.IsInteractiveOnly,
-                MaxParallel = Math.Clamp(route.SubagentParallel ?? 2, 1, 16),
+                MaxParallel = route.SubagentLimit(leading: false),
                 Handle = handleOf.GetValueOrDefault(routeId),
                 Machine = SubagentPool.Machine(facts),
                 Kind = facts.Kind.Word(),
+                // While its service asks to slow down, it gets no new subagent, then fewer at a time.
+                CooldownKey = CooldownKeyFor(route),
                 Resolve = ct => ResolveWorkerTargetAsync(routeId, label, ct),
             });
         }
@@ -91,7 +94,7 @@ public sealed partial class AgentHost
     {
         get
         {
-            var list = Config.Providers.Where(p => p.IsEnabled && p.SubagentWorker).ToList();
+            var list = Config.Providers.Where(p => p.IsEnabled && p.AllowsSubagents(leading: false)).ToList();
             if (GuardianAccount?.Invoke() is null) return list;
             foreach (var id in GuardianModelIds?.Invoke() ?? [])
             {
@@ -108,7 +111,7 @@ public sealed partial class AgentHost
     /// sign-in) — as the facts the pool decides on. Handles are worked out over all of them.</summary>
     private List<SubagentRouteFacts> PoolRoutes()
     {
-        var list = Config.Providers.Select(p => FactsFor(p, enlisted: p.IsEnabled && p.SubagentWorker)).ToList();
+        var list = Config.Providers.Select(p => FactsFor(p, enlisted: p.IsEnabled && p.AllowsSubagents(leading: false))).ToList();
         var seen = new HashSet<string>(Config.Providers.Select(p => p.RouteId), StringComparer.Ordinal);
         var signedIn = GuardianAccount?.Invoke() is not null;
         IReadOnlyList<string> ids = signedIn
@@ -151,6 +154,12 @@ public sealed partial class AgentHost
         }
         if (_probedContext.TryGetValue(route.RouteId, out var learned)) probed ??= learned;
         var model = string.IsNullOrEmpty(served) ? route.Model : served;
+        // Subagents with a model of their own: that one is what they are told runs there, with its own window.
+        if (!claudeCode && route.OtherSubagentModel() is { } other)
+        {
+            lock (_workerProbe) probed = _workerProbe.TryGetValue(route.RouteId + "|" + other, out var known) ? known.Info.ContextWindow : null;
+            return SubagentRouteFacts.From(route, enlisted, other, probed ?? FallbackContextWindow.Limit(other), VisionOn(route.SubagentProfile(other)));
+        }
         int? window = route.ContextWindow is > 0 and var set ? set
             : claudeCode ? probed ?? ClaudeCodeRoutes.LearnedWindow(route.Model) ?? ClaudeCodeRoutes.DefaultContextWindow
             : probed ?? FallbackContextWindow.Limit(model);
@@ -161,7 +170,9 @@ public sealed partial class AgentHost
     public SubagentPool SubagentPoolFor(SessionVM vm, ProviderProfile chatRoute, bool unattended) =>
         // A chat another app started hands side tasks only to its own model: the other servers are where its material mustn't go.
         SubagentPool.Build(vm.PinnedRoute is null ? PoolRoutes() : [], FactsFor(chatRoute, enlisted: false), guardianSignedIn: GuardianAccount?.Invoke() is not null,
-            sensitive: vm.Sensitive, shieldOn: ShieldOn, unattended: unattended, overflow: Config.SubagentsUsePrimary);
+            sensitive: vm.Sensitive, shieldOn: ShieldOn, unattended: unattended, overflow: Config.SubagentsUsePrimary,
+            // A chat's own model runs its subagents unless the user said no for it ("Allow subagents").
+            homeTakes: chatRoute.AllowsSubagents(leading: true));
 
     /// <summary>This chat's subagent pool now (none while its model can't be resolved).</summary>
     public SubagentPool? SubagentPoolFor(SessionVM vm) => ChatRoute(vm) is { } route ? SubagentPoolFor(vm, route, IsUnattended(vm.Id)) : null;
@@ -182,6 +193,10 @@ public sealed partial class AgentHost
                 ? LlmException.Rejected(401, GuardianRoutes.SignInNeeded, "signed out of Guardian", permanent: true)
                 : LlmException.Connection($"{label} is switched off or no longer set up");
         if (ClaudeCodeRoutes.IsClaudeCode(profile)) return await ResolveClaudeCodeWorkerAsync(profile).ConfigureAwait(false);
+        // Subagents with a model of their own here: looked up on their own (a server of yours that serves one model keeps it).
+        if (profile.OtherSubagentModel() is { } other
+            && await ResolveOtherModelAsync(other, profile, chatLimit: null, cancellationToken).ConfigureAwait(false) is { } elsewhere)
+            return elsewhere;
         var client = MakeClient(profile);
         var model = profile.Model;
         var window = profile.ContextWindow;
@@ -344,6 +359,8 @@ public sealed partial class AgentHost
         _recalls.Remove(sessionId);
         _stoppedChats.Remove(sessionId);
         _failedRuns.Remove(sessionId);
+        _subagentPlaces.TryRemove(sessionId, out _);
+        _seenFiles.TryRemove(sessionId, out _);
     }
 
     // MARK: Memory in the prompt
@@ -439,44 +456,12 @@ public sealed partial class AgentHost
         foreach (var type in CatalogFor(vm).All)
             lines.Add($"- `{type.Name}` — {TextUtil.Prefix(type.Description, 110)}" + (type.Origin == "built-in" ? "" : $" *({type.Origin})*"));
         lines.Add("");
-        lines.AddRange(ServerLines(vm));
+        lines.AddRange(SubagentServerLines(vm));
         var running = vm.Agents.Where(a => a.IsRunning).ToList();
         lines.Add("");
         lines.Add(running.Count == 0
             ? "No subagents running in this chat."
             : "**Running now:**\n" + string.Join("\n", running.Select(a => $"- {a.Description} ({a.AgentType}{(a.Server is null ? "" : " · " + a.Server)}) — {a.Activity}")));
         vm.Note(string.Join("\n", lines));
-    }
-
-    /// <summary>/agents: this chat's model, the subagent servers it may hand tasks to (with how busy each is), and the enlisted
-    /// ones it can't use, with why.</summary>
-    private List<string> ServerLines(SessionVM vm)
-    {
-        if (ChatRoute(vm) is not { } route) return ["**This chat's model:** none set up yet."];
-        if (ClaudeCodeRoutes.IsClaudeCode(route))
-            return ["This chat runs on Claude Code, which uses its own subagents. Vision's subagent servers serve chats on other models."];
-        var pool = SubagentPoolFor(vm, route, IsUnattended(vm.Id));
-        var lines = new List<string> { $"**This chat's model (primary):** {RouteLabel(route)} — {Effective(route).Model}" };
-        var snapshot = Fleet.Snapshot();
-        if (!pool.HasWorkers)
-        {
-            lines.Add("**Its subagent servers:** none — subagents run on this chat's own model. Tick “Subagent” on other models in Settings › AI Models " +
-                      "(a second DGX Spark, Amazon Bedrock, Guardian, Claude Code) and this chat's model can hand side tasks to them.");
-        }
-        else
-        {
-            lines.Add("**Its subagent servers:**");
-            foreach (var entry in pool.Workers)
-            {
-                var status = snapshot.FirstOrDefault(s => s.Id == entry.RouteId);
-                var load = status is null ? $"0/{entry.Parallel} busy, 0 done"
-                    : $"{status.InFlight}/{status.MaxParallel} busy, {status.Completed} done{(status.Failed > 0 ? $", {status.Failed} failed" : "")}"
-                      + (status.Healthy ? "" : " — not answering, skipped for a minute");
-                lines.Add($"- `{entry.Id}` {entry.Provider} · {entry.Model} · {(entry.IsPrivate ? "private" : "not private")} · {entry.Tier.Word()} — {load}");
-            }
-        }
-        if (pool.Dropped.Count > 0)
-            lines.Add("Not for this chat: " + string.Join(", ", pool.Dropped.Select(d => $"{d.Label} ({d.Reason})")));
-        return lines;
     }
 }

@@ -928,7 +928,8 @@ public sealed partial class AgentHost
     private BackgroundAgents BackgroundPool(string sessionId)
     {
         if (_backgroundPools.TryGetValue(sessionId, out var existing)) return existing;
-        var pool = new BackgroundAgents();
+        // As many at once as the places that take this chat's subagents can work on (within reason), as they are set at the time.
+        var pool = new BackgroundAgents(() => BackgroundAgents.Limit(SubagentPlaces(sessionId)));
         pool.Changed += job => _dispatcher.BeginInvoke(() => BackgroundJobChanged(job, sessionId));
         _backgroundPools[sessionId] = pool;
         return pool;
