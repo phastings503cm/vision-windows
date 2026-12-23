@@ -20,7 +20,7 @@
 
 This is the Windows edition of [Vision for macOS](https://github.com/phastings503cm/vision-mac), written in C#
 (.NET 10, WPF). The agent engine, tools, permission model, skills, plugins and conversation format
-match the macOS app (this release matches Vision for macOS 0.25, and part of 0.26); the shell, terminal, paths,
+match the macOS app (this release matches Vision for macOS 0.26); the shell, terminal, paths,
 secrets and installer are Windows-native.
 
 Vision was previously called DSH: installing Vision upgrades DSH in place and keeps your chats, settings and
@@ -338,9 +338,9 @@ wrote a report, is reported as failed, not finished — *It stopped answering be
 the output-token limit before it was done* — with the last thing it said. A report cut off by the limit is
 marked *[The report was cut off here by the output-token limit.]*, and one that ends on what it would do next
 is marked *[It ended here, without doing what it says last.]* The files a subagent changed show in the chat
-like the chat's own changes: in **Changed files**, in an open editor, and in what a finished goal offers to
-show (see *Seeing what a goal made*). That includes the subtasks of `delegate`, a subagent that failed or was
-stopped half way, and a background agent, whose changes show once it ends.
+like the chat's own changes: in **Changed files**, in an open editor, and in the pictures of the work the chat
+shows or offers (see *Seeing the work after each iteration*). That includes the subtasks of `delegate`, a
+subagent that failed or was stopped half way, and a background agent, whose changes show once it ends.
 
 **`/agents`** shows where subagents run (or that they are off, and how to turn them on: tick **Subagent** in
 **Settings › AI Models** or under **Subagents** in the model menu); each server with how busy it is
@@ -635,10 +635,11 @@ WSL* for one installed in Linux.
 into one quiet grey line that says what the calls did (*Ran 2 commands, edited 3 files, 1 failed ›*): click it to see
 each call — its glyph (red only when it failed), what it worked on and the headline of its result — and click a call
 for its full output, in a box of its own. A skill the agent uses (*Using the pdf skill*) and a call that captured
-pictures keep a row of their own. The agent's to-do list is one line too, *To-do list · 3 of 7 done ›*. The turn's
-last answer shows its time and **Read Aloud**; the replies written along the way show them in their top row only
-when you point at them, in space kept for them so the rows below never move, and **Copy** shows on any message you
-point at. Markdown renders with headings, code blocks (with copy), lists, quotes and tables.
+pictures or recorded a video keep a row of their own. The agent's to-do list is one line too, *To-do list · 3 of 7
+steps done ›*, and each step it ticks off leaves a line, *✓ Step 2 of 7: Add the option* (see *A plan that keeps
+up*). The turn's last answer shows its time and **Read Aloud**; the replies written along the way show them in their
+top row only when you point at them, in space kept for them so the rows below never move, and **Copy** shows on any
+message you point at. Markdown renders with headings, code blocks (with copy), lists, quotes and tables.
 
 **The chat holds still while the agent works.** A call that is still running isn't drawn. Instead, one steady line
 under the transcript says what the agent is doing for the whole run — *Run dotnet test · 2m 10s*, *Waiting for the
@@ -669,9 +670,9 @@ each text once — with a line saying where you are; past the newest, what you w
 one keeps it. Under the composer: the chat's permission preset as an icon (tinted only for *Plan only* and *Full
 access*), the model menu (with switching on each Spark Swapper box), thinking level, skills, and a live context gauge
 whose tooltip ends with the last turn's tokens. Typing **/** lists the commands at once and adds your skills as soon
-as they are read. The bars above the composer — the goal, an unfinished goal to resume, background agents, a Spark
-Swapper switch, the worktree, voice input, the prompt you are recalling — share one look, and one that wants your
-attention has a faint tint.
+as they are read. The bars above the composer — the goal, an unfinished goal to resume, the step of the plan the agent
+is on, an offer to show the work, background agents, a Spark Swapper switch, the worktree, voice input, the prompt you
+are recalling — share one look, and one that wants your attention has a faint tint.
 
 **Asking how it's going.** If the agent hasn't read your message within about 3 seconds (15 when it is in the middle
 of writing an answer), the chat's own model answers it right away, just under your message, from what the run has
@@ -862,22 +863,25 @@ are done) — a panel on the right that lays out what the agent is working throu
 looking at: what it is doing right now, the goal it is on, the steps of its plan ticked off as it
 goes, a plan proposed in *Plan only* mode, and the subagents it has running and which model server each
 is on. It reads the agent's `todo_write` list, or a plan written in a reply ("Here's my plan: 1. …
-2. … 3. …"). It opens by itself the first time a chat lays out a plan in a turn that shows its plan card; a checkbox
-at the bottom turns that off. In the transcript the list is one line, *To-do list · 3 of 7 done ›*.
+2. … 3. …"), and its heading says how the plan stands (*3 of 7 steps done*) or how it ended (*All 7 steps done*,
+*Ended with 2 of 7 steps open*). It opens by itself the first time a chat lays out a plan in a turn that shows its plan
+card; a checkbox at the bottom (**Show when the agent makes a plan**) turns that off. In the transcript the list is one
+line, *To-do list · 3 of 7 steps done ›*, and while the agent works a line above the prompt box names the step it is on
+(see *A plan that keeps up*, below).
 
 **The turn card.** A question or a small task is simply answered. Planned work — the agent lays out steps (a to-do
 list of more than one item, a proposed plan, a plan in prose), and always a `/goal` or a task-list task — gets a card
 under the newest message that runs *Planning → Execution → Validation → Results*: the phases (the one in progress
 pulses), the runtime against an estimate learned from how long the same kind of work took before on this PC (and
 across your organization when you are signed in to Guardian), the plan's draft while it is written, what the agent is
-doing step by step (newest first, in a box that scrolls), and at the end *Completed with results*, *Completed* or
-*Finished with issues*, how long it took against the estimate, and the evidence: the checks it ran (*Ran dotnet
-test*), the files it changed, its closing summary. **Settings › General › How the agent answers › Planning** offers
-**Automatic** (the default), **Always plan** (every turn shows the card) and **Just talk** (no card, except for a
-`/goal` or a task-list task). The phases still run under every turn, timing it and filling the Prompts timeline and
-the Tasks panel's **Now** card. A `/goal` or a task that says it is done while its own closing words report a failure
-is sent back to fix it and check again — as often as it takes, unless two attempts in a row make no progress on the
-same failure.
+doing step by step (newest first, in a box that scrolls), and at the end *Completed with results*, *Completed*,
+*Finished with issues* or, when steps of its plan were left open, *Ended with 2 steps open*, how long it took against
+the estimate, and the evidence: the checks it ran (*Ran dotnet test*), the files it changed, its closing summary.
+**Settings › General › How the agent answers › Planning** offers **Automatic** (the default), **Always plan** (every
+turn shows the card) and **Just talk** (no card, except for a `/goal` or a task-list task). The phases still run under
+every turn, timing it and filling the Prompts timeline and the Tasks panel's **Now** card. A `/goal` or a task that
+says it is done while its own closing words report a failure is sent back to fix it and check again — as often as it
+takes, unless two attempts in a row make no progress on the same failure.
 
 **Prompts** (Ctrl+Shift+H, the history button in the top bar, or the *Prompts* tab beside *Tasks*) —
 every prompt sent in the chat, newest first under day headings: how it ended, how long it took against its
@@ -907,6 +911,88 @@ model server's load at the bottom. The Plan panel lists the subagents working ea
 on Spark 2*): the step the `agent` (or `delegate`) call names with `step` (its number in the plan or its text), else
 the open step whose words match the subagent's task best — and none, rather than a wrong one, when two steps match
 it equally.
+
+### A plan that keeps up
+
+For a long job the agent keeps a plan with `todo_write` and ticks it off as it goes. Once the plan is written, a call
+only says what changed, by step number: `{"done":[2],"current":3}` ticks step 2 and starts step 3, and `drop` takes out
+steps that aren't needed any more. Each tick leaves a line in the chat: *✓ Step 2 of 5: Add the option*. While the turn
+works, a line above the prompt box names the step it is on (*Step 3 of 6: Wire the flag*) and shows how many steps are
+done (*3 of 6*). Click it, or press **Ctrl+Shift+P**, to show or hide the Plan panel.
+
+- **How it stands, and how it ended.** While the work goes on, the to-do line says *To-do list · 3 of 6 steps done*.
+  When it is over, it says *All 6 steps done* (with a check mark) or *To-do list · Ended with 2 of 6 steps open*, and the
+  Plan panel says the same. If steps were left open, the turn card's results are headed *Ended with 2 steps open* in the
+  caution colour, with the open steps under **Open in the plan**.
+- **Open steps are settled, never ticked for the agent.** If the agent's work gets ahead of its plan, a short note under
+  a tool's result reminds it. If a run is about to end with steps open, it is asked once to settle them: tick what is
+  done, drop what isn't needed, or do what is left. It isn't asked when its reply asks you something, when a goal is
+  blocked, or while background agents are still working. If you said no to part of the work, it only brings the plan up
+  to date and does no more of it. Vision never ticks a step for the agent.
+- **The plan stays with the chat.** After a restart it is still there, and **continue** goes on from the first step
+  that isn't done. Asking for something else sets the plan aside, and **continue** picks it up again; a question or a
+  picture of the work in between changes nothing about it. A plan the agent only proposed is treated as the one to work
+  on once you agree, in any words ("looks good, build it").
+- **Copy Transcript** (right-click a chat in the sidebar) and **Export as Markdown…** include each tick (*✓ Step 2 of
+  5: …*) and the plan as it was left, as a checklist.
+
+### Seeing the work after each iteration
+
+When a message, or a round of a `/goal` or a task-list task, changes something you can see (a page, an app, a game, a
+picture), the chat shows how it looks now on a card under the reply: a picture, or a short video when it moves (see
+*Videos of what moves*). Usually the agent has already looked at its work, and that picture is used. If it hasn't, it
+is asked once before the turn ends to bring the work up and capture it, and it can only use what the chat is already
+allowed to do.
+
+- **What counts.** A page, a stylesheet, a WPF/XAML, React or other view, a Godot scene, a picture, slides, a PDF or a
+  video was changed, by the agent, a subagent or a command that made the file. Other code counts too if the agent then
+  looked at the result. Files it made and then deleted don't count, and neither do tests or files a `git pull` or a
+  checkout wrote. A turn that changed nothing visible gets no picture, and the same state isn't shown twice.
+- **What a picture of it is.** A window the agent captured by name, a picture file, or a page on this PC or your
+  network. A website it only read up on doesn't count, and neither does a page elsewhere that a redirect led to (a
+  sign-in page, say).
+- **The card** says what it shows (*Screenshot of localhost:3000*, *Video of demo.mp4*): the newest picture of each
+  window, page address or picture file, four at most. Click a picture to open it in a window of its own, as large as the
+  picture and your screen allow (a full-length page opens as wide as fits and scrolls), with **Copy**, **Save As…** and
+  **Actual Size**; click a video to play it, round and round, with **Save…**. Right-click a picture for **Open Image**,
+  **Copy Image** and **Save As…**, or a video for **Play**, **Save Video…** and **Show in Explorer**. A picture you asked
+  for keeps the size it was captured at; a large one the chat took by itself is kept as a JPEG of at most 2,000 pixels
+  on the long side. Pictures and clips are kept with the chat (`%APPDATA%\Vision\attachments\<chat>\images` and
+  `…\clips`), so they are still there after a relaunch, and they are deleted with the chat. A Markdown export names each
+  one by its path there.
+- **Settings › General › Show the work after each iteration**:
+  - **Automatically** (the default): the chat shows the picture or video by itself. This uses the chat's model and may
+    add a few steps.
+  - **Ask**: the chat only offers one above the message box.
+  - **Off**: no pictures and no offers. This takes effect at once, even for a turn that is already running.
+  - It replaces the **Offer a screenshot when a goal is done** switch of earlier versions. If you had switched that off,
+    this setting starts as **Off**.
+- **Otherwise it is offered.** When a picture needs your permission (looking at the screen in a chat that may not yet),
+  when the agent couldn't take one, or when the setting is **Ask**, a bar above the message box asks **Want to see the
+  result?** and gives the reason on one line (*The agent changed index.html.*), with **Take Screenshot**, or **Record
+  Video** for something that moves. This happens after ordinary messages too. A finished goal is also offered one when it
+  only worked in an app or a web page, or its own words were about something visible. If a background agent makes the
+  page only after the goal is done, or the chat makes it while carrying on with what its agents found, the offer comes
+  then.
+- **Taking it.** The click starts a turn in which the agent opens the finished work the way you would see it — it starts
+  the dev server, opens the page, runs the game or the app, or opens a picture it made — captures or records it, tries
+  again if the picture is blank or still loading, and says in a sentence or two what it shows. The click gives it
+  permission to look at the screen for that one run; once the run ends, or you press **Stop**, it asks as before.
+  Commands and the mouse follow the chat's permission preset as always. Git sync waits until your next message, so
+  nothing is pushed or pulled before you have seen the picture. If nothing was captured, the offer comes back: *No
+  picture was taken. **Take Screenshot** tries again.* (or *No video was taken…*). After a **Stop** it comes back
+  without that note. Sending *📸 Take a screenshot of the finished work* while the offer is there (after an error, say)
+  takes the screenshot too.
+- **How long the offer stays.** It is hidden while background agents are still working and shows again when they
+  finish; it stays while the chat carries on by itself with what they found, and through `/compact`. **Not Now**
+  dismisses it, and so does your next message or a message you send into the running turn. A goal you resume with
+  `/goal-resume` counts the work it did before it was stopped.
+- **What it costs.** The picture goes to the chat's model. A run asked to show its work gives up after twelve replies,
+  five minutes or a server error, and **Stop** has the same effect: the reply you already had stays the last word. If the
+  agent fails twice in a row, it isn't asked again until a picture has been taken. A model that can't see pictures still
+  takes one for you, and is told not to judge it.
+- A chat in *Plan only* doesn't show the work by itself; it only offers it. A chat on Claude Code gets neither, because
+  Claude Code runs its own tools.
 
 ### Active Agents, and chats that need you
 
@@ -1038,7 +1124,8 @@ otherwise Windows PowerShell), and the agent is told which shell it is so it wri
 The core tool set matches [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/developers/tools/introduction/)
 name for name: `read_file`, `read_many_files`, `write_file`, `edit`, `list_directory`, `glob`,
 `grep`, `run_shell_command`, `web_fetch`, `todo_write`, `exit_plan_mode`, and `agent` (a subagent for
-a scoped task). On top of those:
+a scoped task). `todo_write` writes the plan for a long job once, then ticks, starts or drops its steps by number
+(`{"done":[2],"current":3}`), and the chat shows each tick (see *A plan that keeps up*). On top of those:
 
 - **Background subagents** — `agent` with `run_in_background: true` works while the main agent
   carries on (four at once, more when the chat's subagent servers take more, up to twelve). `agent_status`
@@ -1074,10 +1161,13 @@ a scoped task). On top of those:
   outside its job (`CREATE_BREAKAWAY_FROM_JOB`) is not affected. Anything else a running command opened is stopped
   with it, windows included: a browser that a dev server opened when no browser was running closes when the server is
   stopped, while a browser that was already open only got a new tab and is left alone.
-- **Seeing and using the PC** — `screenshot`, `list_windows`, `screen_watch`, `ui_tree`,
+- **Seeing and using the PC** — `screenshot`, `list_windows`, `screen_watch`, `record_video`, `ui_tree`,
   `inspect_process`, `view_image`, `mouse`, `keyboard`, `focus_app`, for testing what the agent
-  built. Each chat asks before the first look and the first click (full-access chats don't). Typing
-  into terminals, the Run box, Explorer or Task Manager is always refused. Switch them off in
+  built; `record_video` makes a short clip of what moves (see *Videos of what moves*, below). Each chat asks
+  before the first look and the first click (full-access chats don't). Opening a picture inside the project with
+  `view_image` isn't a look at the screen and doesn't ask; a shell command that captures the whole screen
+  (`ffmpeg -f gdigrab`, `CopyFromScreen`, NirCmd's `savescreenshot`) is asked about like a command that changes
+  something. Typing into terminals, the Run box, Explorer or Task Manager is always refused. Switch them off in
   **Settings › General › Computer use**.
   - **Your mouse stays yours.** Clicks and typing go to the app in the background where they can —
     UI Automation on the button, check box, list item or field, or messages to a standard Win32
@@ -1155,6 +1245,32 @@ a scoped task). On top of those:
   never cached), and the Plan panel shows what it saved.
 
 Plugins add more (below).
+
+### Videos of what moves
+
+A picture says little about a game or an animation. `record_video` records a window (`window`) or part of the screen
+(`area`) for up to 20 seconds (5 by default, or long enough to see what its last action did), and the clip plays in
+the chat. A window is recorded by itself, also when other windows cover it. While it records it can press and hold
+keys, click and drag at set times (`actions`), so a game can be played or an animation started: hold W for two
+seconds, jump at one. It can also show a video the work made (`file`: .mp4, .mov, .m4v and .gif; .avi, which Godot's
+`--write-movie` writes, .webm and similar once ffmpeg is installed, for example with `winget install Gyan.FFmpeg`).
+
+- **Permission.** Recording asks for what a screenshot asks for, and keys and clicks for what the `keyboard` and `mouse`
+  tools ask for; a video file inside the project asks for nothing. Keys only go to the app being recorded, never to a
+  terminal or to Vision, and they stop as soon as another app comes to the front. Nothing is left held down. Keys and
+  clicks use the real keyboard and mouse, so they wait their turn as the `mouse` tool does, with the glow on.
+- **What the model sees.** Never the video: a few numbered, timed frames of the clip in one picture, plus a line saying
+  whether anything moved between them. `question` asks a separate look about those frames.
+- **In the chat.** The clip shows on the call's card and on the card of the work (see *Seeing the work after each
+  iteration*). Click it to play it in a window of its own, round and round, with **Save…**; right-click it for **Play**,
+  **Save Video…** and **Show in Explorer**. A GIF the work made plays the same way.
+- **Where clips are kept.** Recordings are H.264 `.mp4`, at most 1,280 pixels on the long side, with no sound. Every
+  take is kept in the chat's folder (`%APPDATA%\Vision\attachments\<chat>\takes`). Once the takes of all chats pass 2 GB,
+  the oldest are deleted, and backups leave them out. A clip on a card is kept with the card (`…\clips`) until the chat
+  is deleted.
+- **On Windows** the mouse pointer isn't drawn into recordings, and phones, emulators and simulators can't be recorded
+  (Vision for macOS records those too). Recording a real window isn't covered by the tests, which write clips from drawn
+  frames.
 
 ## Your browser (Ludworks Browser)
 
@@ -1355,40 +1471,9 @@ which sends `/goal-resume`, and **✕**, which forgets the goal for good. The Pl
 with its own **Resume Goal** button. A goal you dropped with `/goal stop` gets no bar, but `/goal-resume` still brings
 it back.
 
-### Seeing what a goal made
-
-When a `/goal` or a task-list task finishes and has left something you can see, a bar above the prompt box asks **Want
-to see the result?** and gives the reason on one line, for example *This goal changed index.html.* Click **Take
-Screenshot**: the agent opens the finished work the way you would see it — it starts the dev server, opens the page,
-runs the game or the app, or opens a picture it made — captures it, tries again if the picture is blank or still
-loading, and says in a sentence or two what the picture shows. **Not Now** drops the offer.
-
-The pictures appear in the chat as one card, *Screenshot of the finished work*: the newest picture of each window, page
-address or picture file, four at most. Click one to open it in a window of its own, as large as the picture and your
-screen allow (a full-length page opens as wide as fits and scrolls), with **Copy**, **Save As…** and **Actual Size**;
-right-click a picture to open, copy or save it without leaving the chat. The pictures are kept with the chat at the size
-they were captured, in `%APPDATA%\Vision\attachments\<chat>\images`, so they are still there, and still sharp, after a
-relaunch, and they are deleted with the chat. A Markdown export names each one by its path there.
-
-- **When it offers.** The goal changed something you can see: a page, a stylesheet, a WPF/XAML, React or Godot view, a
-  picture, slides, a PDF or a video — whether the agent changed it itself, through a subagent, or with a command that
-  made the file. Files it made and then deleted don't count, and neither do tests. It also offers when the agent worked
-  in an app or a web page, or when the goal's own words were about something visible; a goal with nothing to show gets
-  no offer. If a background agent makes the page only after the goal is done, or the chat makes it while carrying on
-  with what its agents found, the offer comes then.
-- **How long it stays.** The offer stays while the chat carries on by itself with what its background agents found,
-  and through `/compact`. Your next message drops it, and so does a message you send into the running turn. A goal you
-  resume with `/goal-resume` counts the work it did before it was stopped.
-- **Permission.** Your click lets the agent look at the screen for that one turn without asking again; once the turn
-  ends, or you press **Stop**, it asks as before. Commands and the mouse follow the chat's permission preset as always.
-  Git sync waits until your next message, so nothing is pushed or pulled before you have seen the picture. The picture
-  goes to the chat's model; if that model can't take pictures, the agent still captures the work, and the picture still
-  shows in the chat.
-- **If no picture was taken,** the offer comes back: *No picture was taken. **Take Screenshot** tries again.* After a
-  **Stop** it comes back without that note. Sending *📸 Take a screenshot of the finished work* again (after an error,
-  say) takes the screenshot too.
-- **Turning it off.** **Settings › General › Offer a screenshot when a goal is done** turns the offers off altogether.
-  A chat on Claude Code is never offered one, because Claude Code runs its own tools.
+**Pictures of what a goal made.** By default, after each round of a `/goal` or a task-list task that changes something
+you can see, the chat shows a picture of it, or a short video when it moves, and a finished goal the chat has no
+picture of yet is offered one above the prompt box (see *Seeing the work after each iteration*).
 
 ### No "continue"
 
@@ -1401,8 +1486,8 @@ pay for by the token. Set it in **Steps per turn** (5 to 10,000; 100 when you sw
 the model and the tools it asks for. The cap applies from your next message. At the cap the chat pauses and says so
 (*Paused after 100 steps, the turn cap in Settings › General. Say “continue” to keep going, or turn the cap off there to
 let chats run until they're done.*), and "continue" carries on. A `/goal` or a task-list task isn't held to the cap: it
-works in rounds of up to 100 steps, saving its progress after each one, and goes on by itself. Taking the picture of a
-finished goal gets at least 100 steps too.
+works in rounds of up to 100 steps, saving its progress after each one, and goes on by itself. Taking a picture or a
+video you asked for with **Take Screenshot** or **Record Video** gets at least 100 steps too.
 
 What still ends a run:
 
@@ -1766,6 +1851,19 @@ exact call or `python -m periscope.packs …` command for each step so you can r
    Deleting what a paid cloud run made asks first, so you can fetch the adapter before it goes. None of this has run
    on the real models, a Spark or a real cloud service yet: it was checked on tiny stand-in models.
 
+The workshop can also fill a Godot pack from Godot's own sources: the manual's best-practice pages, the official demo
+projects, the **Game feel & 3Cs** pack (its facts stay proposed until you've read and approved them) and the test
+suite's own reference answers. It checks one script strictly (with Godot's warnings) or lints it (Godot 3 code, a
+missing `delta`, constant lerp weights and other habits), and runs the **Godot benchmark**: Godot judges every answer
+with the model alone, with the skill's rules, with your packs, or with both. If rules or packs fix the failures,
+nothing needs training, because Vision already puts both into every chat with any model.
+
+**API keys stay away from the model.** The `periscope` tool refuses `/lora/cloud/login` and any cloud call that carries
+a credential. You add keys in Periscope yourself (**Private LoRA › Train in the cloud › Add key…**), or in a terminal
+from Periscope's engine folder with `python -m periscope.packs lora cloud login PROVIDER`. Each call is checked against
+the route Periscope actually receives: a route written with `./`, `%2E` or a backslash, or with an extra or trailing
+slash, is asked about and refused like the plain route.
+
 ## Agent mode (Ctrl+3)
 
 One long-running conversation that isn't tied to a project — the mode next to Chats and Code. It carries on
@@ -1911,11 +2009,12 @@ answer can take as long as it needs), and at most 128 connections are served at 
 ## Backup & export
 
 **Settings › Import & Export › Full backup › Export Everything…** writes a timestamped folder (and a zip beside it) with everything Vision
-holds: chats, prompt timelines, skills, harness memory, remembered notes, automations, the task queue, attachments,
-checkpoints, agents, instructions, the vault (encrypted for your Windows account) and the settings file, the Credential
-Manager names it uses — the ElevenLabs and Meshy entries under `Vision/integrations/` included (**never the values**) —
-and OpenClaw's durable state (`skills`, `memory`, `secrets`, `credentials`,
-`cron`, `tasks`, `flows`, `agents`, `workspace` — not its multi-gigabyte caches). `manifest.json` records every section's
+holds: chats, prompt timelines, skills, harness memory, remembered notes, automations, the task queue, attachments
+(with the pictures and clips on the chats' cards, but not every take `record_video` kept), checkpoints, agents,
+instructions, the vault (encrypted for your Windows account) and the settings file, the Credential Manager names it
+uses — the ElevenLabs and Meshy entries under `Vision/integrations/` included (**never the values**) — and OpenClaw's
+durable state (`skills`, `memory`, `secrets`, `credentials`, `cron`, `tasks`, `flows`, `agents`, `workspace` — not its
+multi-gigabyte caches). `manifest.json` records every section's
 file count and size, and anything that couldn't be read.
 
 **Import a backup › Import…** takes such a folder or zip from another install (DSH or Vision): tick the modules (chats, skills, memory, automations, everything
@@ -2040,6 +2139,7 @@ It stays on across restarts until you turn it off.
 | Unsent text (each chat's, and new chats' per mode and project), and messages a working agent hasn't read yet | `%APPDATA%\Vision\drafts` |
 | Scratch folders of chats without a project | `%APPDATA%\Vision\Chats\<chat id>` |
 | Attached files' text (read back with `read_attachment`) | `%APPDATA%\Vision\attachments\<chat id>` |
+| Pictures and clips of the work | `%APPDATA%\Vision\attachments\<chat id>\images` and `…\clips`; every take `record_video` recorded in `…\takes` (the oldest cleared out past 2 GB for all chats) |
 | Your instructions (every project) | `%APPDATA%\Vision\instructions\*.md` |
 | Remembered notes | `%APPDATA%\Vision\memory\memories.jsonl` |
 | Knowledge packs (shared with Periscope) | `%USERPROFILE%\KnowledgePacks\<pack>\` (or the folders in `KNOWLEDGE_PACKS`) |
@@ -2143,7 +2243,7 @@ while a part runs. The data folder (`VISION_HOME`), settings and secrets live in
 | `src/Vision.App` | The WPF app |
 | `src/Vision.Core/Launch` | vision:// links and what may be started from outside the window |
 | `src/Vision.App/Views/Tray` | The notification-area icon, the launcher, its mic, and the questions links ask |
-| `src/Vision.Windows` | The computer-use tools (screen capture, UI Automation, input) |
+| `src/Vision.Windows` | The computer-use tools (screen capture and recording, UI Automation, input) |
 | `tests/Vision.Core.Tests` | xUnit tests (Windows-only ones are skipped elsewhere) |
 | `tests/Vision.App.Tests` | The app host against a fake model server and a scripted Guardian: task lists, /goal, turn phases and prompts, attachments, each chat's model, background agents, the glow, Guardian, vault; and the opt-in soak test |
 | `tests/Vision.Windows.Tests` | The computer-use tools against real windows, background input included |
