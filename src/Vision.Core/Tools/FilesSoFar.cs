@@ -12,10 +12,10 @@ namespace Vision.Core;
 public sealed class MergedFileChanges
 {
     private readonly List<FileChange> _all = [];
-    private readonly Dictionary<string, int> _places = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _places = new(StringComparer.Ordinal);
 
-    /// <summary>The files, each once, in the order they were first touched.</summary>
-    public IReadOnlyList<FileChange> All => _all;
+    /// <summary>The files, each once, in the order they were first touched (a copy: a subagent's trace hands it to other threads).</summary>
+    public IReadOnlyList<FileChange> All => [.. _all];
 
     public void Add(IEnumerable<FileChange> changes)
     {
@@ -42,17 +42,8 @@ public sealed class MergedFileChanges
         _ => FileChangeKind.Modified,
     };
 
-    private static string Key(string path)
-    {
-        try
-        {
-            return Path.GetFullPath(path).TrimEnd('\\', '/');
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return path;
-        }
-    }
+    /// <summary>One file however it is written (case, slashes, "." and ".."): the key the claims know it by.</summary>
+    private static string Key(string path) => ClaimPath.KeyOf(path);
 }
 
 /// <summary>The files a call that is still running has changed so far, each once (<see cref="ToolContext.FilesSoFar"/>). Safe to

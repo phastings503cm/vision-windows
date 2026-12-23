@@ -369,7 +369,7 @@ public sealed class Engine
         if (Claimant is null) Claims?.Begin(claimant, Workspace);
         try
         {
-            return await RunCoreAsync(input, userText, userAttachments, sink, claimant, cancellationToken, progress).ConfigureAwait(false);
+            return await RunCoreAsync(input, userText, userAttachments, sink, claimant, cancellationToken, progress, circles).ConfigureAwait(false);
         }
         finally
         {
@@ -378,7 +378,8 @@ public sealed class Engine
     }
 
     private async Task<RunResult> RunCoreAsync(IReadOnlyList<LlmMessage> input, string userText, IReadOnlyList<MessageAttachment>? userAttachments,
-                                               Action<EngineEvent> sink, Claimant claimant, CancellationToken cancellationToken, RunProgress? progress)
+                                               Action<EngineEvent> sink, Claimant claimant, CancellationToken cancellationToken, RunProgress? progress,
+                                               CircleWatch? circles)
     {
         var messages = input.ToList();
         progress?.Begin();

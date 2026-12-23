@@ -52,41 +52,12 @@ public static class SubagentFiles
     }
 }
 
-/// <summary>Changes to files, each file once, in the order they were first touched: what a file amounts to after one change
-/// and then another (the same rules as the changed-files panel's).</summary>
-internal sealed class MergedFileChanges
-{
-    private readonly List<FileChange> _all = [];
-    private readonly Dictionary<string, int> _places = new(StringComparer.Ordinal);
-
-    public IReadOnlyList<FileChange> All => [.. _all];
-
-    public void Add(IEnumerable<FileChange> changes)
-    {
-        foreach (var change in changes)
-        {
-            var key = ClaimPath.KeyOf(change.Path);
-            if (_places.TryGetValue(key, out var place)) _all[place] = _all[place] with { Kind = Merge(_all[place].Kind, change.Kind) };
-            else
-            {
-                _places[key] = _all.Count;
-                _all.Add(change);
-            }
-        }
-    }
-
-    private static FileChangeKind Merge(FileChangeKind first, FileChangeKind next) => (first, next) switch
-    {
-        (_, FileChangeKind.Deleted) => FileChangeKind.Deleted,
-        (FileChangeKind.Created, _) => FileChangeKind.Created, // new, and edited since
-        _ => FileChangeKind.Modified,                           // deleted and written again: replaced
-    };
-}
-
 /// <summary>What a subagent did, over every attempt at its task: whether anything was changed (which a retry must know about),
 /// which files, and which it was refused because another agent had them. Thread-safe: a background subagent's is read while it
 /// works.</summary>
-public sealed class SubagentTrace
+/// <param name="caller">Told of every change as it is made (<see cref="ToolContext.FilesSoFar"/>): the caller may stop waiting
+/// before there is an outcome. Not for a subagent in the background, which outlives the call that started it.</param>
+public sealed class SubagentTrace(FilesSoFar? caller = null)
 {
     private readonly Lock _lock = new();
     private readonly MergedFileChanges _changes = new();
@@ -125,7 +96,10 @@ public sealed class SubagentTrace
 
     public void Note(IEnumerable<FileChange> files)
     {
-        lock (_lock) _changes.Add(files);
+        var list = files as IReadOnlyList<FileChange> ?? files.ToList();
+        if (list.Count == 0) return;
+        lock (_lock) _changes.Add(list);
+        caller?.Note(list);
     }
 
     public void NoteRefused(IReadOnlyList<RefusedFile> files)
