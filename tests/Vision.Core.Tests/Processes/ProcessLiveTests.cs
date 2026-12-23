@@ -427,6 +427,29 @@ public sealed class ProcessLiveTests : IDisposable
         }
     }
 
+    /// <summary>The other side of the job: a background process whose shell finishes by itself leaves running what it started
+    /// on purpose (a server launched with Start-Process, a program whose parent has gone). Only a stop ends the job.</summary>
+    [WindowsFact]
+    public async Task ConPtyProcessThatExitsByItselfLeavesWhatItStartedRunning()
+    {
+        var pidFile = _tools.Root["kept.pid"];
+        Stray? stray = null;
+        try
+        {
+            var id = ProcessToolTests.FirstId(await Start(new { command = Strays.StartOrphan(pidFile) }));
+            await WaitUntilExited(id, TimeSpan.FromSeconds(90));
+            stray = Stray.Track(await Strays.WaitForPid(pidFile, 10));
+            Assert.True(stray is not null, "what it started is running");
+            // Past the grace period a polite stop would have had.
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            Assert.True(stray.Running, $"what a finished process started keeps running; {stray.Describe()}");
+        }
+        finally
+        {
+            stray?.Kill();
+        }
+    }
+
     [WindowsFact]
     public async Task ConPtyRingBufferBoundsMemory()
     {

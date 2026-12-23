@@ -190,6 +190,31 @@ public sealed class ChildProcessTests : IDisposable
         }
     }
 
+    /// <summary>The other side of the job: a helper that finishes by itself leaves running what it started on purpose (a
+    /// credential helper, a daemon), its parent gone or not. Letting go of the job ends nothing; only a stop does.</summary>
+    [WindowsFact]
+    public async Task AHelperThatFinishesLeavesWhatItStartedRunning()
+    {
+        var pidFile = _root["kept.pid"];
+        Stray? stray = null;
+        try
+        {
+            var result = await ChildProcess.RunAsync(Strays.PowerShell,
+                ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Strays.Encoded(Strays.StartOrphan(pidFile))],
+                TimeSpan.FromSeconds(120));
+            Assert.True(result.Ok, $"the helper finished: {result.Status} {result.LaunchError}");
+            stray = Stray.Track(await Strays.WaitForPid(pidFile, 10));
+            Assert.True(stray is not null, "what it started is running");
+            // The run lets go of the job once the pipes have had their grace (the program it left holds them).
+            await Task.Delay(ChildProcess.DrainGrace + TimeSpan.FromSeconds(2));
+            Assert.True(stray.Running, $"what a finished helper started keeps running; {stray.Describe()}");
+        }
+        finally
+        {
+            stray?.Kill();
+        }
+    }
+
     [Fact]
     public async Task AnAlreadyCancelledRunStartsNothing()
     {

@@ -153,6 +153,29 @@ public sealed class ShellRunnerTests : IDisposable
         }
     }
 
+    /// <summary>The other side of the job: a command that finishes by itself leaves running what it started on purpose (a
+    /// server it launched and returned from). Letting go of the job ends nothing; only a cancel or a time limit does.</summary>
+    [WindowsFact]
+    public async Task ACommandThatFinishesLeavesWhatItStartedRunning()
+    {
+        var pidFile = _cwd["kept.pid"];
+        Stray? stray = null;
+        try
+        {
+            var result = await Run(Strays.StartOrphan(pidFile), timeoutSeconds: 120);
+            Assert.False(result.TimedOut, result.Output);
+            Assert.Equal(0, result.ExitCode);
+            stray = Stray.Track(await Strays.WaitForPid(pidFile, 10));
+            Assert.True(stray is not null, "what it started is running");
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            Assert.True(stray.Running, $"what a finished command started keeps running; {stray.Describe()}");
+        }
+        finally
+        {
+            stray?.Kill();
+        }
+    }
+
     [Fact]
     public void IdleLimitIsNinetyPercentCappedAt45Seconds()
     {
