@@ -2178,8 +2178,8 @@ To produce the release files locally (installers need [Inno Setup](https://jrsof
 ./scripts/package.ps1 -Arch x64 -SkipInstaller # just a portable x64 build
 ```
 
-`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (5,514 on macOS, 47 of them skipped there: the
-Windows-only ones and the live tests that need a real CLI). The app tests (855, three of them the soak test, skipped
+`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (5,581 on macOS, 47 of them skipped there: the
+Windows-only ones and the live tests that need a real CLI). The app tests (857, three of them the soak test, skipped
 unless `VISION_SOAK=1`) and the computer-use tests (147) need Windows.
 
 `Vision.exe --self-test <folder> [--theme light|dark] [--color-theme <id>]` renders every main view and window to PNGs
