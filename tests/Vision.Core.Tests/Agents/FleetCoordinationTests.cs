@@ -216,6 +216,21 @@ public sealed class FleetCoordinationTests
         Assert.Equal("only", lease.Label);
     }
 
+    /// <summary>A task whose every server rests says until when, or it looks stuck: with one provider, that is the chat's own.</summary>
+    [Fact]
+    public void WhenEveryServerOfAChatRestsItIsSaidUntilWhen()
+    {
+        var fleet = MakeFleet();
+        var home = Server("home", primary: true, key: "k");
+        Assert.Null(fleet.AllRestUntil(home, null));
+        Rest("k", 30);
+        Assert.Equal(_clock.GetUtcNow().AddSeconds(30), fleet.AllRestUntil(home, null));
+        // One that doesn't rest is somewhere to go: then it isn't the rest it waits for.
+        fleet.Configure([Server("worker")]);
+        Assert.Null(fleet.AllRestUntil(home, null));
+        Assert.Equal(_clock.GetUtcNow().AddSeconds(30), fleet.AllRestUntil(home, new HashSet<string>()));
+    }
+
     [Fact]
     public async Task AHoldThatGetsLongerIsWaitedOutToItsNewEnd()
     {

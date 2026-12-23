@@ -437,6 +437,25 @@ public sealed class AgentFleet
         }
     }
 
+    /// <summary>When every server a request like this could use rests because it said to slow down: until when the first of them
+    /// rests (so a task that waits can say so, or it looks stuck). Null while one of them doesn't, or there is none.</summary>
+    public DateTimeOffset? AllRestUntil(FleetServer? home, IReadOnlySet<string>? pool)
+    {
+        lock (_lock)
+        {
+            var now = Now;
+            var servers = ServersLocked(home, pool);
+            if (servers.Count == 0) return null;
+            DateTimeOffset? first = null;
+            foreach (var server in servers)
+            {
+                if (RestingUntilLocked(server, now) is not { } until) return null;
+                if (first is null || until < first) first = until;
+            }
+            return first;
+        }
+    }
+
     /// <summary>Wait for a free slot on a suitable server and lease it. <paramref name="preferred"/> names a
     /// server the caller would like (matched against the label, id and handle); it is a preference, not a demand.
     /// A <paramref name="sensitive"/> task goes only to a private server: a private worker, or the primary when it is

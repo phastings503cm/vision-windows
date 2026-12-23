@@ -188,14 +188,13 @@ public sealed class AgentTool : IToolExecutor
         context.Claims is not { } claims ? [] : held.SelectMany(h => claims.TakeNow([h.Asked], claimant)).ToList();
 
     /// <summary>What a task that has no server yet is waiting for.</summary>
-    internal static string WaitingNote(AgentFleet fleet, SubagentPool.Entry? pin)
+    internal static string WaitingNote(AgentFleet fleet, SubagentPool.Entry? pin, ToolContext context)
     {
         if (pin is not null) return $"waiting for {pin.Id}, which the primary picked (up to {SubagentPlacement.WaitWords(fleet.PinWait)})";
         // Each one that takes subagents asked to be left alone for a while: say until when, or it looks stuck.
-        var willing = fleet.Snapshot().Where(s => s.TakesSubagents).ToList();
-        var rests = willing.Select(s => s.RestingUntil).OfType<DateTimeOffset>().ToList();
-        if (willing.Count == 0 || rests.Count != willing.Count) return "waiting for a free server";
-        return $"waiting until {rests.Min().ToLocalTime():t}: the provider asked to slow down";
+        if (fleet.AllRestUntil(context.FleetHome, context.FleetPool?.WorkerRouteIds) is { } until)
+            return $"waiting until {until.ToLocalTime():t}: the provider asked to slow down";
+        return "waiting for a free server";
     }
 
     /// <summary>What a subagent is told about the other agents of the chat at work right now, and about the files kept for it.
@@ -345,7 +344,7 @@ public sealed class AgentTool : IToolExecutor
                 FleetTarget target;
                 if (context.Fleet is { } fleet)
                 {
-                    if (runId is not null) roster!.Note(runId, WaitingNote(fleet, pin));
+                    if (runId is not null) roster!.Note(runId, WaitingNote(fleet, pin, context));
                     // (The one with the slot it waits for may want a file kept for it: no use waiting for each other.)
                     context.Claims?.WaitsForServer(claimant, true);
                     try
