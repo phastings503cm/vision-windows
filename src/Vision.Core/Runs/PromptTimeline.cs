@@ -284,8 +284,9 @@ public static class PromptTimeline
     // MARK: Talking about an earlier prompt
 
     /// <summary>What "Add to composer" drops in: the prompt as a quote, with when it ran and how it ended, so the model can be
-    /// asked about it with its results in view.</summary>
-    public static string Quote(PromptRecord record, TimeZoneInfo? zone = null)
+    /// asked about it with its results in view — then a line for each picture and file it carried that is <paramref name="kept"/>,
+    /// as a recalled prompt has them (a line inside the prompt is only part of the quote).</summary>
+    public static string Quote(PromptRecord record, TimeZoneInfo? zone = null, IEnumerable<PromptPaths.KeptAttachment>? kept = null)
     {
         zone ??= TimeZoneInfo.Local;
         var sent = TimeZoneInfo.ConvertTime(record.At, zone).ToString("MMM d 'at' HH:mm", CultureInfo.GetCultureInfo("en-US"));
@@ -314,7 +315,7 @@ public static class PromptTimeline
         if (record.CompletionNote?.Trim() is { Length: > 0 } note) outcome.Add(TextUtil.Prefix(note.Split('\n')[0], 240));
         if (record.Reason is { Length: > 0 } reason && record.Outcome != PromptOutcome.Completed) outcome.Add(reason);
         if (outcome.Count > 0) output.Append("\nOutcome: ").Append(string.Join(" · ", outcome));
-        return output.Append("\n\n").ToString();
+        return PromptPaths.RecallText(output.ToString(), kept ?? []) + "\n\n";
     }
 
     // MARK: Finding its row in the transcript

@@ -887,7 +887,8 @@ takes, unless two attempts in a row make no progress on the same failure.
 **Prompts** (Ctrl+Shift+H, the history button in the top bar, or the *Prompts* tab beside *Tasks*) —
 every prompt sent in the chat, newest first under day headings: how it ended, how long it took against its
 estimate, attempts, the model and route it ran on, and its evidence. Search it; select one to **Copy** it,
-**Add to composer** (quoted with how it ended), **Jump to it** in the transcript, or open its **Results**.
+**Add to composer** (quoted with how it ended, and with the pictures and files it carried), **Jump to it** in the
+transcript, or open its **Results**.
 **All prompts** (Ctrl+Alt+H, or *Session › All Prompts…*) searches every chat on this PC (the newest 2,000 matches);
 double-click one to open it in its chat.
 

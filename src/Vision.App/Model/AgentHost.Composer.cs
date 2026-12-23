@@ -95,15 +95,22 @@ public sealed partial class AgentHost
     public string RecallText(string chatId, string text, IEnumerable<AttachmentBadge> badges) =>
         PromptPaths.RecallText(text, KeptAttachments(chatId, badges));
 
-    /// <summary>A record as the history keys bring it back: its words with what it carried — the record's own badges, or (an
-    /// older record of this chat) those of the message that sent it.</summary>
-    private string RecallTextOf(PromptRecord record, SessionVM? sameChat)
+    /// <summary>A record as the history keys bring it back: its words with what it carried.</summary>
+    private string RecallTextOf(PromptRecord record, SessionVM? sameChat) => PromptPaths.RecallText(record.Text, WhatItCarried(record, sameChat));
+
+    /// <summary>What "Add to composer" (the Prompts timeline) drops in: the prompt quoted, with how it ended, and a line for each
+    /// picture and file it carried that is kept — so they show as cards, and go along as a recalled prompt's do.</summary>
+    public string QuoteForComposer(PromptRecord record) => PromptTimeline.Quote(record, kept: WhatItCarried(record, Session(record.ChatId)));
+
+    /// <summary>What a record's prompt carried, with where each is kept: the record's own badges, or (an older record of this chat)
+    /// those of the message that sent it.</summary>
+    private IEnumerable<PromptPaths.KeptAttachment> WhatItCarried(PromptRecord record, SessionVM? sameChat)
     {
         IEnumerable<AttachmentBadge> badges = record.Attachments;
         if (record.Attachments.Count == 0 && sameChat is not null)
             badges = sameChat.Entries.OfType<MessageEntryVM>().LastOrDefault(m => m is { IsUser: true, Steering: null } && m.Text == record.Text)?.Attachments ?? [];
         var chat = record.ChatId.Length > 0 ? record.ChatId : sameChat?.Id;
-        return chat is null ? record.Text : RecallText(chat, record.Text, badges);
+        return chat is null ? [] : KeptAttachments(chat, badges);
     }
 
     // MARK: Messages sent while the agent works

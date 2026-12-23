@@ -53,6 +53,29 @@ public sealed class ComposerHostTests : RunControlHarness
         Assert.Equal(line, host.EarlierPrompts(vm.Id)[0]);
     });
 
+    /// <summary>The Prompts timeline's "Add to composer": the quote, then the picture and the file as lines with their kept paths.</summary>
+    [Fact]
+    public void AddToComposerBringsThePicturesAndFilesAsLines() => Run(async host =>
+    {
+        Server.Reset((_, _) => new FakeReply.Text("Done."));
+        var vm = Chat(host);
+        host.Send("Fix the header", vm.Id, [Shot(), new MessageAttachment(AttachmentKind.File, "notes.md", "# Notes\n"u8.ToArray())]);
+        await WaitUntil("finished", () => !vm.Running && Texts(vm, MessageRole.Assistant).Contains("Done."));
+        var record = Assert.Single(host.PromptsOf(vm));
+        Assert.Equal(2, record.Attachments.Count);
+
+        var quote = host.QuoteForComposer(record);
+        Assert.StartsWith("About my earlier prompt (", quote, StringComparison.Ordinal);
+        Assert.EndsWith("\n\n", quote, StringComparison.Ordinal);
+        var named = PromptPaths.Referenced(quote);
+        Assert.Equal(["shot.png", "notes.md"], named.Select(l => l.Name));
+        Assert.StartsWith(ImagesOf(host, vm.Id), named[0].Path, StringComparison.OrdinalIgnoreCase);
+        Assert.All(named, l => Assert.True(File.Exists(l.Path)));
+        // A record from before records kept what a prompt carried: from the message that sent it.
+        record.Attachments = [];
+        Assert.Equal(named, PromptPaths.Referenced(host.QuoteForComposer(record)));
+    });
+
     [Fact]
     public void TryAgainSendsTheFailedPromptWithItsPicture() => Run(async host =>
     {
