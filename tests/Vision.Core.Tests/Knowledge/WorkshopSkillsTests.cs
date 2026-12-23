@@ -369,12 +369,10 @@ public sealed class WorkshopSkillsTests : IDisposable
         }) { JobPoll = TimeSpan.FromMilliseconds(20) };
     }
 
-    /// <summary>The questions go through the chat's gate: under full access every question is answered yes without reaching
-    /// the user (what Full access never asks does), otherwise the user is asked.</summary>
+    /// <summary>The questions go through <see cref="PermissionPolicy.Gate"/>, as in a chat: under full access every question is
+    /// answered yes without reaching the user, otherwise the user is asked.</summary>
     private static PermissionGate Gate(ScriptedAsker asker, PermissionPreset preset = PermissionPreset.WorkspaceWrite) =>
-        preset == PermissionPreset.FullAccess
-            ? (_, _, _) => Task.FromResult(true)
-            : (_, _, detail) => Task.FromResult(asker.Ask(detail));
+        PermissionPolicy.Gate((_, _, detail) => Task.FromResult(asker.Ask(detail)), preset);
 
     /// <summary>An engine "found" on a port nothing answers on: calls that get past the questions fail to connect.</summary>
     private static readonly PeriscopeTool Unreachable = new(() => new PeriscopeEngine.Info(9, 0, null),
