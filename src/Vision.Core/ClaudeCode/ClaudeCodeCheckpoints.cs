@@ -77,21 +77,35 @@ public sealed class ClaudeCodeCheckpoints(TurnRecorder recorder, string workspac
     });
 
     /// <summary>The call answered: what it changed joins the turn, also when it failed (a command that exits with an error may have
-    /// done half its work). Returns the changes found.</summary>
+    /// done half its work). Returns the changes found, the files the call names that were looked at to find them (none when the
+    /// command goes on: it may still change them), and the folder it ran in, when that is known.</summary>
     /// <param name="tool">The tool, when the main conversation called it (null: one of Claude Code's subagents did).</param>
     /// <param name="result">Its structured result, when there is one.</param>
-    public IReadOnlyList<FileChange> Finished(string id, string? tool, JsonNode? input, JsonNode? result, bool isError) => Find(() =>
+    public (IReadOnlyList<FileChange> Changes, IReadOnlyList<string> Looked, string? Folder) Finished(string id, string? tool, JsonNode? input,
+                                                                                                      JsonNode? result, bool isError)
     {
-        if (!_calls.Remove(id, out var call))
+        IReadOnlyList<string> looked = [];
+        string? folder = null;
+        var changes = Find(() =>
         {
-            if (!isError && tool is not null) Heard(tool, input, result);
-            return [];
-        }
-        if (call.Before is not { } before || (call.Waiting && isError)) return []; // (its question was withdrawn: it never ran)
-        if (!call.InBackground && ClaudeCodePermissionRequest.Str(result?["backgroundTaskId"]) is null) return recorder.AfterShell(before, call.By);
-        _calls[id] = call with { InBackground = true };
-        return recorder.AfterShell(before, call.By, stillRunning: true);
-    });
+            if (!_calls.Remove(id, out var call))
+            {
+                if (!isError && tool is not null) Heard(tool, input, result);
+                return [];
+            }
+            folder = call.Folder;
+            if (call.Before is not { } before || (call.Waiting && isError)) return []; // (its question was withdrawn: it never ran)
+            if (!call.InBackground && ClaudeCodePermissionRequest.Str(result?["backgroundTaskId"]) is null)
+            {
+                var found = recorder.AfterShell(before, call.By);
+                looked = before.Looked;
+                return found;
+            }
+            _calls[id] = call with { InBackground = true };
+            return recorder.AfterShell(before, call.By, stillRunning: true);
+        });
+        return (changes, looked, folder);
+    }
 
     /// <summary>A command that went on in the background after its call has ended.</summary>
     public IReadOnlyList<FileChange> Ended(string id) => Find(() =>

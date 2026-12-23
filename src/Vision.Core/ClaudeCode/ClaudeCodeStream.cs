@@ -169,6 +169,10 @@ public static class ClaudeCodeTools
         return (added, removed);
     }
 
+    /// <summary>The lines a Write over an existing file added and removed, as its result has them; null when it doesn't say.</summary>
+    public static (int Added, int Removed)? Rewritten(string tool, JsonNode? result) =>
+        tool == "Write" && result?["structuredPatch"] is JsonArray { Count: > 0 } patch ? PatchCounts(patch) : null;
+
     /// <summary>The files a finished call created or changed (the editor reloads them; the turn's "files changed" list).</summary>
     public static IReadOnlyList<FileChange> Changes(string tool, JsonNode? input, JsonNode? result, Func<string, string> mapPath)
     {
@@ -569,7 +573,7 @@ public sealed class ClaudeCodeStream
             var isError = block?["is_error"] is JsonValue ev && ev.TryGetValue<bool>(out var err) && err;
             var content = ClaudeCodeTools.ContentText(block?["content"]);
             var result = structured is JsonObject ? structured : null;
-            var found = Checkpoints?.Finished(id, ofSubagent ? null : tool.Name, tool.Input, result, isError) ?? [];
+            var (found, looked, folder) = Checkpoints?.Finished(id, ofSubagent ? null : tool.Name, tool.Input, result, isError) ?? ([], [], null);
             if (ofSubagent)
             {
                 if (found.Count > 0) _sink(new EngineEvent.FilesChanged(found));
@@ -599,7 +603,8 @@ public sealed class ClaudeCodeStream
                 if (changes.Count == 0) changes = found; // a command: what it was seen to change
                 _sink(new EngineEvent.ToolFinished(id, ClaudeCodeTools.VisionName(tool.Name), !isError,
                     ClaudeCodeTools.Summary(tool.Name, tool.Input, result, content, isError, _workingDirectory), TextUtil.Prefix(output, 20_000),
-                    FileEdits.OfClaudeCodeCall(tool.Name, tool.Input, content, !isError, changes, _workingDirectory)));
+                    FileEdits.OfClaudeCodeCall(tool.Name, tool.Input, content, !isError, changes, folder ?? _workingDirectory, looked,
+                        ClaudeCodeTools.Rewritten(tool.Name, result))));
                 if (Images(block?["content"]) is { Count: > 0 } images) _sink(new EngineEvent.ToolImages(id, images));
                 if (changes.Count > 0) _sink(new EngineEvent.FilesChanged(changes));
             }

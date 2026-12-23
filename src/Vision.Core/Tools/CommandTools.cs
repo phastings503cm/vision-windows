@@ -57,7 +57,7 @@ public sealed class RunShellCommandTool : IToolExecutor
         {
             if (snapshot is not null) changed = context.Checkpoint!.AfterShell(snapshot, ToolName);
         }
-        return new ToolResult(Describe(result, timeoutSec, idle)) { Files = changed };
+        return new ToolResult(Describe(result, timeoutSec, idle)) { Files = changed, Looked = snapshot?.Looked ?? [] };
     }
 
     /// <summary>How long the engine's watchdog gives this call: a little past the command's own limit, so the command's

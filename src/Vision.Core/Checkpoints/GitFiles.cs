@@ -21,6 +21,8 @@ public sealed class ShellSnapshot
     public IReadOnlyDictionary<string, HeldFile> Dirty { get; init; } = new Dictionary<string, HeldFile>();
     /// <summary>Full path → what was there, for the files the call itself names.</summary>
     public IReadOnlyDictionary<string, HeldFile> Named { get; init; } = new Dictionary<string, HeldFile>();
+    /// <summary>Those of <see cref="Named"/> that could be read: once the call is done, whether it changed them is known.</summary>
+    public IReadOnlyList<string> Looked => Named.Where(n => !n.Value.IsUnknown).Select(n => n.Key).ToList();
     /// <summary>The tool whose call this is.</summary>
     public string By { get; init; } = "";
 }

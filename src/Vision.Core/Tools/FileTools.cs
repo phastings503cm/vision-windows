@@ -84,12 +84,17 @@ public sealed class WriteFileTool : IToolExecutor
         try
         {
             // Rewriting an existing file keeps its BOM and line endings.
-            var format = existed && FileText.Read(path) is { } previous ? previous.Format : TextFileFormat.Default;
+            var previous = existed ? FileText.Read(path) : null;
+            var format = previous?.Format ?? TextFileFormat.Default;
             if (content.Contains("\r\n", StringComparison.Ordinal)) format = format with { UsesCrlf = false };
             context.Checkpoint?.BeforeChange(path, ToolName);
             FileText.Write(path, content, format);
             var change = new FileChange(path, existed ? FileChangeKind.Modified : FileChangeKind.Created);
-            return Task.FromResult(new ToolResult($"Wrote {content.Length} characters to {Path.GetFileName(path)}.") { Files = [change] });
+            return Task.FromResult(new ToolResult($"Wrote {content.Length} characters to {Path.GetFileName(path)}.")
+            {
+                Files = [change],
+                Lines = previous is { } before ? LineDiff.Count(before.Text, content) : null,
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
