@@ -728,10 +728,11 @@ the model reads absolute paths, and a prompt recalled as text shows them in full
 **Recalled prompts and drafts.** A prompt brought back into the box (Ctrl+Up, Up in an empty box, **Edit and
 Resend**, a draft after a relaunch) brings back its pictures and files: each one a prompt carried is kept with its
 chat (`%APPDATA%\Vision\attachments\<chat>\images` and `…\files`) and comes back as a line — `Attached image:
-C:\…\shot.png` or `@C:\…\report.pdf` — shown above the prompt as a **dashed card**. On sending, each named picture
-still on disk goes as a picture again (a missing one goes as plain text, and the chat says so); a file line only
-names the file. **Unsent drafts are kept**, per chat and, for new chats, per mode and project. See *New chats and
-unsent text*.
+C:\…\shot.png` or `@C:\…\report.pdf` — shown above the prompt as a **dashed card**. On sending, or adding to tasks,
+each named picture still on disk goes as a picture again, and so does a kept document the agent couldn't read by its
+path (a PDF, a Word, PowerPoint, Excel or OpenDocument file); any other file line only names the file. One that can't
+go goes as plain text, and the chat says why: not found, over 25 MB, or not readable. **Unsent drafts are kept**, per
+chat and, for new chats, per mode and project. See *New chats and unsent text*.
 
 **Following the newest output.** The transcript follows a streaming reply until you scroll up yourself (wheel,
 scrollbar, keys, or dragging a selection past its edge); a nudge of less than about 32 pixels springs back. Opening a
@@ -1320,10 +1321,11 @@ soon as the chat is free, in order, and you can keep adding while the list moves
 **Now** card for what the chat is doing — the prompt, `/goal` or task, its phase and runtime against the
 estimate, its plan steps and the subagent on each — then *Up next* and *Done*. A Stop, a failure or a goal
 that needs you pauses the rest (*Paused — you stopped the current work.*) until **Resume**, and after a
-restart they wait for Resume too. A queued prompt takes its attachments with it — files, pictures and a
-large paste's chip (a 10,000-line prompt goes on the list like any other): they are kept in the chat's
-attachments folder until the task is deleted and are read and sent with the prompt when its turn comes. A
-queued prompt whose chat's model server is switching models waits for it, and runs once it's ready.
+restart they wait for Resume too. A queued prompt takes its attachments with it — files, pictures (those
+its lines name too) and a large paste's chip (a 10,000-line prompt goes on the list like any other): they
+are kept in the chat's attachments folder until the task is deleted and are read and sent with the prompt
+when its turn comes. A queued prompt whose chat's model server is switching models waits for it, and runs
+once it's ready.
 
 Task lists are saved to `task-queue.json` and survive restarts: if the app quits or crashes mid-task, the task goes
 back in line and that chat's list picks up where it left off on the next launch (unless you had pressed Stop). Three

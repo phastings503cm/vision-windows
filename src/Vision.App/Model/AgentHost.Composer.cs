@@ -166,21 +166,22 @@ public sealed partial class AgentHost
         return new RetryPrompt(record.Text, message);
     }
 
-    /// <summary>The pictures a failed prompt carried, to go again: those its lines name, then those its message carried that are
-    /// kept with the chat (or, when none was kept, <paramref name="remembered"/> — what the composer sent, if it sent this).</summary>
+    /// <summary>What a failed prompt carried, to go again: what its lines name (<see cref="NamedAttachments.In"/>), then the pictures
+    /// its message carried that are kept with the chat (or, when none was kept, <paramref name="remembered"/> — what the composer
+    /// sent, if it sent this).</summary>
     public async Task<ReferencedPictures.Loaded> RetryPicturesAsync(SessionVM vm, RetryPrompt retry, IReadOnlyList<MessageAttachment>? remembered = null)
     {
-        var lines = PromptPaths.Referenced(retry.Text).Where(l => l.IsImage).ToList();
-        var paths = lines.Select(l => l.Path).ToList();
+        var lines = NamedAttachments.In(retry.Text);
+        var links = lines.ToList();
         var store = AttachmentStoreFor(vm.Id);
         var kept = (retry.Message?.Attachments ?? []).Where(b => b.HasPreview).ToList();
         foreach (var badge in kept)
         {
-            if (KeptPathOf(store, badge) is { } path && !lines.Any(l => PromptPaths.Covers(l, badge, path))) paths.Add(path);
+            if (KeptPathOf(store, badge) is { } path && !lines.Any(l => PromptPaths.Covers(l, badge, path))) links.Add(LinkedPath.Image(path));
         }
-        var loaded = await ReferencedPictures.LoadAsync(paths);
+        var loaded = await ReferencedPictures.LoadAsync(links);
         // Only a line can have "gone as plain text": a kept copy that is gone just doesn't go again.
-        loaded = loaded with { Missing = loaded.Missing.Where(p => lines.Any(l => string.Equals(l.Path, p, StringComparison.Ordinal))).ToList() };
+        loaded = loaded with { Skipped = loaded.Skipped.Where(s => lines.Contains(s.Link)).ToList() };
         if (kept.Count > 0 || remembered is null) return loaded;
         var pictures = remembered.Where(a => a.Kind == AttachmentKind.Image).ToList();
         return loaded with { Attachments = ReferencedPictures.Merge(loaded.Attachments, pictures) };
@@ -194,7 +195,7 @@ public sealed partial class AgentHost
         var loaded = await RetryPicturesAsync(vm, retry, remembered);
         if (!Sessions.Contains(vm) || vm.Running || _runs.ContainsKey(vm.Id)) return false;
         Send(retry.Text, sessionId, loaded.Attachments);
-        if (ReferencedPictures.MissingNote(loaded.Missing) is { } note) vm.Note(note);
+        foreach (var note in NamedAttachments.SkippedNotes(loaded.Skipped)) vm.Note(note);
         return true;
     }
 }

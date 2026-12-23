@@ -48,7 +48,7 @@ public sealed class ComposerHostTests : RunControlHarness
         var other = Chat(host);
         Assert.Equal(line, Assert.Single(host.EarlierPrompts(other.Id)));
         // Sent again from its line, the picture goes again and lands at the very same path; recalled again, it is one line.
-        host.Send(line, vm.Id, ReferencedPictures.Load([path]).Attachments);
+        host.Send(line, vm.Id, ReferencedPictures.Load([LinkedPath.Image(path)]).Attachments);
         await WaitUntil("sent again", () => !vm.Running && host.PromptsOf(vm).Count == 2 && host.PromptsOf(vm)[^1].Outcome != PromptOutcome.Running);
         Assert.Equal(line, host.EarlierPrompts(vm.Id)[0]);
     });
@@ -112,6 +112,28 @@ public sealed class ComposerHostTests : RunControlHarness
         Assert.Equal("desktop shot.png", Assert.Single(resent.Attachments).Name);
         // Under the message, the line and the copy it went as are one card.
         Assert.Single(SentCards.Of(resent, b => AgentHost.KeptPathOf(host.AttachmentStoreFor(vm.Id), b)));
+    });
+
+    /// <summary>A PDF named by a recalled prompt's line, which the agent couldn't read by its path, is attached again.</summary>
+    [Fact]
+    public void TryAgainAttachesTheKeptDocumentThePromptNames() => Run(async host =>
+    {
+        // Kept with another chat, as a prompt recalled from it names it.
+        var store = host.AttachmentStoreFor("another-chat");
+        var file = store.KeptPath(store.SaveFile(new MessageAttachment(AttachmentKind.File, "report.pdf", "%PDF-1.7 not much of one"u8.ToArray())))!;
+        Server.Reset((_, n) => n == 1 ? new FakeReply.Http(400, """{"error":"bad request"}""") : new FakeReply.Text("Done."));
+        var vm = Chat(host);
+        var prompt = "Again\n\n" + PromptPaths.Mention(file);
+        host.Send(prompt, vm.Id);
+        await WaitUntil("failed", () => host.RetryPromptOf(vm) is not null);
+        Assert.True(await host.TryAgainAsync(vm.Id));
+        await WaitUntil("answered", () => !vm.Running && Texts(vm, MessageRole.Assistant).Contains("Done."));
+        var resent = vm.Entries.OfType<MessageEntryVM>().Last(m => m.IsUser);
+        Assert.Equal(prompt, resent.Text);
+        Assert.Equal("report.pdf", Assert.Single(resent.Attachments).Name);
+        // The line and this chat's own copy are one card, and recalled again it is one line.
+        Assert.Single(SentCards.Of(resent, b => AgentHost.KeptPathOf(host.AttachmentStoreFor(vm.Id), b)));
+        Assert.Equal(prompt, host.RecallText(vm.Id, resent.Text, resent.Attachments));
     });
 
     [Fact]

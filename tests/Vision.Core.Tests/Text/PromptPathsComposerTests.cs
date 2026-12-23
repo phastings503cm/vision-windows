@@ -249,4 +249,25 @@ public sealed class PromptPathsComposerTests
         Assert.Equal("0123456789abcdef", PromptPaths.KeptPictureHash(Kept));
         Assert.Null(PromptPaths.KeptPictureHash(@"C:\b\shot.png"));
     }
+
+    /// <summary>A document recalled into another chat goes again and is kept there too: the line and the copy are one file.</summary>
+    [Fact]
+    public void AKeptFileNamedFromAnotherChatComesBackOnce()
+    {
+        const string first = @"C:\Vision\attachments\c1\files\0123456789abcdef\report.pdf";
+        const string second = @"C:\Vision\attachments\c2\files\0123456789abcdef\report.pdf";
+        var badge = new AttachmentBadge("report.pdf", "PDF · 3 pages") { Kept = "files/0123456789abcdef/report.pdf" };
+        Assert.Equal("0123456789abcdef", PromptPaths.KeptFileHash(first));
+        Assert.Null(PromptPaths.KeptFileHash(Kept));
+        Assert.Null(PromptPaths.KeptFileHash(@"C:\files\report.pdf"));
+        Assert.True(PromptPaths.Covers(new LinkedPath(first), badge, second));
+        const string sent = "Again\n\n@" + first;
+        Assert.Equal(sent, PromptPaths.RecallText(sent, [new PromptPaths.KeptAttachment(badge, second)]));
+        // Another file of the same name, and one linked where it lives, stay their own.
+        Assert.False(PromptPaths.Covers(new LinkedPath(@"C:\Vision\attachments\c1\files\1111111111111111\report.pdf"), badge, second));
+        Assert.False(PromptPaths.Covers(new LinkedPath(@"C:\docs\report.pdf"), badge, second));
+        // A picture line never names a file's copy, nor the other way round.
+        Assert.False(PromptPaths.Covers(LinkedPath.Image(first), badge, second));
+        Assert.False(PromptPaths.Covers(new LinkedPath(first), Picture("report.pdf"), second));
+    }
 }

@@ -8,13 +8,13 @@ namespace Vision.App.Views.Chat;
 // MARK: - Try Again and Edit and Resend under a failed turn (Vision for macOS 96efb28, 5d0e852, cc04358, 8224cea)
 //
 // When the chat isn't running and its last entry is an error, the error row shows two small buttons for the last prompt:
-// Try Again sends it again — with the pictures it carried, read off the UI thread (those its "Attached image:" lines name, and
-// those its message kept) — and Edit and Resend puts it back in the box, the pictures and files it carried written as lines.
+// Try Again sends it again — with the pictures it carried, read off the UI thread (what its lines name, as sending it from the box
+// would, and the pictures its message kept) — and Edit and Resend puts it back in the box, the pictures and files it carried written as lines.
 
 public partial class ChatView
 {
     public const string TryAgainTooltip =
-        "Send the same prompt again, with its pictures (files aren't attached again — Edit and Resend brings them back)";
+        "Send the same prompt again, with its pictures (a file you attached doesn't go again — Edit and Resend brings it back)";
 
     public const string EditAndResendTooltip = "Put the prompt back in the box to change it first";
 

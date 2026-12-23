@@ -22,8 +22,10 @@ public sealed partial class LinkCard(LinkedPath link, bool isReferenced) : Obser
     [ObservableProperty] private long? _bytes;
     /// <summary>A picture's small preview; null until decoded, and for anything else.</summary>
     [ObservableProperty] private BitmapSource? _thumbnail;
-    /// <summary>A picture whose file couldn't be shown (not there, or not a picture).</summary>
-    [ObservableProperty] private bool _isMissing;
+    /// <summary>Why a picture can't be shown, or go with the prompt: not there, too large, or not a picture; null when it can.</summary>
+    [ObservableProperty] private NamedProblem? _problem;
+    /// <summary>It is being read to go with the prompt.</summary>
+    [ObservableProperty] private bool _isReading;
 
     public bool IsImage => Link.IsImage;
 
@@ -47,10 +49,11 @@ public sealed partial class LinkCard(LinkedPath link, bool isReferenced) : Obser
         var path = Link.IsFolder ? Link.Bare : Link.Path;
         if (IsImage)
         {
-            var picture = await ImageThumbnails.LoadAsync(path, ImageThumbnails.ChipEdge);
+            var problem = await Task.Run(() => NamedAttachments.ProblemAt(path));
+            var picture = problem is null ? await ImageThumbnails.LoadAsync(path, ImageThumbnails.ChipEdge) : null;
             Thumbnail = picture;
-            IsMissing = picture is null;
-            Exists = picture is not null;
+            Problem = problem ?? (picture is null ? NamedProblem.Unreadable : null);
+            Exists = Problem is not NamedProblem.NotFound;
             return;
         }
         var (exists, folder, bytes) = await Task.Run(() =>
