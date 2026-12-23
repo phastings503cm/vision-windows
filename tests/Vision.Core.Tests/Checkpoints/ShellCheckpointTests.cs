@@ -891,6 +891,78 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("class Theirs;\n", File.ReadAllText(app));
     }
 
+    /// <summary>A branch with work of the person's, "feature", and one that went on since, "base", which is checked out.</summary>
+    private (string App, string Wizard) Branches()
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        Git("checkout", "-q", "-b", "base");
+        Git("checkout", "-q", "-b", "feature");
+        File.WriteAllText(app, "class Mine;\n");
+        var wizard = File_("src/wizard.cs", "class Wizard;\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "wizard");
+        Git("checkout", "-q", "base");
+        File_("other.cs", "class Other;\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "other");
+        return (app, wizard);
+    }
+
+    [Theory]
+    [InlineData("git checkout -q feature && git rebase -q base")] // (makes each commit anew, on top of the one that was there)
+    [InlineData("git cherry-pick feature")]
+    public void WorkThatWasCommittedBeforeIsNotTheTurnsWhenItsCommitsAreMadeAnew(string command)
+    {
+        var (app, wizard) = Branches();
+        Assert.Null(GitTurn(command, () =>
+        {
+            foreach (var part in command.Split(" && ")) Git(part.Split(' ')[1..]);
+        }));
+        Assert.Equal(("class Mine;\n", "class Wizard;\n"), (File.ReadAllText(app), File.ReadAllText(wizard)));
+    }
+
+    [Fact]
+    public void WorkThatWasThereWhenTheTurnBeganIsNotTheTurnsWhenItIsCommittedOnAnotherBranch()
+    {
+        var (app, wizard) = Branches();
+        Git("checkout", "-q", "feature");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("git checkout -q base"));
+        Git("checkout", "-q", "base");
+        Assert.Empty(_recorder.AfterShell(before, "run_shell_command"));
+        var turn = GitTurn("./squash.sh", () =>
+        {
+            Git("merge", "-q", "--squash", "feature");
+            File_("VERSION", "2\n");
+            Git("add", ".");
+            Git("commit", "-q", "-m", "wizard");
+        })!;
+        Assert.Equal("VERSION", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.Equal(("class Mine;\n", "class Wizard;\n"), (File.ReadAllText(app), File.ReadAllText(wizard)));
+    }
+
+    [Fact]
+    public void WhatIsMergedInWhileACommandRunsIsNotTheTurns()
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        using var elsewhere = new TempDirectory("vision-worktree");
+        var worktree = elsewhere["wizard"];
+        Git("worktree", "add", "-q", "-b", "wizard", worktree);
+        // (Another chat's work, merged when its turn is over; a pull of a commit just made on the server is the same.)
+        Assert.Null(GitTurn("npm test", () =>
+        {
+            File.WriteAllText(Path.Combine(worktree, "src", "app.cs"), "class Theirs;\n");
+            File.WriteAllText(Path.Combine(worktree, "wizard.cs"), "class Wizard;\n");
+            Git("-C", worktree, "add", ".");
+            Git("-C", worktree, "commit", "-q", "-m", "wizard");
+            Git("merge", "-q", "--ff", "--no-edit", "wizard");
+        }));
+        Assert.Equal("class Theirs;\n", File.ReadAllText(app));
+        Assert.True(File.Exists(_tools.Root["wizard.cs"]));
+    }
+
     // MARK: Two chats in one folder
 
     [Fact]

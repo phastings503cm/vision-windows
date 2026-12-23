@@ -482,26 +482,37 @@ public static class GitFiles
     }
 
     /// <summary>The files that are others in the commits the command itself made on top of the one from before: git no longer lists them.
-    /// None when it also brought in other commits (a pull, a merge) or checked something else out: that isn't work of the turn's, and with
-    /// the files alone put back, the project would undo it.</summary>
-    public static IReadOnlyList<string> Committed(ShellSnapshot before)
+    /// None when HEAD moved in any other way as well (a pull, a merge, a rebase, a checkout). What those bring in isn't work of the turn's,
+    /// however new the commits are — a rebase makes the person's own anew — and with the files alone put back, the project would undo
+    /// it.</summary>
+    /// <param name="first">The commit checked out before the turn's first command, when there was one: a file that is as it was in that
+    /// one (the turn checked out another branch and brought it in there) wasn't changed by the turn.</param>
+    public static IReadOnlyList<string> Committed(ShellSnapshot before, string? first = null)
     {
+        // (HEAD's own log says how it moved: a commit's dates don't tell.)
         if (before is not { Git.Root: var root, Head: { } head }
-            || Run(root, ["rev-list", "--timestamp", "--parents", "--max-count=100", "HEAD"]) is not { } output) return [];
-        var began = new DateTimeOffset(before.TakenAtUtc).ToUnixTimeSeconds();
+            || Run(root, ["log", "-g", "--no-show-signature", "--format=%H %gs", "--max-count=100", "HEAD"]) is not { } output) return [];
         string? now = null;
-        // ("date commit parent…", the newest first: each made since then, on the one before it.)
+        // ("commit how it got there", the newest first.)
         foreach (var line in Encoding.UTF8.GetString(output).Split('\n'))
         {
-            if (line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is not [var date, var commit, .. var parents]) break;
+            if (line.Split(' ', 2) is not [var commit, var how]) break;
             if (commit == head)
-                return now is not null && Run(root, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", head, now]) is { } names
-                    ? [.. Encoding.UTF8.GetString(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()] : [];
-            if (parents.Length != 1 || !long.TryParse(date, out var made) || made < began) break;
+            {
+                if (now is null) break;
+                var changed = Between(root, head, now);
+                return first is null || first == head ? changed : [.. changed.Intersect(Between(root, first, now))];
+            }
+            if (!how.StartsWith("commit:", StringComparison.Ordinal)) break; // (an amended one is "commit (amend):")
             now ??= commit;
         }
         return [];
     }
+
+    /// <summary>The files that aren't the same in two commits; none when git can't say.</summary>
+    private static IReadOnlyList<string> Between(string root, string one, string other) =>
+        Run(root, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", one, other]) is { } names
+            ? [.. Encoding.UTF8.GetString(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()] : [];
 
     /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
     /// read any more.</summary>

@@ -48,6 +48,8 @@ public sealed class TurnRecorder
     private bool _repoLooked;
     private GitConversion? _conversion;
     private string? _indexFile;
+    /// <summary>The commit checked out before the turn's first command.</summary>
+    private string? _firstHead;
 
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -119,7 +121,9 @@ public sealed class TurnRecorder
         if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var full in git.Changed) Keep(full, dirty, named);
-        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Conversion = Conversion(git.Root), Index = GitFiles.ReadIndex(IndexFile(git.Root)), Dirty = dirty, Named = named, By = by });
+        var head = GitFiles.Head(git.Root);
+        lock (_lock) _firstHead ??= head;
+        return Open(new ShellSnapshot { Git = git, Head = head, Conversion = Conversion(git.Root), Index = GitFiles.ReadIndex(IndexFile(git.Root)), Dirty = dirty, Named = named, By = by });
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
@@ -137,7 +141,7 @@ public sealed class TurnRecorder
         foreach (var (_, relative) in changed)
             if (!relative.EndsWith('/') && GitFiles.Full(git.Root, relative) is { } full) candidates.Add(full); // (a folder is a repository of its own)
         // (A command can't commit without git writing a new index.)
-        if (IndexFile(git.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc) candidates.UnionWith(GitFiles.Committed(before));
+        if (IndexFile(git.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc) candidates.UnionWith(GitFiles.Committed(before, _firstHead));
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
         candidates.RemoveWhere(full => _store.WroteSince(full, before.TakenAtUtc, except: this));
