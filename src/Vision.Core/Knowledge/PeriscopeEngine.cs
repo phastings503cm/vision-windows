@@ -123,12 +123,16 @@ public static class PeriscopeEngine
 
     /// <summary>The path as the engine routes it: query dropped, percent-escapes decoded (the engine's router matches the decoded
     /// path), empty segments and a trailing slash removed (the engine redirects "/x/" to "/x"). Every check here runs on this
-    /// form, so "/lora/cloud/submit/" or "/lora/cloud/%73ubmit" can't slip past the question.</summary>
+    /// form, so "/lora/cloud/submit/" or "/lora/cloud/%73ubmit" can't slip past the question. On Windows the request goes out
+    /// through System.Uri, which turns "\" into "/" and drops "." and ".." segments (written plainly or as %2E) before Periscope
+    /// sees the path: "/lora/cloud/./submit" and "/lora/cloud\submit" arrive as "/lora/cloud/submit", so they are read as it.</summary>
     internal static string RoutePath(string path)
     {
         var p = path;
         var cut = p.IndexOfAny(['?', '#']);
         if (cut >= 0) p = p[..cut];
+        var url = "http://127.0.0.1" + (p.StartsWith('/') ? "" : "/") + p;
+        p = Uri.TryCreate(url, UriKind.Absolute, out var sent) ? sent.AbsolutePath : p.Replace('\\', '/');
         try
         {
             p = Uri.UnescapeDataString(p);
