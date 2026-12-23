@@ -79,7 +79,8 @@ public static class CheckpointRewind
                                      DateTimeOffset? at = null)
     {
         var result = new RewindResult();
-        foreach (var item in plan.Items)
+        // (Links first: what is read through one changes once the file it leads to is put back.)
+        foreach (var item in plan.Items.OrderBy(i => i.File.Link is null && TurnRecorder.LinkAt(i.Path) is null).ToList())
         {
             if (item.AlreadyThere) continue;
             if (item.Skipped is not null || (item.Conflict is not null && !includeConflicts))
@@ -111,7 +112,7 @@ public static class CheckpointRewind
                             result.Failed[item.Path] = "its earlier content is no longer kept";
                             continue;
                         }
-                        WriteAtomically(item.Path, bytes);
+                        if (item.File.Link is not { } link || !Relink(item.Path, link, plan)) WriteAtomically(item.Path, bytes);
                         result.Restored.Add(item.Path);
                     }
                     else
@@ -232,6 +233,31 @@ public static class CheckpointRewind
         if (Directory.Exists(path)) return (null, false);
         if (!File.Exists(path)) return (null, true);
         return TurnRecorder.ReadOrNull(path) is { } bytes ? (CheckpointStore.Hash(bytes), true) : (null, false);
+    }
+
+    /// <summary>Make the link again that was at <paramref name="path"/>. False when it would lead nowhere, or Windows doesn't let Vision make
+    /// one: then its content goes back as a file.</summary>
+    private static bool Relink(string path, string link, RewindPlan plan)
+    {
+        var temp = path + ".vision-tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Delete(temp);
+            if (File.CreateSymbolicLink(temp, link).ResolveLinkTarget(returnFinalTarget: true) is { } target
+                && (target.Exists || plan.Items.Any(i => i.Restore is not null && TurnRecorder.PathComparer.Equals(i.Path, target.FullName))))
+            {
+                File.Move(temp, path, overwrite: true);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No links here.
+        }
+        // (Never left behind: what is written to this name next would go where it leads.)
+        File.Delete(temp);
+        return false;
     }
 
     private static void WriteAtomically(string path, byte[] bytes)

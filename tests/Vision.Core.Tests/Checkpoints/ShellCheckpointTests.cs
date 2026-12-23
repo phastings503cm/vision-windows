@@ -481,6 +481,62 @@ public sealed class ShellCheckpointTests : IDisposable
         folder.Delete(recursive: true);
     }
 
+    // MARK: Links
+
+    /// <summary>.env is a link to a file several folders share. False on Windows without the right to make links.</summary>
+    private bool LinkedEnv(out string env, out string shared)
+    {
+        (env, shared) = (_tools.Root[".env"], File_("shared/real.env", "KEY=1\n"));
+        try
+        {
+            File.CreateSymbolicLink(env, Path.Combine("shared", "real.env"));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    [Theory]
+    [InlineData("echo KEY=2 > .env")]
+    [InlineData("rm .env")]
+    [InlineData("rm .env shared/real.env")]
+    [InlineData("mv .env other.env")]
+    public void ALinkStaysOneAndTheFileItLeadsToGoesBack(string command)
+    {
+        if (!LinkedEnv(out var env, out var shared)) return;
+        var turn = Turn(command, () =>
+        {
+            if (command.StartsWith("echo", StringComparison.Ordinal)) File.WriteAllText(env, "KEY=2\n");
+            else if (command.StartsWith("mv", StringComparison.Ordinal)) File.Move(env, _tools.Root["other.env"]);
+            else File.Delete(env);
+            if (command.EndsWith("real.env", StringComparison.Ordinal)) File.Delete(shared);
+        })!;
+        Rewind(turn);
+        Assert.Equal(Path.Combine("shared", "real.env"), new FileInfo(env).LinkTarget);
+        Assert.Null(new FileInfo(shared).LinkTarget);
+        Assert.Equal("KEY=1\n", File.ReadAllText(shared));
+        Assert.Equal([".env", "shared"], new DirectoryInfo(Root).EnumerateFileSystemInfos().Select(f => f.Name).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ALinkGitHasIsNeverPutBackAsAFileThatSaysWhereItLed()
+    {
+        if (!LinkedEnv(out var env, out _)) return;
+        Repository("");
+        Git("config", "core.symlinks", "true");
+        Git("rm", "-q", "--cached", ".env");
+        Git("add", ".env");
+        Git("commit", "-q", "--allow-empty", "-m", "link");
+        GitTurn("./tidy.sh", () =>
+        {
+            File.Delete(env);
+            File_("made.txt", "x");
+        });
+        Assert.False(File.Exists(env));
+    }
+
     // MARK: Folders git won't be asked about
 
     [Fact]

@@ -94,7 +94,7 @@ public sealed class TurnRecorder
         }
         if (Directory.Exists(full)) return;
         var was = EarliestHeld(full) ?? Keep(full);
-        Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At });
+        Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At, Link = was.Link });
     }
 
     /// <summary>A call is about to run that may change these files: keep them as they are now. They join the turn only once they
@@ -114,7 +114,7 @@ public sealed class TurnRecorder
         var named = Held(command is null ? [] : ShellTargets.Of(command with { Folder = Spelled(command.Folder) ?? command.Folder }, () => listing.Value, git is not null));
         if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
-        foreach (var full in git.Changed) dirty[full] = named.GetValueOrDefault(full) ?? Keep(full);
+        foreach (var full in git.Changed) Keep(full, dirty, named);
         return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Conversion = Conversion(git.Root), Dirty = dirty, Named = named, By = by });
     }
 
@@ -134,11 +134,11 @@ public sealed class TurnRecorder
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
 
-        void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt)
+        void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt, string? link = null)
         {
             var now = Look(full).Hash;
-            if (was == now) return;
-            Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped, KeptAt = keptAt });
+            if (was == now || (link is not null && LinkAt(full) == link)) return;
+            Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped, KeptAt = keptAt, Link = link });
             found.Add(new FileChange(full, was is null ? FileChangeKind.Created : now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
         }
 
@@ -151,7 +151,7 @@ public sealed class TurnRecorder
         }
 
         foreach (var full in candidates)
-            if (before.Dirty.TryGetValue(full, out var kept) && !kept.IsUnknown) Changed(full, kept.Hash, kept.Skipped, kept.At);
+            if (before.Dirty.TryGetValue(full, out var kept) && !kept.IsUnknown) Changed(full, kept.Hash, kept.Skipped, kept.At, kept.Link);
         candidates.ExceptWith(before.Dirty.Keys);
         if (candidates.Count == 0) return found;
 
@@ -169,9 +169,9 @@ public sealed class TurnRecorder
             if (unchanged.Contains(full)) continue; // the command only made git list it
             if (!WasThere(full)) Changed(full, null, null, before.TakenAtUtc);
             else if (commit?.Has(full) != true) Unknown(full); // (it may have held anything)
-            else if (commit.IsLink(full) && new FileInfo(full).LinkTarget is not null)
+            else if (commit.IsLink(full))
             {
-                // What it says where it leads is no file's content to put back.
+                if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
             }
             else if (commit.Content(full) is not { } content) Unknown(full);
             else if (content.LongLength > CheckpointStore.MaxFileBytes) Changed(full, CheckpointStore.Hash(content), TooLarge(content.LongLength), before.TakenAtUtc);
@@ -332,8 +332,43 @@ public sealed class TurnRecorder
     {
         var held = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var path in paths)
-            if (Spelled(path) is { } full && !Directory.Exists(full)) held[full] = Keep(full);
+            if (Spelled(path) is { } full && !Directory.Exists(full)) Keep(full, held);
         return held;
+    }
+
+    /// <summary>Keep a file as it is now — and when it is a link, the file it leads to as well, by its own name: that is the one that
+    /// changes when the link is written to.</summary>
+    private void Keep(string full, Dictionary<string, HeldFile> held, IReadOnlyDictionary<string, HeldFile>? known = null)
+    {
+        if (held.ContainsKey(full)) return;
+        var kept = held[full] = known?.GetValueOrDefault(full) ?? Keep(full);
+        if (kept.Link is not null && Target(full) is { } target && !Directory.Exists(target)) held.TryAdd(target, known?.GetValueOrDefault(target) ?? Keep(target));
+    }
+
+    private string? Target(string link)
+    {
+        try
+        {
+            return File.ResolveLinkTarget(link, returnFinalTarget: true) is { } target ? Spelled(target.FullName) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Where the symbolic link at <paramref name="full"/> leads, as it says it; null when there is none.</summary>
+    internal static string? LinkAt(string full)
+    {
+        try
+        {
+            var file = new FileInfo(full);
+            return file.Attributes.HasFlag(FileAttributes.ReparsePoint) ? file.LinkTarget : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private ShellSnapshot Open(ShellSnapshot snapshot)
@@ -361,8 +396,9 @@ public sealed class TurnRecorder
         {
             var now = Look(full);
             if (now.Hash == held.Hash || held.IsUnknown) continue;
+            if (held.Link is not null && LinkAt(full) == held.Link) continue; // (the file it leads to changed)
             var was = EarliestHeld(full) ?? held;
-            Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At });
+            Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At, Link = was.Link });
             // (One that can't be read just now is still there.)
             found.Add(new FileChange(full, held.Hash is null ? FileChangeKind.Created
                 : now is { Hash: null, Skipped: null } ? FileChangeKind.Deleted : FileChangeKind.Modified));
@@ -468,7 +504,7 @@ public sealed class TurnRecorder
     private HeldFile Keep(string full)
     {
         var now = Look(full);
-        return new HeldFile(now.Bytes is { } bytes ? Put(bytes) : now.Hash, now.Skipped);
+        return new HeldFile(now.Bytes is { } bytes ? Put(bytes) : now.Hash, now.Skipped) { Link = LinkAt(full) };
     }
 
     /// <summary>What is at <paramref name="full"/> now: its content and hash (null when there is no file), or why it can't be kept. A

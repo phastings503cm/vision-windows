@@ -11,7 +11,7 @@ namespace Vision.Core;
 // turn's "Files changed (N)" row shows them with their diffs, and "Rewind this turn…" puts them back — after checking
 // that nothing changed them since. The record is the one Vision for macOS writes (checkpoints/turns/<chat>/<turn>.json:
 // version, id, chatID, title, startedAt, updatedAt, files[path, before, after, by, skipped], rewoundAt), with a few
-// fields of Windows' own that the Mac ignores (added, removed, binary, late, keptAt, workspace).
+// fields of Windows' own that the Mac ignores (added, removed, binary, late, keptAt, link, workspace).
 
 /// <summary>How a turn changed one file.</summary>
 public enum CheckpointChange { Created, Modified, Deleted }
@@ -41,6 +41,9 @@ public sealed class CheckpointFile
     /// <summary>When it held <see cref="Before"/> (null in older records): turns that touched one file while a background agent of another
     /// did follow each other by this. Windows only.</summary>
     public DateTimeOffset? KeptAt { get; set; }
+    /// <summary>It was a symbolic link: where it led, as the link said it (<see cref="Before"/> is the content of the file there). A rewind
+    /// makes the link again. Windows only.</summary>
+    public string? Link { get; set; }
 
     [JsonIgnore] public bool IsLate => Late == true;
 

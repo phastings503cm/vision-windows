@@ -28,9 +28,9 @@ public sealed class ShellSnapshot
     public GitConversion? Conversion { get; init; }
     /// <summary>When this was taken: the command had not begun.</summary>
     public DateTime TakenAtUtc { get; } = DateTime.UtcNow;
-    /// <summary>Full path → what was there before the command, for files git listed as changed.</summary>
+    /// <summary>Full path → what was there before the command, for files git listed as changed (and those that links among them lead to).</summary>
     public IReadOnlyDictionary<string, HeldFile> Dirty { get; init; } = new Dictionary<string, HeldFile>();
-    /// <summary>Full path → what was there, for the files the call itself names.</summary>
+    /// <summary>Full path → what was there, for the files the call itself names (and those that links among them lead to).</summary>
     public IReadOnlyDictionary<string, HeldFile> Named { get; init; } = new Dictionary<string, HeldFile>();
     /// <summary>Those of <see cref="Named"/> that could be read: once the call is done, whether it changed them is known.</summary>
     public IReadOnlyList<string> Looked => Named.Where(n => !n.Value.IsUnknown).Select(n => n.Key).ToList();
@@ -45,6 +45,8 @@ public sealed record HeldFile(string? Hash, string? Skipped)
     public bool IsUnknown => Hash is null && Skipped is not null;
     /// <summary>When it was looked at.</summary>
     public DateTimeOffset At { get; } = DateTimeOffset.Now;
+    /// <summary>It was a symbolic link: where it led, as the link says it. The content is that of the file there.</summary>
+    public string? Link { get; init; }
 }
 
 /// <summary>What `git status` said of a repository at one moment: with the files of the commit checked out, all that was there.
@@ -125,7 +127,8 @@ public sealed class GitListing
 
 /// <summary>How git turns what it has into files, apart from the .gitattributes files: its settings for line endings and for filters
 /// such as LFS, as options that make them hold for one git command (<c>-c name=value</c>).</summary>
-public sealed record GitConversion(IReadOnlyList<string> Options);
+/// <param name="Links">It makes symbolic links; without the right to, on Windows, it writes a file that says where the link leads.</param>
+public sealed record GitConversion(IReadOnlyList<string> Options, bool Links = true);
 
 /// <summary>The files of one commit by their full paths, each with the name its content has in git. They are compared and read as git
 /// wrote them out before the command: by the commit's own .gitattributes and by the settings of then. The command may have changed
@@ -152,7 +155,7 @@ public sealed class GitCommit
             var tab = entry.IndexOf('\t');
             if (tab < 0 || entry[..tab].Split(' ') is not [var mode, _, var blob] || GitFiles.Full(root, entry[(tab + 1)..]) is not { } full) continue;
             if (mode == "160000") _submodules.Add(full);
-            else _files[full] = (entry[(tab + 1)..], blob, mode == "120000");
+            else _files[full] = (entry[(tab + 1)..], blob, mode == "120000" && conversion?.Links != false);
         }
     }
 
@@ -267,14 +270,16 @@ public static class GitFiles
         if (Run(root, ["config", "-z", "--list"]) is not { } output) return null;
         // (What isn't set is said as well: the command may set it.)
         var options = new List<string> { "-c", "core.autocrlf=false", "-c", "core.eol=native" };
+        var links = true;
         foreach (var entry in Encoding.UTF8.GetString(output).Split('\0'))
         {
             var end = entry.IndexOf('\n'); // "name\nvalue", or the name alone (which means yes)
             var name = end < 0 ? entry : entry[..end];
+            if (name == "core.symlinks") links = end < 0 || entry[(end + 1)..].ToLowerInvariant() is not ("false" or "no" or "off" or "0");
             if (name is "core.autocrlf" or "core.eol" or "core.attributesfile" || name.StartsWith("filter.", StringComparison.Ordinal))
                 options.AddRange(["-c", end < 0 ? name : name + "=" + entry[(end + 1)..]]);
         }
-        return new GitConversion(options);
+        return new GitConversion(options, links);
     }
 
     /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
