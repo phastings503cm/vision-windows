@@ -11,7 +11,11 @@ namespace Vision.App.Model;
 // (Vision for macOS 0.22: ImageThumbnails, 19efd83.)
 
 /// <summary><see cref="EngineEvent.ToolImages"/> with its thumbnails made: each frozen preview beside the picture it came from.</summary>
-internal sealed record ToolThumbnails(string Id, IReadOnlyList<(BitmapSource Thumbnail, byte[]? Original)> Images) : EngineEvent;
+internal sealed record ToolThumbnails(string Id, IReadOnlyList<(BitmapSource Thumbnail, byte[]? Original)> Images) : EngineEvent
+{
+    /// <summary>The address of the web page each picture shows, when the browser said (one for each of <see cref="Images"/>).</summary>
+    public IReadOnlyList<string?> Pages { get; init; } = [];
+}
 
 public sealed partial class AgentHost
 {
@@ -22,10 +26,12 @@ public sealed partial class AgentHost
     internal static EngineEvent WithThumbnails(EngineEvent evt) =>
         evt is EngineEvent.ToolImages images ? MakeThumbnails(images) : evt;
 
-    internal static ToolThumbnails MakeThumbnails(EngineEvent.ToolImages images) =>
-        new(images.Id, images.Images
-            .Select(i => (Thumbnail: ImageThumbnails.Decode(i.Data, ToolCardEdge) ?? ImageTools.Load(i.Data), Original: (byte[]?)i.Data))
+    internal static ToolThumbnails MakeThumbnails(EngineEvent.ToolImages images)
+    {
+        var made = images.Images
+            .Select(i => (Thumbnail: ImageThumbnails.Decode(i.Data, ToolCardEdge) ?? ImageTools.Load(i.Data), Original: (byte[]?)i.Data, i.Page))
             .Where(i => i.Thumbnail is not null)
-            .Select(i => (i.Thumbnail!, i.Original))
-            .ToList());
+            .ToList();
+        return new ToolThumbnails(images.Id, made.Select(i => (i.Thumbnail!, i.Original)).ToList()) { Pages = made.Select(i => i.Page).ToList() };
+    }
 }

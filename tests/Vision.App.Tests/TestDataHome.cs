@@ -11,6 +11,9 @@ internal static class TestDataHome
     [ModuleInitializer]
     internal static void UseAThrowawayDataFolder()
     {
+        // The screen isn't the chat's to look at without a question here, as a Mac's isn't in its tests: a turn that changed a page
+        // isn't asked to show it (WorkPicturesHostTests say otherwise for their own hosts).
+        Model.AgentHost.RecordsScreenByDefault = false;
         if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("VISION_HOME"))) return;
         var home = Path.Combine(Path.GetTempPath(), $"vision-tests-{Environment.ProcessId}");
         Directory.CreateDirectory(home);

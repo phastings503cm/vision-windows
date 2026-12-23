@@ -46,6 +46,8 @@ public sealed partial class AgentHost
     {
         // The plan panel shows the goal's own steps again straight away (after a restart, or over a later chat's list).
         if (progress.Steps.Count > 0) vm.SetTodos(progress.Steps);
+        // (Whatever the user asked in between, this goes on with the goal's own plan.)
+        if (progress.Steps.Count > 0) vm.PlanIsCurrent = true;
         vm.BlockedGoal = null;
         var resumed = GoalRecall.Notice(progress);
         vm.Note(resumed);

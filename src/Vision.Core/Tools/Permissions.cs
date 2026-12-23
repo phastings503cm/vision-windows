@@ -228,7 +228,7 @@ public sealed partial class PermissionPolicy
         {
             if (command.Contains(m, StringComparison.Ordinal)) return true;
         }
-        return Redirection().IsMatch(command) || WindowsMutating().IsMatch(command) || GhApiWrites(command);
+        return Redirection().IsMatch(command) || WindowsMutating().IsMatch(command) || GhApiWrites(command) || CapturesScreen(command);
     }
 
     /// <summary>"gh api" reaches the same GitHub API the pr commands do (a merge is a PUT to .../pulls/N/merge, auto-merge
@@ -325,12 +325,12 @@ public enum ComputerAccess
     Control,
 }
 
-public static class ComputerAccessInfo
+public static partial class ComputerAccessInfo
 {
     /// <summary>The access a tool needs, or null for tools that don't touch the machine outside the project.</summary>
     public static ComputerAccess? ForTool(string name) => name switch
     {
-        "screenshot" or "list_windows" or "screen_watch" or "ui_tree" or "inspect_process" or "view_image" => ComputerAccess.Observe,
+        "screenshot" or "list_windows" or "screen_watch" or "ui_tree" or "inspect_process" or "view_image" or RecordVideo.ToolName => ComputerAccess.Observe,
         "mouse" or "keyboard" or "focus_app" => ComputerAccess.Control,
         _ => null,
     };

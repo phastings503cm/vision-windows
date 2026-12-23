@@ -109,6 +109,8 @@ public static class BackupExport
                     {
                         var relative = Path.GetRelativePath(from, file);
                         if (filter is not null && !filter(relative)) continue;
+                        // Without the clips the agents recorded on the way, which can be gigabytes. (The ones on a card are kept beside them.)
+                        if (Path.GetDirectoryName(file) is { } parent && WorkFiles.IsTakes(parent)) continue;
                         var target = Path.Combine(to, relative);
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                         File.Copy(file, target, overwrite: true);

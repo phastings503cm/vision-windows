@@ -13,6 +13,8 @@ namespace Vision.Core;
 public sealed record BrowserPart(string Text, byte[]? Image = null, string MimeType = "")
 {
     public bool IsImage => Image is not null;
+    /// <summary>The address of the page the picture is of.</summary>
+    public string? Page { get; init; }
 
     public static BrowserPart Picture(byte[] image, string mimeType) => new("", image, mimeType);
 }
@@ -203,7 +205,22 @@ public sealed class BrowserTool(BrowserToolDef def, IBrowserBackend backend, Bro
         try
         {
             if (await GateAsync(tool, args, context, cancellationToken).ConfigureAwait(false) is { } denied) return new Outcome(null, denied);
-            return new Outcome(await Backend.CallAsync(new BrowserCall(tool, args, Chat), cancellationToken).ConfigureAwait(false), null);
+            var result = await Backend.CallAsync(new BrowserCall(tool, args, Chat), cancellationToken).ConfigureAwait(false);
+            if (tool == BrowserCatalog.Screenshot && !result.IsError && result.Content.Any(p => p.IsImage))
+            {
+                // A click or a redirect may have led away from the page the agent opened.
+                string? page = null;
+                try
+                {
+                    page = await Backend.PageUrlAsync(Chat, args.Int("tab"), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    // (Only what the picture is of: the picture itself is taken.)
+                }
+                if (page is not null) result = result with { Content = result.Content.Select(p => p.IsImage ? p with { Page = page } : p).ToList() };
+            }
+            return new Outcome(result, null);
         }
         catch (BrowserFailure failure)
         {
@@ -327,7 +344,7 @@ public sealed class BrowserTool(BrowserToolDef def, IBrowserBackend backend, Bro
                 "image/webp" => ".webp",
                 _ => ".png",
             };
-            images.Add(new MessageAttachment(AttachmentKind.Image, $"browser-{images.Count + 1}{suffix}", data));
+            images.Add(new MessageAttachment(AttachmentKind.Image, $"browser-{images.Count + 1}{suffix}", data) { Page = part.Page });
         }
         var output = result.IsError
             ? text.StartsWith("Error", StringComparison.Ordinal) ? text : "Error: " + text

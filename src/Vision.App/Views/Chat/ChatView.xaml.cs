@@ -86,6 +86,8 @@ public partial class ChatView : UserControl
                 RefreshChipDeliveries();
             }
             if (e.PropertyName is nameof(AppConfig.Privacy) or nameof(AppConfig.ActiveRoute) or nameof(AppConfig.ActiveProvider)) UpdateSensitiveStrip();
+            // The offer above the prompt box goes with Show the work after each iteration: Off (ChatView.GoalScreenshot.cs).
+            if (e.PropertyName is nameof(AppConfig.WorkPictures)) UpdateScreenshotOffer();
         };
         _model.Host.SensitivityChanged += UpdateSensitiveStrip;
         _model.Host.ContextInfoChanged += () =>
@@ -183,6 +185,7 @@ public partial class ChatView : UserControl
         UpdateGoal();
         UpdateGoalResume();
         UpdateScreenshotOffer();
+        UpdatePlanStrip();
         UpdateBackgroundBar();
         UpdateGauge();
         UpdateSensitiveStrip();

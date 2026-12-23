@@ -605,7 +605,8 @@ public sealed class AgentTool : IToolExecutor
                 : context.Retry ?? RetryPolicy.Standard,
         };
         var client = target.Client;
-        var engine = new Engine(client, registry, SubagentPrompt(context.Workspace, context.Policy.Preset, context.Shell, definition, company),
+        var engine = new Engine(client, registry, SubagentPrompt(context.Workspace, context.Policy.Preset, context.Shell, definition, company,
+                                                                  planTool: registry.Names.Contains(TodoWriteTool.ToolName)),
             config, context.Workspace, context.Policy, context.RequestPermission)
         {
             // Who it is to the other agents in the folder, and which files are whose.
@@ -689,7 +690,7 @@ public sealed class AgentTool : IToolExecutor
     }
 
     public static string SubagentPrompt(string workspace, PermissionPreset preset, AgentShell shell, AgentDefinition? definition = null,
-                                        string? company = null)
+                                        string? company = null, bool planTool = false)
     {
         var text = "You are a focused subagent. Work autonomously: read and run tools as needed to answer the task in the user message. " +
                    "Do not ask questions — make reasonable assumptions and state them in your final answer. Keep your final answer " +
@@ -697,6 +698,8 @@ public sealed class AgentTool : IToolExecutor
                    $"Workspace: {workspace}\n" +
                    $"Platform: {PlatformInfo.Description}; run_shell_command uses {shell.DisplayName}.\n" +
                    $"Permission preset: {preset.RawValue()}. If a tool is denied, do not retry the same action; note the limitation in your report instead.";
+        // A shorter word on plans than the chat's: nobody watches a subagent's.
+        if (planTool) text += "\n\n" + WorkingRules.SubagentPlan;
         // Who else is at work, and which files are whose.
         if (company is { Length: > 0 }) text += "\n\n" + company;
         if (definition is { Prompt.Length: > 0 }) text += "\n\n" + definition.Prompt;

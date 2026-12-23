@@ -191,7 +191,8 @@ public sealed partial class AgentHost
         (string Line, int Seconds)? running = vm.RunningTool is { } call
             ? ($"{Icons.ToolLabel(call.Name)} {call.Preview}", Math.Max(0, (int)(at - call.At).TotalSeconds))
             : null;
-        var todos = vm.Todos.Select(item => item.Status switch
+        // (The turn's own plan, not a list left over from an earlier request: AgentHost.Plan.cs.)
+        var todos = CurrentPlan(vm).Select(item => item.Status switch
         {
             TodoStatus.Completed => "[done] ",
             TodoStatus.InProgress => "[doing] ",

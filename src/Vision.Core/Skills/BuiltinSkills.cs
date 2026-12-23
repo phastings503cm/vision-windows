@@ -130,6 +130,9 @@ public static partial class BuiltinSkills
            `description:` and describe it back before acting.
         5. `screen_watch(window: "Godot")` distinguishes "renders once then
            freezes" (hung _process) from "animates but wrong".
+        6. How it plays: `record_video(window: "Godot", seconds: 5, actions:
+           [{"at": 1, "key": "w", "hold": 2}])` holds keys while it records.
+           You get frames of the clip, the user gets the clip itself.
 
         # Driving the app
 

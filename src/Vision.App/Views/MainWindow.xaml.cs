@@ -1104,7 +1104,7 @@ public partial class MainWindow : Window
             await Model.Host.HydrateAwaitedAsync(vm);
             var rows = Model.Host.Log.LoadItems(chatId);
             if (rows.FirstOrDefault(r => r.Seq == seq) is not { } row) return;
-            var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction", "shots" };
+            var shown = new[] { "user", "assistant", "notice", "error", "tool", "compaction", "shots", "ticks" };
             var index = rows.TakeWhile(r => r.Seq < seq).Count(r => shown.Contains(r.Kind));
             var entry = vm.Entries.FirstOrDefault(e => e.At == row.At && Same(e, row.Kind)) ?? vm.Entries.ElementAtOrDefault(index);
             if (entry is not null) _chatView.ScrollToEntry(entry.Id);
@@ -1115,6 +1115,7 @@ public partial class MainWindow : Window
             "tool" => entry is ToolEntryVM,
             "compaction" => entry is CompactionEntryVM,
             "shots" => entry is ShotsEntryVM,
+            "ticks" => entry is TicksEntryVM,
             _ => entry is MessageEntryVM,
         };
     }

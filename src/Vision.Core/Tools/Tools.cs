@@ -87,6 +87,15 @@ public sealed record ToolContext
     /// <summary>The files this run has read or written (a whole file written over one it never opened, that a subagent worked
     /// on, is refused). Null = not tracked.</summary>
     public SeenFiles? Seen { get; init; }
+    /// <summary>The run's plan as it is now, for todo_write to change. (What comes of it goes back in <see cref="ToolResult.Todos"/>.)</summary>
+    public IReadOnlyList<TodoItem> Todos { get; init; } = [];
+    /// <summary>The run works on that plan, rather than finding one left over from an earlier request.</summary>
+    public bool TodosAreCurrent { get; init; }
+    /// <summary>…or so it seems: nobody has said so yet (see <see cref="PlanKeeper"/>).</summary>
+    public bool TodosAreAGuess { get; init; }
+    /// <summary>Where a clip is kept, for the chat to play (see <see cref="WorkFiles"/>). Null = this run's clips reach nobody (a
+    /// subagent's).</summary>
+    public ClipStore? Clips { get; init; }
 }
 
 public enum FileChangeKind { Created, Modified, Deleted }
@@ -119,6 +128,9 @@ public sealed record ToolResult(string Output)
     /// <summary>The files the call did not change because another agent has them (the output says so): whoever started the
     /// agent that asked is told which, and can finish them.</summary>
     public IReadOnlyList<RefusedFile> Refused { get; init; } = [];
+    /// <summary>Clips the tool made (record_video). Only the user is shown them: a model gets pictures from one, in
+    /// <see cref="Images"/>, which the user is then not shown as well.</summary>
+    public IReadOnlyList<RecordedClip> Clips { get; init; } = [];
 
     public static implicit operator ToolResult(string output) => new(output);
 }

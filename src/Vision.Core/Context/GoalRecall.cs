@@ -127,6 +127,9 @@ public static class GoalRecall
         string? reason = null;
         var inRun = false;
         var closed = false; // an ordinary message came after the last run: later notices are not about the goal
+        // The run's verdict was in (goal_complete, or the marker) and nothing but showing its work came after it: a quit or a crash then
+        // leaves nothing unfinished to come back to — unless the user wrote to it meanwhile (Vision for macOS 0.26, 9113db1).
+        var verdict = false;
         for (var i = start; i < rows.Count; i++)
         {
             var row = rows[i];
@@ -138,6 +141,7 @@ public static class GoalRecall
                 // A message the agent read mid-run, or a "how's it going?" question answered while it worked, belongs to
                 // that run: it neither starts a round nor ends the run.
                 case "user" when row.Steered:
+                    verdict = false;
                     break;
                 case "user" when KickoffGoal(text) == goal:
                 case "user" when !closed && (text.StartsWith("↻ round ", StringComparison.Ordinal)
@@ -145,7 +149,7 @@ public static class GoalRecall
                 // The answer to a pause carries the goal on: it is a round of its own.
                 case "user" when !inRun && !closed && end == GoalEnd.Paused:
                     rounds++;
-                    (inRun, closed, end, reason) = (true, false, GoalEnd.Interrupted, null);
+                    (inRun, closed, end, reason, verdict) = (true, false, GoalEnd.Interrupted, null, false);
                     break;
                 case "user":
                     inRun = false;
@@ -174,14 +178,20 @@ public static class GoalRecall
                 case "tool" when inRun && row.ToolName == TodoWriteTool.ToolName && ParseTaskList(row.Output) is { } list:
                     steps = list;
                     break;
+                case "tool" when inRun && row.ToolName == GoalCompleteTool.ToolName && !row.IsError
+                                 && (row.Output ?? "").StartsWith("Goal marked complete", StringComparison.Ordinal):
+                    verdict = true;
+                    break;
                 case "assistant" when inRun && GoalProtocol.StripThinking(text).Trim() is { Length: > 0 } reply:
                     lastReply = reply;
+                    if (GoalProtocol.Status(reply) is GoalStatus.Complete) verdict = true;
                     // The run went on after an error: that error did not end it.
                     if (end == GoalEnd.Failed) (end, reason) = (GoalEnd.Interrupted, null);
                     break;
             }
         }
 
+        if (verdict && end == GoalEnd.Interrupted) return null;
         return new GoalProgress(goal, Math.Max(rounds, 1), steps,
             lastReply is null ? null : TextUtil.Suffix(lastReply, LastReplyChars), end, reason);
     }
@@ -216,7 +226,8 @@ public static class GoalRecall
         return progress.Steps.Count > 0 ? line + $" · {progress.StepsDone} of {progress.Steps.Count} steps done" : line;
     }
 
-    /// <summary>The task list a todo_write result reports ("Task list updated:\n✓ …\n◐ …\n☐ …"); empty for "Task list
+    /// <summary>The task list a todo_write result reports ("Task list updated: 1 of 3 done.\n1. ✓ …\n2. ◐ …\n3. ☐ …", or before 0.26
+    /// "Task list updated:\n✓ …\n◐ …\n☐ …"); empty for "Task list
     /// cleared."; null for anything else (an error, or an older Claude Code row that kept the CLI's own wording).</summary>
     public static IReadOnlyList<TodoItem>? ParseTaskList(string? output)
     {
@@ -228,6 +239,9 @@ public static class GoalRecall
         foreach (var raw in TextUtil.Lines(TextUtil.NormalizeNewlines(text)).Skip(1))
         {
             var line = raw.TrimEnd();
+            // Since 0.26 the list is numbered ("2. ✓ Add the option", WorkPlan.Shown); before, it wasn't.
+            var dot = line.IndexOf(". ", StringComparison.Ordinal);
+            if (dot is > 0 and < 5 && line[..dot].All(char.IsAsciiDigit)) line = line[(dot + 2)..];
             TodoStatus? status = line.StartsWith("✓ ", StringComparison.Ordinal) ? TodoStatus.Completed
                 : line.StartsWith("◐ ", StringComparison.Ordinal) ? TodoStatus.InProgress
                 : line.StartsWith("☐ ", StringComparison.Ordinal) ? TodoStatus.Pending
@@ -263,7 +277,7 @@ public static class GoalRecall
                 TodoStatus.InProgress => "◐ ",
                 _ => "☐ ",
             } + s.Content));
-            lines.Add("Keep this list (update it with `todo_write`) and carry on from the first step that is not done — " +
+            lines.Add("Put the plan back with `todo_write` if it isn't there, and carry on from the first step that is not done — " +
                       "do not redo the finished ones.");
         }
         if (progress.LastReply is { } reply)

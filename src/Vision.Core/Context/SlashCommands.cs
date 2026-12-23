@@ -154,7 +154,8 @@ public static class GoalProtocol
     public static string Kickoff(string goal) =>
         $"GOAL: {goal}\n\n" +
         "Work on this goal autonomously until it is completely done. Use your tools; plan with `todo_write` " +
-        "for multi-step work; verify results (build, run, test, re-read files) instead of assuming.\n" +
+        "for multi-step work, and tick each step as soon as it is done and checked; verify results (build, run, " +
+        "test, re-read files) instead of assuming.\n" +
         "The harness sends you back to work after every reply until you say you are finished, so it is fine to " +
         "stop and resume in steps — but never stop to ask whether you should continue, or for confirmation of " +
         "things you can decide or check yourself.\n\n" +
@@ -224,7 +225,8 @@ public static class GoalProtocol
             why = "You have not declared the goal complete yet.";
         return $"[Goal round {round}] {why}\n" +
                $"GOAL (unchanged): {goal}\n\n" +
-               "Check what remains against the goal and continue. If everything is done, verify it one last time and " +
+               "Check what remains against the goal and continue. If you have a plan, bring it up to date with " +
+               "`todo_write` first. If everything is done, verify it one last time and " +
                $"call the `goal_complete` tool (or finish with a line containing exactly `{CompleteMarker}`) — the loop keeps going until you do. " +
                $"If you are blocked on the user, call `goal_blocked` (or finish with `{BlockedMarker}: <what you need>`).";
     }

@@ -84,7 +84,8 @@ public sealed partial class AgentHost
             DeliverRunEvents(sessionId);
             if (Session(sessionId) is { } vm && (token is null || IsCurrentRun(vm, token.Value)))
             {
-                vm.SetTodos(todos);
+                // Shown with a line for each step ticked off, and kept with the chat (AgentHost.Plan.cs).
+                PlanArrived(vm, todos);
                 // A step list is planned work: the plan card, and the plan panel once per chat (AgentHost.ConversationLook.cs).
                 TodosArrived(vm, todos);
             }

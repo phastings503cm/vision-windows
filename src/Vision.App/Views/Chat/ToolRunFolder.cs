@@ -103,11 +103,13 @@ public sealed class ToolRunFolder : IDisposable
 
     // MARK: The rules
 
-    /// <summary>How a row takes part: a call with pictures stands alone; one still running hides; a skill stands alone; any
+    /// <summary>How a row takes part: a call with pictures or a clip stands alone; one still running hides; a skill stands alone; any
     /// other finished call folds; everything else breaks a run.</summary>
     public static TranscriptFolding.Fold FoldOf(ChatEntryVM row) => row switch
     {
         ToolEntryVM { Images.Count: > 0 } => TranscriptFolding.Fold.Tool,
+        // (And one with a clip: record_video's card plays it. Vision for macOS 0.26.)
+        ToolEntryVM { Clips.Count: > 0 } => TranscriptFolding.Fold.Tool,
         ToolEntryVM { IsRunning: true } => TranscriptFolding.Fold.InFlight,
         ToolEntryVM { IsSkill: true } => TranscriptFolding.Fold.Tool,
         ToolEntryVM => TranscriptFolding.Fold.Folds,
@@ -160,6 +162,7 @@ public sealed class ToolRunFolder : IDisposable
         if (row is not ToolEntryVM tool || !_watched.Add(tool)) return;
         tool.PropertyChanged += OnToolChanged;
         tool.Images.CollectionChanged += OnToolImages;
+        tool.Clips.CollectionChanged += OnToolImages;
     }
 
     private void Unwatch(ChatEntryVM row)
@@ -167,6 +170,7 @@ public sealed class ToolRunFolder : IDisposable
         if (row is not ToolEntryVM tool || !_watched.Remove(tool)) return;
         tool.PropertyChanged -= OnToolChanged;
         tool.Images.CollectionChanged -= OnToolImages;
+        tool.Clips.CollectionChanged -= OnToolImages;
     }
 
     /// <summary>A call finished (it joins its run's line, worked or not): fold now.</summary>
@@ -177,7 +181,7 @@ public sealed class ToolRunFolder : IDisposable
         Refold();
     }
 
-    /// <summary>A call captured pictures (it stands alone with them) or let them go.</summary>
+    /// <summary>A call captured pictures or made a clip (it stands alone with them), or let them go.</summary>
     private void OnToolImages(object? sender, NotifyCollectionChangedEventArgs e)
     {
         _dirty = true;
