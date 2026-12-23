@@ -213,7 +213,7 @@ public sealed partial class AgentHost
                 // Vision is quitting: the chat reopens in its worktree, and the message — still kept on disk — goes back in its box
                 // at the next launch (forgetting it now could race the quit and lose it).
                 Log.SetCwd(sessionId, reference.WorktreePath);
-                Log.SetWorktree(sessionId, Config.AutoMerges(reference.RepoPath) ? reference with { AutoMerge = true } : reference);
+                Log.SetWorktree(sessionId, WithProjectAutoMerge(reference, project));
                 return;
             }
             vm.WorktreeSetup = null;
@@ -248,10 +248,10 @@ public sealed partial class AgentHost
     }
 
     /// <summary>The chat now works in <paramref name="reference"/>: its folder, the stored record, and an engine made afresh for the
-    /// new folder. Its Auto-merge starts as its repository's switch (Code mode's project status bar) has it.</summary>
+    /// new folder. Its Auto-merge starts as its project's switch (Code mode's project status bar) has it.</summary>
     private void AttachWorktree(SessionVM vm, WorktreeRef reference)
     {
-        if (Config.AutoMerges(reference.RepoPath)) reference = reference with { AutoMerge = true };
+        reference = WithProjectAutoMerge(reference, vm.WorkspacePath);
         vm.Cwd = reference.WorktreePath;
         Log.SetCwd(vm.Id, reference.WorktreePath);
         SetChatWorktree(vm, reference);

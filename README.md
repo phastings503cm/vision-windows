@@ -1967,10 +1967,11 @@ still work, the merge waits for them and the chat says so; what is on its task l
 checkout run one at a time.
 The agent is told that Vision merges for it, so it commits its work and leaves merging and pushing alone. A new
 worktree chat's Auto-merge starts as its project's switch has it: the **Auto-merge** checkbox on Code mode's project
-status bar. For chats that aren't in a worktree, that project switch tells the agent to finish code work by merging it
-— turning on auto-merge for a pull request it opens, or merging its local branch once the tests pass — with pushing
-and merging still asking your permission like any outward action. On a worktree chat the status bar's checkbox shows
-and changes the chat's own Auto-merge.
+status bar, kept for the whole repository also when the open project is a folder inside it. For chats that aren't in a
+worktree, that project switch tells the agent to finish code work by merging it — turning on auto-merge for a pull
+request it opens, or merging its local branch once the tests pass — with pushing and merging still asking your
+permission like any outward action. On a worktree chat the status bar's checkbox shows and changes the chat's own
+Auto-merge.
 
 **Archiving a worktree chat** (**Settings › General › Git › Clean up a worktree when its chat is archived**, on by
 default) removes its worktree and branch with it — but only when they hold nothing unmerged and no files `.gitignore`

@@ -684,7 +684,7 @@ public sealed partial class AgentHost : ObservableObject
 
     /// <summary>The chat's project has Auto-merge on (a chat without a project never does). A worktree chat has a switch of its
     /// own instead, and the app merges for it (AgentHost.AutoMerge.cs).</summary>
-    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && WorktreeFor(vm.Id) is null && Config.AutoMerges(project);
+    public bool AutoMergeOn(SessionVM vm) => vm.WorkspacePath is { } project && WorktreeFor(vm.Id) is null && AutoMergesFolder(project);
 
     /// <summary>The chat as the machine tools see it: made once per chat, so its place in line for the real
     /// mouse and the field it last clicked survive engine rebuilds.</summary>
@@ -1469,6 +1469,7 @@ public sealed partial class AgentHost : ObservableObject
         // The project's branch level with origin before the work begins (Settings › General, /git-sync off; a prompt that
         // says "don't sync" is honored). Never blocks the turn: what it did is a line of news.
         await GitSyncBeforeTurnAsync(vm, displayText, ct);
+        await KnowAutoMergeProjectAsync(vm);
         ct.ThrowIfCancellationRequested();
         if (!IsCurrentRun(vm, generation)) throw new OperationCanceledException();
         // What this turn runs on, for its timeline row and the activity menu.

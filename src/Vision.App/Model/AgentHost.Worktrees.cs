@@ -88,8 +88,8 @@ public sealed partial class AgentHost
             Broadcast(error.Message, error: true);
             return null;
         }
-        // Its Auto-merge starts as its repository's switch has it.
-        if (Config.AutoMerges(reference.RepoPath)) reference = reference with { AutoMerge = true };
+        // Its Auto-merge starts as its project's switch has it.
+        reference = WithProjectAutoMerge(reference, repo);
         // A code chat like any other: it starts with Code mode's preset (full access, when that is on, never asks here either).
         // (Selected once it is a worktree chat: its prompt box is its own, not the one the repository's new chats share.)
         var vm = NewSession(reference.WorktreePath, Config.PresetFor(PresetSection.Code), select: false);

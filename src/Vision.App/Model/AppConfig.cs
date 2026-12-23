@@ -171,8 +171,9 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>Per project folder ("" = chats without a project): the model and thinking level its chats last chose — what a
     /// new chat there starts with (see AgentHost.ChatRoutes.cs).</summary>
     public Dictionary<string, ChatChoice> ProjectChoices { get; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Project folders (<see cref="ProjectKey"/>) with Auto-merge on: their chats finish code work by merging it
-    /// (see <see cref="Vision.Core.AutoMerge"/>). Off everywhere else. Older builds ignore it.</summary>
+    /// <summary>Project folders (<see cref="ProjectKey"/>; a repository's main checkout for one inside it, see
+    /// AgentHost.SetAutoMergeFor) with Auto-merge on: their chats finish code work by merging it (see
+    /// <see cref="Vision.Core.AutoMerge"/>). Off everywhere else. Older builds ignore it.</summary>
     public HashSet<string> AutoMergeProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Guardian's models enlisted for subagents while signed in (model id → subagents at a time, 0 = the default 2): they
     /// are routes without being saved, so their "Subagent" tick lives here. A saved Guardian route keeps its own flag, which
@@ -439,7 +440,8 @@ public sealed partial class AppConfig : ObservableObject
         if (sensitive ? SensitiveProjects.Add(key) : SensitiveProjects.Remove(key)) OnPropertyChanged(nameof(SensitiveProjects));
     }
 
-    /// <summary>Auto-merge is on for this project folder (never for chats without a project).</summary>
+    /// <summary>Auto-merge is kept as on for exactly this folder (never for chats without a project). AgentHost.AutoMergesFolder also
+    /// asks for the folder's repository.</summary>
     public bool AutoMerges(string? project)
     {
         var key = ProjectKey(project);

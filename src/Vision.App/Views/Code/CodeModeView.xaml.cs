@@ -69,6 +69,8 @@ public partial class CodeModeView : UserControl
         {
             if (e.PropertyName is nameof(AgentHost.SelectedId) or nameof(AgentHost.Selected)) WatchSession(model.Host.Selected);
         };
+        // Which repository the open folder is in (found out in the background): its Auto-merge switch is kept there.
+        model.Host.RepoStateChanged += _ => UpdateProjectStatus();
         WatchSession(model.Host.Selected);
         model.Config.PropertyChanged += (_, e) =>
         {
@@ -272,13 +274,14 @@ public partial class CodeModeView : UserControl
             AutoMergeBox.ToolTip = WorktreeAutoMerge.HelpFor(worktree);
             return;
         }
-        var autoMerge = _model.Config.AutoMerges(root);
+        var autoMerge = _model.Host.AutoMergesFolder(root);
         AutoMergeBox.Visibility = branch is null && !autoMerge ? Visibility.Collapsed : Visibility.Visible;
         AutoMergeBox.IsChecked = autoMerge;
         AutoMergeBox.ToolTip = AutoMerge.Help;
     }
 
-    /// <summary>Turn Auto-merge on or off for the open project; its chats pick it up from their next message.</summary>
+    /// <summary>Turn Auto-merge on or off for the open project (its whole repository); its chats pick it up from their next
+    /// message.</summary>
     private void AutoMerge_Click(object sender, RoutedEventArgs e)
     {
         if (_statusSession is { } chat && _model.Host.WorktreeFor(chat.Id) is not null)
@@ -288,8 +291,8 @@ public partial class CodeModeView : UserControl
             return;
         }
         if (_model.Project is not { } root) return;
-        _model.Config.SetAutoMerge(root, AutoMergeBox.IsChecked == true);
-        AutoMergeBox.IsChecked = _model.Config.AutoMerges(root);
+        _model.Host.SetAutoMergeFor(root, AutoMergeBox.IsChecked == true);
+        AutoMergeBox.IsChecked = _model.Host.AutoMergesFolder(root);
     }
 
     private void EditorToggle_Click(object sender, RoutedEventArgs e) => ToggleEditor();

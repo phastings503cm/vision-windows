@@ -117,6 +117,70 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
     });
 
+    // MARK: The project's switch, in a folder inside the repository
+
+    private string? Subfolder()
+    {
+        if (Repo() is not { } repo) return null;
+        var folder = Path.Combine(repo, "web");
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    [Fact]
+    public void AProjectInsideARepositorySharesTheRepositorysSwitch() => Run(async host =>
+    {
+        if (Subfolder() is not { } folder) return;
+        var repo = Path.GetDirectoryName(folder)!;
+        await host.ResolveRepoAsync(folder);
+        await host.ResolveRepoAsync(repo);
+        host.SetAutoMergeFor(folder, true); // the status bar's checkbox, with the folder open
+        Assert.True(host.AutoMergesFolder(folder));
+        Assert.True(host.AutoMergesFolder(repo));
+        Assert.True((await host.NewWorktreeChatAsync(folder, "Feature"))!.Worktree!.AutoMerge);
+
+        // The chat a first message moves into a worktree of its own, too.
+        host.SetUsesWorktrees(folder, true);
+        var vm = host.NewSession(folder);
+        host.SetBucket(vm, code: true);
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.True(vm.Worktree!.AutoMerge);
+
+        // Off from the repository itself, or from the folder: the same switch.
+        host.SetAutoMergeFor(repo, false);
+        Assert.False(host.AutoMergesFolder(folder));
+        Assert.Null((await host.NewWorktreeChatAsync(folder, "Other"))!.Worktree!.AutoMerge);
+    });
+
+    [Fact]
+    public void ASwitchKeptForTheFolderItselfStillCountsAndCanBeTurnedOff() => Run(async host =>
+    {
+        if (Subfolder() is not { } folder) return;
+        host.Config.SetAutoMerge(folder, true); // as an earlier version kept it
+        Assert.True(host.AutoMergesFolder(folder)); // before git has said where the folder is
+        await host.ResolveRepoAsync(folder);
+        Assert.True(host.AutoMergesFolder(folder));
+        Assert.True((await host.NewWorktreeChatAsync(folder, "Feature"))!.Worktree!.AutoMerge);
+
+        host.SetAutoMergeFor(folder, false);
+        Assert.False(host.AutoMergesFolder(folder));
+        Assert.Empty(host.Config.AutoMergeProjects);
+        Assert.Null((await host.NewWorktreeChatAsync(folder, "Other"))!.Worktree!.AutoMerge);
+    });
+
+    [Fact]
+    public void AChatWhoseProjectWasNeverOpenedHearsAboutItsRepositorysSwitch() => Run(async host =>
+    {
+        if (Subfolder() is not { } folder) return;
+        host.Config.SetAutoMerge(Path.GetDirectoryName(folder)!, true);
+        var vm = host.NewSession(folder, select: false);
+        Assert.Equal(RepoState.Unknown, host.RepoStateOf(folder).State);
+        host.Send("go", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        Assert.Contains(AutoMerge.PromptSection, Server.Seen.Last(s => s.Fresh).System, StringComparison.Ordinal);
+    });
+
     // MARK: Background agents
 
     private static bool IsSubagent(SeenRequest request) => request.System.StartsWith("You are a focused subagent", StringComparison.Ordinal);

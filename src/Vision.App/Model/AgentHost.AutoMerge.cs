@@ -21,7 +21,10 @@ namespace Vision.App.Model;
 //
 // A worktree chat's own switch replaces the project's Auto-merge switch (code mode's status bar, which only tells the agent to
 // merge): its prompt says the app merges, so the agent commits and leaves merging and pushing alone. A new worktree chat's switch
-// starts as its repository's project switch has it.
+// starts as its project's has it.
+//
+// The project's switch is kept for its repository (by its main checkout, as the Use worktree choice is), so a project opened at a
+// folder inside a repository, or at one of its worktrees, shares it. One an earlier version kept under such a folder still counts.
 
 public sealed partial class AgentHost
 {
@@ -103,6 +106,35 @@ public sealed partial class AgentHost
     private void DropDueMerge(string chatId)
     {
         if (_mergesDue.Remove(chatId) && !_shuttingDown && Session(chatId) is { } vm) RecordWorktreeNote(vm, WorktreeAutoMerge.StoppedWhileWaiting);
+    }
+
+    // MARK: The project's switch
+
+    /// <summary>Auto-merge is on for <paramref name="folder"/>'s project: for its repository, or (as an earlier version kept it) for
+    /// the folder itself.</summary>
+    public bool AutoMergesFolder(string? folder) =>
+        Config.AutoMerges(folder) || (RepoStateOf(folder) is (RepoState.Repository, { } main) && Config.AutoMerges(main));
+
+    /// <summary>Turn Auto-merge on or off for <paramref name="folder"/>'s project: kept for its repository once that is known, for the
+    /// folder until then (or when it isn't in one). Off also takes back what was kept for the folder itself.</summary>
+    public void SetAutoMergeFor(string? folder, bool on)
+    {
+        var repository = RepoStateOf(folder) is (RepoState.Repository, { } main) ? main : null;
+        Config.SetAutoMerge(repository ?? folder, on);
+        if (!on && repository is not null) Config.SetAutoMerge(folder, false);
+    }
+
+    /// <summary>A new worktree chat's Auto-merge starts as its project's switch has it (<paramref name="project"/>: the folder it was
+    /// started in, which may be one inside the repository).</summary>
+    private WorktreeRef WithProjectAutoMerge(WorktreeRef reference, string? project) =>
+        Config.AutoMerges(reference.RepoPath) || Config.AutoMerges(project) ? reference with { AutoMerge = true } : reference;
+
+    /// <summary>Before a turn: find out which repository the chat's folder is in, when a switch may be kept there (a chat whose
+    /// project hasn't been opened since Vision started).</summary>
+    private async Task KnowAutoMergeProjectAsync(SessionVM vm)
+    {
+        if (Config.AutoMergeProjects.Count > 0 && WorktreeFor(vm.Id) is null && vm.WorkspacePath is { } folder
+            && RepoStateOf(folder).State == RepoState.Unknown) await ResolveRepoAsync(folder);
     }
 
     /// <summary>The chat's system prompt with its Auto-merge section: a worktree chat with its switch on hears that Vision merges
