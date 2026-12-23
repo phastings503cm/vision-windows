@@ -203,6 +203,30 @@ public sealed class PlanUpkeepTests : IDisposable
     }
 
     [Fact]
+    public async Task AVerdictAloneIsNoWorkOnThePlanItCarriesOnWith()
+    {
+        // A resumed goal that says at once that it is done did nothing for its plan: it isn't asked to settle the steps still open,
+        // whether it says so in words (the Mac's GOAL_COMPLETE line) or by goal_complete (Vision for Windows' goal tools).
+        var carried = Items(TodoStatus.Completed, TodoStatus.InProgress);
+        var said = await RunAsync([Say(Answer + "\n" + GoalProtocol.CompleteMarker)], plan: carried, carriesOn: true);
+        Assert.Empty(said.Asked);
+        Assert.Equal(1, said.Requests);
+
+        foreach (var call in new[] { new ToolCall("g", GoalCompleteTool.ToolName, """{"summary":"built"}"""),
+                                     new ToolCall("g", GoalBlockedTool.ToolName, """{"reason":"the API key"}""") })
+        {
+            var script = new Script([new Step("", [call])]);
+            var engine = new Engine(script, new ToolRegistry([new EchoTool(), new TodoWriteTool(), new GoalCompleteTool(), new GoalBlockedTool()]),
+                "system", new EngineConfig("m") { MaxIterations = 60, ToolTimeout = TimeSpan.FromSeconds(5) },
+                _root.Path, new PermissionPolicy(PermissionPreset.WorkspaceWrite, _root.Path), Gates.Allow);
+            var result = await engine.RunAsync([], "go", plan: new RunPlan(carried, CarriesOn: true));
+            Assert.DoesNotContain(script.Requests, r => r.Messages[^1].ImageSource == ClosingAsk.Source);
+            Assert.Single(script.Requests);
+            Assert.NotNull(result.Goal);
+        }
+    }
+
+    [Fact]
     public async Task WorkThatWasStillToDoIsShownAndAnswersAnew()
     {
         var ran = await RunAsync(Begun(Say(Answer), Work(7, "The test was still missing."), Say("Now the test is in as well.")));

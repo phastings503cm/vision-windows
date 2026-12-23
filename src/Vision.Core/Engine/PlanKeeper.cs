@@ -17,8 +17,13 @@ public sealed class PlanKeeper
 {
     /// <summary>Steps with work in them, and none on the plan, before the first reminder.</summary>
     public const int FirstReminder = 6;
-    /// <summary>Tools that are no work on a step: they keep the plan itself, or only wait.</summary>
-    public static readonly IReadOnlySet<string> IdleTools = new HashSet<string>(StringComparer.Ordinal) { TodoWriteTool.ToolName, AgentStatusTool.ToolName };
+    /// <summary>Tools that are no work on a step: they keep the plan itself, or only wait. And a goal's verdict (Vision for Windows'
+    /// goal_complete and goal_blocked) only says how the goal stands, as the Mac's GOAL_COMPLETE line does in words: a run that did
+    /// nothing else hasn't begun a plan it carries on with, and isn't asked to settle it.</summary>
+    public static readonly IReadOnlySet<string> IdleTools = new HashSet<string>(StringComparer.Ordinal)
+    {
+        TodoWriteTool.ToolName, AgentStatusTool.ToolName, GoalCompleteTool.ToolName, GoalBlockedTool.ToolName,
+    };
 
     /// <summary>The plan as it is now.</summary>
     public IReadOnlyList<TodoItem> Plan { get; private set; }

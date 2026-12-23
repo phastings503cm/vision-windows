@@ -197,15 +197,19 @@ public sealed class AutoContinueTests : IDisposable
     [Fact]
     public void APlainTurnRunsPastTheStepLimitOnItsOwn() => Run(async host =>
     {
-        // The engine checkpoints every 30 model calls; this turn needs 36.
+        // The engine checkpoints every 30 model calls; this turn needs 36. Each step is ticked off as it is written: a run that
+        // ends with a step of its own plan still open is asked once to settle it (ClosingAsk, Vision for macOS 0.26), which is a
+        // request of its own and not what this is about.
         const int ToolSteps = 35;
         _server.Reset((_, n) => n <= ToolSteps
-            ? new FakeReply.ToolCall("todo_write", $$"""{"todos":[{"content":"step {{n}}","status":"in_progress"}]}""")
+            ? new FakeReply.ToolCall("todo_write", $$"""{"todos":[{"content":"step {{n}}","status":"completed"}]}""")
             : new FakeReply.Text("All finished."));
         var vm = host.NewSession(Project("main"));
         host.Send("do the long job", vm.Id);
-        await WaitUntil("finished", () => !vm.Running && _server.Seen.Count == ToolSteps + 1);
+        await WaitUntil(() => $"finished; {_server.Seen.Count} requests, running: {vm.Running}",
+                        () => !vm.Running && _server.Seen.Count >= ToolSteps + 1, 30);
 
+        Assert.Equal(ToolSteps + 1, _server.Seen.Count);
         Assert.Equal(new[] { "All finished." }, Replies(vm));
         // One message from the user, answered in one go: nothing was asked of the user, nothing injected.
         Assert.Single(_server.Seen, r => r.Fresh);
