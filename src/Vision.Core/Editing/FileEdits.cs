@@ -199,15 +199,16 @@ public static partial class FileEdits
         return output_;
     }
 
-    /// <summary>The edits of a call that finished (empty for one that failed or touched nothing) — never throws: reading a call
-    /// is a nicety, and a tool's result must not fail over it.</summary>
+    /// <summary>The edits of a call that finished (empty for one that touched nothing) — never throws: reading a call
+    /// is a nicety, and a tool's result must not fail over it. A call that failed did nothing its arguments say, only what it
+    /// reports itself (a subagent stopped half way, whose changes stay changed).</summary>
     public static IReadOnlyList<FileEdit> OfFinishedCall(string tool, string? arguments, string output, bool ok,
                                                          IReadOnlyList<FileChange> changes, string? baseFolder, ShellKind shell)
     {
-        if (!ok || (!ToolNames.Contains(tool) && changes.Count == 0)) return [];
+        if (changes.Count == 0 && (!ok || !ToolNames.Contains(tool))) return [];
         try
         {
-            return Edits(tool, arguments, output, changes, baseFolder, shell);
+            return Edits(tool, ok ? arguments : null, output, changes, baseFolder, shell);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or RegexMatchTimeoutException
                                           or NotSupportedException or PathTooLongException or IndexOutOfRangeException)

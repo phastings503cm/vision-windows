@@ -17,6 +17,8 @@ public sealed record BackgroundAgentJob(string Id, string Description, DateTimeO
     public BackgroundAgentStatus Status { get; init; } = BackgroundAgentStatus.Running;
     /// <summary>The subagent's final report (or the failure).</summary>
     public string? Report { get; init; }
+    /// <summary>The files it changed, known once it has ended (also when it failed or was stopped).</summary>
+    public IReadOnlyList<FileChange> Files { get; init; } = [];
 
     public TimeSpan Elapsed => (FinishedAt ?? DateTimeOffset.Now) - StartedAt;
 
@@ -45,6 +47,8 @@ public sealed class BackgroundAgents
     private readonly Dictionary<string, BackgroundAgentJob> _jobs = new();
     private readonly List<string> _order = [];
     private readonly Dictionary<string, CancellationTokenSource> _cancellers = new();
+    /// <summary>Per running job: says which files it has changed so far (asked as it ends).</summary>
+    private readonly Dictionary<string, Func<IReadOnlyList<FileChange>>> _files = new();
     /// <summary>Finished jobs whose result the main agent hasn't been given yet.</summary>
     private readonly List<string> _unreported = [];
     private int _counter;
@@ -67,9 +71,11 @@ public sealed class BackgroundAgents
     }
 
     /// <summary>Start <paramref name="work"/> in the background. Returns the job, or an error message
-    /// when too many are already running. The work gets a token that Stop cancels.</summary>
+    /// when too many are already running. The work gets a token that Stop cancels. <paramref name="files"/> is asked, as the job
+    /// ends, which files it changed.</summary>
     public (BackgroundAgentJob? Job, string? Error) Launch(string description,
-                                                         Func<CancellationToken, Task<(bool Ok, string Report)>> work)
+                                                         Func<CancellationToken, Task<(bool Ok, string Report)>> work,
+                                                         Func<IReadOnlyList<FileChange>>? files = null)
     {
         BackgroundAgentJob job;
         var cts = new CancellationTokenSource();
@@ -85,6 +91,7 @@ public sealed class BackgroundAgents
             _jobs[job.Id] = job;
             _order.Add(job.Id);
             _cancellers[job.Id] = cts;
+            if (files is not null) _files[job.Id] = files;
         }
         Listeners.Raise(Changed, job);
         _ = Task.Run(async () =>
@@ -149,6 +156,15 @@ public sealed class BackgroundAgents
         return Job(id);
     }
 
+    /// <summary>The finished jobs the main agent hasn't seen yet, without marking them seen.</summary>
+    public IReadOnlyList<BackgroundAgentJob> WaitingToReport
+    {
+        get
+        {
+            lock (_lock) return _unreported.Select(id => _jobs[id]).ToList();
+        }
+    }
+
     /// <summary>Finished jobs the main agent hasn't seen yet (marks them seen).</summary>
     public IReadOnlyList<BackgroundAgentJob> TakeUnreported()
     {
@@ -192,11 +208,16 @@ public sealed class BackgroundAgents
 
     private void Finish(string id, BackgroundAgentStatus status, string report)
     {
+        // Asked without the lock held: whoever answers may have a lock of its own.
+        Func<IReadOnlyList<FileChange>>? ask;
+        lock (_lock) ask = _files.GetValueOrDefault(id);
+        var files = ask?.Invoke() ?? [];
         BackgroundAgentJob? job;
         lock (_lock)
         {
             if (_jobs.GetValueOrDefault(id) is not { Status: BackgroundAgentStatus.Running } current) return;
-            job = current with { Status = status, FinishedAt = DateTimeOffset.Now, Report = Capped(report) };
+            _files.Remove(id);
+            job = current with { Status = status, FinishedAt = DateTimeOffset.Now, Report = Capped(report), Files = files };
             _jobs[id] = job;
             if (_cancellers.Remove(id, out var cts)) cts.Dispose();
             if (status != BackgroundAgentStatus.Stopped) _unreported.Add(id);

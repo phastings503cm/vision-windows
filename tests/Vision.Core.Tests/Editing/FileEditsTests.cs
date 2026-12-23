@@ -42,8 +42,11 @@ public sealed class FileEditsTests
     {
         var args = """{"file_path":"n.txt","content":"a"}""";
         Assert.Empty(FileEdits.Edits("write_file", args, "Error: no", [], @"C:\r"));
-        Assert.Empty(FileEdits.OfFinishedCall("write_file", args, "Error: no", ok: false,
-            [new FileChange(@"C:\r\n.txt", FileChangeKind.Created)], @"C:\r", ShellKind.PowerShell));
+        Assert.Empty(FileEdits.OfFinishedCall("write_file", args, "Error: no", ok: false, [], @"C:\r", ShellKind.PowerShell));
+        // What a failed call reports itself (a subagent stopped half way) still counts — but nothing its arguments say.
+        Assert.Equal([Edit(@"C:\r\n.txt", FileEditOperation.Created, null, 0)],
+            FileEdits.OfFinishedCall("write_file", args, "Error: no", ok: false,
+                [new FileChange(@"C:\r\n.txt", FileChangeKind.Created)], @"C:\r", ShellKind.PowerShell));
         // A tool that isn't a file tool and reported nothing: nothing to read.
         Assert.Empty(FileEdits.OfFinishedCall("read_file", """{"file_path":"n.txt"}""", "1 | a", ok: true, [], @"C:\r", ShellKind.PowerShell));
     }
