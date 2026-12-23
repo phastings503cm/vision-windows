@@ -48,15 +48,9 @@ public sealed partial class AppModel
             if (target == WorkspaceMode.Agent && !open.IsAgent) Host.NoteChatBeforeAgent(open);
             else if (Mode == WorkspaceMode.Agent && open.IsAgent) Host.NoteAgentThread(open);
         }
-        _openingChosenChat = true;
-        try
-        {
-            Mode = target;
-        }
-        finally
-        {
-            _openingChosenChat = false;
-        }
+        // (Whatever the mode change would pick or open of its own, such as the chats' side as they were left, is skipped:
+        // AppModel.NewChats.cs.)
+        SwitchModeForChosenChat(target);
         return true;
     }
 
