@@ -656,10 +656,10 @@ format takes effect at once. Hover a chat in the sidebar for its full title and 
 finishes, a small line under its last answer says what it took — *412 tokens · 38.2 tok/s · first token 0.8s ·
 12.4s*: the output tokens (the server's own count; a `~` marks an estimate from the text), the decode speed (from the
 first streamed token to the end of each reply, so time spent in tools doesn't drag it down), the time to the first
-token and the time for the whole turn. Turns answered by Claude Code have no such line. Under a finished turn, while
-the chat is idle, one quiet line says what the turn left: **4 files changed ›** (the files as chips — click one to open
-it, right-click to reveal it, copy its path or mention it), **Review** (the Changed Files panel) and **12 prompts ›**
-(the Prompts panel).
+token and the time for the whole turn. A turn answered by Claude Code has the same line, from what Claude Code reports
+as it works; a figure it gives nothing for is left out. Under a finished turn, while the chat is idle, one quiet line
+says what the turn left: **4 files changed ›** (the files as chips — click one to open it, right-click to reveal it,
+copy its path or mention it), **Review** (the Changed Files panel) and **12 prompts ›** (the Prompts panel).
 
 **The composer.** **Enter** sends, **Shift+Enter** adds a line. **While the agent works the composer stays open**:
 Enter sends into the running turn and the model reads it at its next step (the bubble is faint and says *Sent while

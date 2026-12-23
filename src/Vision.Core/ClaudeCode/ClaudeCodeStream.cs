@@ -311,6 +311,8 @@ public sealed class ClaudeCodeStream
     /// <summary>The permission question the line just fed withdrew (<c>control_cancel_request</c>): Claude Code no longer waits
     /// for its answer. Null for every other line.</summary>
     public string? CancelledRequest { get; private set; }
+    /// <summary>Times the turn for the footer under its answer.</summary>
+    public ClaudeCodeMeter Meter { get; init; } = new();
 
     /// <summary>Read one stdout line. A permission question comes back to the caller (who answers it on stdin); every
     /// other control request is the caller's to refuse (<see cref="ClaudeCodeCommand.Unhandled"/>), reported here as
@@ -332,6 +334,7 @@ public sealed class ClaudeCodeStream
         }
         if (node is not JsonObject o) return null;
         var parent = Str(o["parent_tool_use_id"]);
+        if (parent is null) Meter.Read(o);
         switch (Str(o["type"]))
         {
             case "system":
