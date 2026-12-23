@@ -370,6 +370,24 @@ public sealed class NewChatHostTests : RunControlHarness
         return Task.CompletedTask;
     });
 
+    /// <summary>Agent (Ctrl+3) with a thread already on screen stays on it, also when a new thread nobody used went last time.</summary>
+    [Fact]
+    public void AgentAgainStaysOnTheThreadOnScreen() => RunNew(host =>
+    {
+        var used = UsedChat(host);
+        var fresh = host.NewAgentThread();
+        host.SelectedId = used.Id; // left unused: it goes, and the next visit to Agent mode starts a new thread
+        Assert.Null(host.Session(fresh.Id));
+        var thread = host.NewAgentThread(select: false);
+        thread.Note("Remembered.");
+        host.NoteAgentThread(thread);
+        host.SelectedId = thread.Id; // opened from the sidebar
+        Assert.Same(thread, host.EnterAgentMode());
+        Assert.Same(thread, host.Selected);
+        Assert.Equal(new[] { used.Id, thread.Id }.Order(), Ids(host).Order());
+        return Task.CompletedTask;
+    });
+
     // MARK: At launch
 
     [Fact]

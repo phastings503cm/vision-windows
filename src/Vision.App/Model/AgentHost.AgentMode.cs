@@ -81,8 +81,9 @@ public sealed partial class AgentHost
     public SessionVM EnterAgentMode()
     {
         if (Selected is { IsAgent: false } plain) _lastChatBeforeAgent = plain.Id;
-        // Left on a new thread nobody used, which went: a new one again (AgentHost.NewChats.cs).
-        if (AgentLeftOnNewThread) return NewAgentThread();
+        // Left on a new thread nobody used, which went: a new one again (AgentHost.NewChats.cs). (Not over a thread already on
+        // screen: Agent again, or a thread opened from the sidebar, stays on it.)
+        if (AgentLeftOnNewThread && Selected is not { IsAgent: true }) return NewAgentThread();
         var threads = AgentThreads;
         var existing = threads.FirstOrDefault(s => s.Id == _lastAgentThread) ?? threads.FirstOrDefault();
         if (existing is not null)
