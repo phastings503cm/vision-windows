@@ -426,7 +426,7 @@ public partial class ChatView : UserControl
         _gate = _session?.PendingGates.LastOrDefault();
         GateHost.Visibility = _gate is null ? Visibility.Collapsed : Visibility.Visible;
         if (_gate is null) return;
-        GateDetail.Text = _gate.Detail;
+        ShowGateDetail(_gate); // a few lines of it; the rest a click away (ChatView.Approval.cs)
         GateTool.Text = _gate.ToolLabel + (_session!.PendingGates.Count > 1 ? $"  ·  {_session.PendingGates.Count} waiting" : "");
         ScrollIfPinned();
     }
