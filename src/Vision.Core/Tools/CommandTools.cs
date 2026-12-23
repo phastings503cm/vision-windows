@@ -29,6 +29,15 @@ public sealed class RunShellCommandTool : IToolExecutor
         var args = JsonArgs.Object(arguments);
         var command = JsonArgs.String(args, "command");
         if (string.IsNullOrWhiteSpace(command)) return "Error: command is required.";
+        // Not when it would change a file another agent has, or the whole folder under agents at work in it.
+        var (refusal, note) = await context.CommandRefusalAsync(command, context.Workspace, cancellationToken).ConfigureAwait(false);
+        if (refusal is not null) return refusal;
+        var ran = await RunAsync(command, args, context, cancellationToken).ConfigureAwait(false);
+        return note is null ? ran : ran with { Output = ran.Output + "\n" + note };
+    }
+
+    private static async Task<ToolResult> RunAsync(string command, JsonObject args, ToolContext context, CancellationToken cancellationToken)
+    {
         var timeoutSec = Math.Clamp(JsonArgs.Int(args, "timeout", 120), 5, 600);
         var timeout = TimeSpan.FromSeconds(timeoutSec);
         // A timeout the model chose says how long it expects this to take, quiet stretches included.

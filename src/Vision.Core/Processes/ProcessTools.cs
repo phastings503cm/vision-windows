@@ -84,6 +84,8 @@ public sealed class ProcessStartTool(ProcessManager? manager = null) : IToolExec
         }
         var cwd = context.Policy.Resolve(JsonArgs.String(args, "cwd") is { Length: > 0 } raw ? raw : ".").Path;
         if (!Directory.Exists(cwd)) return $"Error: working directory not found: {cwd}";
+        // It is a shell command like any other: not over a file another agent has, or a folder others are at work in.
+        if ((await context.CommandRefusalAsync(command, cwd, cancellationToken).ConfigureAwait(false)).Refusal is { } refusal) return refusal;
         var cols = Math.Clamp(JsonArgs.Int(args, "cols", 160), 20, 400);
         var rows = Math.Clamp(JsonArgs.Int(args, "rows", 50), 8, 200);
 

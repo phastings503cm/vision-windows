@@ -501,12 +501,13 @@ public sealed class PlanGuide : IWizardGuide
             var config = _model.Config;
             var route = plan.Route(_region, model);
             route.IsPrivate = _private ? true : null; // not private is what its address says already
-            if (_use == RouteUse.Subagent) route.SubagentWorker = true;
+            if (_use == RouteUse.Subagent) route.ChooseSubagents(true);
             if (_use == RouteUse.Backup) route.Backup = true;
             // The same plan and model again (a new key, say) replaces the old route rather than adding a second.
             if (config.Providers.FirstOrDefault(p => p.RouteId == route.RouteId) is { } existing)
             {
-                route.SubagentWorker |= existing.SubagentWorker;
+                // Subagents as they were: allowed or not, how many at once, their model.
+                route.KeepSubagentSettings(existing);
                 route.Backup ??= existing.Backup;
                 route.IsPrivate ??= existing.IsPrivate;
             }

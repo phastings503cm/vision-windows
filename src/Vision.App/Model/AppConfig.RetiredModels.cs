@@ -24,18 +24,33 @@ public sealed partial class AppConfig
     private void MoveOffRetiredModels()
     {
         var (routes, moves) = SubscriptionPlans.MovingOffRetiredModels(Providers.ToList());
-        if (moves.Count == 0) return;
         for (var i = 0; i < routes.Count && i < Providers.Count; i++)
-            if (!ReferenceEquals(routes[i], Providers[i])) Providers[i] = routes[i];
+        {
+            if (ReferenceEquals(routes[i], Providers[i])) continue;
+            Providers[i] = routes[i];
+            // (A route whose subagents' model moved, and nothing else, is saved too.)
+            _retiredSubagentModels = true;
+        }
+        if (moves.Count == 0) return;
         _retiredModelMoves = moves;
     }
+
+    /// <summary>A route's model for subagents moved off a retired model while loading: save the settings once loaded.</summary>
+    private bool _retiredSubagentModels;
 
     /// <summary>Once loaded: a moved route keeps everything stored under its old identity — its API key is copied to the new
     /// one (the old entry stays, harmless), it is still the primary if it was, its projects' next chats still start with it,
     /// and the chats on it follow it. Then the settings are saved at once.</summary>
     private void FollowRetiredModelMoves()
     {
-        if (_retiredModelMoves.Count == 0) return;
+        if (_retiredModelMoves.Count == 0)
+        {
+            if (!_retiredSubagentModels) return;
+            _retiredSubagentModels = false;
+            SaveNow();
+            return;
+        }
+        _retiredSubagentModels = false;
         foreach (var (from, to) in _retiredModelMoves)
         {
             var key = ApiKey(from);

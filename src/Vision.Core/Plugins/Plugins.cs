@@ -58,6 +58,14 @@ public sealed class PluginTool(string plugin, PluginToolSpec declaration) : IToo
 
     public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
+        // A patch names the files it changes: another agent may be changing one of them right now. (What the command itself
+        // changes is asked about by the shell tool.)
+        if (Name == "apply_patch")
+        {
+            var patched = FileEdits.Edits(Name, arguments, "", [], context.Workspace)
+                .Where(e => FileEdits.IsWindowsRooted(e.Path) || e.Path.StartsWith('/')).Select(e => e.Path).ToList();
+            if (await context.RefusalAsync(patched, cancellationToken).ConfigureAwait(false) is { } refusal) return refusal;
+        }
         var command = Interpolate(Declaration.Command, JsonArgs.Object(arguments), context.Shell.Kind);
         if (Declaration.RequiresApproval ?? true)
         {

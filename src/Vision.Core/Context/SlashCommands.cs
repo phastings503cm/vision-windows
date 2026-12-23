@@ -75,7 +75,7 @@ public abstract record SlashCommand
         new("/teach [fact]", "Teach your private models: add a fact to your knowledge pack, or (bare) have the model propose facts from this chat"),
         new("/packs [new <name>|use <name>]", "Your knowledge packs: list them, make one, or choose the one /teach adds to"),
         new("/workshop [model.gguf]", "Make your own private version of a local model from its file (Periscope + knowledge packs), step by step"),
-        new("/agents", "Show the subagent types, the model servers they run on, and what is running now"),
+        new("/agents", "Show the subagent types, where subagents run (or that they are off), how busy each server is, and what is running now"),
         new("/rewind [n]", "List the recent turns that changed files, or undo turn n's file changes"),
         new("/mcp [reload]", "Show the MCP servers and their tools, or reconnect them"),
         new("/git-sync [on|off]", "Fetch, fast-forward, push or rebase the branch before turns — show or set it for this chat"),

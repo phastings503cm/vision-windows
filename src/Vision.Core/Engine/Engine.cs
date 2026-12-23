@@ -272,6 +272,15 @@ public sealed class Engine
     public bool Sensitive { get; init; }
     /// <summary>A Sensitive chat with the shield off: its subagent tasks all count as sensitive (private servers only).</summary>
     public bool PrivateSubagentsOnly { get; init; }
+    /// <summary>Which files agents are changing right now, shared by every chat of the app (see <see cref="WorkspaceClaims"/>).
+    /// Null = nobody keeps track.</summary>
+    public WorkspaceClaims? Claims { get; init; }
+    /// <summary>Who this run is to the other agents in the folder: set for a subagent's run (whoever started it entered it, for
+    /// its whole task); null = the chat's own agent, which is at work in the folder for as long as a run lasts and claims no
+    /// files.</summary>
+    public Claimant? Claimant { get; init; }
+    /// <summary>The files this engine's runs have read or written (the host keeps one per chat); a subagent's run has its own.</summary>
+    public SeenFiles Seen { get; init; } = new();
 
     public Engine(ILlmClient client, ToolRegistry registry, string systemPrompt, EngineConfig config,
                   string workspace, PermissionPolicy policy, PermissionGate permissionGate)
@@ -353,6 +362,24 @@ public sealed class Engine
                                           CircleWatch? circles = null)
     {
         sink ??= static _ => { };
+        // The chat's own agent is at work in the folder for as long as it runs. It claims no files. (A subagent is entered by
+        // whoever started it, for its whole task.)
+        var claimant = Claimant ?? new Claimant("chat:" + (Config.ProcessOwner ?? "-") + ":" + Guid.NewGuid().ToString("N"), "the main agent",
+            Config.ProcessOwner, IsSubagent: false);
+        if (Claimant is null) Claims?.Begin(claimant, Workspace);
+        try
+        {
+            return await RunCoreAsync(input, userText, userAttachments, sink, claimant, cancellationToken, progress).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (Claimant is null) Claims?.End(claimant);
+        }
+    }
+
+    private async Task<RunResult> RunCoreAsync(IReadOnlyList<LlmMessage> input, string userText, IReadOnlyList<MessageAttachment>? userAttachments,
+                                               Action<EngineEvent> sink, Claimant claimant, CancellationToken cancellationToken, RunProgress? progress)
+    {
         var messages = input.ToList();
         progress?.Begin();
         // A new turn: the user, a background agent or another program may have changed files since the last one, so
@@ -362,7 +389,7 @@ public sealed class Engine
         if (userText.Length > 0 || userAttachments is { Count: > 0 })
             messages.Add(LlmMessage.User(userText, userAttachments));
         // Background agents that finished since the last turn report in.
-        var reports = TakeBackgroundResults(messages, BackgroundAgents);
+        var reports = TakeBackgroundResults(messages, BackgroundAgents, Workspace);
         progress?.NoteReports(reports);
         progress?.Update(messages, progressed: false);
         LlmUsage? usage = null;
@@ -460,6 +487,9 @@ public sealed class Engine
             Sensitive = Sensitive,
             PrivateSubagentsOnly = PrivateSubagentsOnly,
             ProcessOwner = Config.ProcessOwner,
+            Claims = Claims,
+            Claimant = claimant,
+            Seen = Seen,
         };
 
         // Run one call's executor (after permission and vault checks) with the timeout that fits it.
@@ -474,7 +504,10 @@ public sealed class Engine
             var timeout = call.Name is AgentTool.ToolName or DelegateTool.ToolName && Config.ToolTimeout < SubagentTimeout ? SubagentTimeout : Config.ToolTimeout;
             // A shell command has a time limit of its own, which the model may set as high as 600 s: the watchdog waits a
             // little longer, so the command's own answer (what it printed, which limit ran out) comes back, not a bare "timed out".
-            if (call.Name == RunShellCommandTool.ToolName && RunShellCommandTool.WatchdogLimit(arguments) is var shell && shell > timeout) timeout = shell;
+            // And it may wait first for a file another agent is changing.
+            if (call.Name == RunShellCommandTool.ToolName
+                && RunShellCommandTool.WatchdogLimit(arguments) + (Claims is null ? TimeSpan.Zero : WorkspaceClaims.LongestWait) is var shell && shell > timeout)
+                timeout = shell;
             // A Meshy model waits as long as the call asked (up to 25 minutes) and then downloads: the model paid for isn't dropped.
             timeout = MeshyGenerate3DTool.Watchdog(call.Name, arguments, timeout);
             // A periscope call may wait for its job (up to 15 minutes): that wait comes on top of the usual limit.
@@ -725,6 +758,8 @@ public sealed class Engine
                     // failed together don't retry together.
                     var delay = RequestRetry.Wait(Config.Retry.Delay(failures), error);
                     if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
+                    // Longer than this run is to wait on one server: another one may take the task now.
+                    if (Config.Retry.LongestWait is { } longest && delay > longest) throw;
                     sink(new EngineEvent.Retrying(failures, delay, RequestRetry.Reason(error)));
                     // By the wall clock, a minute at a time: a usage window's wait runs for hours, and a PC that slept through part
                     // of it should try again when the reset has passed, not hours late (RequestRetry.UsageLimits.cs).
@@ -934,7 +969,7 @@ public sealed class Engine
                 return new RunResult(messages, usage, denied, finalText, lastPromptTokens, LastReply: lastReplyText,
                                      Goal: goal, Stalled: stalled, Generation: meter.Stats(DateTimeOffset.UtcNow));
             }
-            var arrived = TakeBackgroundResults(messages, BackgroundAgents);
+            var arrived = TakeBackgroundResults(messages, BackgroundAgents, Workspace);
             if (arrived.Count > 0)
             {
                 // A background agent may have been editing files while this run searched them.
@@ -1115,16 +1150,17 @@ public sealed class Engine
     /// <summary>Hand the model the reports of background agents that finished, as an automatic message
     /// (folded into a trailing user message so user turns never stack). Returns true when something
     /// was added.</summary>
-    public static bool AppendBackgroundResults(List<LlmMessage> messages, BackgroundAgents? pool) =>
-        TakeBackgroundResults(messages, pool).Count > 0;
+    public static bool AppendBackgroundResults(List<LlmMessage> messages, BackgroundAgents? pool, string? workspace = null) =>
+        TakeBackgroundResults(messages, pool, workspace).Count > 0;
 
-    /// <summary>The same, and says which agents' reports were handed over (none when nothing was added).</summary>
-    public static IReadOnlyList<BackgroundAgentJob> TakeBackgroundResults(List<LlmMessage> messages, BackgroundAgents? pool)
+    /// <summary>The same, and says which agents' reports were handed over (none when nothing was added). The files they changed
+    /// are named relative to <paramref name="workspace"/>.</summary>
+    public static IReadOnlyList<BackgroundAgentJob> TakeBackgroundResults(List<LlmMessage> messages, BackgroundAgents? pool, string? workspace = null)
     {
         if (pool is null) return [];
         var finished = pool.TakeUnreported();
         if (finished.Count == 0) return [];
-        var notice = BackgroundAgents.Notice(finished);
+        var notice = BackgroundAgents.Notice(finished, workspace);
         if (messages.Count > 0 && messages[^1].Role == MessageRole.User)
         {
             messages[^1] = messages[^1] with { Content = (messages[^1].Content ?? "") + "\n\n" + notice };

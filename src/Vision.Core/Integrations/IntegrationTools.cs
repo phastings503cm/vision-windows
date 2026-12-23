@@ -86,6 +86,8 @@ public sealed class ElevenLabsSpeechTool(IntegrationKeys keys, Func<SpeechDefaul
                 var detail = $"Make speech with ElevenLabs ({Fmt.N(text.Length)} characters of your ElevenLabs quota, voice {voice.Name}) and save it to {path}";
                 if (!await context.RequestPermission($"elevenlabs-{Guid.NewGuid():N}", ToolName, detail).ConfigureAwait(false)) return Declined;
             }
+            // Asked before anything is spent: another agent may be changing this file right now.
+            if (await context.RefusalAsync([path], cancellationToken, "Nothing was made.").ConfigureAwait(false) is { } taken) return taken;
 
             var audio = await client.SpeechAsync(text, voice.Id, model, cancellationToken: cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -206,6 +208,8 @@ public sealed class MeshyGenerate3DTool(IntegrationKeys keys, HttpMessageHandler
             return "Error: " + ex.Message;
         }
         if (await GateAsync(job, imageNote, path, context).ConfigureAwait(false) is { } refused) return refused;
+        // Asked before anything is spent: another agent may be changing this file right now.
+        if (await context.RefusalAsync([path], cancellationToken, "Nothing was made.").ConfigureAwait(false) is { } taken) return taken;
 
         var lines = new List<string>();
         string taskId;

@@ -144,6 +144,15 @@ public sealed record ProviderProfile
     public bool SubagentWorker { get; set; }
     /// <summary>How many subagents may work on this server at once (null = 2 for a worker, 4 for the primary).</summary>
     public int? SubagentParallel { get; set; }
+    /// <summary>"Allow subagents" answered no: subagents never run here — not for chats on other models, and not for a chat on
+    /// this model either. Stored apart from <see cref="SubagentWorker"/> (which settings files have always written as true or
+    /// false) so a route nobody decided about still behaves as before. null = no such answer (see
+    /// <see cref="ProviderSubagents.SubagentChoice"/>).</summary>
+    public bool? SubagentsOff { get; set; }
+    /// <summary>The model subagents use here, under the same address and key: a cheaper or faster one of a hosted service, or
+    /// another one a self-hosted server serves. null or blank = the route's own <see cref="Model"/>. The route's
+    /// <see cref="ContextWindow"/> and <see cref="MaxOutputTokens"/> describe its own model and don't apply to another one.</summary>
+    public string? SubagentModel { get; set; }
     /// <summary>Off: the route is never used — not as the primary, not for subagents, not as a backup — but stays
     /// listed. null = on.</summary>
     public bool? Enabled { get; set; }

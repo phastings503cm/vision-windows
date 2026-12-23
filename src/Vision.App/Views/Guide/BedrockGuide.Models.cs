@@ -493,6 +493,10 @@ public sealed partial class BedrockGuide
     private void SaveProvider(ProviderProfile profile)
     {
         var config = _model.Config;
+        // What the user set for subagents on the route this one replaces stays: allowed or not, how many at once, their model.
+        var before = config.Providers.FirstOrDefault(p => p.RouteId == profile.RouteId)
+                     ?? config.Providers.FirstOrDefault(p => p.Kind == ProviderKind.Bedrock && p.AwsProfile == profile.AwsProfile && p.AwsRegion == profile.AwsRegion);
+        if (before is not null) profile.KeepSubagentSettings(before);
         foreach (var old in config.Providers.Where(p => p.Kind == ProviderKind.Bedrock && p.AwsProfile == profile.AwsProfile
                                                          && p.AwsRegion == profile.AwsRegion && p.RouteId != profile.RouteId).ToList())
             config.RemoveProvider(old);

@@ -239,17 +239,36 @@ public sealed partial class AgentHost
             // Private as a Sensitive chat counts it (own hardware, Guardian, Bedrock in your account).
             IsPrivate = profile.IsPrivateRoute || AdmissionFor(vm, profile) is { IsPrivate: true },
             InteractiveOnly = profile.IsInteractiveOnly,
-            MaxParallel = Math.Clamp(profile.SubagentParallel ?? 4, 1, 16),
+            MaxParallel = profile.SubagentLimit(leading: true),
             Machine = SubagentPool.Machine(facts),
             Kind = facts.Kind.Word(),
-            Resolve = _ => _dispatcher.InvokeAsync(() => ResolveHomeTargetAsync(sessionId)).Task.Unwrap(),
+            // A chat's own model runs its subagents unless the user said no for it; while its service asks to slow down it gets
+            // no new one, then fewer at a time.
+            TakesSubagents = profile.AllowsSubagents(leading: true),
+            CooldownKey = CooldownKeyFor(profile),
+            Resolve = ct => _dispatcher.InvokeAsync(() => ResolveHomeTargetAsync(sessionId, ct)).Task.Unwrap(),
         };
     }
 
     /// <summary>The fleet's stand-in primary for a chat's subagents: that chat's own route, as its turns resolve it.</summary>
-    private async Task<FleetTarget> ResolveHomeTargetAsync(string sessionId)
+    private async Task<FleetTarget> ResolveHomeTargetAsync(string sessionId, CancellationToken cancellationToken = default)
     {
         var vm = Session(sessionId);
+        // Subagents with a model of their own on the chat's provider are looked up on their own: what the chat knows about its
+        // model and its window must not become the other model's. (A service that lists no models still answers it.)
+        if (ChatRoute(vm) is { } route && route.OtherSubagentModel() is { } other && Config.UsableRoute(route.RouteId) is { } keyed)
+        {
+            FleetTarget? elsewhere = null;
+            try
+            {
+                elsewhere = await ResolveOtherModelAsync(other, keyed, route.MaxOutputTokens, cancellationToken).ConfigureAwait(true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The chat's own model does, as it would with nothing set.
+            }
+            if (elsewhere is not null) return elsewhere;
+        }
         var profile = await ResolveRouteAsync(vm).ConfigureAwait(true) ?? throw LlmException.NoModel();
         return new FleetTarget(MakeClient(profile, sessionId), profile.Model, ContextLimit(profile))
         {
