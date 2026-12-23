@@ -183,9 +183,11 @@ public sealed class WorkPicturesHostTests : IDisposable
         var card = Assert.Single(Cards(vm));
         Assert.Equal("chart.png", card.Subject);
         Assert.Equal("draw the sales by month", card.Goal);
-        var shown = Assert.Single(Assert.IsType<ShotsEntryVM>(vm.Entries[^1]).Pictures); // under the reply
+        // Under the reply; only the turn's "Files changed" row comes after it.
+        var under = Assert.IsType<ShotsEntryVM>(vm.Entries.Last(e => e is not CheckpointEntryVM));
+        var shown = Assert.Single(under.Pictures);
         Assert.True(File.Exists(shown.Path), shown.Path); // kept with the chat
-        Assert.Equal("Screenshot of chart.png", Assert.IsType<ShotsEntryVM>(vm.Entries[^1]).Title);
+        Assert.Equal("Screenshot of chart.png", under.Title);
         Assert.Equal(0, TimesAsked); // it had looked already
         Assert.Null(vm.ScreenshotOffer); // there is nothing left to offer
 

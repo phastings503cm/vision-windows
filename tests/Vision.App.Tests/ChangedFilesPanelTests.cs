@@ -185,6 +185,22 @@ public sealed class ChangedFilesPanelTests : RunControlHarness
         Assert.Equal(["c.txt"], vm.EditsSince(TranscriptStamp.Unknown).Select(r => FileEdits.NameOf(r.Edit.Path)));
     }
 
+    /// <summary>Two prompts in one second: the times this run has of them, unlike saved ones, tell them apart.</summary>
+    [Fact]
+    public void TheNewestPromptsEditsLeaveOutThoseOfAPromptSentTheSameSecond()
+    {
+        var vm = new SessionVM("s", "t", null);
+        var second = DateTimeOffset.FromUnixTimeSeconds(1_790_000_000);
+        vm.AppendMessage(MessageRole.User, "one", second.AddMilliseconds(100));
+        vm.StartTool("c1", "write_file", "a.txt");
+        vm.RecordToolEdits("c1", [new FileEdit(@"C:\repo\a.txt", FileEditOperation.Created, 1, 0)]);
+        vm.AppendMessage(MessageRole.User, "two", second.AddMilliseconds(702));
+        Assert.Empty(vm.EditsSince(second.AddMilliseconds(700)));
+        vm.StartTool("c2", "write_file", "b.txt");
+        vm.RecordToolEdits("c2", [new FileEdit(@"C:\repo\b.txt", FileEditOperation.Created, 1, 0)]);
+        Assert.Equal(["b.txt"], vm.EditsSince(second.AddMilliseconds(700)).Select(r => FileEdits.NameOf(r.Edit.Path)));
+    }
+
     // MARK: The keyboard
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

@@ -116,7 +116,9 @@ public sealed partial class SessionVM
             for (var i = Entries.Count - 1; i >= 0; i--)
             {
                 if (Entries[i] is not MessageEntryVM { Role: MessageRole.User, Steering: null } prompt) continue;
-                if (prompt.At.ToUnixTimeSeconds() < since.ToUnixTimeSeconds()) break; // (saved times are whole seconds)
+                // (Saved times are whole seconds. One that isn't tells two prompts sent in the same second apart.)
+                var isWhole = prompt.At.Ticks % TimeSpan.TicksPerSecond == 0;
+                if (isWhole ? prompt.At.ToUnixTimeSeconds() < since.ToUnixTimeSeconds() : prompt.At < since) break;
                 prompts.Add(prompt.Id);
             }
         }
