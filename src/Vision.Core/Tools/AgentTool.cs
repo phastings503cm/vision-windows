@@ -490,6 +490,8 @@ public sealed class AgentTool : IToolExecutor
                 if (runId is not null) roster?.Note(runId, text, step);
             },
             NoteMutation = () => trace.Mutated = true,
+            Checkpoint = context.Checkpoint,
+            Changed = trace.Note,
             RequestPermission = context.RequestPermission,
         };
         var result = await external.RunAsync(job, cancellationToken).ConfigureAwait(false);

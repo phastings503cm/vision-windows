@@ -61,7 +61,8 @@ public static class ClaudeCodeCommand
     /// <summary>Claude Code's permission mode for a chat's preset. Plan only → plan (Claude Code itself refuses to change
     /// anything); Workspace write → default (every tool call that needs permission is asked of Vision, which decides with
     /// the chat's own policy — writes inside the project and read-only commands go ahead, the rest asks the person);
-    /// Full access → acceptEdits (edits go ahead without a round trip; Vision still answers the rest, all yes).</summary>
+    /// Full access → acceptEdits (edits go ahead without a question; Vision still answers the rest, all yes). What a call is about to
+    /// change is heard in every mode, before it runs (<see cref="Initialize"/>).</summary>
     public static string PermissionMode(PermissionPreset preset) => preset switch
     {
         PermissionPreset.Plan => "plan",
@@ -209,6 +210,35 @@ public static class ClaudeCodeCommand
             ["request_id"] = requestId,
             ["request"] = new JsonObject { ["subtype"] = "interrupt" },
         }.ToJsonString(Compact);
+
+    /// <summary>Claude Code's tools that may change a file.</summary>
+    public const string FileChangingTools = "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell";
+
+    /// <summary>Sent before the prompt: Claude Code says before each call of these tools what it is about to do, whatever the
+    /// permission mode, and waits for the answer (<see cref="ClaudeCodeCheckpoints"/>). It asks from then on: once stdin is closed it
+    /// refuses those calls, so stdin stays open while anything still works in the background (<see cref="ClaudeCodeRunner"/>).</summary>
+    public static string Initialize(string requestId) =>
+        new JsonObject
+        {
+            ["type"] = "control_request",
+            ["request_id"] = requestId,
+            ["request"] = new JsonObject
+            {
+                ["subtype"] = "initialize",
+                ["hooks"] = new JsonObject
+                {
+                    ["PreToolUse"] = new JsonArray(new JsonObject
+                    {
+                        ["matcher"] = FileChangingTools,
+                        ["hookCallbackIds"] = new JsonArray("vision-before-change"),
+                    }),
+                },
+            },
+        }.ToJsonString(Compact);
+
+    /// <summary>The answer to such a call: nothing to say about it, it goes on as it would have (its permission question, if it
+    /// needs one, still comes).</summary>
+    public static string HookAnswer(string requestId) => Response(requestId, new JsonObject());
 
     /// <summary>Yes to a permission question: the tool runs with its input as asked.</summary>
     public static string Allow(string requestId, JsonNode? input, string? toolUseId) =>

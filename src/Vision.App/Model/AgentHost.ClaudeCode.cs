@@ -277,9 +277,11 @@ public sealed partial class AgentHost
             var stream = new ClaudeCodeStream(sink, workspace, Activity, Notice, mapPath);
             var message = ClaudeCodeCommand.UserMessage(prompt, parts);
             var starter = ClaudeCodeStarterForTesting;
+            // What Claude Code changes with its own tools is recorded like any tool's, so the turn can be rewound.
+            var checkpoints = CheckpointSlotFor(sessionId).Current is { } recorder ? new ClaudeCodeCheckpoints(recorder, workspace, mapPath) : null;
             try
             {
-                outcome = await Task.Run(() => ClaudeCodeRunner.RunAsync(launch, options, workspace, message, stream, Decide, ct, starter, Activity),
+                outcome = await Task.Run(() => ClaudeCodeRunner.RunAsync(launch, options, workspace, message, stream, Decide, ct, starter, Activity, checkpoints),
                     CancellationToken.None);
             }
             catch (OperationCanceledException) when (!stream.Progressed)

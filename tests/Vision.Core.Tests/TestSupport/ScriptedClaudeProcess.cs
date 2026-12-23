@@ -20,13 +20,18 @@ public static class ClaudeFixtures
 }
 
 /// <summary>A stand-in for the claude CLI that replays a capture the way the real one behaves on its pipes: it reads the
-/// prompt first, stops at each permission question until an answer with its request id is written, can hold a line
-/// back until something is written (an interrupt), and closes stdout only once stdin is closed (or it is killed).</summary>
+/// prompt first, stops at each permission question (and each hook call) until an answer with its request id is written, can
+/// hold a line back until something is written (an interrupt), can do what a tool call does to the disk (<see cref="Step.Does"/>),
+/// and closes stdout only once stdin is closed (or it is killed).</summary>
 public sealed class ScriptedClaudeProcess : IClaudeCodeProcess
 {
     /// <param name="Unanswered">Comes even though the permission question before it was never answered (the CLI withdrew
     /// it, or ended the turn another way).</param>
-    public sealed record Step(string Line, Func<IReadOnlyList<string>, bool>? WaitFor = null, bool Unanswered = false);
+    public sealed record Step(string Line, Func<IReadOnlyList<string>, bool>? WaitFor = null, bool Unanswered = false)
+    {
+        /// <summary>What Claude Code did just before it wrote the line (a tool's own work, before its result).</summary>
+        public Action? Does { get; init; }
+    }
 
     private readonly List<Step> _steps;
     private readonly List<string> _written = [];
@@ -63,6 +68,10 @@ public sealed class ScriptedClaudeProcess : IClaudeCodeProcess
     public ClaudeCodeLaunch? Launch { get; set; }
     public string StderrText { get; }
 
+    /// <summary>The line that asked for a word before each call that may change files (null = nobody asked). Not among
+    /// <see cref="Written"/>, which starts with the prompt.</summary>
+    public string? Initialization { get; private set; }
+
     public IReadOnlyList<string> Written
     {
         get
@@ -88,12 +97,13 @@ public sealed class ScriptedClaudeProcess : IClaudeCodeProcess
         if (_killed) return null;
         // A permission question is followed by nothing until it is answered.
         if (_next > 0 && !step.Unanswered && JsonNode.Parse(_steps[_next - 1].Line) is JsonObject previous && (string?)previous["type"] == "control_request"
-            && (string?)previous["request"]?["subtype"] == "can_use_tool")
+            && (string?)previous["request"]?["subtype"] is "can_use_tool" or "hook_callback")
         {
             var id = (string)previous["request_id"]!;
             await Until(() => Written.Any(w => w.Contains(id, StringComparison.Ordinal)) || _killed).ConfigureAwait(false);
             if (_killed) return null;
         }
+        step.Does?.Invoke();
         _next++;
         return step.Line;
     }
@@ -113,7 +123,8 @@ public sealed class ScriptedClaudeProcess : IClaudeCodeProcess
         lock (_lock)
         {
             if (_inputClosed) throw new IOException("stdin is closed");
-            _written.Add(line);
+            if (JsonNode.Parse(line) is JsonObject o && (string?)o["request"]?["subtype"] == "initialize") Initialization = line;
+            else _written.Add(line);
         }
         return Task.CompletedTask;
     }
