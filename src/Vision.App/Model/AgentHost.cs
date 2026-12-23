@@ -390,7 +390,8 @@ public sealed partial class AgentHost : ObservableObject
     {
         var vm = new SessionVM(chatId, "", null);
         // Every change to the to-do list is a row of its own; the card is the last one's (AgentHost.Plan.cs).
-        var plan = rows.Select((r, i) => (r, i)).LastOrDefault(p => p.r.Kind == "todos" && WorkPlan.Read(p.r.Output) is { Count: > 0 }).i;
+        // (Only the last one counts: a list cleared since shows none.)
+        var plan = rows.Select((r, i) => (r, i)).LastOrDefault(p => p.r.Kind == "todos", (null!, -1)).i;
         var index = -1;
         foreach (var row in rows)
         {

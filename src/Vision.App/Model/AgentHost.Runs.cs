@@ -284,7 +284,11 @@ public sealed partial class AgentHost
         var since = (state.StartedAt ?? DateTimeOffset.MinValue).AddSeconds(-1);
         var turn = vm.Entries.Where(e => e.At >= since).ToList();
         var now = DateTimeOffset.Now;
-        if (turn.OfType<ToolEntryVM>().LastOrDefault(t => t is { Name: "screenshot", IsOk: true } && t.Images.Count > 0) is { } shot)
+        // The newest of a clip (record_video) and a screenshot (Vision for macOS 0.26).
+        var seen = turn.OfType<ToolEntryVM>().LastOrDefault(t => t.IsOk == true && (t.Clips.Count > 0 || t is { Name: "screenshot" } && t.Images.Count > 0));
+        if (seen is { Clips.Count: > 0 })
+            state.AddEvidence(new Evidence(EvidenceKind.Screenshot, "Video of the result", "recorded in this turn — see the video card above", now));
+        else if (seen is { } shot)
             state.AddEvidence(new Evidence(EvidenceKind.Screenshot, "Screenshot of the result", "captured " + PhaseText.Stamp(shot.At) + " — see the screenshot card above", now));
         if (vm.TurnFiles.Count > 0)
         {

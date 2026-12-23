@@ -141,6 +141,109 @@ public sealed class PlanUpkeepHostTests : IDisposable
         await Task.Delay(50);
     });
 
+    // MARK: - On screen, and read back (Vision for macOS PlanUpkeepHostTests)
+
+    /// <summary>Three steps called "Part 1".."Part 3": <paramref name="done"/> of them done, the next one started.</summary>
+    private static List<TodoItem> Steps(int done, int count = 3) =>
+        Enumerable.Range(0, count).Select(index => new TodoItem($"{index + 1}", $"Part {index + 1}",
+            index < done ? TodoStatus.Completed : index == done ? TodoStatus.InProgress : TodoStatus.Pending)).ToList();
+
+    private static LogItemRow Row(int seq, string kind, string? text, string? output = null) =>
+        new("s", seq, kind, text, null, null, output, false, DateTimeOffset.Now);
+
+    [Fact]
+    public void TheLineAboveThePromptBoxFollowsTheRunningTurnsPlan() => UiThread.Run(() =>
+    {
+        var vm = new SessionVM("s", "Chat", null);
+        vm.ApplyPlan(Steps(1));
+        Assert.Null(vm.PlanLine); // nothing runs
+        vm.Running = true;
+        Assert.Equal("Step 2 of 3: Part 2", vm.PlanLine);
+        Assert.True(vm.PlanIsLive);
+        vm.ApplyPlan(Steps(3));
+        Assert.Null(vm.PlanLine); // every step is done
+        vm.ApplyPlan(Steps(0, count: 1));
+        Assert.Null(vm.PlanLine); // one item is a note, not a plan
+        vm.ApplyPlan(Steps(1));
+        vm.PlanIsCurrent = false;
+        Assert.Null(vm.PlanLine); // left over from an earlier request
+        Assert.False(vm.PlanIsLive);
+        vm.Running = false;
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void ATickHasARowOfItsOwnAboveTheList() => UiThread.Run(() =>
+    {
+        var vm = new SessionVM("s", "Chat", null);
+        Assert.Null(vm.ApplyPlan(Steps(0)));
+        Assert.Equal("Steps 1 and 2 of 3: Part 1 · Part 2", vm.ApplyPlan(Steps(2))?.Line); // ticked together, said together
+        vm.Entries.Add(new MessageEntryVM(MessageRole.Assistant, "On to the last one."));
+        Assert.NotNull(vm.ApplyPlan(Steps(3)));
+        Assert.Equal(["Steps 1 and 2 of 3: Part 1 · Part 2", "Step 3 of 3: Part 3"], vm.Entries.OfType<TicksEntryVM>().Select(t => t.Line));
+        Assert.IsType<TicksEntryVM>(vm.Entries[0]); // the first stays where it was
+        Assert.IsType<TodosEntryVM>(vm.Entries[^1]); // the list is where it last changed
+        Assert.Null(vm.ApplyPlan([]));
+        Assert.False(vm.PlanIsCurrent);
+        Assert.Equal(2, vm.Entries.OfType<TicksEntryVM>().Count()); // clearing the list takes no tick back
+        Assert.Empty(vm.Entries.OfType<TodosEntryVM>());
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void AChatStoredBeforeListsWereKeptStillOpens() => UiThread.Run(() =>
+    {
+        var host = MakeHost();
+        try
+        {
+            var old = host.ReplayEntries([Row(1, "user", "go"), Row(2, "todos", null), Row(3, "assistant", "Done.")], "s");
+            Assert.Equal(2, old.Count);
+            // Of the lists only the last is shown, and none when it was cleared.
+            string first = WorkPlan.Stored(Steps(0)), last = WorkPlan.Stored(Steps(1));
+            var kept = host.ReplayEntries([Row(1, "user", "go"), Row(2, "todos", null, first), Row(3, "todos", null, last)], "s");
+            Assert.Equal(["1 of 3 steps done"], kept.OfType<TodosEntryVM>().Select(t => WorkPlan.Headline(t.Items, live: true)));
+            var cleared = host.ReplayEntries([Row(1, "todos", null, last), Row(2, "todos", null, WorkPlan.Stored([]))], "s");
+            Assert.Empty(cleared);
+        }
+        finally
+        {
+            host.StopAll();
+        }
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void WhatIsANewRequest()
+    {
+        static MessageEntryVM User(string text) => new(MessageRole.User, text);
+        Assert.True(AgentHost.AsksSomethingNew(User("add a dark mode")));
+        Assert.False(AgentHost.AsksSomethingNew(User("continue")));
+        Assert.False(AgentHost.AsksSomethingNew(User("↻ round 3")));
+        Assert.False(AgentHost.AsksSomethingNew(User(GoalScreenshot.Prompt)));
+        Assert.False(AgentHost.AsksSomethingNew(User(GoalScreenshot.VideoPrompt)));
+        Assert.False(AgentHost.AsksSomethingNew(new MessageEntryVM(MessageRole.Assistant, "Done.")));
+    }
+
+    [Fact]
+    public void APlanReadBackKnowsWhetherItWasPassed() => UiThread.Run(() =>
+    {
+        static SessionVM Reopened(IReadOnlyList<TodoItem> plan, bool asked, bool worked)
+        {
+            var vm = new SessionVM("s", "Chat", null);
+            vm.RestorePlan(plan, askedSince: asked, workedSince: worked);
+            return vm;
+        }
+        Assert.True(Reopened(Steps(1), asked: false, worked: false).PlanIsCurrent);
+        foreach (var (worked, takenUp) in new[] { (false, true), (true, false) })
+        {
+            var vm = Reopened(Steps(1), asked: true, worked: worked);
+            Assert.False(vm.PlanIsCurrent);
+            vm.BeginPlan(SessionVM.PlanPart.TakesUp);
+            Assert.Equal(takenUp, vm.PlanIsCurrent);
+        }
+        return Task.CompletedTask;
+    });
+
     // MARK: - The setting
 
     [Fact]
