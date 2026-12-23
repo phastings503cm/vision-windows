@@ -33,6 +33,9 @@ public sealed class TurnRecorder
     /// <summary>What each file looked like when its state was last read, and whether its content was kept then: one that looks the
     /// same isn't read again.</summary>
     private readonly Dictionary<string, (long Length, DateTime Written, bool Kept)> _read;
+    /// <summary>A file's time moves in steps (about 16 ms on Windows): one written this shortly before it was read may be written
+    /// again and look the same.</summary>
+    private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(100);
     private readonly Lock _lock = new();
     /// <summary>One reading of the files' state at a time (taken before <see cref="_lock"/>, never after).</summary>
     private readonly Lock _reading = new();
@@ -381,6 +384,7 @@ public sealed class TurnRecorder
         {
             if (_read.TryGetValue(file.Path, out var known) && (known.Length, known.Written) == stamp && (known.Kept || !keep)) return;
         }
+        var settled = DateTime.UtcNow - stamp.Written > ClockStep;
         var now = Look(file.Path);
         var after = keep && now.Bytes is { } bytes ? Put(bytes) : now.Hash;
         // (One that can't be read just now can still be put back.)
@@ -397,7 +401,9 @@ public sealed class TurnRecorder
         lock (_lock)
         {
             (file.After, file.Skipped, file.Binary, file.Added, file.Removed) = (after, skipped, binary, added, removed);
-            if (now.Skipped is null || now.Hash is not null) _read[file.Path] = (stamp.Length, stamp.Written, keep); // (unreadable just now: tried again next time)
+            // (Unreadable just now, or only just written: looked at again next time.)
+            if (settled && (now.Skipped is null || now.Hash is not null)) _read[file.Path] = (stamp.Length, stamp.Written, keep);
+            else _read.Remove(file.Path);
         }
     }
 

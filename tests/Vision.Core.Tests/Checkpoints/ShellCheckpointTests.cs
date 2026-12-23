@@ -359,6 +359,22 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(2, _recorder.Finish()!.Files.Single().Added);
     }
 
+    /// <summary>Two writes within one step of the clock (about 16 ms on Windows) leave the same time; as many bytes, and nothing but
+    /// the content tells them apart.</summary>
+    [Fact]
+    public void AFileWrittenTwiceWithinOneStepOfTheClockIsReadAgain()
+    {
+        var file = File_("a.txt", "one\n");
+        var step = DateTime.UtcNow.AddSeconds(1); // (still "just now" however slow the machine is)
+        _recorder.BeforeChange(file, "edit");
+        File.WriteAllText(file, "two\n");
+        File.SetLastWriteTimeUtc(file, step);
+        _recorder.TakeStock();
+        File.WriteAllText(file, "six\n");
+        File.SetLastWriteTimeUtc(file, step);
+        Assert.Equal(CheckpointStore.Hash("six\n"u8.ToArray()), _recorder.Finish()!.Files.Single().After);
+    }
+
     [Fact]
     public void AFileAnotherProgramHadOpenIsNeverTakenForANewOne()
     {
