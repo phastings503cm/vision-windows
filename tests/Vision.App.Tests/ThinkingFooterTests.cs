@@ -4,8 +4,8 @@ using MessageRole = Vision.App.Model.MessageRole;
 
 namespace Vision.App.Tests;
 
-/// <summary>The working line under the transcript (Vision for macOS 0.23 ThinkingRow): one steady row while no reply streams,
-/// naming the call running and counting its time.</summary>
+/// <summary>The working line under the transcript (Vision for macOS 0.23 ThinkingRow): one steady row for the whole run, naming
+/// the call running and counting its time, and saying "Writing…" while a reply streams (0.23.1).</summary>
 public sealed class ThinkingFooterTests
 {
     [Fact]
@@ -47,15 +47,33 @@ public sealed class ThinkingFooterTests
     });
 
     [Fact]
-    public void TheLineHidesWhileAReplyStreamsAndWhenTheTurnEnds() => UiThread.Run(() =>
+    public void TheLineStaysWhileAReplyStreamsSayingWritingAndGoesWhenTheTurnEnds() => UiThread.Run(() =>
     {
+        // Vision for macOS 0.23.1: gone and back at every switch between writing and tools, it bounced the end of the chat.
         var chat = new SessionVM("c", "Chat", null) { Running = true };
         var footer = new ThinkingFooter { Session = chat };
+        var shown = new List<bool>();
+        footer.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ThinkingFooter.IsVisible)) shown.Add(footer.IsVisible);
+        };
         chat.AppendDelta("Looking at the build…");
         Assert.NotNull(chat.StreamingId);
-        Assert.False(footer.IsVisible); // the reply streaming is what's happening
+        Assert.True(footer.IsVisible); // one steady row for the whole run
+        Assert.Equal(ThinkingFooter.WritingLine, footer.Headline);
+        Assert.Equal("Writing…", footer.Headline);
+
+        // Writing, a tool, writing again: the row never goes, only its words change.
+        chat.StartTool("t1", "run_shell_command", "dotnet test");
+        Assert.Equal("Run dotnet test", footer.Headline);
+        chat.FinishTool("t1", true, "Passed", "ok");
+        chat.AppendDelta("All green.");
+        Assert.Equal("Writing…", footer.Headline);
         chat.EndStreaming();
         Assert.True(footer.IsVisible);
+        Assert.StartsWith("Working…", footer.Headline);
+        Assert.Empty(shown); // it never went away and came back
+
         chat.Running = false;
         Assert.False(footer.IsVisible);
         footer.Session = null;

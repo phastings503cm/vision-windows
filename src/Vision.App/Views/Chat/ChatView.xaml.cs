@@ -1505,7 +1505,7 @@ public sealed record Suggestion(string Glyph, string Text, bool OpensFolder = fa
 /// <summary>A changed-file chip under the transcript.</summary>
 public sealed record ChangedFileChip(string Path, string Name, Brush Tint, string Tooltip);
 
-/// <summary>The "Working… / Thinking… 12s" row at the end of the transcript.</summary>
+/// <summary>The "Working… / Writing… / Thinking… 12s" row at the end of the transcript.</summary>
 public sealed partial class ThinkingFooter : ObservableObject
 {
     private SessionVM? _session;
@@ -1554,8 +1554,10 @@ public sealed partial class ThinkingFooter : ObservableObject
     private void Refresh()
     {
         var session = _session;
-        // One steady row while no reply streams: it names the call running (whose card isn't drawn) instead of coming and going.
-        IsVisible = session is { Running: true, StreamingId: null };
+        // One steady row for the whole run: it names the call running (whose card isn't drawn) instead of coming and going. It
+        // stays while a reply streams too ("Writing…"): gone and back at every switch between writing and tools, it bounced the
+        // end of the chat (Vision for macOS 0.23.1).
+        IsVisible = session is { Running: true };
         if (IsVisible) _timer.Start(); else _timer.Stop();
         UpdateText();
     }
@@ -1575,6 +1577,7 @@ public sealed partial class ThinkingFooter : ObservableObject
         if (session.Stopping) Headline = "Stopping…";
         else if (session.Retry is { } retry) Headline = RetryHeadline(retry, DateTimeOffset.Now); // ThinkingFooter.UsageLimits.cs
         else if (session.Activity is { } activity) Headline = activity;
+        else if (session.StreamingId is not null) Headline = WritingLine;
         else if (session.RunningTool is { } tool) Headline = ToolLine(tool, DateTimeOffset.Now);
         else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)
             Headline = $"Thinking… {(int)(DateTimeOffset.Now - started).TotalSeconds}s" + session.QuietSuffix(DateTimeOffset.Now);

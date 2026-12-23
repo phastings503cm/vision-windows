@@ -632,8 +632,8 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- While the agent works between replies: one steady line saying what it is doing (the call running and its time, thinking,
-             a retry), and a live tail of its reasoning. -->
+        <!-- While the agent works: one steady line for the whole run saying what it is doing (the call running and its time, thinking,
+             a retry, "Writing…" while a reply streams), and a live tail of its reasoning. -->
         <DataTemplate DataType="{x:Type chat:ThinkingFooter}">
             <Grid Margin="0,0,0,14" Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}">
                 <Grid.ColumnDefinitions>
@@ -646,11 +646,12 @@
                 <StackPanel Grid.Column="1">
                     <TextBlock x:Name="Headline" Text="{Binding Headline}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Headline}" />
-                    <!-- The reasoning's newest lines: three at most, cut at the top (the end is what it is thinking now). -->
-                    <Border MaxHeight="48" ClipToBounds="True" Margin="0,3,0,0" Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}">
+                    <!-- The reasoning's newest lines: three at most, cut at the top (the end is what it is thinking now). Three lines
+                         tall from its first word: grown a line at a time, it pushed the bottom down as it streamed. -->
+                    <chat:ThinkingTailBox Margin="0,3,0,0" Visibility="{Binding Tail, Converter={StaticResource NullToVisibility}}">
                         <TextBlock Text="{Binding Tail}" FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                   TextWrapping="Wrap" VerticalAlignment="Bottom" />
-                    </Border>
+                                   TextWrapping="Wrap" />
+                    </chat:ThinkingTailBox>
                 </StackPanel>
             </Grid>
             <DataTemplate.Triggers>

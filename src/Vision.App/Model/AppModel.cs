@@ -110,6 +110,8 @@ public sealed partial class AppModel : ObservableObject
         Host.StartApiServer();
         // Voice input and reading aloud (Settings › General › Voice).
         InitVoice(dispatcher);
+        // A chat selected where its mode doesn't show it moves to the mode that does (AppModel.OpenAcrossModes.cs).
+        InitOpenAcrossModes(dispatcher);
     }
 
     public bool IsChatMode => Mode == WorkspaceMode.Chat;
@@ -211,6 +213,8 @@ public sealed partial class AppModel : ObservableObject
 
     public void Select(string? id)
     {
+        // A chat this mode doesn't list opens in the mode that does, in one step (AppModel.OpenAcrossModes.cs).
+        if (OpensElsewhere(id)) return;
         // The chat being left has its last changes written now, not after the delay.
         if (Host.SelectedId is { } previous && previous != id) Host.Log.Flush(previous);
         Host.SelectedId = id;

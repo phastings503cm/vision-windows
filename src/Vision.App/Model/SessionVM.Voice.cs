@@ -24,7 +24,7 @@ public sealed partial class SessionVM
         _streamingId = id;
         if (was is not null && FindMessage(was) is { } closed) closed.IsStreaming = false;
         if (id is not null && FindMessage(id) is { } live) live.IsStreaming = true;
-        // The working line under the transcript shows only while no reply streams (ChatView's ThinkingFooter).
+        // The working line under the transcript says "Writing…" while a reply streams (ChatView's ThinkingFooter).
         OnPropertyChanged(nameof(StreamingId));
     }
 
