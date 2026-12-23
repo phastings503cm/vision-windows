@@ -301,6 +301,40 @@ public sealed class RouteDuplicationTests : IDisposable
         }
     }
 
+    /// <summary>The wizard's key box is empty after another kind of server was picked, and the server typed then has the name and
+    /// model of the route the wizard began with: that route's key is not sent to it. Nor when another server was saved in between,
+    /// which took the route out of the list and left its key in Credential Manager.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnEmptyKeyBoxNeverSendsAnotherServersKey(bool savedInBetween)
+    {
+        var there = Route("Spark");
+        var c = Config(there);
+        c.SetApiKey("sk-there", there);
+        var editing = there;
+        if (savedInBetween) (editing, _) = c.SetUpRoute(Steps(ProviderKind.Ollama, $"Ollama {_tag}", "http://127.0.0.1:11434/v1", "qwen3:8b"), "", there);
+        var steps = Steps(there.Kind, there.Name, "http://10.0.0.9:8000/v1", there.Model);
+        var (route, key) = c.SetUpRoute(steps, "", editing);
+        Assert.Equal((there.RouteId, ""), (route.RouteId, key));
+        Assert.Equal("http://10.0.0.9:8000/v1", c.ActiveProvider!.BaseUrl);
+        Assert.Null(c.ActiveProvider.ApiKey);
+        Assert.Null(SecretStore.Read(SecretStore.ProviderTarget(route.RouteId))); // nor after a restart
+    }
+
+    /// <summary>The same steps for the server the route has: an empty box leaves its key.</summary>
+    [Fact]
+    public void AnEmptyKeyBoxKeepsTheKeyOfTheSameServer()
+    {
+        var there = Route("Spark");
+        var c = Config(there);
+        c.SetApiKey("sk-there", there);
+        c.SetUpRoute(Steps(there.Kind, there.Name, there.BaseUrl + "/", there.Model, 200_000), "", there);
+        Assert.Equal(200_000, c.ActiveProvider!.ContextWindow);
+        Assert.Equal("sk-there", c.ActiveProvider.ApiKey);
+        Assert.Equal("sk-there", SecretStore.Read(SecretStore.ProviderTarget(there.RouteId)));
+    }
+
     [Fact]
     public void ARouteNotInTheListIsNotDuplicated()
     {

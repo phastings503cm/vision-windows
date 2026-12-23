@@ -341,7 +341,8 @@ public sealed partial class AppConfig : ObservableObject
     /// <paramref name="editing"/>, which the saved one replaces. A server and model set up again (a new key, say) stay the one
     /// route they were, with what the steps don't show; so does a preset nobody has filled in. Another server's route of that
     /// name and model is left as it is, with its key: the new one gets a name of its own. No <paramref name="key"/> leaves the
-    /// one there is. Returns the route as saved, and its key.</summary>
+    /// one there is when it is the same server's; another's is never sent to this one. Returns the route as saved, and its
+    /// key.</summary>
     public (ProviderProfile Route, string Key) SetUpRoute(Func<ProviderProfile?, ProviderProfile> draft, string key, ProviderProfile? editing)
     {
         var route = draft(null);
@@ -352,10 +353,14 @@ public sealed partial class AppConfig : ObservableObject
         }
         else route.Name = UniqueRouteName(route.Name, route.Model, editing?.RouteId);
         route.ApiKey = null;
+        // The key kept under this name may be the one of the server the wizard began with, or of a route that was removed.
+        // (Case doesn't tell two names apart: Credential Manager has one entry for both.)
+        var sameServer = Providers.Any(p => p.RouteId.Equals(route.RouteId, StringComparison.OrdinalIgnoreCase)
+                                            && p.Kind == route.Kind && SwapperConnection.SameBase(p.BaseUrl, route.BaseUrl));
         if (editing is not null && editing.RouteId != route.RouteId && Providers.Any(p => p.RouteId == editing.RouteId))
             RemoveProvider(editing);
         Activate(route);
-        if (key.Length > 0) SetApiKey(key, route);
+        if (key.Length > 0 || !sameServer) SetApiKey(key, route);
         return (route, key);
     }
 
