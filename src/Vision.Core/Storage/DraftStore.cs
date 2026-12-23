@@ -103,6 +103,25 @@ public sealed class DraftStore
         return ReadFile(PathFor(chatId));
     }
 
+    /// <summary>When the chat's draft last changed (UTC): now while a save is on its way, else its file's time; long ago when there
+    /// is none.</summary>
+    public DateTime LastChanged(string chatId)
+    {
+        lock (_lock)
+        {
+            if (_inFlight.ContainsKey(chatId)) return DateTime.UtcNow;
+        }
+        try
+        {
+            var path = PathFor(chatId);
+            return File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return DateTime.MinValue;
+        }
+    }
+
     /// <summary>Forget the chat's draft (it was sent, cleared, or the chat was deleted).</summary>
     public void Clear(string chatId) => Save(chatId, "");
 

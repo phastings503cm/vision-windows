@@ -138,6 +138,7 @@ public sealed partial class ConversationLog
             _rows[session.Id] = session;
             _deleted.Remove(session.Id);
             _items.Remove(session.Id);
+            _unread.Remove(session.Id);
             if (!string.Equals(Path.GetFileNameWithoutExtension(path), session.Id, StringComparison.Ordinal)) _paths[session.Id] = path;
             else _paths.Remove(session.Id);
         }
@@ -223,6 +224,8 @@ public sealed partial class ConversationLog
         if (ReadRows(path, id) is { } read) return read;
         // (Only for a chat still here: nothing is written for one that is gone.)
         if (_rows.ContainsKey(id) && File.Exists(path)) _setAsideNext.Add(id);
+        // What it holds stays unknown once the file has been set aside too (ConversationLog.NewChats.cs).
+        if (_setAsideNext.Contains(id)) _unread.Add(id);
         return null;
     }
 
@@ -237,6 +240,7 @@ public sealed partial class ConversationLog
         _lastWrittenBytes.Remove(id);
         _sweepNext.Remove(id);
         _setAsideNext.Remove(id);
+        _unread.Remove(id);
         _paths.Remove(id);
     }
 

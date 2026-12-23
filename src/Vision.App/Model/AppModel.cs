@@ -91,7 +91,8 @@ public sealed partial class AppModel : ObservableObject
             if (e.PropertyName == nameof(SparkController.IsSwitching) && edge.Finished(Spark.Boxes.Where(b => b.IsSwitching).Select(b => b.Id)))
                 Host.ResumeAfterServerSwitch();
         };
-        Host.OnSwapCommand = (arg, vm) => _ = Spark.HandleCommandAsync(arg, vm);
+        // It asks the servers before it answers: until then the chat isn't a new one nobody used (AgentHost.NewChats.cs).
+        Host.OnSwapCommand = (arg, vm) => Host.AwaitAnswer(vm, Spark.HandleCommandAsync(arg, vm));
         Host.OnRewindCommand = (vm, turnId) => ShowRewind(vm, turnId, null, ask: turnId is not null);
         // The agent's file writes drive the editor's live reload.
         Host.OnFilesChanged = changes => Code.ApplyExternalChanges(changes);
@@ -100,6 +101,8 @@ public sealed partial class AppModel : ObservableObject
         InitWorktrees();
         // Deleting the chat on screen opens the next one the way a click does (AppModel.Responsiveness.cs).
         InitResponsiveness();
+        // New chats nobody used go when they are left, from before the window opens the first prompt box (AppModel.NewChats.cs).
+        InitNewChats(ownHost: host is null);
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
@@ -137,6 +140,8 @@ public sealed partial class AppModel : ObservableObject
 
     public void Start()
     {
+        // New chats nobody used go from now on, and the leftovers of earlier runs go (AppModel.NewChats.cs).
+        StartNewChats();
         StartRunControl();
         StartGuardian();
         // The MCP servers that are on connect now, so their tools are there for the first turn.
@@ -194,9 +199,12 @@ public sealed partial class AppModel : ObservableObject
     public void CloseProject()
     {
         if (!Code.ConfirmCloseAll()) return;
+        // A new chat nobody has used belongs to the project: it goes with it, and one without a project takes its place.
+        var newHere = NewChatOfTheProjectOnScreen();
         Project = null;
         Host.AdoptProject(null);
         Code.Close();
+        if (newHere) NewChat();
     }
 
     public void ForgetProject(string path)
@@ -233,15 +241,21 @@ public sealed partial class AppModel : ObservableObject
             OpenProject(cwd, activateSession: false, remember: Host.WorktreeFor(session.Id) is null);
     }
 
-    public SessionVM NewChat()
+    /// <param name="emptyBox">Voice input's new chat: a fresh one whose prompt starts empty (what was typed before waits for the
+    /// next new chat). Otherwise a new chat of the same kind already on screen is the one (AppModel.NewChats.cs).</param>
+    public SessionVM NewChat(bool emptyBox = false)
     {
+        if (!emptyBox && ReusableNewChat() is { } open) return open;
         // A chat started in Code mode is a Code chat, so it takes that section's preset (which follows the default
         // unless Code mode has been given one of its own).
         var session = Mode == WorkspaceMode.Code
-            ? Host.NewSession(NewCodeChatFolder(), Config.PresetFor(PresetSection.Code))
-            : Host.NewSession(Project);
+            ? Host.NewSession(NewCodeChatFolder(), Config.PresetFor(PresetSection.Code), select: false)
+            : Host.NewSession(Project, select: false);
         // Only a Code mode chat is a code chat (one that Use worktree gives a worktree of its own).
         Host.SetBucket(session, Mode == WorkspaceMode.Code && session.WorkspacePath is not null);
+        if (emptyBox) Host.StartWithEmptyBox(session);
+        // Selected once it is what it is: the prompt box it opens is the one for its mode and project.
+        Host.SelectedId = session.Id;
         Host.EnsureContextProbe();
         return session;
     }
@@ -249,7 +263,9 @@ public sealed partial class AppModel : ObservableObject
     /// <summary>A regular chat, with no project folder — even while a project is open.</summary>
     public SessionVM NewPlainChat()
     {
-        Mode = WorkspaceMode.Chat;
+        SwitchModeForChosenChat(WorkspaceMode.Chat);
+        // A new one without a project on screen already: that is it.
+        if (Host.NewChatOnScreen(null, code: false) is { } open) return open;
         var session = Host.NewSession(null);
         Host.EnsureContextProbe();
         return session;

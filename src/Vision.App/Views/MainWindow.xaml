@@ -78,6 +78,8 @@
                     <MenuItem Header="_Session">
                         <MenuItem Header="_Stop Turn" InputGestureText="Ctrl+." Click="Stop_Click" />
                         <MenuItem Header="Stop _All Agents" InputGestureText="Ctrl+Shift+." Click="StopAll_Click" />
+                        <MenuItem Header="_Clear Prompt" InputGestureText="Ctrl+Alt+Backspace" Click="ClearPrompt_Click"
+                                  ToolTip="Wipes the prompt box: the text, pictures, files and folders in it. Ctrl+Z in the prompt brings the text back." />
                         <Separator />
                         <MenuItem x:Name="VoiceMenuItem" Header="Start V_oice Input" InputGestureText="Ctrl+Shift+Space" Click="Voice_Click"
                                   ToolTip="Types what you say into the focused text box, or the prompt; again or Esc stops" />

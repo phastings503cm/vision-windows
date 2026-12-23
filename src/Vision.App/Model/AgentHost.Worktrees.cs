@@ -89,9 +89,11 @@ public sealed partial class AgentHost
         // Its Auto-merge starts as its repository's switch has it.
         if (Config.AutoMerges(reference.RepoPath)) reference = reference with { AutoMerge = true };
         // A code chat like any other: it starts with Code mode's preset (full access, when that is on, never asks here either).
-        var vm = NewSession(reference.WorktreePath, Config.PresetFor(PresetSection.Code));
+        // (Selected once it is a worktree chat: its prompt box is its own, not the one the repository's new chats share.)
+        var vm = NewSession(reference.WorktreePath, Config.PresetFor(PresetSection.Code), select: false);
         RenameSession(vm.Id, title ?? $"Worktree · {Path.GetFileName(reference.WorktreePath)}", title is null ? TitleSource.Auto : TitleSource.User);
         SetChatWorktree(vm, reference);
+        SelectedId = vm.Id;
         vm.WorktreeStatus = new WorktreeStatus();
         var text = $"🌿 This chat works in its own worktree: {reference.WorktreePath}, on branch “{reference.Branch}” cut from " +
                    $"“{reference.BaseBranch}”. Nothing here touches the main checkout until you merge it back. When the work is done, " +

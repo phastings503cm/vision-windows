@@ -393,6 +393,10 @@ public sealed partial class AgentHost
                     // A picture or file that is gone from the disk is named, so nothing goes back silently short.
                     var text = string.Join("\n", new[] { waiting.Text }.Concat(lost.Select(name => $"[attached: {name}]")).Where(t => t.Length > 0));
                     ReturnToBox(vm, text, attachments);
+                    // Said in the chat, which is then a used one: it stays, with its message, rather than going as an empty chat does.
+                    // (Not shown in a timeline that hasn't been read yet: it comes from the log when the chat is opened.)
+                    if (vm.Loaded) vm.Note(WaitingSendNotice);
+                    Log.RecordItem(vm.Id, "notice", WaitingSendNotice);
                     if (queued.Count > 0) store.RemoveQueued(queued);
                 }
                 File.Delete(file);

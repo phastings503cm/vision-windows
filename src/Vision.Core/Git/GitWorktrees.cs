@@ -93,6 +93,19 @@ public sealed class GitWorktrees
         return Path.Combine(parent, Path.GetFileName(trimmed) + "-worktrees");
     }
 
+    /// <summary>The other way round, from the path alone (the worktree may be gone): <c>/code/app</c> for
+    /// <c>/code/app-worktrees/fix-login</c>, null for a folder that isn't in such a container.</summary>
+    public static string? RepositoryOfWorktree(string folder)
+    {
+        const string suffix = "-worktrees";
+        var trimmed = folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (Path.GetDirectoryName(trimmed) is not { Length: > 0 } container) return null;
+        var name = Path.GetFileName(container);
+        if (!name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || name.Length <= suffix.Length) return null;
+        if (Path.GetDirectoryName(container) is not { Length: > 0 } parent) return null;
+        return Path.Combine(parent, name[..^suffix.Length]);
+    }
+
     /// <summary>The branch prefix the manual flow's branches carry (File › New Chat in a Worktree…: the Mac's <c>dsh/</c>, kept so
     /// the two agree). A first message's worktree (Use worktree) uses <see cref="AutoWorktree.BranchPrefix"/> instead.</summary>
     public const string ManualBranchPrefix = "dsh";

@@ -59,6 +59,8 @@ public sealed partial class AgentHost
     private void ForgetComposerDraft(string chatId)
     {
         _deletedDrafts.Add(chatId);
+        // Its prompt box goes too; a new chat's shared one waits for the next (AgentHost.NewChats.cs).
+        ForgetNewChatState(chatId);
         ComposerDrafts.Clear(chatId);
         var store = AttachmentStoreFor(chatId);
         ComposerDrafts.Enqueue(store.RemoveAll);

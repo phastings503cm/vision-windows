@@ -856,6 +856,7 @@ public partial class MainWindow : Window
         RegisterThemePickerShortcut(); // Ctrl+Alt+T: the Color Theme picker, from any window
         RegisterVoiceShortcut(); // Ctrl+Shift+Space: voice input
         RegisterKnowledgeShortcut(); // Ctrl+Shift+J: Knowledge Packs (MainWindow.Knowledge.cs)
+        RegisterClearPromptShortcut(); // Ctrl+Alt+Backspace: Session › Clear Prompt
     }
 
     private void NewChat()
@@ -949,6 +950,7 @@ public partial class MainWindow : Window
         "Enter\tSend  ·  Shift+Enter: new line  ·  while the agent works, Enter sends into the turn (it reads it at its next step)",
         "Ctrl+Up / Ctrl+Down\tEarlier prompts, this chat's then every chat's (Alt+Up/Down too)",
         "Ctrl+Enter\tAdd to tasks: it starts by itself when the work before it finishes",
+        "Ctrl+Alt+Backspace\tClear the prompt: its text, pictures, files and folders  ·  Ctrl+Z brings the text back",
         "Ctrl+.\tStop the agent  ·  Ctrl+Shift+.: stop all",
         "Ctrl+Shift+Space\tVoice input: type by talking into the prompt  ·  again or Esc stops",
         "Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4\tChat / Code / Agent / Automations",
@@ -1175,7 +1177,7 @@ public partial class MainWindow : Window
     /// <summary>A chat in its own worktree: an isolated copy of the repository on its own branch.</summary>
     private async void NewWorktreeChat_Click(object sender, RoutedEventArgs e)
     {
-        Model.Mode = WorkspaceMode.Chat;
+        Model.SwitchModeForChosenChat(WorkspaceMode.Chat);
         var chat = await Model.Host.NewWorktreeChatAsync();
         if (chat is not null) FocusComposer();
     }
