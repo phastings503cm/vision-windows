@@ -65,6 +65,8 @@ public sealed class TurnRecorder
 
     public string TurnId => _turn.Id;
     internal string ChatId => _turn.ChatId;
+    /// <summary>Tells the turn apart from every other one.</summary>
+    internal string Key => $"{_turn.ChatId}/{_turn.Id}";
     public CheckpointStore Store => _store;
 
     /// <summary>How many files the turn has touched so far.</summary>
@@ -89,6 +91,7 @@ public sealed class TurnRecorder
     public void BeforeChange(string path, string by)
     {
         if (Spelled(path) is not { } full) return;
+        _store.NoteWriter(this, full);
         lock (_lock)
         {
             if (_files.TryGetValue(full, out var known) && !LeftAsItWas(known)) return;
@@ -120,13 +123,14 @@ public sealed class TurnRecorder
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
-    /// named that did, is one it changed (unless this turn already kept it). Returns the changes found, for the editor and the
-    /// chat's file chips. <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the files
-    /// it names stay held.</summary>
+    /// named that did, is one it changed (unless this turn already kept it, or another turn is known to have written to it meanwhile:
+    /// two chats may work in one folder). Returns the changes found, for the editor and the chat's file chips.
+    /// <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the files it names stay held.</summary>
     public IReadOnlyList<FileChange> AfterShell(ShellSnapshot? before, string by, bool stillRunning = false)
     {
         if (before is null) return [];
         var found = NamedChanges(before, by);
+        foreach (var change in found) _store.NoteWriter(this, change.Path);
         if (!stillRunning) Release(before);
         if (before.Git is not { } git || GitFiles.Status(git.Root) is not { } changed) return found;
         var candidates = new HashSet<string>(before.Dirty.Keys, PathComparer);
@@ -136,6 +140,7 @@ public sealed class TurnRecorder
         if (IndexFile(git.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc) candidates.UnionWith(GitFiles.Committed(before));
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
+        candidates.RemoveWhere(full => _store.WroteSince(full, before.TakenAtUtc, except: this));
 
         void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt, string? link = null)
         {
@@ -276,6 +281,7 @@ public sealed class TurnRecorder
     public void Reported(string path, string by, bool created, string? was = null)
     {
         if (Spelled(path) is not { } full) return;
+        _store.NoteWriter(this, full);
         lock (_lock)
         {
             if (_files.ContainsKey(full)) return;

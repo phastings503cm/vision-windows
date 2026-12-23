@@ -35,6 +35,8 @@ public sealed partial class CheckpointStore
     private readonly Lock _lock = new();
     /// <summary>Turns still recording: their contents are in use even before their record is saved.</summary>
     private readonly HashSet<TurnRecorder> _live = [];
+    /// <summary>Full path → the turn whose file tools last wrote there, or whose command named it and changed it, and when.</summary>
+    private readonly Dictionary<string, (string Turn, DateTime AtUtc)> _writers = new(TurnRecorder.PathComparer);
     /// <summary>Chats deleted while Vision runs: what still works for them (a program that takes a while to end) leaves nothing behind.</summary>
     private readonly HashSet<string> _deleted = new(StringComparer.Ordinal);
 
@@ -88,6 +90,18 @@ public sealed partial class CheckpointStore
         {
             if (_live.Add(recorder)) _deleted.Remove(recorder.ChatId); // (a chat with a turn is there, or there again)
         }
+    }
+
+    /// <summary>A turn writes to a file: another chat's command at work in the same folder didn't.</summary>
+    internal void NoteWriter(TurnRecorder recorder, string full)
+    {
+        lock (_lock) _writers[full] = (recorder.Key, DateTime.UtcNow);
+    }
+
+    /// <summary>Whether another turn is known to have written to a file since then.</summary>
+    internal bool WroteSince(string full, DateTime atUtc, TurnRecorder except)
+    {
+        lock (_lock) return _writers.TryGetValue(full, out var writer) && writer.AtUtc >= atUtc && writer.Turn != except.Key;
     }
 
     // MARK: Records

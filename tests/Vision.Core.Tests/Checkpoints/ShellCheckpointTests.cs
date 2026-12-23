@@ -812,6 +812,37 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("class Theirs;\n", File.ReadAllText(app));
     }
 
+    // MARK: Two chats in one folder
+
+    [Fact]
+    public void WhatAnotherChatsToolsWriteWhileACommandRunsIsntTheCommands()
+    {
+        Repository("");
+        var (app, notes) = (_tools.Root["src/app.cs"], File_("notes.md", "one\n"));
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Write the lexer");
+        other.BeforeChange(notes, "edit");
+        File.WriteAllText(notes, "two\n"); // before the command: git lists it
+        var (lexer, reported, held) = (_tools.Root["lexer.cs"], _tools.Root["reported.cs"], _tools.Root["held.cs"]);
+        var turn = GitTurn("npm test", () =>
+        {
+            foreach (var file in new[] { app, notes, lexer })
+            {
+                other.BeforeChange(file, "edit");
+                File.WriteAllText(file, "the other chat's\n");
+            }
+            // (As Claude Code's own tools are recorded.)
+            var call = other.Hold([held], "write_file");
+            File.WriteAllText(held, "the other chat's\n");
+            other.AfterShell(call, "write_file");
+            File.WriteAllText(reported, "the other chat's\n");
+            other.Reported(reported, "write_file", created: true);
+            File_("coverage.txt", "90 %\n");
+        })!;
+        Assert.Equal("coverage.txt", Path.GetFileName(Assert.Single(turn.Files).Path));
+        Assert.All(new[] { app, notes, lexer, reported, held }, file => Assert.Equal("the other chat's\n", File.ReadAllText(file)));
+        Assert.Equal(5, other.Finish()!.Files.Count);
+    }
+
     // MARK: Many files
 
     [Fact]
