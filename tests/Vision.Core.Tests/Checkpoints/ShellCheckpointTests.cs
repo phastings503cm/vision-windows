@@ -191,6 +191,7 @@ public sealed class ShellCheckpointTests : IDisposable
     /// <summary>Run git's own commands as one shell call, end the turn and rewind it.</summary>
     private TurnCheckpoint? GitTurn(string command, Action work)
     {
+        Thread.Sleep(150); // what the test made so far was there before, also by a clock that moves in steps
         var turn = Turn(command, work);
         if (turn is not null) Rewind(turn);
         return turn;
@@ -260,6 +261,20 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == env).Skipped);
         Assert.Equal("KEY=2\n", File.ReadAllText(env));
         Assert.Equal(".env.local\n", File.ReadAllText(_tools.Root[".gitignore"]));
+    }
+
+    [Fact]
+    public void AFileWrittenAsTheCommandBeganCountsAlsoWhenItsTimeIsTheClocksLastStep()
+    {
+        Repository(".env.local\n");
+        var env = File_(".env.local", "KEY=1\n");
+        Thread.Sleep(150);
+        var before = _recorder.BeforeShell(Root, Line("./setup.sh"))!;
+        File_(".gitignore", "");
+        File.WriteAllText(env, "KEY=2\n");
+        File.SetLastWriteTimeUtc(env, before.TakenAtUtc.AddMilliseconds(-16));
+        _recorder.AfterShell(before, "run_shell_command");
+        Assert.Equal(TurnRecorder.GitCouldntSay, _recorder.Finish()!.Files.Single(f => f.Path == env).Skipped);
     }
 
     [Theory]

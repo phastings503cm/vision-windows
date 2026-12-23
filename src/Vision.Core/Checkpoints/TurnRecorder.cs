@@ -175,9 +175,11 @@ public sealed class TurnRecorder
         return found;
     }
 
-    /// <summary>Made or written to since <paramref name="at"/>, or gone.</summary>
+    /// <summary>Made or written to since <paramref name="at"/>, or gone. (A file's time is the clock's last step, so one written right
+    /// after may look a little older.)</summary>
     private static bool WrittenSince(string full, DateTime at)
     {
+        at -= ClockStep;
         try
         {
             var file = new FileInfo(full);
