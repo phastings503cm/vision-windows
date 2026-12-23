@@ -28,7 +28,7 @@ public abstract record RetryDisposition
 }
 
 /// <summary>Retry settings for an engine's model calls.</summary>
-public sealed record RetryPolicy
+public sealed partial record RetryPolicy
 {
     /// <summary>False disables retrying entirely (every failure surfaces at once).</summary>
     public bool Enabled { get; init; } = true;
@@ -48,6 +48,8 @@ public sealed record RetryPolicy
     public bool ShouldRetry(Exception error, int attempt)
     {
         if (!Enabled) return false;
+        // "Wait out usage limits" off: a used-up plan window ends the turn at once (RequestRetry.UsageLimits.cs).
+        if (!WaitsOutUsageLimits && RequestRetry.UsageLimitOf(error) is not null) return false;
         return RequestRetry.Disposition(error) switch
         {
             RetryDisposition.UntilAvailable => true,
@@ -57,7 +59,7 @@ public sealed record RetryPolicy
     }
 }
 
-public static class RequestRetry
+public static partial class RequestRetry
 {
     /// <summary>Backoff: 2s, 4s, 8s, 16s, then every 30s for as long as it takes.</summary>
     public static TimeSpan Backoff(int attempt)
@@ -98,6 +100,8 @@ public static class RequestRetry
     public static TimeSpan? Hint(Exception error)
     {
         if (error is not LlmException llm) return null;
+        // A used-up plan window: the wait it calls for, past the hour a plain Retry-After is held to (RequestRetry.UsageLimits.cs).
+        if (UsageHint(error) is { } usage) return usage;
         if (llm.RetryAfter is { } wait) return wait < TimeSpan.Zero ? TimeSpan.Zero : wait > LongestHint ? LongestHint : wait;
         if (llm is { Kind: LlmErrorKind.Http, StatusCode: 429, Permanent: false } && IsQuotaExhausted(llm.Body)) return QuotaWait;
         return null;
@@ -218,6 +222,9 @@ public static class RequestRetry
     /// <summary>Classify a model-call failure.</summary>
     public static RetryDisposition Disposition(Exception error)
     {
+        // A used-up plan window heals by waiting, whatever status it came with (Kimi Code sends some as a 403) and however a
+        // provider's explanation marked it.
+        if (error is not OperationCanceledException && UsageLimitOf(error) is not null) return new RetryDisposition.UntilAvailable();
         switch (error)
         {
             case OperationCanceledException:
@@ -297,6 +304,7 @@ public static class RequestRetry
     /// <summary>A short, plain reason for the status line ("timed out", "server unreachable").</summary>
     public static string Reason(Exception error)
     {
+        if (UsageReasonOf(error) is { } usage) return usage;
         switch (error)
         {
             case LlmException { IsThrottled: true } throttled:

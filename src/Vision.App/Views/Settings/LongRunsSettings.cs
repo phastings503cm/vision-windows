@@ -35,6 +35,15 @@ internal static class LongRunsSettings
         page.Children.Add(Ui.Row("Keep the display on too", "The screen doesn't turn off either while Keep computer awake is on.",
             display, Icons.Laptop));
 
+        page.Children.Add(Ui.Section("Usage limits"));
+        var waitOut = Ui.Toggle(config.WaitOutUsageLimits, on => model.Host.SetWaitOutUsageLimits(on));
+        page.Children.Add(Ui.Row("Wait out usage limits and carry on",
+            "When a plan's usage window is spent, the chat waits for it to reset and picks up by itself.",
+            waitOut, Icons.Stopwatch).WithHelp(
+            "When a provider says its usage window is spent (HTTP 429 — Kimi Code's five-hour limit, for one), the chat waits " +
+            "until the window resets, with a countdown, and then picks up where it stopped by itself. Off: such a refusal ends " +
+            "the turn at once."));
+
         // The top bar and /awake change the same settings while this page is open.
         void Sync(object? sender, PropertyChangedEventArgs e)
         {
@@ -46,6 +55,9 @@ internal static class LongRunsSettings
                     break;
                 case nameof(AppConfig.KeepDisplayAwake):
                     Show(display, config.KeepDisplayAwake);
+                    break;
+                case nameof(AppConfig.WaitOutUsageLimits):
+                    Show(waitOut, config.WaitOutUsageLimits);
                     break;
             }
         }

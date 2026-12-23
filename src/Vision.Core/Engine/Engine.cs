@@ -664,7 +664,9 @@ public sealed class Engine
                     var delay = RequestRetry.Wait(Config.Retry.Delay(failures), error);
                     if (delay < TimeSpan.Zero) delay = TimeSpan.Zero;
                     sink(new EngineEvent.Retrying(failures, delay, RequestRetry.Reason(error)));
-                    if (delay > TimeSpan.Zero) await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    // By the wall clock, a minute at a time: a usage window's wait runs for hours, and a PC that slept through part
+                    // of it should try again when the reset has passed, not hours late (RequestRetry.UsageLimits.cs).
+                    await RequestRetry.SleepAsync(delay, cancellationToken).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (Reroute is not null && await Reroute(cancellationToken).ConfigureAwait(false) is { } route)
                     {

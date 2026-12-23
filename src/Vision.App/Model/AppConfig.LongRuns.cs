@@ -14,6 +14,11 @@ public sealed partial class AppConfig
     /// <summary>With <see cref="KeepComputerAwake"/>: the display stays on too.</summary>
     [ObservableProperty] private bool _keepDisplayAwake;
 
+    /// <summary>When a provider answers with a used-up usage window (Kimi Code's five-hour limit and the like), wait until it
+    /// resets and carry on by itself, instead of failing the turn. On by default; stored as "waitOutUsageLimits": false only
+    /// when turned off (Vision for macOS's "limits.waitOut.v1").</summary>
+    [ObservableProperty] private bool _waitOutUsageLimits = true;
+
     /// <summary>The Power settings as settings.json holds them; absent while both are off.</summary>
     internal sealed class StoredPower
     {

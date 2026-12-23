@@ -115,27 +115,33 @@ public sealed class KeepComputerAwakeTests : IDisposable
     });
 
     [Fact]
-    public void TheSettingsAreKept()
+    public void TheSettingsAreKeptAndUsageWaitsAreOnByDefault()
     {
         var config = new AppConfig(SettingsPath);
         Assert.False(config.KeepComputerAwake);
         Assert.False(config.KeepDisplayAwake);
+        Assert.True(config.WaitOutUsageLimits);
         config.KeepComputerAwake = true;
         config.KeepDisplayAwake = true;
+        config.WaitOutUsageLimits = false;
         config.SaveNow();
 
         var reloaded = new AppConfig(SettingsPath);
         Assert.True(reloaded.KeepComputerAwake);
         Assert.True(reloaded.KeepDisplayAwake);
+        Assert.False(reloaded.WaitOutUsageLimits);
         var text = File.ReadAllText(SettingsPath);
         Assert.Contains("\"power\"", text);
+        Assert.Contains("\"waitOutUsageLimits\": false", text);
 
         // Off again: nothing written (older builds never see the keys).
         reloaded.KeepComputerAwake = false;
         reloaded.KeepDisplayAwake = false;
+        reloaded.WaitOutUsageLimits = true;
         reloaded.SaveNow();
         var after = File.ReadAllText(SettingsPath);
         Assert.DoesNotContain("\"power\"", after);
+        Assert.DoesNotContain("waitOutUsageLimits", after);
     }
 
     [Fact]

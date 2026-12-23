@@ -601,7 +601,7 @@ public sealed partial class AgentHost : ObservableObject
                 // A Sensitive chat sends no pictures to a model that only gets it masked (the shield can't check them).
                 VisionEnabled = VisionOn(profile) && !WithholdsPictures(vm, profile),
                 Shell = shell,
-                Retry = RetryPolicy,
+                Retry = UsageAwareRetry, // "Wait out usage limits" applied (AgentHost.UsageLimits.cs)
                 // The step limit is a checkpoint, not a stop: nobody has to type "continue". Twelve of them (360 steps in one
                 // turn) is the backstop for a run that explores for ever with ever-different calls.
                 ContinueAfterLimit = true,
@@ -1593,7 +1593,7 @@ public sealed partial class AgentHost : ObservableObject
                     $"chat {sessionId}: model call retrying (attempt {retrying.Attempt}, in {(long)Math.Ceiling(retrying.Delay.TotalSeconds)}s): {retrying.Reason}");
                 if (retrying.Attempt == 1)
                 {
-                    var text = $"⚠️ The model didn't answer ({retrying.Reason}). Retrying automatically until it's available — press Stop to give up.";
+                    var text = RetryNotice(retrying.Reason); // "⏸ Paused: …" for a used-up usage window (AgentHost.UsageLimits.cs)
                     vm.Note(text);
                     Log.RecordItem(sessionId, "notice", text);
                     if (_queueSessions.TryGetValue(sessionId, out var taskId))

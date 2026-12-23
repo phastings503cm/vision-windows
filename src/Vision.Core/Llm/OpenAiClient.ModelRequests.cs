@@ -51,6 +51,13 @@ public sealed partial class OpenAiClient
                                           string? message = null)
     {
         if (status is not (429 or 503)) return null;
+        // A used-up plan window (Kimi Code's five-hour or weekly limit): wait until it resets — the time the reply or its headers
+        // name, else the window's own probe interval — past the hour a plain Retry-After is held to.
+        if (status == 429 && RequestRetry.UsageLimitIn(body, now) is { } limit)
+        {
+            var asked = RequestRetry.RetryAfter(headers, now) is { } header && header > limit.Wait ? header : limit.Wait;
+            return LlmException.Throttled(status, asked < RequestRetry.LongestUsageWait ? asked : RequestRetry.LongestUsageWait, body, message);
+        }
         var named = RequestRetry.RetryAfter(headers, now) is { } wait ? (wait > RequestRetry.LongestHint ? RequestRetry.LongestHint : wait) : (TimeSpan?)null;
         if (status == 429 && RequestRetry.IsQuotaExhausted(body))
         {
