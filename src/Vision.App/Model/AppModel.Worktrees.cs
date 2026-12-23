@@ -12,7 +12,8 @@ namespace Vision.App.Model;
 // As in Vision for macOS (AppModel followIntoWorktree, newCodeChatFolder, archiveWorktreeChat).
 //
 // Nobody asked for the panes to move in the first two, so they never end a terminal (a dev server, say) or close an editor with
-// unsaved changes: the panes stay then, and the bar above the box moves them when the user says so (ShowChatFiles).
+// unsaved changes: the panes stay then, and the bar above the box moves them when the user says so (ShowChatFiles). Choosing the
+// chat again while it is on screen (one of its prompts, its row in Active Agents, a search hit) doesn't move them either.
 
 public sealed partial class AppModel
 {
@@ -23,8 +24,16 @@ public sealed partial class AppModel
     /// <summary>Session › Chat Archive…, and the sidebar's archive button.</summary>
     public event Action? ChatArchiveRequested;
 
+    /// <summary>The chat on screen the panes didn't follow, so as not to end a terminal or drop unsaved changes (null once another
+    /// chat is on screen).</summary>
+    private string? _filesStayedFor;
+
     private void InitWorktrees()
     {
+        Host.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AgentHost.SelectedId)) _filesStayedFor = null;
+        };
         Host.WorktreeAttached += FollowIntoWorktree;
         Host.ChatArchived += (_, next) =>
         {
@@ -41,6 +50,7 @@ public sealed partial class AppModel
         if (SamePath(Project, reference.WorktreePath) || !Directory.Exists(reference.WorktreePath)) return;
         if (LeavingFilesLosesWork(reference.WorktreePath))
         {
+            _filesStayedFor = session.Id;
             Host.RecordWorktreeNote(session, AutoWorktree.FilesStayedNotice(Code.RootName ?? "", Code.HasTerminals, Code.HasUnsavedChanges));
             return;
         }
@@ -53,13 +63,22 @@ public sealed partial class AppModel
     private void FollowNewCodeChat(SessionVM session)
     {
         if (Mode != WorkspaceMode.Code || session.WorkspacePath is not { } folder || SamePath(Project, folder)) return;
-        if (!Directory.Exists(folder) || LeavingFilesLosesWork(folder)) return;
+        if (!Directory.Exists(folder)) return;
+        if (LeavingFilesLosesWork(folder))
+        {
+            _filesStayedFor = session.Id;
+            return;
+        }
         OpenProject(folder, activateSession: false);
     }
 
     /// <summary>Taking the file tree, editor and terminal to <paramref name="folder"/> would end a terminal or close an editor with
     /// unsaved changes.</summary>
     private bool LeavingFilesLosesWork(string folder) => !SamePath(Code.Root, folder) && (Code.HasTerminals || Code.HasUnsavedChanges);
+
+    /// <summary>The panes stayed behind when <paramref name="session"/> moved to <paramref name="folder"/>, it has been on screen since,
+    /// and what they stayed for is still open: only <see cref="ShowChatFiles"/>, which asks, moves them.</summary>
+    private bool FilesStayFor(SessionVM session, string folder) => _filesStayedFor == session.Id && LeavingFilesLosesWork(folder);
 
     /// <summary>Code mode shows another folder than the one <paramref name="session"/> works in (null when it doesn't): the panes
     /// stayed behind when the chat moved, or the user kept unsaved changes there. For the bar above the box.</summary>

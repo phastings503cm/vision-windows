@@ -705,6 +705,32 @@ public sealed class AutoWorktreeHostTests : RunControlHarness
     });
 
     [Fact]
+    public void ChoosingTheChatOnScreenAgainLeavesTheFilesThatStayedForATerminal() => Run(async host =>
+    {
+        var (model, git) = CodeMode(host);
+        var terminal = model.Code.NewTerminal()!;
+        var vm = model.NewChat();
+        host.Send("Fix the login bug", vm.Id);
+        await WaitUntil("the reply", () => Replied(vm));
+        // One of its prompts, its row in Active Agents, its tray row, a search hit in it: the chat is on screen already.
+        model.OpenSession(vm.Id);
+        model.Select(vm.Id);
+        Assert.Same(terminal, Assert.Single(model.Code.Terminals));
+        Assert.Equal(git.Repo, model.Code.Root, ignoreCase: true);
+        Assert.Equal("app", model.FilesShownElsewhere(vm)); // the bar's button moves them, asking first
+        // From Chat mode too, and back.
+        model.Mode = WorkspaceMode.Chat;
+        model.OpenSession(vm.Id);
+        model.Mode = WorkspaceMode.Code;
+        Assert.Same(terminal, Assert.Single(model.Code.Terminals));
+        // With nothing left to lose, they follow.
+        model.Code.CloseTerminal(terminal);
+        model.OpenSession(vm.Id);
+        Assert.Equal(vm.Worktree!.WorktreePath, model.Code.Root, ignoreCase: true);
+        model.Code.Close();
+    });
+
+    [Fact]
     public void UnsavedChangesKeepTheFilesWhereTheyAreWhenTheChatMoves() => Run(async host =>
     {
         var (model, git) = CodeMode(host);
@@ -741,6 +767,8 @@ public sealed class AutoWorktreeHostTests : RunControlHarness
         Assert.Same(terminal, Assert.Single(model.Code.Terminals));
         Assert.Equal(worktree, model.Code.Root, ignoreCase: true);
         Assert.Equal("fix-login-bug", model.FilesShownElsewhere(next));
+        model.OpenSession(next.Id); // chosen again while it is on screen
+        Assert.Same(terminal, Assert.Single(model.Code.Terminals));
         Assert.True(host.IsUnused(next)); // the bar says it; the chat itself stays a new one
         model.Code.Close();
     });
