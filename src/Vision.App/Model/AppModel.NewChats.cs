@@ -17,6 +17,14 @@ public sealed partial class AppModel
     /// <summary>Set while the mode changes on the way to a particular chat: the change then opens no chat of its own on the way.</summary>
     private bool _openingChosenChat;
 
+    /// <summary>The app's own host (tests bring theirs, and turn this on themselves): new chats nobody used go from the start — before
+    /// the window shows the chat on screen, whose prompt box is then the one new chats of its mode and project share, with what was
+    /// typed there before the relaunch. The self-test renders fixed chats, and none of them goes.</summary>
+    private void InitNewChats(bool ownHost)
+    {
+        if (ownHost && Vision.App.SelfTest.Current is null) Host.LetsUnusedChatsGo = true;
+    }
+
     /// <summary>At launch (Start): new chats nobody used go from now on; the one on screen makes way for this mode's new chat when it
     /// belongs elsewhere, and the leftovers of earlier runs go in the background.</summary>
     private void StartNewChats()

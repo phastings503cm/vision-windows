@@ -101,6 +101,8 @@ public sealed partial class AppModel : ObservableObject
         InitWorktrees();
         // Deleting the chat on screen opens the next one the way a click does (AppModel.Responsiveness.cs).
         InitResponsiveness();
+        // New chats nobody used go when they are left, from before the window opens the first prompt box (AppModel.NewChats.cs).
+        InitNewChats(ownHost: host is null);
 
         // Reopen the most recent project so the app comes back where it left off.
         if (config.LiveRecentProjects.FirstOrDefault() is { } recent) OpenProject(recent, activateSession: false);
