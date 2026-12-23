@@ -49,7 +49,7 @@ public partial class ChatView : UserControl
     {
         _model = model;
         _named = new NamedAttachmentHold<ReferencedPictures.Loaded>(ReferencedPictures.LoadAsync,
-            () => _session is { } session ? (session.Id, ComposedText()) : null, _model.Host.AcceptsSteering, ShowNamedReading);
+            () => _session is { } session ? (session.Id, ComposedText()) : null, _model.Host.AcceptsSteering, ShowNamedReading, NoteLeftUnsent);
         InitializeComponent();
         InitPaging();
         _attachments.CollectionChanged += (_, _) =>

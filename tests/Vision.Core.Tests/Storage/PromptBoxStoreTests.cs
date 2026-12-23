@@ -324,6 +324,34 @@ public sealed class PromptBoxStoreTests : IDisposable
         Assert.False(File.Exists(_app.Drafts.PathFor(used)));
     }
 
+    /// <summary>A prompt whose chat was left before what it names had been read is said to be in the box only while it is.</summary>
+    [Fact]
+    public void WhetherAPromptIsStillInTheBoxOfAChatThatWasLeft()
+    {
+        var used = _app.Chat(used: true);
+        var other = _app.Chat(used: true);
+        _app.GoTo(used);
+        Box.Type("Look at this\r\nagain \n");
+        _app.GoTo(other);
+        Assert.True(_app.Boxes.StillHolds(used, "Look at this\r\nagain"));
+        Assert.False(_app.Boxes.StillHolds(other, "Look at this\r\nagain"));
+
+        // With a file linked to it, as it is sent.
+        _app.GoTo(used);
+        var link = new LinkedPath(@"C:\src\app\Program.cs");
+        Box.Shown = Box.Shown with { Links = [link] };
+        Box.Keep();
+        _app.GoTo(other);
+        Assert.False(_app.Boxes.StillHolds(used, "Look at this\r\nagain"));
+        Assert.True(_app.Boxes.StillHolds(used, PromptPaths.ComposeLinks("Look at this\r\nagain", [link])));
+
+        // Sent, or changed, after all.
+        _app.GoTo(used);
+        Box.Send();
+        _app.GoTo(other);
+        Assert.False(_app.Boxes.StillHolds(used, PromptPaths.ComposeLinks("Look at this\r\nagain", [link])));
+    }
+
     [Fact]
     public void AChatUsedAfterTypingTakesTheTextWithIt()
     {

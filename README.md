@@ -755,8 +755,9 @@ chat (`%APPDATA%\Vision\attachments\<chat>\images` and `…\files`) and comes ba
 C:\…\shot.png` or `@C:\…\report.pdf` — shown above the prompt as a **dashed card**. On sending, or adding to tasks,
 each named picture still on disk goes as a picture again, and so does a kept document the agent couldn't read by its
 path (a PDF, a Word, PowerPoint, Excel or OpenDocument file); any other file line only names the file. One that can't
-go goes as plain text, and the chat says why: not found, over 25 MB, or not readable. **Unsent drafts are kept**, per
-chat and, for new chats, per mode and project. See *New chats and unsent text*.
+go goes as plain text, and the chat says why: not found, over 25 MB, or not readable. Leave the chat before they have
+been read (a long scan sent into a running turn takes a while) and the prompt stays in its box; the chat says so.
+**Unsent drafts are kept**, per chat and, for new chats, per mode and project. See *New chats and unsent text*.
 
 **Following the newest output.** The transcript follows a streaming reply until you scroll up yourself (wheel,
 scrollbar, keys, or dragging a selection past its edge); a nudge of less than about 32 pixels springs back. Opening a

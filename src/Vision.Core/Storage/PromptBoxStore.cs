@@ -124,6 +124,13 @@ public sealed class PromptBoxStore(DraftStore drafts, IPromptBoxChats chats)
         foreach (var key in _held.Keys.ToList()) Write(key);
     }
 
+    /// <summary>Whether <paramref name="prompt"/>, as the composer puts it together to send, is still what waits in the chat's box.</summary>
+    public bool StillHolds(string chatId, string prompt)
+    {
+        var box = Contents(InUse(chatId) ?? chatId);
+        return PromptPaths.ComposeLinks(box.Text.Trim(), box.Links) == prompt;
+    }
+
     /// <summary>Whether a composer shows the chat now.</summary>
     public bool IsShowing(string chatId) => _composers.ContainsKey(chatId);
 

@@ -106,6 +106,12 @@ public static class NamedAttachments
             var went = paths.Count == 1 ? "its line went" : "their lines went";
             return $"{what} {why}, so {went} as plain text: {string.Join(", ", paths)}";
         }).ToList();
+
+    /// <summary>What a chat says when it was left before what its prompt names had been read, so the prompt didn't go.</summary>
+    /// <param name="forTaskList">It was on its way to the chat's tasks.</param>
+    public static string LeftNote(bool forTaskList) =>
+        (forTaskList ? "Not added to this chat's tasks" : "Not sent") +
+        ": you left this chat before the pictures and files your message names had been read. It is still in the box.";
 }
 
 /// <summary>Holds a prompt back while the pictures and documents its lines name are read, then lets it go once, with them. The
@@ -115,10 +121,13 @@ public static class NamedAttachments
 /// <param name="box">The chat and the prompt in its box now; null with no chat open.</param>
 /// <param name="intoTurn">Whether a message sent in the chat now goes into its running turn.</param>
 /// <param name="readingChanged">Reading began or ended.</param>
+/// <param name="left">The prompt didn't go, because its chat wasn't on screen once it was read: the chat, the prompt, and whether
+/// it was on its way to the task list.</param>
 public sealed class NamedAttachmentHold<T>(Func<IReadOnlyList<LinkedPath>, bool, Task<T>> read, Func<(string Chat, string Text)?> box,
-                                           Func<string, bool> intoTurn, Action? readingChanged = null) where T : class
+                                           Func<string, bool> intoTurn, Action? readingChanged = null,
+                                           Action<string, string, bool>? left = null) where T : class
 {
-    private sealed record Prompt(string Chat, string Text, bool WithText);
+    private sealed record Prompt(string Chat, string Text, bool ForTaskList, bool WithText);
 
     private Prompt? _reading;
     private (Prompt For, T Loaded)? _ready;
@@ -134,8 +143,8 @@ public sealed class NamedAttachmentHold<T>(Func<IReadOnlyList<LinkedPath>, bool,
     public T? Ready => _ready?.Loaded;
 
     /// <summary>Whether the prompt has to wait. True: what it names is being read, and <paramref name="go"/> runs once it is —
-    /// once, however often it is asked for meanwhile, and not at all when another chat came up or the prompt changed (the box
-    /// keeps it). False: it names nothing, or this is <paramref name="go"/> running, with <see cref="Ready"/> to send.</summary>
+    /// once, however often it is asked for meanwhile, and not at all when another chat is up by then or the prompt changed (the
+    /// box keeps it). False: it names nothing, or this is <paramref name="go"/> running, with <see cref="Ready"/> to send.</summary>
     /// <param name="forTaskList">It goes on the task list, which keeps a document's bytes and has it read when its turn comes. Only
     /// a message into a running turn has a document's text read here: a long scan can take minutes.</param>
     public bool Holds(string chat, string text, bool forTaskList, Action go)
@@ -146,7 +155,7 @@ public sealed class NamedAttachmentHold<T>(Func<IReadOnlyList<LinkedPath>, bool,
         var links = NamedAttachments.In(text);
         if (links.Count == 0) return false;
         if (ReadsFor(chat, text)) return true;
-        _ = ReadThenGo(new Prompt(chat, text, withText), links, go);
+        _ = ReadThenGo(new Prompt(chat, text, forTaskList, withText), links, go);
         return true;
     }
 
@@ -155,7 +164,6 @@ public sealed class NamedAttachmentHold<T>(Func<IReadOnlyList<LinkedPath>, bool,
         _reading = prompt;
         readingChanged?.Invoke();
         T loaded;
-        bool current;
         try
         {
             loaded = await read(links, prompt.WithText);
@@ -163,11 +171,18 @@ public sealed class NamedAttachmentHold<T>(Func<IReadOnlyList<LinkedPath>, bool,
         finally
         {
             // (Not when another prompt was asked for meanwhile, in another chat's box: that one is being read now.)
-            current = ReferenceEquals(_reading, prompt);
-            if (current) _reading = null;
+            if (ReferenceEquals(_reading, prompt)) _reading = null;
             readingChanged?.Invoke();
         }
-        if (!current || box() is not { } now || now.Chat != prompt.Chat || now.Text != prompt.Text) return;
+        // (Asked for again since another chat's prompt was: it goes with that read.)
+        if (ReadsFor(prompt.Chat, prompt.Text)) return;
+        var now = box();
+        if (now?.Chat != prompt.Chat)
+        {
+            left?.Invoke(prompt.Chat, prompt.Text, prompt.ForTaskList);
+            return;
+        }
+        if (now?.Text != prompt.Text) return;
         _ready = (prompt, loaded);
         try
         {
