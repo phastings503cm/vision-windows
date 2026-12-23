@@ -386,7 +386,7 @@ public sealed class SubagentCoordinationTests : IDisposable
         Assert.True(await Eventually(() => client.Requests("ONE").Count == 1 && client.Requests("TWO").Count == 1));
         var toOne = client.Requests("ONE")[0].SystemPrompt;
         Assert.Contains("Other agents are at work in this workspace right now:\n- “ui”: TWO: change the UI (files: " + Path.Combine("src", "ui"), toOne);
-        Assert.Contains("Kept for you until you finish: src/api.ts", toOne);
+        Assert.Contains("Kept for you until you finish: " + Path.Combine("src", "api.ts"), toOne);
         gate.SetResult();
         await run.WaitAsync(TimeSpan.FromSeconds(10));
     }
