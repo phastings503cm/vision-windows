@@ -9,7 +9,7 @@ public sealed class RouteDuplicateTests
         ApiKey = "fw_secret", Temperature = 0.4, MaxOutputTokens = 8_000, ContextWindow = 524_288,
         CustomHeaders = new Dictionary<string, string> { ["X-Org"] = "acme" }, ReasoningEffort = "high", Vision = false,
         SubagentWorker = true, SubagentParallel = 3, PinnedCertificate = "3A:9F", Enabled = false, Backup = true, IsPrivate = true,
-        InteractiveOnly = true,
+        InteractiveOnly = true, PlanTier = "ultra",
     };
 
     [Fact]
@@ -33,6 +33,7 @@ public sealed class RouteDuplicateTests
         Assert.Equal("3A:9F", copy.PinnedCertificate);
         Assert.True(copy.IsPrivate);       // an explicit privacy choice is kept
         Assert.True(copy.InteractiveOnly); // the plan's terms still apply
+        Assert.Equal("ultra", copy.PlanTier); // the same account, so the same membership
         Assert.Equal("Fireworks AI", original.Name); // the original is untouched
         Assert.True(original.SubagentWorker);
     }

@@ -25,7 +25,12 @@ public sealed partial class AgentHost : ObservableObject
     /// <summary>While the banner says an AWS sign-in ran out: the AWS CLI profile to sign in again.</summary>
     [ObservableProperty] private string? _awsSignInProfile;
 
-    partial void OnBannerChanged(string? value) => AwsSignInProfile = null;
+    partial void OnBannerChanged(string? value)
+    {
+        AwsSignInProfile = null;
+        // What was in the way of the notice about moved routes is gone (AgentHost.RetiredModels.cs).
+        if (value is null) OfferRouteNotice();
+    }
     /// <summary>Plugin manifests loaded for the current project, and any that failed.</summary>
     [ObservableProperty] private IReadOnlyList<PluginManifest> _plugins = [];
     [ObservableProperty] private IReadOnlyList<string> _pluginErrors = [];
@@ -131,6 +136,8 @@ public sealed partial class AgentHost : ObservableObject
         InitQueue();
         // Saves that don't land are said in the banner, and chats that couldn't be read are named (AgentHost.SaveFailures.cs).
         WatchSaves();
+        // Routes that moved off a retired model are said in the banner once, when it is free (AgentHost.RetiredModels.cs).
+        OfferRouteNotice();
         // Run control: follow every chat's runs, and settle what the last launch left (AgentHost.RunControl.cs).
         InitRunControl();
         // Use worktree's waiting first messages, the chat archive, and worktree chats' status (AgentHost.AutoWorktree.cs).

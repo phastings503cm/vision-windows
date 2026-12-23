@@ -152,7 +152,10 @@ public sealed class SubscriptionPlansTests
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Route("coding", "glm-5.3").ContextWindow);
         Assert.Equal(1_000_000, SubscriptionPlans.Find("zai")!.Route("coding", "glm-5.4").ContextWindow);
         Assert.Equal(1_048_576, SubscriptionPlans.Find("kimi-code")!.Route("intl", "k3.1-pro").ContextWindow);
-        Assert.Null(SubscriptionPlans.Find("kimi-code")!.Route("intl", "kimi-for-coding-highspeed").ContextWindow);
+        // K2.7 Code HighSpeed: 262,144 (kimi.com/code/docs, 2026-12-23), so its chats aren't budgeted at the 32K default.
+        Assert.Equal(262_144, SubscriptionPlans.Find("kimi-code")!.Route("intl", "kimi-for-coding-highspeed").ContextWindow);
+        // Every Kimi Code model's window is known from its id alone too, for a route typed by hand.
+        Assert.All(SubscriptionPlans.Find("kimi-code")!.Models, m => Assert.Equal(m.Context, FallbackContextWindow.Limit(m.Id)));
     }
 
     /// <summary>Fireworks AI and DigitalOcean: hosts of open models billed per token, their lists read live, every preset's
@@ -234,6 +237,11 @@ public sealed class SubscriptionPlansTests
         Assert.Contains("no subscription", deepSeek.Summary);
         Assert.Contains("off-peak", deepSeek.TermsNote);
         Assert.Contains("01:00–04:00 and 06:00–10:00 UTC", deepSeek.TermsNote);
+        // What it costs, dated, with where to find today's (api-docs.deepseek.com/quick_start/pricing, 2026-12-23).
+        Assert.Contains("V4.1 Flash $0.30 in and $1.20 out", deepSeek.Note);
+        Assert.Contains("V4 Pro $1.32 in and $3.96 out", deepSeek.Note);
+        Assert.Contains("December 2026", deepSeek.Note);
+        Assert.Contains("api-docs.deepseek.com/quick_start/pricing", deepSeek.Note);
         // DeepSeek sells no coding plan, so there is no plan entry for one.
         Assert.Equal(["deepseek"], SubscriptionPlans.All.Where(p => p.Provider == "DeepSeek").Select(p => p.Id));
         Assert.Same(deepSeek, SubscriptionPlans.Find("deepseek-api")); // Vision for macOS's id
@@ -335,25 +343,70 @@ public sealed class SubscriptionPlansTests
         var (routes, moves) = SubscriptionPlans.MovingOffRetiredModels([k3, k2, coder, fine, own]);
         Assert.Equal(["k3-256k", "kimi-k2.7-code", "qwen3-coder-plus"], moves.Select(m => m.From.Model));
         Assert.Equal(["k3.1-pro", "kimi-k3.1-pro", "qwen3.7-plus", "k3.1-pro", "k3"], routes.Select(r => r.Model));
-        Assert.Equal(1_048_576, routes[0].ContextWindow); // the window pinned to the old model becomes the new model's
+        Assert.Equal(262_144, routes[0].ContextWindow);   // the window it had is kept: nothing says the account gets more now
+        Assert.Equal(1_048_576, routes[1].ContextWindow); // one without takes the new model's, as the guide would save it
+        Assert.Equal(1_000_000, routes[2].ContextWindow);
         Assert.Equal("high", routes[0].ReasoningEffort);   // everything else is kept
         Assert.Equal("Kimi Code|k3.1-pro", moves[0].To.RouteId); // the identity follows the model
         Assert.Equal("k3-256k", k3.Model); // the routes given are left as they were
         Assert.Empty(SubscriptionPlans.MovingOffRetiredModels([fine, own]).Moves);
-        // A route already on the replacement under the same name keeps its place; the retired one isn't merged in.
+        // A route already on the replacement under the same name keeps it; the retired one moves under a free name.
         var both = SubscriptionPlans.MovingOffRetiredModels([new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Code (China)", "https://api.kimi.com/coding/v1", "k3"), fine]);
-        Assert.Empty(both.Moves);
-        // Nor do two retired models under one name both move onto the same replacement.
-        var twins = SubscriptionPlans.MovingOffRetiredModels([
-            new ProviderProfile(ProviderKind.OpenAICompat, "Kimi", "https://api.kimi.ai/coding/v1", "k3"),
-            new ProviderProfile(ProviderKind.OpenAICompat, "Kimi", "https://api.kimi.ai/coding/v1", "k3-256k")]);
-        Assert.Equal(["k3"], twins.Moves.Select(m => m.From.Model));
-        Assert.Equal(["k3.1-pro", "k3-256k"], twins.Routes.Select(r => r.Model));
+        Assert.Equal(["Kimi Code (China) 2|k3.1-pro", "Kimi Code (China)|k3.1-pro"], both.Routes.Select(r => r.RouteId));
+        Assert.Equal(["Kimi Code (China)|k3"], both.Moves.Select(m => m.From.RouteId));
+        Assert.Same(fine, both.Routes[1]); // the one that was there isn't touched
+        // So do two retired models under one name (an earlier guide saved them so), past any number that is taken.
+        ProviderProfile Twin(string name, string model) => new(ProviderKind.OpenAICompat, name, "https://api.kimi.ai/coding/v1", model);
+        var twins = SubscriptionPlans.MovingOffRetiredModels([Twin("Kimi", "k3"), Twin("Kimi", "k3-256k"), Twin("Kimi 2", "k3.1-pro")]);
+        Assert.Equal(["k3", "k3-256k"], twins.Moves.Select(m => m.From.Model));
+        Assert.Equal(["Kimi|k3.1-pro", "Kimi 3|k3.1-pro", "Kimi 2|k3.1-pro"], twins.Routes.Select(r => r.RouteId));
+        // Names that differ only in case share one key in Credential Manager, so they count as the same.
+        Assert.Equal(["Kimi|k3.1-pro", "kimi 2|k3.1-pro"],
+            SubscriptionPlans.MovingOffRetiredModels([Twin("Kimi", "k3"), Twin("kimi", "k3-256k")]).Routes.Select(r => r.RouteId));
         var gone = new ProviderProfile(ProviderKind.OpenAICompat, "Fireworks AI", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/gpt-oss-120b");
         Assert.Equal("accounts/fireworks/models/glm-5p3-flash", SubscriptionPlans.MovingOffRetiredModels([gone]).Routes[0].Model);
         // A hand-edited settings file with no model on a plan's route: passed over, never a crash at launch.
         var blank = new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Code", "https://api.kimi.ai/coding/v1", "k3") { Model = null! };
         Assert.Empty(SubscriptionPlans.MovingOffRetiredModels([blank]).Moves);
+    }
+
+    /// <summary>The window a moved route ends up with: its own when it had one, else what is known — and on Kimi Code, where
+    /// 256K or 1M depends on the membership, never 1M without a word from the user or the server.</summary>
+    [Theory]
+    [InlineData("k3", 100_000, null, 100_000)]   // the user's own figure
+    [InlineData("k3-256k", 262_144, null, 262_144)]
+    [InlineData("k3-256k", null, null, 262_144)] // what its name said
+    [InlineData("k3", null, null, null)]         // left to what the server reports
+    [InlineData("k3", null, "plus", 262_144)]
+    [InlineData("k3", null, "ultra", 1_048_576)]
+    [InlineData("k3-256k", null, "ultra", 1_048_576)]
+    public void AMovedKimiRouteIsntGivenAWindowItMayNotHave(string model, int? window, string? tier, int? expected)
+    {
+        var route = new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Code", "https://api.kimi.ai/coding/v1", model) { ContextWindow = window, PlanTier = tier };
+        var moved = Assert.Single(SubscriptionPlans.MovingOffRetiredModels([route]).Routes);
+        Assert.Equal("k3.1-pro", moved.Model);
+        Assert.Equal(expected, moved.ContextWindow);
+        Assert.Equal(tier, moved.PlanTier);
+    }
+
+    /// <summary>What the app says about it: every route that moved, from what to what, a window it kept, the name it had to
+    /// take — and nothing when none moved.</summary>
+    [Fact]
+    public void MovedRoutesAreSaidInPlainWords()
+    {
+        static string? Notice(params ProviderProfile[] routes) => SubscriptionPlans.RetiredModelNotice(SubscriptionPlans.MovingOffRetiredModels(routes).Moves);
+        static ProviderProfile Kimi(string model, int? window = null) => new(ProviderKind.OpenAICompat, "Kimi Code", "https://api.kimi.ai/coding/v1", model) { ContextWindow = window };
+        Assert.Null(Notice());
+        Assert.Null(Notice(Kimi("k3.1-pro")));
+        Assert.Equal("A model you use is being retired by its service: “Kimi Code” moved from k3-256k to k3.1-pro, keeping its 256K context window. "
+                     + "Its key and chats came along. Kimi K3.1 Pro always thinks: the thinking setting picks how much.", Notice(Kimi("k3-256k", 262_144)));
+        Assert.Contains("keeping its 97K context window", Notice(Kimi("k3", 100_000)));
+        Assert.DoesNotContain("context window", Notice(Kimi("k3")));
+        var fireworks = new ProviderProfile(ProviderKind.OpenAICompat, "Fireworks AI", "https://api.fireworks.ai/inference/v1", "accounts/fireworks/models/gpt-oss-120b");
+        Assert.Equal("A model you use is being retired by its service: “Fireworks AI” moved from gpt-oss-120b to glm-5p3-flash. Its key and chats came along.", Notice(fireworks));
+        var several = Notice(Kimi("k3"), Kimi("k3-256k"), fireworks);
+        Assert.StartsWith("Models you use are being retired by their services: “Kimi Code” moved from k3 to k3.1-pro; “Kimi Code” moved from k3-256k to k3.1-pro as “Kimi Code 2”, keeping", several);
+        Assert.Contains("Their keys and chats came along.", several);
     }
 
     [Fact]

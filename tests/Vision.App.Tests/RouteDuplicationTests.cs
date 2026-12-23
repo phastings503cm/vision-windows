@@ -107,6 +107,69 @@ public sealed class RouteDuplicationTests : IDisposable
         Assert.Null(SecretStore.Read(SecretStore.ProviderTarget(copy.RouteId)));
     }
 
+    /// <summary>A Kimi Code route's membership is in settings.json with it; one nobody set isn't written.</summary>
+    [Fact]
+    public void TheMembershipSurvivesARestart()
+    {
+        var plan = SubscriptionPlans.Find(SubscriptionPlans.KimiCode)!;
+        var c = Config(plan.Route("intl", "k3.1-pro", "ultra") with { Name = $"Kimi {_tag}" });
+        c.SaveNow();
+        var again = new AppConfig(SettingsPath);
+        Assert.Equal("Ultra", SubscriptionPlans.TierOf(Assert.Single(again.Providers))!.Label);
+        Assert.Equal("ultra", again.DuplicateRoute(again.Providers[0])!.PlanTier);
+
+        // Set on a route that was saved without one (the route editor), and taken off again.
+        again.Store(again.Providers[0] with { PlanTier = null });
+        again.RemoveProvider(again.Providers[1]);
+        again.SaveNow();
+        Assert.DoesNotContain("planTier", File.ReadAllText(SettingsPath), StringComparison.OrdinalIgnoreCase);
+        again.Store(again.Providers[0] with { PlanTier = "plus" });
+        again.SaveNow();
+        Assert.Equal("plus", Assert.Single(new AppConfig(SettingsPath).Providers).PlanTier);
+    }
+
+    /// <summary>Add ▾: a route filled in by hand with the name and model of one that is there changes nothing — not that
+    /// route, its key, nor the primary — and says what to do instead.</summary>
+    [Fact]
+    public void ANewRouteNeverOverwritesOneWithTheSameNameAndModel()
+    {
+        var c = Config(Route("Main"), Route("Spark", backup: true));
+        var there = c.Providers[1];
+        c.SetApiKey("sk-there", there);
+        var added = new ProviderProfile(ProviderKind.OpenAICompat, $"Spark {_tag}", "http://10.0.0.9:8000/v1", "glm-5.3");
+        var problem = c.AddRoute(added, "sk-new");
+        Assert.Equal($"“Spark {_tag}” already serves glm-5.3. Give this route a different name (for example “Spark {_tag} 2”), or cancel and choose Edit… on the one you have.", problem);
+        Assert.Equal([$"Main {_tag}", $"Spark {_tag}"], c.Providers.Select(p => p.Name));
+        Assert.Equal("https://inference.do-ai.run/v1", c.Providers[1].BaseUrl);
+        Assert.True(c.Providers[1].IsBackup);
+        Assert.Equal("sk-there", c.ApiKey(there));
+        Assert.Equal($"Main {_tag}|glm-5.3", c.ActiveRoute);
+
+        // Nor with a name that differs only in case (Credential Manager would keep both keys in one entry).
+        Assert.NotNull(c.AddRoute(added with { Name = $"SPARK {_tag}" }, "sk-new"));
+        Assert.Equal("sk-there", c.ApiKey(there));
+        Assert.Equal(2, c.Providers.Count);
+
+        // Under the name it suggests, or on another model, it is a route of its own and becomes the primary.
+        Assert.Null(c.AddRoute(added with { Name = $"Spark {_tag} 2" }, "sk-new"));
+        Assert.Equal($"Spark {_tag} 2|glm-5.3", c.ActiveRoute);
+        Assert.Equal("sk-new", c.ApiKey(c.Providers[2]));
+        Assert.Equal("sk-there", c.ApiKey(there));
+        Assert.Null(c.AddRoute(added with { Model = "kimi-k3" }, ""));
+        Assert.Equal(4, c.Providers.Count);
+        Assert.Equal("sk-there", c.ApiKey(there));
+    }
+
+    /// <summary>A new route with an empty key box has no key, even when a removed route of that name left one.</summary>
+    [Fact]
+    public void ANewRouteWithoutAKeyHasNone()
+    {
+        var c = Config(Route("Main"));
+        SecretStore.Write(SecretStore.ProviderTarget($"Spark {_tag}|glm-5.3"), "stale");
+        Assert.Null(c.AddRoute(Route("Spark"), ""));
+        Assert.Equal("", c.ApiKey(c.Providers[1]));
+    }
+
     [Fact]
     public void ARouteNotInTheListIsNotDuplicated()
     {

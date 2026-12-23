@@ -145,6 +145,7 @@ public sealed class ProviderRulesTests
     [InlineData("k3", 1_000_000)]
     [InlineData("k3-256k", 262_144)]
     [InlineData("kimi-for-coding", 1_000_000)]
+    [InlineData("kimi-for-coding-highspeed", 262_144)]
     public void KimiAndGlmWindowsAreKnown(string model, int window) => Assert.Equal(window, FallbackContextWindow.Limit(model));
 
     /// <summary>The reasoning a thinking model streamed rides on the Done event, so the engine stores it on the message.</summary>
@@ -524,6 +525,14 @@ public sealed class ProviderRulesTests
         Assert.Equal(LlmErrorKind.Overflow, overflow.Kind);
         Assert.Equal(262_144, overflow.Limit);
 
+        // A Plus membership's K3.1 Pro holds 256K, and says so with a 403: the chat is summarized, not told off about "coding agents".
+        var plus = Scripted((HttpStatusCode.Forbidden, """{"error":{"message":"Your current plan supports only k3.1-pro up to 256K context. 1M context is available on higher-tier Kimi Code plans. Upgrade: https://www.kimi.com/code","type":"permission_error"}}"""));
+        overflow = await Assert.ThrowsAsync<LlmException>(() => Run(Route(KimiCode, "k3.1-pro"), plus, new RequestAdaptationStore(), []));
+        Assert.Equal(LlmErrorKind.Overflow, overflow.Kind);
+        Assert.Equal(262_144, overflow.Limit);
+        Assert.Equal(262_144, OpenAiClient.OverflowLimit("k3-256k supports only 256K context."));
+        Assert.Null(OpenAiClient.OverflowLimit("Kimi For Coding is only available for Coding Agents"));
+
         var size = Scripted((HttpStatusCode.BadRequest, """{"error":{"message":"total message size 5943865 exceeds limit 2097152","type":"invalid_request_error"}}"""));
         Assert.Equal(LlmErrorKind.Overflow,
             (await Assert.ThrowsAsync<LlmException>(() => Run(Route(KimiCode, "kimi-for-coding"), size, new RequestAdaptationStore(), []))).Kind);
@@ -574,6 +583,11 @@ public sealed class ProviderRulesTests
             KnownProvider.KimiCode, "kimi-for-coding")!.Message);
         Assert.Contains("doesn't include `k3`", KimiErrors.Explain(401, """{"error":{"message":"Your current subscription does not have access to k3"}}""",
             KnownProvider.KimiCode, "k3")!.Message);
+        // As Kimi's error reference has it now: a 403. The HighSpeed models start at the Pro membership.
+        var highSpeed = KimiErrors.Explain(403, """{"error":{"message":"Your current subscription does not have access to k3.1-pro-highspeed"}}""",
+            KnownProvider.KimiCode, "k3.1-pro-highspeed")!;
+        Assert.Contains("doesn't include `k3.1-pro-highspeed`: the HighSpeed models start at Pro", highSpeed.Message);
+        Assert.True(highSpeed.Permanent);
         Assert.Contains("usage limit", KimiErrors.Explain(403, """{"error":{"message":"You've reached your 5-hour usage limit"}}""",
             KnownProvider.KimiCode, "k3")!.Message);
         Assert.Contains("kimi-k3", KimiErrors.Explain(404, """{"error":{"message":"Not found the model kimi-latest or Permission denied"}}""",

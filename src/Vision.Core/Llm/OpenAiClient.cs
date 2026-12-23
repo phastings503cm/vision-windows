@@ -265,6 +265,11 @@ public sealed partial class OpenAiClient : IProviderClient
         new(@"exceeded model token limit: (\d+)", RegexOptions.IgnoreCase),
     ];
 
+    /// <summary>Kimi Code's 403 when a chat outgrows the window the membership gets, which it says in K: "Your current plan
+    /// supports only k3.1-pro up to 256K context. 1M context is available on higher-tier Kimi Code plans."</summary>
+    [GeneratedRegex(@"supports only (?:\S+ up to )?([0-9]{2,4})K context", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MembershipLimit();
+
     /// <summary>The real context limit from an overflow error body, e.g. SGLang's "This model's
     /// maximum context length is 262144 tokens; however, you requested 270000 tokens". Null when the
     /// body carries no limit.</summary>
@@ -275,7 +280,7 @@ public sealed partial class OpenAiClient : IProviderClient
             var m = regex.Match(body);
             if (m.Success && int.TryParse(m.Groups[1].Value, out var n) && n > 0) return n;
         }
-        return null;
+        return MembershipLimit().Match(body) is { Success: true } said ? int.Parse(said.Groups[1].Value) * 1024 : null;
     }
 
     /// <summary>A context-window figure from the assorted field names servers use.</summary>
@@ -1141,7 +1146,7 @@ public static class FallbackContextWindow
         ["glm-4.5"] = 131_072, ["glm-4.5-air"] = 131_072, ["glm-4.6"] = 131_072,
         // The subscription plans' models (see SubscriptionPlans).
         ["glm-5.4"] = 1_000_000, ["glm-5.3"] = 1_000_000, ["glm-5.3-flash"] = 1_000_000, ["glm-5"] = 202_752,
-        ["kimi-for-coding"] = 1_000_000, ["k3-256k"] = 262_144, ["k3"] = 1_000_000, ["k3.1-pro"] = 1_048_576, ["k3.1-pro-highspeed"] = 1_048_576,
+        ["kimi-for-coding"] = 1_000_000, ["kimi-for-coding-highspeed"] = 262_144, ["k3-256k"] = 262_144, ["k3"] = 1_000_000, ["k3.1-pro"] = 1_048_576, ["k3.1-pro-highspeed"] = 1_048_576,
         ["kimi-k3.1-pro"] = 1_048_576, ["kimi-k3.1-pro-highspeed"] = 1_048_576, ["kimi-k2.5"] = 262_144,
         ["qwen3.7-plus"] = 1_000_000, ["qwen3.6-plus"] = 1_000_000, ["qwen3.5-plus"] = 1_000_000, ["minimax-m2.5"] = 196_608,
         // Moonshot's platform (platform.kimi.ai/docs/models, 2026-10-18; K3 is 1M as Moonshot and Fireworks serve it).

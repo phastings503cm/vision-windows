@@ -209,9 +209,9 @@ screenshots in them are from its repository (MIT, see `SWAPPER-SCREENSHOTS-LICEN
   Bedrock and every plan included — is not private unless you switch it on.
 
 A route that is off is never used and stays in the list, greyed; the primary can't be switched off
-until another route is primary. **Add ▾** offers a Spark Swapper (connection code), a subscription plan,
-DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other OpenAI-compatible server, with **Setup
-Wizard…** at the bottom; **Test All** checks every route that is on and shows the result as a dot beside it
+until another route is primary. **Add ▾** offers a Spark Swapper (connection code), a subscription plan, Z.ai
+(GLM), Kimi Code (Plus, Pro, Max or Ultra), DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other
+OpenAI-compatible server, with **Setup Wizard…** at the bottom; **Test All** checks every route that is on and shows the result as a dot beside it
 (its **▾** has **Test Primary Only**). Each row has **Edit…** and a **⋯** menu (also on right-click) with
 **Duplicate** and **Remove…**. **Duplicate** copies a model's whole setup — address, headers, model, context
 window, thinking, privacy, certificate and API key — into a new row named "<name> copy" just below it,
@@ -219,7 +219,9 @@ switched on with no role, and opens it in the editor, so another model on the sa
 Each route keeps its own Credential Manager entry, so removing one never takes the other's key. Claude Code
 rows have only **Remove…** (their **Edit…** opens **Settings › Claude Code**). Saving a route under a new name
 or model keeps its place in the list (and the primary stays the primary); if another route already has that
-name and model, the saved one gets a number instead of replacing it. The model menu under the composer
+name and model, the saved one gets a number instead of replacing it. A route you add by hand with the name and
+model of one you have isn't saved: Vision says so, suggests a free name, and leaves the route you have, its key
+and the primary as they were. The model menu under the composer
 groups routes the same way (Primary, Subagents, Backups, Other), with a lock or a shield beside each, and —
 while you are signed in to Guardian — Guardian's models under **Guardian** (see *Guardian*).
 
@@ -229,8 +231,8 @@ at once. A new chat starts with what its project's chats last chose, else the pr
 what new chats and projects start with, and leads nothing else. Everything a chat does — its turns,
 retries, `/goal`, its task list, compaction, its subagents unless other models take them — uses that
 chat's model. The thinking menu offers only the levels the chat's model takes (GLM-5.4 and GLM-5.3:
-Low, High, Max; Kimi K3.1 Pro: Low, High, Max; Fireworks: Off, Low, Medium, High; Kimi K2.6: Off, On;
-Kimi K2.7 Code: none — it always thinks).
+Low, High, Max; Kimi K3.1 Pro: Low, High, Max; Fireworks: Off, Low, Medium, High — without Off for Kimi
+K3.1 Pro; Kimi K2.6: Off, On; Kimi K2.7 Code: none — it always thinks).
 
 When a server refuses a setting it doesn't take ("invalid temperature: only 1 is allowed for this
 model"), Vision leaves that setting out, tries once more, remembers it for that server and model
@@ -445,14 +447,14 @@ connecting one:
 | Plan | Models and notes |
 |---|---|
 | Z.ai (GLM) | One provider, four endpoints: Coding Plan, General API, and both in China (BigModel). `glm-5.4` (recommended: 1M context, 128K output, reads images), `glm-5.3`, `glm-5.2`, `glm-5.1`, `glm-5`, `glm-4.7`, `glm-4.6`, `glm-5.3-flash`. A Coding Plan key works only on the Coding Plan endpoint; if a key is on the wrong one, the check says which endpoint it belongs to and switches with one click. A China Coding Plan key comes from **Coding Plan ▸ Personal (or Team)** at bigmodel.cn. Also in **Settings › AI Models › Add › Z.ai (GLM)…**, with an endpoint picker and a **Test** button. |
-| Kimi Code (subscription) | Overseas or China. `k3.1-pro` (K3.1 Pro, up to 1M), `k3.1-pro-highspeed`, `kimi-for-coding` (K2.8), `kimi-for-coding-highspeed`. Keys come from the Kimi Code console (**API Keys**, up to 5). Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
+| Kimi Code (subscription) | Overseas or China, with a **Plus, Pro, Max or Ultra** membership (below). `k3.1-pro` (K3.1 Pro: 256K on Plus, 1M from Pro up), `kimi-for-coding` (K2.8) and, from Pro up, `k3.1-pro-highspeed` and `kimi-for-coding-highspeed`. Also its own card on the wizard's first page and **Add › Kimi Code (Plus, Pro, Max or Ultra)…**. Keys come from the Kimi Code console (**API Keys**, up to 5). Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
 | Moonshot (Kimi) — pay-as-you-go API | What `/models` lists; `kimi-k3.1-pro` recommended, then `kimi-k3.1-pro-highspeed`, `kimi-k3`. Keys come from platform.kimi.ai (platform.moonshot.cn in China) and work only in their region. K3.1 Pro unlocks once the account has topped up at least $1. |
 | DeepSeek API | What `/models` lists; `deepseek-v4-pro` (1M context, text) recommended, then `deepseek-flash` (V4.1 Flash, 1M, reads images). Also its own card on the wizard's first page and **Add › DeepSeek…**. |
 | OpenAI API | What `/models` lists, the newest `gpt-*` chat model recommended. A ChatGPT Plus or Pro subscription doesn't include API access — the API is billed separately. |
 | Qwen — Alibaba Cloud Coding Plan | International or China. `qwen3.7-plus`, `qwen3.6-plus`, `qwen3.5-plus`, `kimi-k2.5`, `glm-5`, `MiniMax-M2.5`. Keys start with `sk-sp-`. |
 | Qwen — Alibaba Cloud Token Plan | `qwen4-max` (recommended), `qwen3.8-max`, `qwen3.8-flash`, `qwen3.7-plus`, `glm-5.4`, `deepseek-v4-pro`. Monthly credits (Lite $6, Essential $10, Standard $18, Pro $43). The key also starts with `sk-sp-` and comes from **Token Plan ▸ Personal**. |
 | Qwen — Model Studio pay-as-you-go | International or China; what `/models` lists, `qwen3.7-plus` first. |
-| Fireworks AI — pay-as-you-go API | `https://api.fireworks.ai/inference/v1`, a key starting `fw_` from app.fireworks.ai ▸ **API Keys**. What `/models` lists; `accounts/fireworks/models/glm-5p3` recommended, then `kimi-k3p1-pro`, `kimi-k3`, `deepseek-v4p1-flash-1214`, `glm-5p3-flash`, `minimax-m3p1-flash`, `minimax-m3`, `qwen4-max`. Thinking is *Off*, *Low*, *Medium* or *High* (*Max* asks for High, *Off* sends nothing). A Fire Pass key (`fpk_…`) works only on Fire Pass's own route, and the guide says so. |
+| Fireworks AI — pay-as-you-go API | `https://api.fireworks.ai/inference/v1`, a key starting `fw_` from app.fireworks.ai ▸ **API Keys**. What `/models` lists; `accounts/fireworks/models/glm-5p3` recommended, then `kimi-k3p1-pro`, `kimi-k3`, `deepseek-v4p1-flash-1214`, `glm-5p3-flash`, `minimax-m3p1-flash`, `minimax-m3`, `qwen4-max`. Thinking is *Off*, *Low*, *Medium* or *High* (*Max* asks for High, *Off* sends nothing; Kimi K3.1 Pro has no *Off*, which asks for Low). A Fire Pass key (`fpk_…`) works only on Fire Pass's own route, and the guide says so. |
 | DigitalOcean — Gradient AI serverless inference | `https://inference.do-ai.run/v1`, a *model access key* (usually `sk-do-…`) from **Serverless Inference ▸ Model Access Keys**; a key limited to some models lists only those. What `/models` lists; `glm-5.3` recommended, then `kimi-k3`, `deepseek-v4.1-flash`, `qwen3.8-max`, `openai-gpt-oss-120b`. Two DigitalOcean routes count as two servers for subagents, not one machine. |
 | Anthropic API (Claude, with an API key) | `claude-opus-5-5` (recommended), `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5` — what the key's `/v1/models` lists. Also its own card and **Add › Anthropic API (key)…**. |
 
@@ -482,8 +484,10 @@ keys start with `sk-sp-` but work only on their own plan's address.
 - **The GLM Coding Plan names the coding tools it may be used in, and Vision isn't one of them.** Z.ai may restrict
   the plan's benefits when it's used here, and repeated violations can close the account; the guide says so. The
   General API works with any app. Off-peak use (outside 14:00–18:00 China time on weekdays) counts half.
-- **Kimi K3.1 Pro always thinks and sets its own temperature**, on Kimi Code and on Moonshot. Vision sends only how
-  hard: `low`, `high` or `max`, and *Off* asks for `low`.
+- **Kimi K3.1 Pro always thinks**, and refuses a request that switches thinking off, so no host's thinking menu offers
+  *Off* for it — Kimi Code, Moonshot, Fireworks, another service or a server you run. Vision sends only how hard: `low`,
+  `high` or `max` (Fireworks: `low`, `medium` or `high`), and *Off* asks for `low`. On Kimi Code and on Moonshot it also
+  sets its own temperature.
 - **Reasoning goes back where it's asked for.** DeepSeek, Kimi, Moonshot, Z.ai and Fireworks want each turn's
   reasoning sent back with the turns that follow; Vision keeps it with the turn (also when a server answers with
   plain JSON instead of a stream) and shows it under **Thinking…** as it arrives. A turn that no longer has its
@@ -491,7 +495,8 @@ keys start with `sk-sp-` but work only on their own plan's address.
   stand-in they require; Z.ai and Fireworks get none unless their own refusal asks for one, which Vision then
   remembers for that server and model.
 - **DeepSeek** sells no subscription or coding plan: its pay-as-you-go API is the official way in, at half price
-  off-peak (outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend). The thinking menu maps to its
+  off-peak (outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend); the guide gives both models' prices
+  per million tokens, and where to look up today's. The thinking menu maps to its
   switch and effort: *Off* sends `thinking: {"type": "disabled"}`, *Low* / *High* / *Max* send `"enabled"` with
   `reasoning_effort` `low` / `high` / `max` (*Medium* is `high`, as DeepSeek maps it). If DeepSeek still asks for
   reasoning a chat no longer has, that one turn runs without thinking and the chat says so. A key it refuses, an
@@ -504,10 +509,28 @@ keys start with `sk-sp-` but work only on their own plan's address.
   moves to the model Anthropic recommends, with a line saying so). A request Claude declines is said in Anthropic's
   words. A Claude Pro or Max subscription isn't an API key — the guide says so if you paste a subscription token.
 
+**Kimi Code asks which membership you have**, right under its card, with what each costs and gives:
+
+| Membership | International | China | What it gives |
+|---|---|---|---|
+| Plus | $19 a month | ¥99 a month | K3.1 Pro with a 256K window, and K2.8 |
+| Pro | $39 | ¥199 | K3.1 Pro with a 1M window, K2.8 and the HighSpeed models; twice Plus's quota |
+| Max | $99 | ¥699 | The same models as Pro; 5 times Plus's quota (7 times in China) |
+| Ultra | $199 | ¥1,399 | The same models as Pro; 10 times Plus's quota (14 times in China) |
+
+(Prices as Kimi listed them in December 2026, paid monthly; paid yearly they are about a fifth lower.) The guide offers
+the models your membership includes and sets the context window it gets. The route keeps the membership, and its row in
+**Settings › AI Models** shows it. To set it on a route you already have, or after an upgrade, open **Edit…** and pick
+it under **Membership**: the context window follows, unless you had typed one of your own. A route without a membership
+works as before. When Kimi refuses a chat for being longer than the membership allows, Vision summarizes it and carries
+on.
+
 **Routes on retired models move when Vision starts.** A saved route at a plan's own address whose model the service
-has retired moves to the replacement, with the new model's context window. It keeps its key, stays the primary if
-it was, and its projects' next chats and the chats already on it follow it. If a route with the same name is
-already on the replacement, the old one is left for you to remove.
+has retired moves to the replacement. It keeps its key, stays the primary if it was, and its projects' next chats and
+the chats already on it follow it. A context window that was set stays as it was (a `k3-256k` route keeps its 256K); a
+route without one gets the new model's — except on Kimi Code, where that depends on your membership, so the server's
+own figure counts. If a route with the same name is already on the replacement, the moved one gets a number ("Kimi
+Code (subscription) 2"). The banner says which routes moved, once: until you have seen it, it comes back at the next start.
 
 | Plan | Retired model | Moves to |
 |---|---|---|

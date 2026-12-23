@@ -167,6 +167,10 @@ public sealed record ProviderProfile
     /// <summary>The plan's terms allow only interactive use (the Qwen Coding Plan and Token Plan): task lists and other unattended
     /// runs don't use it as the primary. null = no restriction.</summary>
     public bool? InteractiveOnly { get; set; }
+    /// <summary>The membership the user has with a plan that is sold in several (Kimi Code: "plus", "pro", "max" or "ultra";
+    /// <see cref="SubscriptionPlan.Tiers"/>). null = not known: the route works as one saved before Vision asked. Older builds
+    /// ignore it.</summary>
+    public string? PlanTier { get; set; }
     /// <summary>How many requests this route's server may be sent at once (Ollama's OLLAMA_NUM_PARALLEL, llama.cpp's
     /// --parallel): more wait their turn in the app (see <see cref="ModelRequestGate"/>), where Stop works and no network
     /// timer runs. null = no limit, the right thing for hosted services and for servers that batch (vLLM, SGLang).</summary>

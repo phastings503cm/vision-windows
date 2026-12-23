@@ -8,7 +8,8 @@ namespace Vision.App.Model;
 // kimi-k2.7-code, the Qwen Coding Plan's qwen3-coder models, Fireworks' gpt-oss-120b) moves to the replacement
 // (SubscriptionPlans.MovingOffRetiredModels). A route's identity is its name and model, so whatever was stored under the old
 // one follows it: its API key, being the primary, its projects' last choice, and the chats on it (MovedRoutes, read when the
-// chats load). Vision for macOS does the same for the key and the main model (AppConfig.followRetiredModelMoves).
+// chats load). Vision for macOS does the same for the key and the main model (AppConfig.followRetiredModelMoves). What moved is
+// kept as a notice until the app has shown it (PendingRouteNotice; AgentHost.RetiredModels.cs puts it in the banner).
 
 public sealed partial class AppConfig
 {
@@ -19,6 +20,19 @@ public sealed partial class AppConfig
     /// <summary>Route ids that moved off a retired model (old → new), kept so a chat stored on an old id finds its route
     /// (<see cref="MovedRoute"/>). Saved as "movedRoutes"; older builds ignore it.</summary>
     public Dictionary<string, string> MovedRoutes { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>What to tell the user about routes that moved, until the app has shown it: settings can be loaded with no window
+    /// to say it in (Vision.exe --migrate-only, a start that went no further). Saved as "pendingRouteNotice"; older builds ignore
+    /// it.</summary>
+    public string? PendingRouteNotice { get; private set; }
+
+    /// <summary>The notice was on screen: it isn't shown again.</summary>
+    public void RouteNoticeShown()
+    {
+        if (PendingRouteNotice is null) return;
+        PendingRouteNotice = null;
+        Persist();
+    }
 
     /// <summary>While loading: put each stored route on a retired model on its replacement.</summary>
     private void MoveOffRetiredModels()
@@ -40,7 +54,8 @@ public sealed partial class AppConfig
 
     /// <summary>Once loaded: a moved route keeps everything stored under its old identity — its API key is copied to the new
     /// one (the old entry stays, harmless), it is still the primary if it was, its projects' next chats still start with it,
-    /// and the chats on it follow it. Then the settings are saved at once.</summary>
+    /// and the chats on it follow it. The user is told (<see cref="PendingRouteNotice"/>). Then the settings are saved at
+    /// once.</summary>
     private void FollowRetiredModelMoves()
     {
         if (_retiredModelMoves.Count == 0)
@@ -54,12 +69,16 @@ public sealed partial class AppConfig
         foreach (var (from, to) in _retiredModelMoves)
         {
             var key = ApiKey(from);
-            if (key.Length > 0 && ApiKey(to).Length == 0) SetApiKey(key, to);
+            // A route that had to take a new name has the key it had, not one an earlier route of that name left behind.
+            if (to.Name != from.Name ? ApiKey(to) != key : key.Length > 0 && ApiKey(to).Length == 0) SetApiKey(key, to);
             if (ActiveRoute == from.RouteId) ActiveRoute = to.RouteId;
             foreach (var (project, choice) in ProjectChoices.ToList())
                 if (choice.Route == from.RouteId) ProjectChoices[project] = choice with { Route = to.RouteId };
             MovedRoutes[from.RouteId] = to.RouteId;
         }
+        // One that was never shown is said along with the new one.
+        PendingRouteNotice = string.Join(" ", new[] { PendingRouteNotice, SubscriptionPlans.RetiredModelNotice(_retiredModelMoves) }
+            .Where(notice => !string.IsNullOrEmpty(notice)));
         _retiredModelMoves = [];
         SaveNow();
     }
