@@ -59,7 +59,9 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
             ? new FakeReply.ToolCall("write_file", """{"file_path":"notes.txt","content":"draft\n"}""")
             : new FakeReply.Text("Done."));
         host.Send("write a draft", vm.Id);
-        await WaitUntil("the merge's word", () => Said(vm, "🔀 Auto-merge waited: 1 file has uncommitted changes in the worktree."));
+        // (The new file isn't tracked, so it doesn't hold the merge up.)
+        await WaitUntil("the merge's word", () => Said(vm, "🔀 Auto-merge: fast-forwarded “main” to “dsh/feature” (1 commit). Nothing was pushed."));
+        Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
         Assert.Equal("Files changed (1)", Assert.Single(vm.Entries.OfType<CheckpointEntryVM>()).Title);
     });
 
@@ -354,8 +356,11 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         await WaitUntil("the late message's failure", () => !vm.Running && Texts(vm, MessageRole.Error).Count > 0);
         await Task.Delay(300);
         Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
-        Assert.True(Said(vm, "🔀 Auto-merge: fast-forwarded “main”"));
-        Assert.Equal(["do the first", "and the second"], Texts(vm, MessageRole.User));
+        // (The model never took the message, so its bubble says so.)
+        Assert.Equal(["do the first"], Texts(vm, MessageRole.User));
+        var messages = vm.Entries.OfType<MessageEntryVM>().Select(m => m.Text).ToList();
+        var merged = messages.FindIndex(t => t.StartsWith("🔀 Auto-merge: fast-forwarded “main”", StringComparison.Ordinal));
+        Assert.InRange(merged, 0, messages.IndexOf(AgentHost.UndeliveredPrefix + "and the second"));
         Assert.Null(host.TakeReturnedDraft(vm.Id)); // sent, not put back in the box
     });
 
