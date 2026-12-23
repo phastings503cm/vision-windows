@@ -75,11 +75,13 @@ public partial class ChatView
         return null;
     }
 
-    /// <summary>A run's line clicked: it opens to each call (or shuts). Growth a click causes is the reader's own: the follow
-    /// rules keep what they opened in view (TranscriptScrollDriver).</summary>
+    /// <summary>A run's line clicked, or Enter or Space on it: it opens to each call (or shuts). The follow rules are told first,
+    /// as for every row the reader opens, and keep what it opens in view (TranscriptScrollDriver).</summary>
     private void ToolRun_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is ToolRunRow line) line.IsExpanded = !line.IsExpanded;
+        if ((sender as FrameworkElement)?.DataContext is not ToolRunRow line) return;
+        _follow.ReaderToggled(opening: !line.IsExpanded);
+        line.IsExpanded = !line.IsExpanded;
     }
 
     private void InitConversationLook()
@@ -95,12 +97,18 @@ public partial class ChatView
     /// <summary>The to-do list's line clicked: it opens to the items (or shuts).</summary>
     private void TodoLine_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is TodosEntryVM list) list.IsExpanded = !list.IsExpanded;
+        if ((sender as FrameworkElement)?.DataContext is not TodosEntryVM list) return;
+        _follow.ReaderToggled(opening: !list.IsExpanded);
+        list.IsExpanded = !list.IsExpanded;
     }
 
     // MARK: The turn footer: "4 files changed › · Review · 12 prompts ›"
 
-    private void TurnFiles_Click(object sender, RoutedEventArgs e) => _files.FilesOpen = !_files.FilesOpen;
+    private void TurnFiles_Click(object sender, RoutedEventArgs e)
+    {
+        _follow.ReaderToggled(opening: !_files.FilesOpen);
+        _files.FilesOpen = !_files.FilesOpen;
+    }
 
     private void TurnReview_Click(object sender, RoutedEventArgs e) => _model.ShowChangedFiles();
 

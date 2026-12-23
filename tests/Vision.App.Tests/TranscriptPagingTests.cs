@@ -69,6 +69,25 @@ public sealed class TranscriptPagingTests
         return Task.CompletedTask;
     });
 
+    /// <summary>A click in a message gives its text the focus, and what gets the focus asks to be scrolled into view. That stays in
+    /// the message: one taller than the window would move under the pointer, and the transcript would stop following. The focus
+    /// arriving any other way (Tab) still brings it into view.</summary>
+    [Fact]
+    public void AClickInAMessageLeavesTheTranscriptWhereItIs() => UiThread.Run(() =>
+    {
+        var text = Lines(12);
+        var (body, _) = Host(new MessageEntryVM(MessageRole.User, text), text, LongTextKind.Prompt);
+        var asked = 0;
+        ((StackPanel)body.Parent).RequestBringIntoView += (_, _) => asked++;
+        body.LeftButtonDown = () => true;
+        body.Shown!.BringIntoView();
+        Assert.Equal(0, asked);
+        body.LeftButtonDown = () => false;
+        body.Shown.BringIntoView();
+        Assert.Equal(1, asked);
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public void OpenIsRememberedPerRowAcrossRecycledControls() => UiThread.Run(() =>
     {

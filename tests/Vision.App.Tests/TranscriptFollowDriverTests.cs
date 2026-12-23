@@ -107,6 +107,19 @@ public sealed class TranscriptFollowDriverTests
 
         public void Release() =>
             Scroller.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+
+        /// <summary>The reader opens a row, as ChatView's handlers do: the driver is told, then <paramref name="open"/> changes the
+        /// row. A click is a press and a release first; from the keyboard (or a screen reader) there is neither.</summary>
+        public void Open(Action open, bool keyboard = false)
+        {
+            if (!keyboard)
+            {
+                Press();
+                Release();
+            }
+            Driver.ReaderToggled(opening: true);
+            open();
+        }
     }
 
     internal static ObservableCollection<Row> Rows(int count, bool uneven = false) =>
@@ -271,13 +284,12 @@ public sealed class TranscriptFollowDriverTests
         var host = Host.Of(rows);
         await Spin();
         AssertFollowingAtTheEnd(host, "start");
-        // The button goes down in a reply (a selection starting): while it is held, growth doesn't yank the transcript. (A line
-        // of it: growth past the threshold within a second of a press is something the press opened, read where it is —
-        // AClickThatOpensLittleKeepsFollowingAndOneThatOpensMoreIsRead.)
+        // The button goes down in a reply (a selection starting): while it is held, growth doesn't yank the transcript, nor is it
+        // something the press opened, though it is past the threshold.
         host.Press();
         Assert.True(host.Driver.IsUserScrolling);
         var held = host.Scroller.VerticalOffset;
-        rows.Add(new Row(300, 20));
+        for (var i = 300; i < 303; i++) rows.Add(new Row(i, 20));
         // Laid out in this same dispatcher turn: the quiet timer cannot end the held gesture on a busy runner before the check
         // (a synthetic press leaves the real mouse button up, so the first tick after Quiet ends it).
         host.Scroller.UpdateLayout();
@@ -339,9 +351,9 @@ public sealed class TranscriptFollowDriverTests
         host.Wheel(host.Scroller.ScrollToTop);
         await Spin((int)TranscriptScrollDriver.WheelQuiet.TotalMilliseconds + 300);
         Assert.False(host.Driver.Following);
-        // The jump is a click (the pill): rows load on the way with heights the panel didn't expect; it still lands at the end.
-        host.Press();
-        host.Release();
+        // A row opened just before the jump (the pill): rows load on the way with heights the panel didn't expect, and none of
+        // that is the row opening; it still lands at the end.
+        host.Open(() => { });
         host.Driver.Send(new TranscriptFollow.Event.JumpRequested());
         await Spin(1_500);
         Assert.True(host.Driver.Following, "rows loading during the jump are neither a break-away nor something opened");
@@ -375,8 +387,46 @@ public sealed class TranscriptFollowDriverTests
         AssertFollowingAtTheEnd(host, "growth after the jump");
     });
 
+    /// <summary>A plain click, a text selection, a link, a button: nothing was opened, so output that lands under the press or
+    /// just after it, well past the threshold and within the second, is still followed.</summary>
     [Fact]
-    public void OpeningATallCardAtTheEndWhileStreamingKeepsItsHeaderInView() => UiThread.Run(async () =>
+    public void AClickThatOpensNothingKeepsFollowingTheOutputThatLandsWithIt() => UiThread.Run(async () =>
+    {
+        var rows = Rows(300);
+        var host = Host.Of(rows);
+        await Spin();
+        host.Press();
+        rows[^1].Height += 3 * TranscriptFollow.Threshold; // the reply grows under the press
+        host.Scroller.UpdateLayout();
+        Assert.True(host.Driver.Following, "output under the press");
+        host.Release();
+        rows.Add(new Row(300, 120)); // and more of it comes right after
+        host.Scroller.UpdateLayout();
+        Assert.True(host.Driver.Following, "output right after it");
+        await Spin((int)TranscriptScrollDriver.Quiet.TotalMilliseconds + 300);
+        AssertFollowingAtTheEnd(host, "a click that opened nothing");
+    });
+
+    /// <summary>A row shut again has nothing more to show: output landing within the second of its opening is output.</summary>
+    [Fact]
+    public void ShuttingARowKeepsFollowingTheOutputThatLandsWithIt() => UiThread.Run(async () =>
+    {
+        var rows = Rows(300);
+        var host = Host.Of(rows);
+        await Spin();
+        host.Open(() => { });
+        host.Driver.ReaderToggled(opening: false);
+        rows.Add(new Row(300, 120));
+        host.Scroller.UpdateLayout();
+        Assert.True(host.Driver.Following, "output as it shut");
+        await Spin((int)TranscriptScrollDriver.Quiet.TotalMilliseconds + 300);
+        AssertFollowingAtTheEnd(host, "shut again");
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OpeningATallCardAtTheEndWhileStreamingKeepsItsHeaderInView(bool keyboard) => UiThread.Run(async () =>
     {
         var rows = Rows(300);
         var host = Host.Of(rows);
@@ -384,11 +434,11 @@ public sealed class TranscriptFollowDriverTests
         var card = rows[^1];
         var container = (FrameworkElement)host.Items.ItemContainerGenerator.ContainerFromItem(card);
         var header = container.TranslatePoint(new Point(0, 0), host.Scroller).Y;
-        // A click on the card's header opens it: 600 pixels of output under it.
-        host.Press();
-        card.Height = 620;
+        // A click on the card's header, or Enter on it, opens it: 600 pixels of output under it. A piece of the reply arriving
+        // before it is laid out doesn't take the transcript to the end first.
+        host.Open(() => card.Height = 620, keyboard);
+        host.Driver.ContentChanged();
         host.Scroller.UpdateLayout();
-        host.Release();
         await Spin(100);
         Assert.False(host.Driver.Following); // it pushed the end out of reach: reading it
         // The reply keeps streaming below: the opened card stays where it was.
@@ -409,31 +459,26 @@ public sealed class TranscriptFollowDriverTests
         var rows = Rows(300);
         var host = Host.Of(rows);
         await Spin();
-        // Growth under the threshold after a click is just growth: nothing pins while the button is down, then it settles back.
-        host.Press();
-        rows[^1].Height += 20;
+        // Growth under the threshold after opening a row is just growth: nothing pins at once, then it settles back.
+        host.Open(() => rows[^1].Height += 20);
         host.Scroller.UpdateLayout();
-        host.Release();
         await Spin((int)TranscriptScrollDriver.Quiet.TotalMilliseconds + 300);
         AssertFollowingAtTheEnd(host, "a small growth after a click");
         // Past it, the reader opened something that pushed the end out of reach: it stays where it is, to be read.
-        host.Press();
-        rows[^1].Height += 3 * TranscriptFollow.Threshold;
+        host.Open(() => rows[^1].Height += 3 * TranscriptFollow.Threshold);
         host.Scroller.UpdateLayout();
-        host.Release();
         await Spin((int)TranscriptScrollDriver.Quiet.TotalMilliseconds + 300);
         Assert.False(host.Driver.Following);
         Assert.True(host.Distance > TranscriptFollow.Threshold);
-        // Not counted once a second has gone by since the click (new output, not the click's doing).
+        // Not counted once a second has gone by since the row was opened (new output, not what the row holds).
         host.Driver.Send(new TranscriptFollow.Event.JumpRequested());
         await Spin(500);
         AssertFollowingAtTheEnd(host, "jumped back");
-        host.Press();
-        host.Release();
+        host.Open(() => { });
         await Spin((int)TranscriptScrollDriver.ExpansionWindowMs + 200);
         rows[^1].Height += 3 * TranscriptFollow.Threshold;
         await Spin();
-        AssertFollowingAtTheEnd(host, "growth long after a click");
+        AssertFollowingAtTheEnd(host, "growth long after a row was opened");
     });
 
     [Fact]

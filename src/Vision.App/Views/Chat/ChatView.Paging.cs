@@ -41,7 +41,7 @@ public partial class ChatView
         // (A run of tool calls folded into one line is a row too: ChatView.ConversationLook.cs.)
         _rowHold = new TranscriptRowHold(Transcript, _follow, item => item is ChatEntryVM or ToolRunRow);
         Transcript.PreviewMouseWheel += OnTranscriptWheel;
-        // Show more / Show less, a tool card opened: one rule for every click-driven growth (TranscriptScrollDriver).
+        // Show more / Show less, a tool card opened: one rule for every row the reader opens (TranscriptScrollDriver).
         InitFollow();
         InitCopy();
         InitFind();

@@ -324,6 +324,8 @@ public sealed class ClaudeCodeStream
     public int? BackgroundTasks { get; private set; }
     /// <summary>A reply is in and no new turn has begun since (background work that ends begins one by itself).</summary>
     public bool Idle { get; private set; }
+    /// <summary>Times the turn for the footer under its answer.</summary>
+    public ClaudeCodeMeter Meter { get; init; } = new();
 
     /// <summary>Read one stdout line. A permission question comes back to the caller (who answers it on stdin); every
     /// other control request is the caller's to refuse (<see cref="ClaudeCodeCommand.Unhandled"/>), reported here as
@@ -346,6 +348,7 @@ public sealed class ClaudeCodeStream
         }
         if (node is not JsonObject o) return null;
         var parent = Str(o["parent_tool_use_id"]);
+        if (parent is null) Meter.Read(o);
         switch (Str(o["type"]))
         {
             case "system":

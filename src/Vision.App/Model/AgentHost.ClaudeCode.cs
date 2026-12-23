@@ -386,7 +386,9 @@ public sealed partial class AgentHost
             vm.Note(line);
             Log.RecordItem(sessionId, "notice", line);
         }
-        return new RunResult([], usage, denied, stream2.LastReply, stream2.LastPromptTokens);
+        var run = new RunResult([], usage, denied, stream2.LastReply, stream2.LastPromptTokens, Generation: stream2.Meter.Stats);
+        ApplyGenerationStats(vm, sessionId, run);
+        return run;
     }
 
     /// <summary>"Claude Code: 3 steps · 12,400 tokens in (8,000 cached) · 84 out · about $0.01 at API prices — covered by your
