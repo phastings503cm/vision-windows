@@ -87,6 +87,14 @@ public sealed class PeriscopeTool : IToolExecutor
     internal async Task<string> RunAsync(string arguments, PermissionGate ask, CancellationToken cancellationToken)
     {
         var dict = JsonArgs.Object(arguments);
+        // One question to the user. A call given up on while they thought (Stop, or the time limit) asks nothing more and
+        // sends nothing: its answer can't reach the model any more.
+        async Task<bool> Ask(string question)
+        {
+            var yes = await ask(NewId(), ToolName, question).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return yes;
+        }
         var method = (KnowledgeJson.StrOrNull(dict, "method") ?? "GET").ToUpperInvariant();
         var path = KnowledgeJson.StrOrNull(dict, "path") ?? "";
         if (method is not ("GET" or "POST")) return "Error: method is GET or POST.";
@@ -131,11 +139,11 @@ public sealed class PeriscopeTool : IToolExecutor
             }
             if (PeriscopeEngine.CloudConsentProblem(body ?? [], plan) is { } problem) return problem;
             var leaving = PeriscopeEngine.CloudSubmission(body, plan);
-            if (!await ask(NewId(), ToolName, leaving.Question).ConfigureAwait(false)) return leaving.Declined;
+            if (!await Ask(leaving.Question)) return leaving.Declined;
             var bookText = false;
             if (leaving.BookTextQuestion is { } second)
             {
-                bookText = await ask(NewId(), ToolName, second).ConfigureAwait(false);
+                bookText = await Ask(second);
                 if (!bookText) return leaving.BookTextDeclined ?? leaving.Declined;
             }
             body ??= [];
@@ -143,15 +151,15 @@ public sealed class PeriscopeTool : IToolExecutor
         }
         else if (PeriscopeEngine.SendsDataOffMachine(method, path, body) is { } leaving)
         {
-            if (!await ask(NewId(), ToolName, leaving.Question).ConfigureAwait(false)) return leaving.Declined;
-            if (leaving.BookTextQuestion is { } second && !await ask(NewId(), ToolName, second).ConfigureAwait(false))
+            if (!await Ask(leaving.Question)) return leaving.Declined;
+            if (leaving.BookTextQuestion is { } second && !await Ask(second))
                 return leaving.BookTextDeclined ?? leaving.Declined;
         }
         if (PeriscopeEngine.DeletesCloudResults(method, path, body) is { } deleting
-            && !await ask(NewId(), ToolName, deleting.Question).ConfigureAwait(false))
+            && !await Ask(deleting.Question))
             return deleting.Declined;
         if (PeriscopeEngine.ChangesWeights(method, route, body)
-            && !await ask(NewId(), ToolName, $"Periscope: {method} {path} — this changes a model's weights or writes a new model file.").ConfigureAwait(false))
+            && !await Ask($"Periscope: {method} {path} — this changes a model's weights or writes a new model file."))
             return "Error: the user declined. Don't retry; ask what they'd like instead.";
         try
         {

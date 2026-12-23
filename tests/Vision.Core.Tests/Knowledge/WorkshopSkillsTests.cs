@@ -840,6 +840,28 @@ public sealed class WorkshopSkillsTests : IDisposable
     }
 
     [Fact]
+    public async Task ACallGivenUpOnWhileTheUserThoughtAsksNothingMoreAndSendsNothing()
+    {
+        // The engine let the call go (Stop, or its time limit) while the upload question was up: the user's late yes brings no
+        // second question about book text, and nothing is uploaded.
+        var books = Plan("This uploads 1 file (including text from 1 book you own) to Together AI. It stays there until you run forget.",
+            privateData: true, books: ["Godot Recipes (my copy)"]);
+        var fake = Engine(books);
+        using var stop = new CancellationTokenSource();
+        var questions = new List<string>();
+        PermissionGate lateYes = (_, _, detail) =>
+        {
+            questions.Add(detail);
+            stop.Cancel();
+            return Task.FromResult(true);
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fake.Tool.RunAsync(Args("POST", "/lora/cloud/submit", SubmitBody(books, privateDataOk: true)), lateYes, stop.Token));
+        Assert.Single(questions);
+        Assert.Equal(["/lora/cloud/plan"], fake.Paths);
+    }
+
+    [Fact]
     public async Task AWaitForAJobComesOnTopOfTheToolTimeLimit()
     {
         // The engine stops a call at its time limit (one second here): a call that asked to wait ten seconds for its job gets
