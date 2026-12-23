@@ -274,7 +274,10 @@ public sealed class Engine
         Config = config;
         Workspace = workspace;
         Policy = policy;
-        PermissionGate = permissionGate;
+        // Full access means nothing asks: not the shell, not a plugin, not an "ask first" vault credential, not a paid
+        // integration. Every tool's question goes through this gate, and so does every subagent's (they inherit it), so
+        // answering here covers them all. Plan mode's refusals are denials, not questions, and still apply under the plan preset.
+        PermissionGate = PermissionPolicy.Gate(permissionGate, policy.Preset);
     }
 
     /// <summary>Convenience for tests / subagents with auto-approval.</summary>

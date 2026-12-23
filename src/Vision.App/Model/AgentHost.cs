@@ -693,6 +693,9 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return false;
         if (cancel.IsCancellationRequested) return false;
+        // Full access never asks (AgentHost.Permissions.cs) — read live, so a chat switched to full access mid-turn stops asking
+        // at its next question rather than its next turn (the engine it runs on was built under the old preset).
+        if (NeverAsks(vm)) return true;
         // What the run streamed before it asked shows before the question does.
         DeliverRunEvents(sessionId);
         // Tool-call ids repeat ("call-0" every turn, in every chat): key the question by a token of its

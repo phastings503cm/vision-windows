@@ -632,7 +632,7 @@ public partial class MainWindow : Window
     private void PresetButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
-        menu.Items.Add(Header("New chats start with"));
+        menu.Items.Add(Header("Every chat, open ones included"));
         foreach (var preset in PermissionPresets.All)
         {
             var item = new MenuItem
@@ -735,10 +735,11 @@ public partial class MainWindow : Window
     private void ChoosePreset(PermissionPreset preset)
     {
         if (preset == PermissionPreset.FullAccess && !Dialog.Confirm("Turn on full access?",
-                "New chats will write files and run shell commands without asking, anywhere your user account can reach. " +
-                "Existing chats keep the preset they were created with.", "Enable Full Access", destructive: true))
+                AgentHost.FullAccessConfirmation, "Enable Full Access", destructive: true))
             return;
-        Model.Config.Preset = preset.RawValue();
+        // Every chat, the ones already open included (AgentHost.Permissions.cs).
+        Model.Host.ApplyPreset(preset);
+        UpdatePreset();
     }
 
     private void ProjectButton_Click(object sender, RoutedEventArgs e)
