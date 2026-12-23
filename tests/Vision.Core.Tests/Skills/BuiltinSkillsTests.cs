@@ -19,7 +19,7 @@ public sealed class BuiltinSkillsTests : IDisposable
     [Fact]
     public void InstallWritesTheGodotSkillAndIsIdempotent()
     {
-        Assert.Equal(["godot-debugging"], BuiltinSkills.Install(Builtin));
+        Assert.Equal(["godot-debugging", "model-workshop"], BuiltinSkills.Install(Builtin));
         // A second install finds identical copies and reports nothing changed.
         Assert.Empty(BuiltinSkills.Install(Builtin));
         Assert.Equal(BuiltinSkills.GodotDebugging.SkillMarkdown, Read("godot-debugging/SKILL.md"));

@@ -277,6 +277,8 @@ public sealed class MessageBody : ContentControl
         }
         // A finished reply: Read Aloud (Stop Reading while it is being read).
         ReadAloudMenu.AddTo(menu, DataContext);
+        // And Teach This Answer to My Models, and Periscope's This Was Right / Wrong while capture is on (KnowledgeMenu.cs).
+        KnowledgeMenu.AddTo(menu, DataContext, this);
         return menu;
     }
 

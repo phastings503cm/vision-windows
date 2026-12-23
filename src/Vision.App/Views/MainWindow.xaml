@@ -87,6 +87,8 @@
                         <MenuItem Header="Task _Log…" Click="QueueLog_Click" />
                         <MenuItem Header="All _Prompts…" InputGestureText="Ctrl+Alt+H" Click="AllPrompts_Click" />
                         <MenuItem Header="Credentials _Vault…" InputGestureText="Ctrl+Shift+K" Click="Vault_Click" />
+                        <MenuItem Header="Knowledge Pa_cks…" InputGestureText="Ctrl+Shift+J" Click="KnowledgePacks_Click"
+                                  ToolTip="What your private models should know and do, shared with Periscope" />
                         <MenuItem Header="Import Passwords _from Keeper…" Click="ImportKeeper_Click" />
                         <Separator />
                         <MenuItem Header="Add a Folder This Chat Also Works In…" Click="AddExtraFolder_Click"
