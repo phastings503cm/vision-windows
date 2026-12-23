@@ -34,11 +34,12 @@ public sealed class VaultEngineTests : IDisposable
     private CredentialVault Vault() => new(_root.Path, new MemoryBlobStore());
 
     private (Engine Engine, ScriptedClient Client) MakeEngine(CredentialVault vault, RecordingTool tool, IEnumerable<ToolCall> calls,
-                                                              PermissionGate? gate = null, VaultGrants? grants = null)
+                                                              PermissionGate? gate = null, VaultGrants? grants = null,
+                                                              PermissionPreset preset = PermissionPreset.FullAccess)
     {
         var client = new ScriptedClient([.. calls.Select(c => Turn.Calling(c)), new Turn("done")]);
         var engine = new Engine(client, new ToolRegistry([tool]), "s", new EngineConfig("m") { MaxIterations = 8 },
-            _root.Path, new PermissionPolicy(PermissionPreset.FullAccess, _root.Path), gate ?? Gates.Allow)
+            _root.Path, new PermissionPolicy(preset, _root.Path), gate ?? Gates.Allow)
         {
             Vault = vault,
             VaultGrants = grants ?? new VaultGrants(),
@@ -97,7 +98,7 @@ public sealed class VaultEngineTests : IDisposable
         Assert.Contains(r1.Messages, m => m.Content?.Contains("no credential named MISSING") == true);
         Assert.Contains(r1.Messages, m => m.Content?.Contains("unavailable to the agent") == true);
 
-        // "Ask first" asks once per chat.
+        // "Ask first" asks once per chat (outside full access).
         var asked = 0;
         var grants = new VaultGrants();
         var call = new ToolCall("3", "record", """{"text":"{{vault:ASK}}"}""");
@@ -106,16 +107,28 @@ public sealed class VaultEngineTests : IDisposable
             Assert.Contains("ASK", detail);
             Interlocked.Increment(ref asked);
             return Task.FromResult(true);
-        }, grants);
+        }, grants, PermissionPreset.WorkspaceWrite);
         await e2.RunAsync([], "go");
         Assert.Equal(1, asked);
         Assert.Equal(2, tool.Seen.Count);
 
         // Declined: refused, not run.
-        var (e3, _) = MakeEngine(vault, tool, [call], (_, _, _) => Task.FromResult(false));
+        var (e3, _) = MakeEngine(vault, tool, [call], (_, _, _) => Task.FromResult(false), preset: PermissionPreset.WorkspaceWrite);
         var r3 = await e3.RunAsync([], "go");
         Assert.Equal(2, tool.Seen.Count);
         Assert.Contains(r3.Messages, m => m.Content?.StartsWith("Permission denied", StringComparison.Ordinal) == true);
+
+        // Full access means nothing asks: an "ask first" credential is used without a question. ("Never" still refuses, above.)
+        var fullAsked = 0;
+        var (e4, _) = MakeEngine(vault, tool, [call], (_, _, _) =>
+        {
+            Interlocked.Increment(ref fullAsked);
+            return Task.FromResult(false);
+        });
+        await e4.RunAsync([], "go");
+        Assert.Equal(0, fullAsked);
+        Assert.Equal(3, tool.Seen.Count);
+        Assert.Contains("ask-value", tool.Seen[2]);
     }
 
     [Fact]

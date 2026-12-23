@@ -250,6 +250,8 @@ public sealed partial class AgentHost : ObservableObject
             : $"Permissions for this chat are now {preset.Label().ToLowerInvariant()} (was {was.Label().ToLowerInvariant()}).";
         vm.Note(text);
         Log.RecordItem(vm.Id, "notice", text);
+        // Full access never asks: a question the chat is already waiting on is answered yes (AgentHost.Permissions.cs).
+        if (preset == PermissionPreset.FullAccess) AnswerWaitingQuestionsYes(vm);
     }
 
     public void DeleteSession(string id)
@@ -601,7 +603,7 @@ public sealed partial class AgentHost : ObservableObject
                 // A Sensitive chat sends no pictures to a model that only gets it masked (the shield can't check them).
                 VisionEnabled = VisionOn(profile) && !WithholdsPictures(vm, profile),
                 Shell = shell,
-                Retry = RetryPolicy,
+                Retry = UsageAwareRetry, // "Wait out usage limits" applied (AgentHost.UsageLimits.cs)
                 // The step limit is a checkpoint, not a stop: nobody has to type "continue". Twelve of them (360 steps in one
                 // turn) is the backstop for a run that explores for ever with ever-different calls.
                 ContinueAfterLimit = true,
@@ -693,6 +695,9 @@ public sealed partial class AgentHost : ObservableObject
     {
         if (Session(sessionId) is not { } vm) return false;
         if (cancel.IsCancellationRequested) return false;
+        // Full access never asks (AgentHost.Permissions.cs) — read live, so a chat switched to full access mid-turn stops asking
+        // at its next question rather than its next turn (the engine it runs on was built under the old preset).
+        if (NeverAsks(vm)) return true;
         // What the run streamed before it asked shows before the question does.
         DeliverRunEvents(sessionId);
         // Tool-call ids repeat ("call-0" every turn, in every chat): key the question by a token of its
@@ -989,6 +994,10 @@ public sealed partial class AgentHost : ObservableObject
 
             case SlashCommand.Sensitive sensitive:
                 SensitiveCommand(sensitive.Argument, vm);
+                break;
+
+            case SlashCommand.Awake awake:
+                AwakeCommand(awake.Argument, vm); // Keep computer awake (AgentHost.KeepAwake.cs)
                 break;
 
             case SlashCommand.GitSync gitSync:
@@ -1586,7 +1595,7 @@ public sealed partial class AgentHost : ObservableObject
                     $"chat {sessionId}: model call retrying (attempt {retrying.Attempt}, in {(long)Math.Ceiling(retrying.Delay.TotalSeconds)}s): {retrying.Reason}");
                 if (retrying.Attempt == 1)
                 {
-                    var text = $"⚠️ The model didn't answer ({retrying.Reason}). Retrying automatically until it's available — press Stop to give up.";
+                    var text = RetryNotice(retrying.Reason); // "⏸ Paused: …" for a used-up usage window (AgentHost.UsageLimits.cs)
                     vm.Note(text);
                     Log.RecordItem(sessionId, "notice", text);
                     if (_queueSessions.TryGetValue(sessionId, out var taskId))

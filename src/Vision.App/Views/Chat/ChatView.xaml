@@ -802,20 +802,32 @@
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Background="{DynamicResource LayerFillColorDefaultBrush}">
             <Border MaxWidth="{StaticResource TranscriptMaxWidth}" Margin="24,10" CornerRadius="8" Padding="14,10" BorderThickness="1"
                     Background="{DynamicResource SystemFillColorCautionBackgroundBrush}" BorderBrush="{DynamicResource SystemFillColorCautionBrush}">
+                <!-- Compact (Vision for macOS 0.24): the buttons on the first line, a few lines of the command under them, the rest a
+                     click away in a scroll view with a ceiling (ChatView.Approval.cs) — a long script no longer pushes them out of sight. -->
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                        <TextBlock Style="{StaticResource Glyph}" Text="{x:Static infra:Icons.Shield}" Margin="0,0,8,0"
-                                   Foreground="{DynamicResource SystemFillColorCautionBrush}" />
-                        <TextBlock x:Name="GateTitle" Text="The agent needs permission" FontWeight="SemiBold" />
-                    </StackPanel>
-                    <TextBox x:Name="GateDetail" Style="{StaticResource SelectableText}" FontFamily="{StaticResource MonoFont}" FontSize="12"
-                             MaxHeight="180" VerticalScrollBarVisibility="Auto" infra:WheelBubbling.IsEnabled="False" />
-                    <DockPanel Margin="0,10,0,0">
+                    <DockPanel Margin="0,0,0,6" LastChildFill="True">
                         <Button x:Name="AllowButton" DockPanel.Dock="Right" Content="Allow Once" Padding="14,5" Margin="8,0,0,0"
-                                Style="{DynamicResource AccentButtonStyle}" Click="Allow_Click" ToolTip="Allow (Ctrl+Enter)" />
-                        <Button DockPanel.Dock="Right" Content="Deny" Padding="14,5" Click="Deny_Click" ToolTip="Deny (Esc)" />
-                        <TextBlock x:Name="GateTool" Style="{StaticResource MetaText}" VerticalAlignment="Center" />
+                                Style="{DynamicResource AccentButtonStyle}" Click="Allow_Click" ToolTip="Allow (Ctrl+Enter)" VerticalAlignment="Center" />
+                        <Button DockPanel.Dock="Right" Content="Deny" Padding="14,5" Click="Deny_Click" ToolTip="Deny (Esc)" VerticalAlignment="Center" />
+                        <Button x:Name="GateFullAccessButton" DockPanel.Dock="Right" Content="Full access" Style="{StaticResource SubtleButton}"
+                                Padding="6,3" Margin="8,0,8,0" FontSize="12" VerticalAlignment="Center" Click="GateFullAccess_Click"
+                                Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                ToolTip="Allow this and never ask again: switches every chat to Full access (the top bar's permission menu sets it back)." />
+                        <!-- A DockPanel, not a horizontal StackPanel: in a narrow window the title and tool are cut with "…" instead
+                             of running under the buttons. -->
+                        <DockPanel VerticalAlignment="Center" LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="{x:Static infra:Icons.Shield}" Margin="0,0,8,0"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                            <TextBlock x:Name="GateTitle" DockPanel.Dock="Left" Text="The agent needs permission" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="GateTool" Style="{StaticResource MetaText}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
                     </DockPanel>
+                    <TextBox x:Name="GateDetail" Style="{StaticResource SelectableText}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                             VerticalScrollBarVisibility="Disabled" infra:WheelBubbling.IsEnabled="False" />
+                    <Button x:Name="GateMoreButton" Style="{StaticResource SubtleButton}" HorizontalAlignment="Left" Padding="4,2" Margin="-4,4,0,0"
+                            FontSize="12" Visibility="Collapsed" Click="GateMore_Click" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                 </StackPanel>
             </Border>
         </Border>

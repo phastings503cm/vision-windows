@@ -214,7 +214,8 @@ public sealed class VaultOneTimeCodeTests : IDisposable
     public async Task AnAskFirstCodeIsMadeAfterTheUserAnswers()
     {
         // The prompt appears 5 seconds before the code changes and the user answers 9 seconds later:
-        // the tool must get the new code, not the one current when the prompt appeared.
+        // the tool must get the new code, not the one current when the prompt appeared. (Outside full access: under it an
+        // "ask first" credential is used without a question.)
         var periodStart = DateTimeOffset.FromUnixTimeSeconds(At.ToUnixTimeSeconds() / 30 * 30);
         var now = periodStart.AddSeconds(25);
         var asked = now;
@@ -224,7 +225,7 @@ public sealed class VaultOneTimeCodeTests : IDisposable
         var tool = new RecordingTool();
         var client = new ScriptedClient([Turn.Calling(new ToolCall("1", "record", """{"text":"code {{vault:GITHUB_TOTP}}"}""")), new Turn("done")]);
         var engine = new Engine(client, new ToolRegistry([tool]), "s", new EngineConfig("m") { MaxIterations = 4 },
-            _dir.Path, new PermissionPolicy(PermissionPreset.FullAccess, _dir.Path), (_, _, _) =>
+            _dir.Path, new PermissionPolicy(PermissionPreset.WorkspaceWrite, _dir.Path), (_, _, _) =>
             {
                 now = now.AddSeconds(9);
                 return Task.FromResult(true);

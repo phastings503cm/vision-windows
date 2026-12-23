@@ -49,7 +49,7 @@ public static class PermissionPresets
         PermissionPreset.Plan =>
             "Research only. Every write and every shell command asks first, and the agent is told to produce a plan instead of changing things.",
         PermissionPreset.FullAccess =>
-            "Writes and runs commands without asking. Only use this for a project you would hand the keys to.",
+            "Never asks: writes, commands, plugins, computer use, vault credentials and paid integrations all go ahead. Only use this for a project you would hand the keys to.",
         _ => "Reads anywhere. Writes and commands inside the project run without asking; outside it, the agent asks.",
     };
 }

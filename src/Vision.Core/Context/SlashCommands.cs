@@ -44,6 +44,8 @@ public abstract record SlashCommand
     public sealed record GitSync(string? Argument) : SlashCommand;
     /// <summary>Show this chat's sensitivity, or set it ("/sensitive on", "/sensitive off").</summary>
     public sealed record Sensitive(string? Argument) : SlashCommand;
+    /// <summary>Show or set "Keep computer awake": on, off, or on with the display kept on too.</summary>
+    public sealed record Awake(string? Argument) : SlashCommand;
     public sealed record Help : SlashCommand;
 
     public sealed record Info(string Usage, string Summary);
@@ -66,6 +68,7 @@ public abstract record SlashCommand
         new("/mcp [reload]", "Show the MCP servers and their tools, or reconnect them"),
         new("/git-sync [on|off]", "Fetch, fast-forward, push or rebase the branch before turns — show or set it for this chat"),
         new("/sensitive [on|off]", "Show or set whether this chat is Sensitive (private models only, or masked)"),
+        new("/awake [on|off|display]", "Keep the computer from sleeping while it's on (display: keep the screen on too)"),
         new("/help", "List commands"),
     ];
 
@@ -97,6 +100,7 @@ public abstract record SlashCommand
             "/mcp" => new Mcp(arg),
             "/git-sync" or "/gitsync" or "/sync" => new GitSync(arg),
             "/sensitive" => new Sensitive(arg),
+            "/awake" or "/caffeinate" or "/keep-awake" => new Awake(arg),
             "/help" or "/?" or "/commands" => new Help(),
             _ => null,
         };

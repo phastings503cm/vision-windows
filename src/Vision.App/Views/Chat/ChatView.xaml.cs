@@ -426,7 +426,7 @@ public partial class ChatView : UserControl
         _gate = _session?.PendingGates.LastOrDefault();
         GateHost.Visibility = _gate is null ? Visibility.Collapsed : Visibility.Visible;
         if (_gate is null) return;
-        GateDetail.Text = _gate.Detail;
+        ShowGateDetail(_gate); // a few lines of it; the rest a click away (ChatView.Approval.cs)
         GateTool.Text = _gate.ToolLabel + (_session!.PendingGates.Count > 1 ? $"  ·  {_session.PendingGates.Count} waiting" : "");
         ScrollIfPinned();
     }
@@ -1571,12 +1571,7 @@ public sealed partial class ThinkingFooter : ObservableObject
         // A retry's line wraps (cut short it lost the countdown and the attempt); every other headline is one line.
         Wraps = session.Retry is not null && !session.Stopping;
         if (session.Stopping) Headline = "Stopping…";
-        else if (session.Retry is { } retry)
-        {
-            var wait = (int)Math.Ceiling((retry.NextAttempt - DateTimeOffset.Now).TotalSeconds);
-            var when = wait > 0 ? $"retrying in {wait}s" : "retrying now";
-            Headline = $"Model unavailable ({retry.Reason}) — {when} · attempt {retry.Attempt + 1}. Stop to give up.";
-        }
+        else if (session.Retry is { } retry) Headline = RetryHeadline(retry, DateTimeOffset.Now); // ThinkingFooter.UsageLimits.cs
         else if (session.Activity is { } activity) Headline = activity;
         else if (session.RunningTool is { } tool) Headline = ToolLine(tool, DateTimeOffset.Now);
         else if (session.Reasoning.Length > 0 && session.ReasoningStarted is { } started)

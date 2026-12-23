@@ -669,6 +669,10 @@ public sealed partial class AppConfig : ObservableObject
         /// <summary>Settings › General › Windows › Keep running in the notification area (AppConfig.Tray.cs); only a "yes" is written.</summary>
         public bool? KeepRunningInTray { get; set; }
         public bool? TrayNoticeShown { get; set; }
+        /// <summary>Settings › General › Power (AppConfig.LongRuns.cs); absent while Keep computer awake is off.</summary>
+        public StoredPower? Power { get; set; }
+        /// <summary>Settings › General › Usage limits; only a "no" is written.</summary>
+        public bool? WaitOutUsageLimits { get; set; }
         public bool? ComputerToolsEnabled { get; set; }
         /// <summary>Settings › General › Your browser; only a "no" is written (older builds ignore it).</summary>
         public bool? BrowserToolsEnabled { get; set; }
@@ -767,6 +771,8 @@ public sealed partial class AppConfig : ObservableObject
             LauncherHotkey = stored?.LauncherHotkey ?? false;
             KeepRunningInTray = stored?.KeepRunningInTray ?? false;
             TrayNoticeShown = stored?.TrayNoticeShown ?? false;
+            ReadPower(stored?.Power);
+            WaitOutUsageLimits = stored?.WaitOutUsageLimits ?? true;
             ComputerToolsEnabled = stored?.ComputerToolsEnabled ?? true;
             BrowserToolsEnabled = stored?.BrowserToolsEnabled ?? true;
             AutoCorrectPrompts = stored?.AutoCorrectPrompts ?? true;
@@ -966,6 +972,8 @@ public sealed partial class AppConfig : ObservableObject
             LauncherHotkey = LauncherHotkey ? true : null,
             KeepRunningInTray = KeepRunningInTray ? true : null,
             TrayNoticeShown = TrayNoticeShown ? true : null,
+            Power = WritePower(),
+            WaitOutUsageLimits = WaitOutUsageLimits ? null : false,
             ComputerToolsEnabled = ComputerToolsEnabled,
             BrowserToolsEnabled = BrowserToolsEnabled ? null : false,
             // On is the default: only an explicit "no" is written, the way MachineOwnAppsOnly is.

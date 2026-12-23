@@ -11,6 +11,16 @@ namespace Vision.App.Views.Settings;
 public sealed class GeneralPage : UserControl
 {
     private readonly AppModel _model;
+    /// <summary>Re-fills the Permissions by mode pickers.</summary>
+    private readonly List<Action> _presetPickers = [];
+
+    /// <summary>Under the presets: what choosing one does (Vision for macOS 0.24's words, with the Windows-only modes).</summary>
+    private const string EveryChatNote =
+        "Choosing one moves every chat to it, the ones already open included; new chats start with it, and Code mode, Agent " +
+        "mode and Automations follow it again. Under Full access " +
+        "nothing asks, ever — in the chat and in every subagent it starts — and a question already waiting is answered yes; " +
+        "credentials marked Never in the vault stay off-limits. One chat can still be moved from the top bar's permission " +
+        "menu, and a mode set apart below.";
 
     public GeneralPage(AppModel model)
     {
@@ -28,7 +38,7 @@ public sealed class GeneralPage : UserControl
         TurnStyleSection.AddTo(page, config);
 
         // Permissions
-        page.Children.Add(Ui.Section("Permissions for new chats"));
+        page.Children.Add(Ui.Section("Permissions (every chat, open ones included)"));
         var presets = new StackPanel();
         foreach (var preset in PermissionPresets.All)
         {
@@ -42,8 +52,7 @@ public sealed class GeneralPage : UserControl
             radio.Checked += (_, _) => Choose(preset, radio);
             presets.Children.Add(radio);
         }
-        presets.Children.Add(Ui.Secondary("Each chat keeps the preset it was created with. Any chat can be moved to another " +
-                                          "preset from the top bar's permission menu."));
+        presets.Children.Add(Ui.Secondary(EveryChatNote));
         page.Children.Add(Ui.Card(presets));
 
         // Each mode can be set apart from the default. Agent threads and automation runs are unattended: nobody is at
@@ -71,6 +80,7 @@ public sealed class GeneralPage : UserControl
                     });
             }
             Tick();
+            _presetPickers.Add(Tick); // brought up to date when a preset is chosen for every chat (they all follow it again)
             picker.SelectionChanged += (_, _) =>
             {
                 if (picker.SelectedItem is not ComboBoxItem { Tag: string raw }) return;
@@ -166,6 +176,9 @@ public sealed class GeneralPage : UserControl
 
         // Voice: voice input (Ctrl+Shift+Space) and reading replies aloud
         VoiceSettings.AddTo(page, _model);
+
+        // Power (Keep computer awake) and Usage limits (waiting out a plan's used-up window)
+        LongRunsSettings.AddTo(page, _model);
 
         // Computer use
         page.Children.Add(Ui.Section("Computer use"));
@@ -313,12 +326,13 @@ public sealed class GeneralPage : UserControl
     {
         if (preset == _model.Config.AsPreset) return;
         if (preset == PermissionPreset.FullAccess && !Dialog.Confirm("Turn on full access?",
-                "New chats will write files and run shell commands without asking, anywhere your user account can reach. " +
-                "Existing chats keep the preset they were created with.", "Enable Full Access", destructive: true))
+                AgentHost.FullAccessConfirmation, "Enable Full Access", destructive: true))
         {
             Dispatcher.BeginInvoke(() => Content = new GeneralPage(_model).Content);
             return;
         }
-        _model.Config.Preset = preset.RawValue();
+        // Every chat, the ones already open included, and every mode follows it again (AgentHost.Permissions.cs).
+        _model.Host.ApplyPreset(preset);
+        foreach (var tick in _presetPickers) tick();
     }
 }
