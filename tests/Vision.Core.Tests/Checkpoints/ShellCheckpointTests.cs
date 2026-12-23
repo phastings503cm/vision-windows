@@ -788,6 +788,51 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Fact]
+    public void AFileWithSomeOfEachLineEndingComesBackWhenItWasDeleted()
+    {
+        Repository("");
+        Git("config", "core.autocrlf", "true");
+        Git("config", "core.safecrlf", "false");
+        var foo = File_("Foo.cs", "class Foo\r\n{\r\n    int added;\n}\r\n");
+        var kept = File_("Kept.cs", "class Kept\r\n{\r\n    int added;\n}\r\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "mixed");
+        var bar = _tools.Root["Bar.cs"];
+        var turn = GitTurn("python rename_class.py", () =>
+        {
+            File.WriteAllText(bar, "class Bar\r\n{\r\n    int added;\n}\r\n");
+            File.Delete(foo);
+            File.WriteAllText(kept, "class Kept { }\n");
+        })!;
+        Assert.Equal("class Foo\n{\n    int added;\n}\n", File.ReadAllText(foo).ReplaceLineEndings("\n"));
+        Assert.False(File.Exists(bar));
+        // One that is still there is left alone: nobody can say which of its lines had what.
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == kept).Skipped);
+        Assert.Equal("class Kept { }\n", File.ReadAllText(kept));
+    }
+
+    [Fact]
+    public void WhatAFileThatCantBePutBackBecameIsNotRemoved()
+    {
+        var notebook = Notebook();
+        Wait();
+        var (renamed, log) = (_tools.Root["final.ipynb"], _tools.Root["rename.log"]);
+        var turn = Turn("python rename.py", () =>
+        {
+            File.WriteAllText(renamed, "new source\noutput: 0.93 after 6 hours\n");
+            File_("rename.log", "done\n");
+            File.Delete(notebook);
+        })!;
+        var plan = CheckpointRewind.Plan(_store, turn);
+        Assert.Equal("1 file it created is removed (rename.log).\n\n2 can't be rewound (final.ipynb, train.ipynb).\n\n1 of them stays deleted (train.ipynb).",
+            CheckpointRewind.Confirmation(plan, Root));
+        var result = CheckpointRewind.Apply(_store, plan, includeConflicts: true);
+        Assert.EndsWith("Left 2 files as they are (final.ipynb, train.ipynb). Still deleted: train.ipynb.", CheckpointRewind.Summary(result, turn.Title, Root));
+        Assert.Equal("new source\noutput: 0.93 after 6 hours\n", File.ReadAllText(renamed));
+        Assert.False(File.Exists(log));
+    }
+
+    [Fact]
     public void AFileAFilterLeavesPartOfOutIsntTakenForOneWithOtherLineEndings()
     {
         Notebook();

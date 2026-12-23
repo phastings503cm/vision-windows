@@ -210,7 +210,8 @@ public sealed class GitCommit
     /// endings applied), or null when git can't say. It took them for unchanged, but that only means it would keep the same of them: a
     /// script made with LF stays so where git writes CRLF, and of a notebook without its outputs (nbstripout), or an LFS file fetched
     /// later, git has less than there was. What isn't as long as the file was isn't what it held; but where git only leaves out line
-    /// endings, a file that is longer by one byte for each line had CRLF in all of them.</summary>
+    /// endings, a file that is longer by one byte for each line had CRLF in all of them. With some of each, git has its text but can't say
+    /// which line had what: good enough only where the command left no file at all.</summary>
     /// <param name="changed">Whether the command may have changed, made or deleted a file.</param>
     public IEnumerable<(string File, byte[]? Content)> Contents(IEnumerable<string> files, Func<string, bool> changed)
     {
@@ -223,7 +224,12 @@ public sealed class GitCommit
             foreach (var file in others)
             {
                 var (blob, size) = (kept.GetValueOrDefault(file), Size(file));
-                if (blob is not null && plain.Contains(file) && size - blob.LongLength == blob.AsSpan().Count((byte)'\n')) blob = WithCrLf(blob);
+                if (blob is not null && plain.Contains(file))
+                {
+                    var (more, lines) = (size - blob.LongLength, blob.AsSpan().Count((byte)'\n'));
+                    if (more == lines) blob = WithCrLf(blob);
+                    else if (more < lines && !Path.Exists(file)) continue; // (as git writes it out)
+                }
                 if (blob is not null && (uint)blob.LongLength == size) written[file] = blob;
                 else written.Remove(file);
             }
