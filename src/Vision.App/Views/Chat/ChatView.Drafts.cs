@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Threading;
 using Vision.App.Model;
@@ -5,176 +7,196 @@ using Vision.Core;
 
 namespace Vision.App.Views.Chat;
 
-// MARK: - Unsent drafts, kept on disk (Vision for macOS: scheduleDraftSave, forDisk, keepTrayForDraft, restoredDraft)
+// MARK: - What waits unsent in the prompt box (Vision for macOS 0.26: ChatComposer openBox / keepBox / closeBox / clearPrompt)
 //
-// Each chat's unsent prompt is saved 700 ms after the last keystroke — and at once when another chat is opened, and when the
-// app closes — to drafts\<chat id>.txt (AgentHost.ComposerDrafts, written off the UI thread). Without chips the draft is kept
-// exactly as typed; with chips it spells them out as lines: linked files and folders, and every picture and file waiting in the
-// box, kept with the chat (off the UI thread) and named by its kept path ("Attached image: C:\…"). Adding or taking off a chip
-// saves it too, even with nothing typed. A chat opened after a relaunch with an empty box gets its draft back, lines and all
-// (the tray shows them as cards; sending makes the pictures pictures again), with an eraser that clears it. Sending clears it.
-// Switching chats inside one run keeps the chips themselves in memory, as before.
+// The box goes through the host's prompt boxes (AgentHost.PromptBoxes, PromptBoxStore): each chat keeps its own, and a new chat
+// nobody has used keeps it for its mode and project, so it waits in the next new chat there (after a relaunch too). A change is
+// kept in memory at once and saved 700 ms after the last one — and at once when another chat comes up, and when the app closes —
+// to the drafts folder, written off the UI thread. The cards themselves stay in memory while the app runs (switching chats keeps
+// them); on disk they are lines naming them by path, kept with the box (off the UI thread), so a relaunch brings them back as
+// lines the tray shows as cards. While an earlier prompt is only being looked at (Ctrl+Up), what was typed before it is what is
+// kept. Sending empties the box. The eraser beside Send — whenever something is in the box — and Session › Clear Prompt
+// (Ctrl+Alt+Backspace) wipe the text, pictures, files and folders in one go; Ctrl+Z brings the text back.
 
 public partial class ChatView
 {
-    public const string ClearDraftTooltip =
-        "Clear the draft brought back from last time (unsent prompts are saved automatically every few seconds)";
+    public const string ClearPromptTooltip =
+        "Clear the prompt: the text, pictures, files and folders in the box (Ctrl+Alt+Backspace). Ctrl+Z brings the text back.";
 
-    /// <summary>How long after the last change a draft is saved.</summary>
+    /// <summary>How long after the last change the box is saved.</summary>
     private static readonly TimeSpan DraftPause = TimeSpan.FromMilliseconds(700);
 
     private DispatcherTimer? _draftTimer;
-    /// <summary>The chat the pending save is for.</summary>
-    private string? _draftFor;
-    /// <summary>The box holds a draft brought back from disk (the eraser shows) until it is edited.</summary>
-    private bool _restoredDraft;
-    /// <summary>Set while a saved draft is put in the box, so that change isn't an edit.</summary>
-    private bool _restoringDraft;
-    /// <summary>Where each picture and file waiting in the box is kept with its chat, for the lines the saved draft names them by.</summary>
-    private readonly Dictionary<ComposerChip, string> _keptForDraft = new(ReferenceEqualityComparer.Instance);
-    private readonly HashSet<ComposerChip> _keepingForDraft = new(ReferenceEqualityComparer.Instance);
+    /// <summary>The chat whose box this is showing: the chat on screen, except between another chat coming up and its box being
+    /// opened here (what changes then is still the chat's before).</summary>
+    private string? _boxOwner;
+    /// <summary>Set while a box is put in the composer, so that change isn't kept as an edit.</summary>
+    private bool _openingBox;
+    /// <summary>The chip each attachment was last shown with, so a box shown again has its chips back as they were (thumbnail and
+    /// all) rather than read again.</summary>
+    private readonly ConditionalWeakTable<MessageAttachment, ComposerChip> _chipsShown = new();
 
-    private DraftStore Drafts => _model.Host.ComposerDrafts;
+    private PromptBoxStore Boxes => _model.Host.PromptBoxes;
 
-    /// <summary>Save the open chat's draft once typing (or the chips) settle.</summary>
-    private void ScheduleDraftSave()
+    /// <summary>What is kept of the box: its cards, and its words — while an earlier prompt is only being looked at, the words typed
+    /// before that, not a prompt that was sent already.</summary>
+    private PromptBox Unsent => new()
     {
-        if (_session is not { } session) return;
+        Text = _recall?.Typed(Composer.Text) ?? Composer.Text,
+        Attachments = _attachments.Select(c => c.Attachment).ToList(),
+        Links = _links.ToList(),
+    };
+
+    private bool BoxIsEmpty => Composer.Text.Length == 0 && _attachments.Count == 0 && _links.Count == 0;
+
+    /// <summary>Show what waits unsent in the chat on screen (a new chat nobody has used: what was last typed in a new chat of this
+    /// mode and project). Ctrl+Z can't bring the box before it back into this one.</summary>
+    private void OpenBox(SessionVM session)
+    {
+        var box = Boxes.Open(session.Id);
+        _openingBox = true;
+        try
+        {
+            _attachments.Clear();
+            _links.Clear();
+            Composer.Text = box.Text;
+            foreach (var link in box.Links) _links.Add(link);
+            foreach (var attachment in box.Attachments) ShowChip(attachment);
+            ForgetUndo();
+        }
+        finally
+        {
+            _openingBox = false;
+        }
+        _boxOwner = session.Id;
+        UpdateClearPromptButton();
+    }
+
+    /// <summary>A card of the box being shown: the chip it had, or a new one read again.</summary>
+    private void ShowChip(MessageAttachment attachment)
+    {
+        if (_chipsShown.TryGetValue(attachment, out var chip))
+        {
+            if (!_attachments.Contains(chip)) _attachments.Add(chip);
+            return;
+        }
+        Add(attachment);
+    }
+
+    /// <summary>The box changed: remember it now (what is on screen, for the chat it belongs to), and have it on disk a moment after
+    /// typing stops.</summary>
+    private void KeepBox()
+    {
+        UpdateClearPromptButton();
+        if (_openingBox || _boxOwner is not { } owner) return;
+        RememberChips();
+        Boxes.Keep(Unsent, owner);
         _draftTimer ??= new DispatcherTimer(DraftPause, DispatcherPriority.Background, (_, _) =>
         {
             _draftTimer!.Stop();
-            if (_session is { } open && open.Id == _draftFor) SaveDraftNow(open);
+            if (_boxOwner is { } current) Boxes.Save(current);
         }, Dispatcher);
         _draftTimer.Stop();
-        _draftFor = session.Id;
         _draftTimer.Start();
     }
 
-    /// <summary>Save what the box holds as <paramref name="session"/>'s draft now (the box shows that chat).</summary>
-    private void SaveDraftNow(SessionVM session)
+    private void RememberChips()
+    {
+        foreach (var chip in _attachments) _chipsShown.AddOrUpdate(chip.Attachment, chip);
+    }
+
+    /// <summary>This view is done with the box it shows (another chat is coming up): everything in it is saved now.</summary>
+    private void CloseBox()
     {
         _draftTimer?.Stop();
-        // A chat just deleted (the box leaves it afterwards): its draft went with it and stays gone.
-        if (!_model.Host.KeepsDraftFor(session.Id)) return;
-        var text = ForDisk(Composer.Text);
-        if (Drafts.Load(session.Id) != text) Drafts.Save(session.Id, text);
+        if (_boxOwner is not { } owner) return;
+        RememberChips();
+        Boxes.Keep(Unsent, owner);
+        Boxes.Close(owner);
+        _boxOwner = null;
     }
 
-    /// <summary>The draft as it is kept on disk: as typed with no chips; with chips, their lines written out.</summary>
-    private string ForDisk(string text)
+    /// <summary>Empty the box, and forget what was saved of it: the words, pictures, files and folders, in one go (the eraser beside
+    /// Send, Session › Clear Prompt). The words go as an edit of the field, so Ctrl+Z brings them back.</summary>
+    public void ClearPrompt()
     {
-        var links = new List<LinkedPath>(_links);
-        foreach (var chip in _attachments)
+        if (_session is not { } session || BoxIsEmpty) return;
+        EndRecall();
+        if (Composer.Text.Length > 0)
         {
-            if (_keptForDraft.TryGetValue(chip, out var path)) links.Add(chip.IsImage ? LinkedPath.Image(path) : new LinkedPath(path));
+            Composer.SelectAll();
+            Composer.SelectedText = "";
         }
-        return PromptPaths.DraftForDisk(text, links);
+        _attachments.Clear();
+        _links.Clear();
+        _draftTimer?.Stop();
+        Boxes.Clear(_boxOwner ?? session.Id);
+        UpdateClearPromptButton();
+        FocusComposer();
     }
 
-    /// <summary>The box's text changed: an edit hides the eraser and saves the draft a moment later.</summary>
-    private void OnDraftTextChanged()
+    private void ClearPrompt_Click(object sender, RoutedEventArgs e) => ClearPrompt();
+
+    private void UpdateClearPromptButton() =>
+        ClearPromptButton.Visibility = _session is null || BoxIsEmpty ? Visibility.Collapsed : Visibility.Visible;
+
+    /// <summary>Nothing done in the box before can be undone in the one now showing.</summary>
+    private void ForgetUndo()
     {
-        if (_restoringDraft) return;
-        if (_restoredDraft)
-        {
-            _restoredDraft = false;
-            UpdateClearDraftButton();
-        }
-        ScheduleDraftSave();
+        Composer.IsUndoEnabled = false;
+        Composer.IsUndoEnabled = true;
     }
 
-    /// <summary>Another chat is about to show (Detach): this one's draft is saved now, not after the pause.</summary>
+    // MARK: Called from the composer
+
+    /// <summary>The box's text changed (Composer_TextChanged).</summary>
+    private void OnDraftTextChanged() => KeepBox();
+
+    /// <summary>A chip or a link was added or taken off (OnTrayChanged): what the saved box spells out changed, even with nothing typed.</summary>
+    private void KeepTrayForDraft() => KeepBox();
+
+    /// <summary>Another chat is about to show (Detach): this one's box is saved now, not after the pause.</summary>
     private void DetachComposer(SessionVM old)
     {
         old.Entries.CollectionChanged -= OnEntriesChangedForRetry;
         old.PropertyChanged -= OnSessionChangedForRetry;
+        old.PropertyChanged -= OnSessionRunningForBox;
         old.PromptsChanged -= UpdateRetry;
-        SaveDraftNow(old);
-        _restoredDraft = false;
-        UpdateClearDraftButton();
+        CloseBox();
     }
 
-    /// <summary>The chat just shown (Attach), its box filled: Try Again follows its runs.</summary>
+    /// <summary>The chat just shown (Attach), its box open: Try Again follows its runs.</summary>
     private void AttachComposer(SessionVM session)
     {
         session.Entries.CollectionChanged += OnEntriesChangedForRetry;
         session.PropertyChanged += OnSessionChangedForRetry;
+        session.PropertyChanged += OnSessionRunningForBox;
         // (A failed prompt's record says so only after the run has ended.)
         session.PromptsChanged += UpdateRetry;
         UpdateRetry();
     }
 
-    /// <summary>A chat opened with nothing kept in memory for its box: its draft from disk (empty when it has none), the lines of
-    /// any chips still in the box taken off. One brought back shows the eraser.</summary>
-    private void RestoreDraft(SessionVM session)
+    /// <summary>A new chat's first turn began (from the box or not): what is still in the box is this chat's now.</summary>
+    private void OnSessionRunningForBox(object? sender, PropertyChangedEventArgs e)
     {
-        var saved = PromptPaths.Restore(Drafts.Load(session.Id), _links.ToList());
-        _restoringDraft = true;
-        try
-        {
-            Composer.Text = saved;
-        }
-        finally
-        {
-            _restoringDraft = false;
-        }
-        _restoredDraft = saved.Length > 0;
-        UpdateClearDraftButton();
+        if (e.PropertyName == nameof(SessionVM.Running) && sender is SessionVM { Running: true } vm && _boxOwner == vm.Id) Boxes.Save(vm.Id);
     }
 
-    /// <summary>The app is closing: the open chat's draft goes to the writer before it is drained.</summary>
+    /// <summary>The app is closing: the open chat's box goes to the writer before it is drained.</summary>
     private void SaveDraftOnQuit()
     {
-        if (_session is { } session) SaveDraftNow(session);
+        if (_boxOwner is not { } owner) return;
+        _draftTimer?.Stop();
+        RememberChips();
+        Boxes.Keep(Unsent, owner);
+        Boxes.Save(owner);
     }
 
-    /// <summary>The prompt went: its draft is forgotten.</summary>
+    /// <summary>The prompt went (sent, into the running turn, or onto the chat's tasks): nothing waits in the box any more.</summary>
     private void ClearDraftAfterSend(SessionVM session)
     {
         _draftTimer?.Stop();
-        Drafts.Clear(session.Id);
-        _restoredDraft = false;
-        UpdateClearDraftButton();
-    }
-
-    /// <summary>The eraser: the draft brought back goes, from the box and from the disk (chips added since stay, as on the Mac).</summary>
-    private void ClearDraft_Click(object sender, RoutedEventArgs e)
-    {
-        if (_session is not { } session) return;
-        _restoredDraft = false;
-        Composer.Clear();
-        _draftTimer?.Stop();
-        Drafts.Clear(session.Id);
-        UpdateClearDraftButton();
-        FocusComposer();
-    }
-
-    private void UpdateClearDraftButton() =>
-        ClearDraftButton.Visibility = _restoredDraft ? Visibility.Visible : Visibility.Collapsed;
-
-    /// <summary>Keep each picture and file waiting in the box with its chat (off the UI thread), so the saved draft can name it by
-    /// its kept path; the draft is saved again once they are kept. A paste is its text, already in the draft's chip.</summary>
-    private void KeepTrayForDraft()
-    {
-        foreach (var gone in _keptForDraft.Keys.Where(c => !_attachments.Contains(c)).ToList()) _keptForDraft.Remove(gone);
-        if (_session is not { } session) return;
-        var waiting = _attachments.Where(c => !c.IsPasted && !_keptForDraft.ContainsKey(c) && _keepingForDraft.Add(c)).ToList();
-        if (waiting.Count == 0) return;
-        var store = _model.Host.AttachmentStoreFor(session.Id);
-        var chat = session.Id;
-        _ = KeepAsync();
-
-        async Task KeepAsync()
-        {
-            var kept = await Task.Run(() => waiting
-                .Select(chip => (Chip: chip, Path: AgentHost.KeptPathOf(store, AgentHost.KeepForBubble(store, chip.Attachment))))
-                .ToList());
-            foreach (var (chip, path) in kept)
-            {
-                _keepingForDraft.Remove(chip);
-                if (path is not null) _keptForDraft[chip] = path;
-            }
-            if (_session?.Id == chat && kept.Any(k => k.Path is not null && _attachments.Contains(k.Chip))) ScheduleDraftSave();
-        }
+        Boxes.Clear(_boxOwner ?? session.Id);
+        UpdateClearPromptButton();
     }
 }

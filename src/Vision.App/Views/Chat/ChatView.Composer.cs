@@ -57,7 +57,6 @@ public partial class ChatView
     {
         RebuildTray();
         KeepTrayForDraft();
-        ScheduleDraftSave();
     }
 
     /// <summary>The prompt's text changed (Composer_TextChanged): the draft, the eraser, and — a moment later, off the UI thread —
@@ -349,7 +348,7 @@ public partial class ChatView
         }
         chip.Attachment = AttachmentReader.Pasted(edited, chip.Name);
         RefreshChipDeliveries();
-        ScheduleDraftSave();
+        KeepBox();
     }
 
     // MARK: Under a sent message

@@ -947,6 +947,10 @@
                                  GotKeyboardFocus="Composer_FocusChanged" LostKeyboardFocus="Composer_FocusChanged" />
                     </Border>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
+                        <!-- Wipes the box clean in one click whenever something is in it: text, pictures, files and folders (ChatView.Drafts.cs). -->
+                        <Button x:Name="ClearPromptButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Erase}" VerticalAlignment="Bottom"
+                                Margin="6,0,0,5" Visibility="Collapsed" Click="ClearPrompt_Click"
+                                ToolTip="{x:Static chat:ChatView.ClearPromptTooltip}" AutomationProperties.Name="Clear prompt" />
                         <!-- While the agent works, what you type next goes on this chat's tasks and starts by itself after. -->
                         <Button x:Name="AddTaskButton" Margin="8,0,0,3" MinHeight="34" Padding="10,6" Click="AddTask_Click" Visibility="Collapsed"
                                 Style="{DynamicResource AccentButtonStyle}"
@@ -1032,11 +1036,6 @@
                             </Button>
                             <Popup x:Name="SkillsPopup" PlacementTarget="{Binding ElementName=SkillsButton}" Placement="Top" StaysOpen="False"
                                    AllowsTransparency="True" VerticalOffset="-6" />
-                            <!-- A draft brought back from disk (unsent prompts are saved a moment after typing stops): cleared in one click
-                                 (ChatView.Drafts.cs). -->
-                            <Button x:Name="ClearDraftButton" Style="{StaticResource IconButton}" Content="{x:Static infra:Icons.Erase}" FontSize="12"
-                                    MinWidth="24" MinHeight="24" Padding="4" Margin="2,0,0,0" Visibility="Collapsed" Click="ClearDraft_Click"
-                                    ToolTip="{x:Static chat:ChatView.ClearDraftTooltip}" AutomationProperties.Name="Clear draft" />
                             <StackPanel x:Name="ProjectInfo" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                 <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="{x:Static infra:Icons.Folder}" Margin="0,0,5,0"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />

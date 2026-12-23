@@ -68,6 +68,8 @@ public sealed partial class AgentHost
     public void LeaveAgentMode()
     {
         if (Selected is { IsAgent: true } current) _lastAgentThread = current.Id;
+        // The chats were left on a new chat nobody used, which went: a new one opens in its place (AppModel.NewChats.cs).
+        if (ChatsLeftOnNewChat(out _)) return;
         var chats = Sessions.Where(s => !s.IsAgent).ToList();
         var back = chats.FirstOrDefault(s => s.Id == _lastChatBeforeAgent) ?? chats.FirstOrDefault();
         if (back is not null) SelectedId = back.Id;
@@ -79,6 +81,8 @@ public sealed partial class AgentHost
     public SessionVM EnterAgentMode()
     {
         if (Selected is { IsAgent: false } plain) _lastChatBeforeAgent = plain.Id;
+        // Left on a new thread nobody used, which went: a new one again (AgentHost.NewChats.cs).
+        if (AgentLeftOnNewThread) return NewAgentThread();
         var threads = AgentThreads;
         var existing = threads.FirstOrDefault(s => s.Id == _lastAgentThread) ?? threads.FirstOrDefault();
         if (existing is not null)
@@ -106,14 +110,16 @@ public sealed partial class AgentHost
     /// the tray launcher starts works in the background).</summary>
     public SessionVM NewAgentThread(bool select = true)
     {
-        var vm = NewSession(AgentFolder, Config.PresetFor(PresetSection.Agent), select);
+        // A new thread nobody used is on screen already: that is it (AgentHost.NewChats.cs).
+        if (select && NewThreadOnScreen() is { } open) return open;
+        // (Selected once it is an Agent thread: the prompt box it opens is the one Agent threads share.)
+        var vm = NewSession(AgentFolder, Config.PresetFor(PresetSection.Agent), select: false);
         vm.IsAgent = true;
         Log.SetKind(vm.Id, "agent");
         RenameSession(vm.Id, "Agent", TitleSource.Auto);
+        if (select) SelectedId = vm.Id;
         if (select) _lastAgentThread = vm.Id;
-        var text = "👤 Agent mode: this thread carries on indefinitely, remembers what it learns (save_memory) and keeps the " +
-                   "procedures worth repeating as skills. Its working folder is its own scratch space — the user can add " +
-                   "project folders to it (Session › Add a Folder This Chat Also Works In…).";
+        var text = AgentThreadIntro;
         vm.Note(text);
         Log.RecordItem(vm.Id, "notice", text);
         return vm;

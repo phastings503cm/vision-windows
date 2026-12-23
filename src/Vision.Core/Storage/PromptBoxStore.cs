@@ -289,6 +289,6 @@ public sealed class PromptBoxStore(DraftStore drafts, IPromptBoxChats chats)
     /// <summary>Whether a box is held in memory under <paramref name="key"/>.</summary>
     internal bool Holds(string key) => _held.ContainsKey(key);
 
-    /// <summary>The box a chat uses, when it has one.</summary>
-    internal string? InUse(string chatId) => _inUse.GetValueOrDefault(chatId);
+    /// <summary>The box a chat uses, from when its composer opened it (null before that).</summary>
+    public string? InUse(string chatId) => _inUse.GetValueOrDefault(chatId);
 }

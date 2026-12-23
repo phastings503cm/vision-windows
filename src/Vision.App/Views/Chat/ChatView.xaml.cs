@@ -32,7 +32,6 @@ public partial class ChatView : UserControl
     private readonly ObservableCollection<ComposerChip> _attachments = [];
     /// <summary>Files and folders linked to the prompt by their full path (issue #3), shown as chips above the box.</summary>
     private readonly ObservableCollection<LinkedPath> _links = [];
-    private readonly Dictionary<string, (string Text, List<ComposerChip> Attachments, List<LinkedPath> Links)> _drafts = new();
     private readonly ThinkingFooter _thinking = new();
     private readonly PhaseFooter _phase = new();
     private readonly TurnFooter _files = new();
@@ -134,7 +133,7 @@ public partial class ChatView : UserControl
     private void Detach()
     {
         if (_session is not { } old) return;
-        _drafts[old.Id] = (Composer.Text, _attachments.ToList(), _links.ToList());
+        // What it holds waits in its prompt box (ChatView.Drafts.cs).
         DetachComposer(old);
         old.PropertyChanged -= OnSessionChanged;
         old.Entries.CollectionChanged -= OnEntriesChanged;
@@ -168,16 +167,8 @@ public partial class ChatView : UserControl
         session.BackgroundJobs.CollectionChanged += OnBackgroundJobsChanged;
 
         Transcript.ItemsSource = TranscriptSource(session);
-        if (_drafts.Remove(session.Id, out var draft))
-        {
-            Composer.Text = draft.Text;
-            foreach (var attachment in draft.Attachments) _attachments.Add(attachment);
-            foreach (var link in draft.Links) _links.Add(link);
-        }
-        else
-        {
-            RestoreDraft(session);
-        }
+        // What waits unsent in it (in a new chat nobody used: in this mode and project), cards and all (ChatView.Drafts.cs).
+        OpenBox(session);
         Composer.CaretIndex = Composer.Text.Length;
         // What went back to the box while it was closed (not read by a stopped turn, or kept across a quit).
         PickUpReturnedDraft(session);
