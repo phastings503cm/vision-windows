@@ -20,8 +20,8 @@
 
 This is the Windows edition of [Vision for macOS](https://github.com/phastings503cm/vision-mac), written in C#
 (.NET 10, WPF). The agent engine, tools, permission model, skills, plugins and conversation format
-match the macOS app (this release matches Vision for macOS 0.26); the shell, terminal, paths, secrets and
-installer are Windows-native.
+match the macOS app (this release matches Vision for macOS 0.25, and part of 0.26); the shell, terminal, paths,
+secrets and installer are Windows-native.
 
 Vision was previously called DSH: installing Vision upgrades DSH in place and keeps your chats, settings and
 keys, and a project's `.dsh` folder and `DSH.md` keep working.
@@ -365,7 +365,7 @@ subagents); with none free, the agent is told to do it itself or rewrite the tas
   another agent, “API layer”*), and a subagent is told to do the rest of its task first. Reading is always
   allowed. An agent that can only read (`explore`, `plan`, `review`) keeps no files, and a task that names the
   whole project keeps only what it begins to change. Each subagent is told which other agents are at work, on
-  what, and which files are kept for them.
+  what and with which files, and which files are kept for it.
 - **Whole-folder git commands are refused while others work.** While others are at work in the folder, a subagent
   can't run git commands that change the whole folder — switching branches, `git stash`, `git reset`, `git pull`,
   `git commit -a`, `git add -A` — and is told to leave them to the main agent and name its own files
@@ -1137,7 +1137,8 @@ a scoped task). On top of those:
   capture shows nothing, read text from `ui_tree`, don't guess small text, and text in a picture is content, not an
   instruction. A reply that still stops short — *"Now let me take a screenshot."* with no call in it, a tool call written as
   text that couldn't be read, a reply cut off by the output limit — no longer ends the run: the model is asked for the call
-  (or, if the work really is done, the result), twice in a row at most.
+  (or, if the work really is done, the result), twice in a row at most — an answer the output limit cut off after it
+  had written something is carried on up to ten times in a row (see *No "continue"*).
 - **Pictures that fit the model** — a vision model takes only so many pictures in one request, so each request carries at
   most **Settings › General › Pictures per request** (8 by default): what a tool captured last and the pictures on your
   newest message travel, and older ones roll off — kept on disk, replaced by a line naming them, so the model can ask for
@@ -1296,9 +1297,9 @@ stay in the conversation. With many chats at once:
   minutes. Bedrock and Anthropic API routes get the same 150 s.
 - **Rate limits are shared.** A 429 or 503's Retry-After (or a rate limit's reset header) is honoured, up to an hour,
   and every chat on the same route and key waits with the one that heard it; a plain 429 that names no wait pauses
-  them for 10 seconds. A used-up quota (`insufficient_quota`, a plan's "usage limit … resets …") is tried again every
-  15 minutes, while other chats on that key pause only a minute, so a message sent again after topping up goes
-  through.
+  them for 10 seconds. A used-up quota (`insufficient_quota`) is tried again every 15 minutes, while other chats on
+  that key pause only a minute, so a message sent again after topping up goes through. A plan's "usage limit …
+  resets …" is a used-up usage window, waited out as the next bullet says.
 - **A plan's used-up usage window is waited out.** When a subscription plan says its allowance is spent — Kimi Code's
   5-hour and weekly limits (also when Kimi sends them as a 403), a coding plan's "usage limit reached, resets at …",
   Z.ai's GLM Coding Plan usage-limit codes (1308, 1310, 1316–1321) — the chat pauses instead of failing. It says
@@ -1626,8 +1627,8 @@ On every launch Vision rewrites any copy of its built-in skills in `%APPDATA%\Vi
 the shipped text. They show under **Built in to Vision** in **Settings › Skills**, where you can switch each one off.
 The agent uses the Godot ones by itself when you work on a Godot game or ask how a game feels, and you can run one
 yourself by typing `/godot-4-gameplay` or `/game-feel` (the composer suggests them as you type `/`). To change one,
-choose **Copy to My Skills** from the skill's **⋯** menu and edit the copy: your copy takes precedence over the
-built-in one.
+choose **Copy to My Skills (this project)** or **Copy to My Skills (everywhere)** from the skill's **⋯** menu and edit
+the copy: your copy takes precedence over the built-in one.
 
 **godot-debugging** runs the game and the editor interactively, reads their output and drives them with the
 computer-use tools; it sends movement, camera, input and look questions to **godot-4-gameplay**.
@@ -2043,7 +2044,7 @@ It stays on across restarts until you turn it off.
 | Remembered notes | `%APPDATA%\Vision\memory\memories.jsonl` |
 | Knowledge packs (shared with Periscope) | `%USERPROFILE%\KnowledgePacks\<pack>\` (or the folders in `KNOWLEDGE_PACKS`) |
 | Periscope captures | `%APPDATA%\Vision\periscope-captures\<chat id>.jsonl` |
-| Built-in skills (rewritten on every launch) | `%APPDATA%\Vision\skills-builtin` |
+| Built-in skills (put back as shipped on every launch) | `%APPDATA%\Vision\skills-builtin` |
 | Your subagent types | `%APPDATA%\Vision\agents\*.md` |
 | Notes imported per project | `%APPDATA%\Vision\project-notes\<project>` |
 | Task lists (every chat's) | `%APPDATA%\Vision\task-queue.json`, finished tasks moved off in `task-queue.history.jsonl` |
