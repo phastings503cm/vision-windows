@@ -181,9 +181,18 @@ public static partial class ClaudeCodeTrust
 public static class ClaudeCodePaths
 {
     /// <summary>The path with its symbolic links and junctions resolved (the part that exists; the rest appended), so a link in
-    /// the project that points out of it compares as where it really goes. The path itself when it can't be resolved. (It ends: a
-    /// path whose links go round in circles counts as not there.)</summary>
+    /// the project that points out of it compares as where it really goes. The path itself when it can't be resolved.</summary>
     public static string Real(string path)
+    {
+        var links = MaxLinks;
+        return Real(path, ref links);
+    }
+
+    /// <summary>As many links as this on the way and the system won't open the path either (Windows stops at 63): the rest is taken as
+    /// written. So it ends where links go round in circles, and at a drive mounted in a folder, a link that leads to itself.</summary>
+    private const int MaxLinks = 64;
+
+    private static string Real(string path, ref int links)
     {
         string full;
         try
@@ -205,7 +214,8 @@ public static class ClaudeCodePaths
             {
                 FileSystemInfo? info = Directory.Exists(next) ? new DirectoryInfo(next) : File.Exists(next) ? new FileInfo(next) : null;
                 if (info is null) return Path.Combine([current, .. parts[i..]]);
-                if (info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target) next = Real(target.FullName); // (links may lead to it)
+                if (info.LinkTarget is not null && links-- > 0 && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                    next = Real(target.FullName, ref links); // (links may lead to it)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
