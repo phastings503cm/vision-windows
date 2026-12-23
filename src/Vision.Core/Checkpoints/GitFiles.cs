@@ -226,7 +226,7 @@ public sealed class GitCommit
     }
 
     /// <summary>How long a file of the commit was before the command; 0 when that isn't known (or it was empty).</summary>
-    private uint Size(string file) => _files.TryGetValue(file, out var entry) && _sizes.Value is { } sizes ? sizes.GetValueOrDefault(entry.Relative) : 0;
+    public uint Size(string file) => _files.TryGetValue(file, out var entry) && _sizes.Value is { } sizes ? sizes.GetValueOrDefault(entry.Relative) : 0;
 
     /// <summary>As many files at a time as may be in memory together, and as git writes out in good time.</summary>
     private IEnumerable<List<string>> Lots(IEnumerable<string> files)

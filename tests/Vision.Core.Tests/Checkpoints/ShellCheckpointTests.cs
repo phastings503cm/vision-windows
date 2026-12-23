@@ -715,6 +715,7 @@ public sealed class ShellCheckpointTests : IDisposable
     [Theory]
     [InlineData(null)]
     [InlineData("other source\noutput: 0.93 after 6 hours\n")]
+    [InlineData("source\noutput: none\n")] // (git has the same of it as before)
     public void AFileGitHasOnlyInPartIsListedButNeverPutBackWithoutTheRest(string? now)
     {
         var notebook = Notebook();
@@ -735,6 +736,7 @@ public sealed class ShellCheckpointTests : IDisposable
 
     [Theory]
     [InlineData("#!/bin/bash\necho hi\necho more\n")]
+    [InlineData("#!/bin/bash\r\necho hi\r\n")]
     public void AScriptWithLineFeedsKeepsThemWhereGitWouldWriteOthers(string now)
     {
         Repository("");
@@ -745,6 +747,22 @@ public sealed class ShellCheckpointTests : IDisposable
         Git("commit", "-q", "-m", "script");
         GitTurn("./script.sh", () => File.WriteAllText(script, now));
         Assert.Equal("#!/bin/bash\necho hi\n", File.ReadAllText(script));
+    }
+
+    [Fact]
+    public void FilesACommandGaveOtherLineEndingsGoBack()
+    {
+        File_(".gitattributes", "*.js text eol=crlf\n");
+        Repository("");
+        var files = new[] { "a.js", "b.js", "c.js" }.Select(name => File_(name, "one\r\ntwo\r\n")).ToArray();
+        Git("add", ".");
+        Git("commit", "-q", "-m", "scripts");
+        var turn = GitTurn("npx prettier --write .", () =>
+        {
+            foreach (var file in files) File.WriteAllText(file, file == files[1] ? "one;\ntwo\n" : "one\ntwo\n"); // (to git only b.js is another)
+        })!;
+        Assert.Equal(files, turn.Files.Select(f => f.Path));
+        Assert.All(files, file => Assert.Equal("one\r\ntwo\r\n", File.ReadAllText(file)));
     }
 
     // MARK: Many files

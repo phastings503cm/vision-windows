@@ -172,10 +172,12 @@ public sealed class TurnRecorder
         bool MayBeAnother(string full) => WrittenSince(full, began) || (before.Dirty.TryGetValue(full, out var held) ? held.Hash != Look(full).Hash
             : !WasThere(full) || touched?.Contains(full) == true);
         var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
+        // (Git makes the same of a file with other line endings, or of a notebook with other outputs: its length tells.)
+        bool IsAnotherLength(string full) => HeldTheCommits(full) && commit!.Size(full) is > 0 and var size && (uint)Stamp(full).Length != size;
         var asked = new List<string>();
         foreach (var full in candidates.Where(WasThere))
         {
-            if (unchanged.Contains(full)) continue; // the command only made git list it
+            if (unchanged.Contains(full) && !IsAnotherLength(full)) continue; // the command only made git list it
             if (commit is null || !HeldTheCommits(full)) Unknown(full); // (it may have held anything)
             else if (!commit.IsLink(full)) asked.Add(full);
             else if (LinkAt(full) is null) Unknown(full); // (what git has says where it led: no file's content to put back)
