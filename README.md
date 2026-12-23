@@ -493,7 +493,8 @@ keys start with `sk-sp-` but work only on their own plan's address.
   stand-in they require; Z.ai and Fireworks get none unless their own refusal asks for one, which Vision then
   remembers for that server and model.
 - **DeepSeek** sells no subscription or coding plan: its pay-as-you-go API is the official way in, at half price
-  off-peak (outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend). The thinking menu maps to its
+  off-peak (outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend); the guide gives both models' prices
+  per million tokens, and where to look up today's. The thinking menu maps to its
   switch and effort: *Off* sends `thinking: {"type": "disabled"}`, *Low* / *High* / *Max* send `"enabled"` with
   `reasoning_effort` `low` / `high` / `max` (*Medium* is `high`, as DeepSeek maps it). If DeepSeek still asks for
   reasoning a chat no longer has, that one turn runs without thinking and the chat says so. A key it refuses, an

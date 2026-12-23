@@ -262,7 +262,8 @@ public static partial class SubscriptionPlans
         },
         // DeepSeek (api-docs.deepseek.com, 2026-10-19): deepseek-v4-pro and deepseek-flash (DeepSeek-V4.1-Flash), both 1M
         // context and up to 384K output, thinking on by default; Flash reads images. OpenAI-compatible at the bare host.
-        // DeepSeek sells no subscription or coding plan: this pay-as-you-go API is the official way in.
+        // DeepSeek sells no subscription or coding plan: this pay-as-you-go API is the official way in. The prices in the note
+        // are from api-docs.deepseek.com/quick_start/pricing (2026-12-23); input it still has cached costs a fraction of them.
         new()
         {
             Id = DeepSeek, Provider = "DeepSeek", Name = "DeepSeek API",
@@ -284,6 +285,7 @@ public static partial class SubscriptionPlans
             ],
             ListsModels = true,
             TermsNote = "Paid from a prepaid balance, and half price off-peak — everything outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend. DeepSeek has no subscription or coding plan: this API is the official way in, and V4.1 Flash off-peak is the cheapest. DeepSeek's servers are in China: the route isn't private, so Vision masks sensitive details before sending.",
+            Note = "In December 2026, a million tokens cost, at peak hours: V4.1 Flash $0.30 in and $1.20 out, V4 Pro $1.32 in and $3.96 out. Off-peak is half that, and input DeepSeek has just seen costs far less. Prices change — api-docs.deepseek.com/quick_start/pricing has today's.",
         },
         new()
         {

@@ -237,6 +237,11 @@ public sealed class SubscriptionPlansTests
         Assert.Contains("no subscription", deepSeek.Summary);
         Assert.Contains("off-peak", deepSeek.TermsNote);
         Assert.Contains("01:00–04:00 and 06:00–10:00 UTC", deepSeek.TermsNote);
+        // What it costs, dated, with where to find today's (api-docs.deepseek.com/quick_start/pricing, 2026-12-23).
+        Assert.Contains("V4.1 Flash $0.30 in and $1.20 out", deepSeek.Note);
+        Assert.Contains("V4 Pro $1.32 in and $3.96 out", deepSeek.Note);
+        Assert.Contains("December 2026", deepSeek.Note);
+        Assert.Contains("api-docs.deepseek.com/quick_start/pricing", deepSeek.Note);
         // DeepSeek sells no coding plan, so there is no plan entry for one.
         Assert.Equal(["deepseek"], SubscriptionPlans.All.Where(p => p.Provider == "DeepSeek").Select(p => p.Id));
         Assert.Same(deepSeek, SubscriptionPlans.Find("deepseek-api")); // Vision for macOS's id
