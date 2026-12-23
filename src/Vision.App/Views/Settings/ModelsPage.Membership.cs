@@ -24,6 +24,9 @@ public sealed partial class ProviderEditorWindow
     private string? _tierPlan;
     private bool _fillingTiers;
 
+    /// <summary>The picker (tests).</summary>
+    internal ComboBox Membership => _tier;
+
     /// <summary>The plan with memberships this address belongs to, and the region; null for any other server.</summary>
     private (SubscriptionPlan Plan, PlanRegion Region)? PlanWithTiers =>
         SubscriptionPlans.ForBaseUrl(_url.Text.Trim()) is { Plan.HasTiers: true } found ? found : null;

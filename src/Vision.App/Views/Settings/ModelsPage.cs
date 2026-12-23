@@ -1033,7 +1033,12 @@ public sealed partial class ProviderEditorWindow : Window
         _keyRow.Visibility = probe.NeedsApiKey || _key.Password.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private ProviderProfile Draft()
+    /// <summary>What the footer says, and what is in the key box (tests).</summary>
+    internal string ShownStatus => _status.Text;
+    internal string ShownKey => _key.Password;
+
+    /// <summary>The route as the form has it now.</summary>
+    internal ProviderProfile Draft()
     {
         var headers = _headers.Text.Split('\n')
             .Select(line => line.Split(':', 2))
@@ -1111,7 +1116,7 @@ public sealed partial class ProviderEditorWindow : Window
         }
     }
 
-    private void Save()
+    internal void Save()
     {
         var profile = Draft();
         if (profile.Model.Length == 0 || profile.BaseUrl.Length == 0 || profile.Name.Length == 0)
