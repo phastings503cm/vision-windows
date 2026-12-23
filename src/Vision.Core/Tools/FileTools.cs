@@ -10,28 +10,28 @@ public sealed class ReadFileTool : IToolExecutor
         "Read a text file. Returns contents with 1-based line numbers. Use start_line/end_line for large files (defaults to the first 1000 lines). Paths may be relative to the project folder.",
         """{"type":"object","properties":{"file_path":{"type":"string","description":"Path of the file to read"},"start_line":{"type":"integer","description":"First line to read (1-based, inclusive)"},"end_line":{"type":"integer","description":"Last line to read (inclusive)"},"description":{"type":"string","description":"Short reason for reading"}},"required":["file_path"]}""");
 
-    public Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
+    public async Task<ToolResult> ExecuteAsync(string arguments, ToolContext context, CancellationToken cancellationToken)
     {
-        var result = Read(arguments, context);
+        var result = await Read(arguments, context).ConfigureAwait(false);
         // What it has seen it may write over (see ClaimGate.UnseenWork).
         if (context.Seen is { } seen && !result.Output.StartsWith("Error:", StringComparison.Ordinal)
             && JsonArgs.String(arguments, "file_path") is { Length: > 0 } file)
             seen.Note(context.Policy.Resolve(file).Path);
-        return Task.FromResult(result);
+        return result;
     }
 
-    private static ToolResult Read(string arguments, ToolContext context)
+    private static Task<ToolResult> Read(string arguments, ToolContext context)
     {
         var args = JsonArgs.Object(arguments);
         var raw = JsonArgs.String(args, "file_path");
-        if (string.IsNullOrEmpty(raw)) return ("Error: file_path is required.");
+        if (string.IsNullOrEmpty(raw)) return Task.FromResult<ToolResult>("Error: file_path is required.");
         var (path, _) = context.Policy.Resolve(raw);
         var name = Path.GetFileName(path);
         if (Directory.Exists(path))
-            return ($"Error: {name} is a directory. Use list_directory to see what is in it.");
+            return Task.FromResult<ToolResult>($"Error: {name} is a directory. Use list_directory to see what is in it.");
         var read = FileText.Read(path);
         if (read is null)
-            return ($"Error: cannot read {name}: not a readable text file (binary or missing).");
+            return Task.FromResult<ToolResult>($"Error: cannot read {name}: not a readable text file (binary or missing).");
 
         // CRLF and lone CR become LF so line math is sane.
         var lines = TextUtil.Lines(TextUtil.NormalizeNewlines(read.Value.Text));
@@ -39,10 +39,10 @@ public sealed class ReadFileTool : IToolExecutor
         var start = Math.Max(1, JsonArgs.Int(args, "start_line", 1));
         var end = Math.Min(total, Math.Max(start, JsonArgs.Int(args, "end_line", Math.Min(total, start + 999))));
         if (start > end || start > total)
-            return ($"Error: no such line range (file has {total} lines).");
+            return Task.FromResult<ToolResult>($"Error: no such line range (file has {total} lines).");
         var output = string.Join("\n", Enumerable.Range(start, end - start + 1).Select(n => $"{n} | {lines[n - 1]}"));
         var more = end < total ? $"\n\n(File has {total} lines total; showing {start}-{end}.)" : "";
-        return (output + more);
+        return Task.FromResult<ToolResult>(output + more);
     }
 }
 
