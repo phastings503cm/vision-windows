@@ -530,6 +530,8 @@ public sealed class Engine
                     circleWatch.Note(call.Name, call.Arguments, CircleWatch.WithoutDigits(output), failed);
                     break;
                 case AgentStatusTool.ToolName:
+                    // (Asking after an agent that failed is a failure too.)
+                    failed |= Summary(output).Contains("\u201D failed after ", StringComparison.Ordinal);
                     circleWatch.Note(call.Name, CircleWatch.WithoutDigits(call.Arguments), CircleWatch.WithoutDigits(output), failed);
                     break;
                 default:

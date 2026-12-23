@@ -133,6 +133,8 @@ public sealed partial class AgentHost
             if (!(_askedAbout.TryGetValue(vm.Id, out var asked) && asked.SetEquals(finished)) && vm.BlockedGoal is null)
                 vm.Note("Background agents finished — reply to continue.");
             _askedAbout[vm.Id] = finished;
+            // Once it has asked for a reply, it waits for one: agents finishing later don't start it either.
+            PauseForTheUser(vm.Id);
             return false;
         }
         _autoContinuations[vm.Id] = counts ? used + 1 : 0;
