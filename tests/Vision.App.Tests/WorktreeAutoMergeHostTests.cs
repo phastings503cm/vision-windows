@@ -354,8 +354,12 @@ public sealed class WorktreeAutoMergeHostTests : RunControlHarness
         await WaitUntil("the late message's failure", () => !vm.Running && Texts(vm, MessageRole.Error).Count > 0);
         await Task.Delay(300);
         Assert.True(File.Exists(Path.Combine(repo, "feature.txt")));
-        Assert.True(Said(vm, "🔀 Auto-merge: fast-forwarded “main”"));
-        Assert.Equal(["do the first", "and the second"], Texts(vm, MessageRole.User));
+        Assert.Contains(Server.Seen, s => s.LastUser.Contains("and the second", StringComparison.Ordinal));
+        // (A prompt whose turn failed before the model read it stays in the chat as a notice.)
+        Assert.Equal(["do the first"], Texts(vm, MessageRole.User));
+        var messages = vm.Entries.OfType<MessageEntryVM>().Select(m => m.Text).ToList();
+        var merged = messages.FindIndex(t => t.StartsWith("🔀 Auto-merge: fast-forwarded “main”", StringComparison.Ordinal));
+        Assert.InRange(merged, 0, messages.IndexOf(AgentHost.UndeliveredPrefix + "and the second"));
         Assert.Null(host.TakeReturnedDraft(vm.Id)); // sent, not put back in the box
     });
 
