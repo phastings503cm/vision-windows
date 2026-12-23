@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using Vision.App.Model;
 using Vision.Core;
@@ -122,11 +123,7 @@ public partial class ChatView
     {
         if (_session is not { } session || BoxIsEmpty) return;
         EndRecall();
-        if (Composer.Text.Length > 0)
-        {
-            Composer.SelectAll();
-            Composer.SelectedText = "";
-        }
+        ClearAsEdit(Composer);
         _attachments.Clear();
         _links.Clear();
         _draftTimer?.Stop();
@@ -141,10 +138,21 @@ public partial class ChatView
         ClearPromptButton.Visibility = _session is null || BoxIsEmpty ? Visibility.Collapsed : Visibility.Visible;
 
     /// <summary>Nothing done in the box before can be undone in the one now showing.</summary>
-    private void ForgetUndo()
+    private void ForgetUndo() => ForgetUndo(Composer);
+
+    /// <summary>Empty the field as an edit of it, so Ctrl+Z brings the text back.</summary>
+    internal static void ClearAsEdit(TextBox field)
     {
-        Composer.IsUndoEnabled = false;
-        Composer.IsUndoEnabled = true;
+        if (field.Text.Length == 0) return;
+        field.SelectAll();
+        field.SelectedText = "";
+    }
+
+    /// <summary>Drop the field's undo history: another chat's box is showing, and Ctrl+Z must not bring the one before into it.</summary>
+    internal static void ForgetUndo(TextBox field)
+    {
+        field.IsUndoEnabled = false;
+        field.IsUndoEnabled = true;
     }
 
     // MARK: Called from the composer

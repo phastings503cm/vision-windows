@@ -756,6 +756,63 @@ public sealed class NewChatHostTests : RunControlHarness
         return Task.CompletedTask;
     });
 
+    /// <summary>A new chat without a project, left for Agent mode while a project is open: what was typed in it is in no other box,
+    /// so a chat without a project is what comes back in Chat mode. Code mode's new chats are about the project.</summary>
+    [Fact]
+    public void AChatWithoutAProjectComesBackAsOne() => RunNew(host =>
+    {
+        var model = Model(host);
+        var composer = new Composer(host);
+        host.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AgentHost.SelectedId)) composer.Follow();
+        };
+        model.OpenProject(Folder("a"), activateSession: false);
+        model.Mode = WorkspaceMode.Chat;
+        var plain = model.NewPlainChat();
+        Assert.Same(plain, model.NewPlainChat()); // twice is one chat
+        composer.Type("no project needed");
+
+        model.Mode = WorkspaceMode.Agent;
+        host.EnterAgentMode();
+        Assert.Null(host.Session(plain.Id));
+        model.Mode = WorkspaceMode.Chat;
+        Assert.True(host.Selected is { IsPlain: true, IsAgent: false });
+        Assert.NotEqual(plain.Id, host.SelectedId);
+        Assert.Equal("no project needed", composer.Shown.Text);
+
+        model.Mode = WorkspaceMode.Agent;
+        host.EnterAgentMode();
+        model.Mode = WorkspaceMode.Code;
+        Assert.True(host.Selected is { IsPlain: false, IsCodeChat: true });
+        Assert.Equal("", composer.Shown.Text);
+        return Task.CompletedTask;
+    });
+
+    /// <summary>New Chat in a Worktree opens on a box of its own: what waits for the repository's next new chat stays there, rather
+    /// than being taken into the worktree chat. Real git; skipped without it.</summary>
+    [Fact]
+    public void ANewWorktreeChatOpensOnABoxOfItsOwn() => RunNew(async host =>
+    {
+        if (WorktreeGit.Repository(Path.Combine(Dir, "app")) is not { } repo) return;
+        var composer = new Composer(host);
+        host.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AgentHost.SelectedId)) composer.Follow();
+        };
+        var fresh = host.NewSession(repo, select: false);
+        host.SelectedId = fresh.Id;
+        composer.Type("half an idea");
+
+        var chat = (await host.NewWorktreeChatAsync(repo, "Feature"))!;
+        Assert.Same(chat, host.Selected);
+        Assert.Null(host.Session(fresh.Id)); // the new chat it left goes
+        Assert.Equal(chat.Id, host.PromptBoxes.InUse(chat.Id));
+        Assert.Equal("", composer.Shown.Text);
+        Assert.Equal("half an idea", host.PromptBoxes.Contents(AgentHost.NewChatBoxKey(fresh)).Text);
+        Assert.Equal(AgentHost.NewChatBoxKey(fresh), NewChatBox.Key(isAgent: false, inCode: chat.IsCodeChat, project: chat.WorkspacePath)); // the same box, had it been a new chat
+    });
+
     [Fact]
     public void AChatOpenedFromAgentModeIsTheOneThatShows() => RunNew(host =>
     {
