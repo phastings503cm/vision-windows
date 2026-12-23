@@ -18,7 +18,7 @@ public sealed record BuiltinSkill(string Slug, string SkillMarkdown)
 public static partial class BuiltinSkills
 {
     /// <summary>Every skill the app ships.</summary>
-    public static IReadOnlyList<BuiltinSkill> All => [GodotDebugging, ModelWorkshop];
+    public static IReadOnlyList<BuiltinSkill> All => [GodotDebugging, GodotGameplay, GameFeel, ModelWorkshop];
 
     /// <summary>Write every builtin skill into <paramref name="directory"/> unless an identical copy
     /// is already there, and return the slugs whose SKILL.md or bundled files changed (for a launch
@@ -150,6 +150,10 @@ public static partial class BuiltinSkills
         `process_read(until:)` for the line that used to error. Don't claim a
         fix without that observation. Clean up: stop processes you started;
         leave the user's own running.
+
+        Writing or fixing movement, camera, input or the game's look? Use the
+        `godot-4-gameplay` skill: verified Godot 4 patterns and a headless check
+        that proves WASD moves the way the camera looks.
 
         Gotchas, binary names, headless flags, log locations and a worked session:
         `read_file` the bundled `windows-notes.md` next to this skill.
