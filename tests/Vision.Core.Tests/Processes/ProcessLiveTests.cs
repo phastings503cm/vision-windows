@@ -170,6 +170,33 @@ public sealed class ProcessLiveTests : IDisposable
         Assert.False(IsAlive(child), $"child {child} survived the group kill");
     }
 
+    /// <summary>Ported from testStopReachesWhatTheProgramStartedAsItWent (Linux half): the program dies of the stop's
+    /// SIGTERM, but only after starting a child the signal never reached (as when it lands while bash forks), and the child
+    /// ignores SIGTERM and SIGHUP besides. Bash being gone must not cancel the SIGKILL: it goes to bash's session, which the
+    /// child is still in. Only where the pipe backend can give the shell a session of its own (setsid: Linux, not macOS).</summary>
+    [UnixFact]
+    public async Task StopReachesWhatTheProgramStartedAsItWent()
+    {
+        if (!File.Exists("/usr/bin/setsid") && !File.Exists("/bin/setsid")) return;
+        var (marker, ready) = Strays.Marked(_tools.Root, "late-bg");
+        try
+        {
+            var start = await Start(new
+            {
+                command = $"trap 'trap \"\" TERM HUP; sh -c \"sleep 30; : {marker}\" & exit 0' TERM HUP\ntouch '{ready}'\nwhile :; do sleep 1; done",
+            });
+            var id = ProcessToolTests.FirstId(start);
+            Assert.True(await Strays.WaitUntil(() => File.Exists(ready), 10), "the program started");
+            Assert.Equal($"Stopped {id}.", await Stop(new { id }));
+            Assert.True(await Strays.WaitUntil(() => !Strays.Running(marker), 6),
+                $"what it started as it went is stopped too; left: {Strays.Leftovers(marker)}");
+        }
+        finally
+        {
+            Strays.Reap(marker);
+        }
+    }
+
     private static bool IsAlive(int pid)
     {
         try
@@ -335,6 +362,69 @@ public sealed class ProcessLiveTests : IDisposable
         var forced = ProcessToolTests.FirstId(await Start(new { command = "Start-Sleep -Seconds 120" }));
         Assert.Equal($"Stopped {forced}.", await Stop(new { id = forced, force = true }));
         await WaitUntilExited(forced, TimeSpan.FromSeconds(60));
+    }
+
+    /// <summary>Ported from testStopReachesWhatTheProgramStartedAsItWent (Windows half): the program ends on the stop's
+    /// Ctrl+C, but only after starting a child the Ctrl+C never reached, on a console of its own, so neither the Ctrl+C nor
+    /// the shell's console closing ever reaches it (the Mac's child ignores SIGTERM and SIGHUP from birth). The shell being
+    /// gone must not cancel the end that follows the grace period: it goes to everything the shell started.</summary>
+    [WindowsFact]
+    public async Task ConPtyStopReachesWhatTheProgramStartedAsItWent()
+    {
+        var ready = _tools.Root["late.ready"];
+        var pidFile = _tools.Root["late.pid"];
+        Stray? stray = null;
+        try
+        {
+            var start = await Start(new
+            {
+                command = string.Join(Environment.NewLine,
+                    "try {", Strays.Touch(ready), "while ($true) { Start-Sleep -Milliseconds 200 }", "} finally {",
+                    Strays.StartChild(pidFile), "}"),
+            });
+            var id = ProcessToolTests.FirstId(start);
+            Assert.True(await Strays.WaitUntil(() => File.Exists(ready), 90), "the program started");
+            Assert.Equal($"Stopped {id}.", await Stop(new { id }));
+            var pid = await Strays.WaitForPid(pidFile, 30);
+            Assert.True(pid > 0, "the program started a child as it went");
+            // Null when the end already came.
+            stray = Stray.Track(pid);
+            Assert.True(await Strays.WaitUntil(() => stray is not { Running: true }, 6),
+                $"what it started as it went is stopped too; left: {stray?.Describe()}");
+            await WaitUntilExited(id, TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            stray?.Kill();
+        }
+    }
+
+    /// <summary>A force stop ends a program the shell started through a parent that has gone (a script that launched it and
+    /// returned): a walk down the shell's tree never finds it, the shell's job does.</summary>
+    [WindowsFact]
+    public async Task ConPtyForceStopReachesAProgramWhoseParentHasGone()
+    {
+        var ready = _tools.Root["orphan.ready"];
+        var pidFile = _tools.Root["orphan.pid"];
+        Stray? stray = null;
+        try
+        {
+            var start = await Start(new
+            {
+                command = string.Join(Environment.NewLine, Strays.StartOrphan(pidFile), Strays.Touch(ready), "Start-Sleep -Seconds 60"),
+            });
+            var id = ProcessToolTests.FirstId(start);
+            Assert.True(await Strays.WaitUntil(() => File.Exists(ready), 90), "the program started");
+            stray = Stray.Track(await Strays.WaitForPid(pidFile, 10));
+            Assert.True(stray is not null, "the program whose parent has gone is running");
+            Assert.Equal($"Stopped {id}.", await Stop(new { id, force = true }));
+            await WaitUntilExited(id, TimeSpan.FromSeconds(30));
+            Assert.True(await Strays.WaitUntil(() => !stray.Running, 6), $"it is stopped with the shell; left: {stray.Describe()}");
+        }
+        finally
+        {
+            stray?.Kill();
+        }
     }
 
     [WindowsFact]
