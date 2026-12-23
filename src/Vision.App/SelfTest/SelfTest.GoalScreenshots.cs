@@ -14,9 +14,9 @@ namespace Vision.App;
 
 public sealed partial class SelfTest
 {
-    /// <summary>A goal that built a landing page: the bar above the prompt box reads "Want to see the result?" with Take Screenshot and
-    /// Not Now; then the card with the picture the agent took, the picture enlarged in its popup, and Settings › General with the
-    /// turn cap on. Reported under "goal-screenshot".</summary>
+    /// <summary>A goal that built a landing page: the bar above the prompt box reads "Want to see the result?" over "The agent changed
+    /// index.html and site.css.", with Take Screenshot and Not Now; then the card with the picture the agent took, the picture enlarged
+    /// in its popup, and Settings › General with the turn cap on. Reported under "goal-screenshot".</summary>
     private async Task CaptureGoalScreenshot(MainWindow window, AppModel model)
     {
         try
@@ -37,7 +37,8 @@ public sealed partial class SelfTest
 
             var view = window.SelfTestChatView;
             if (view.ScreenshotOfferBanner.Visibility != Visibility.Visible) throw new InvalidOperationException("the offer is not showing");
-            if (view.ScreenshotOfferText.Text != "This goal changed index.html and site.css.")
+            // (The line under it says why, the way Vision for macOS 0.26 says it: the offer comes after a plain message too.)
+            if (view.ScreenshotOfferText.Text != "The agent changed index.html and site.css.")
                 throw new InvalidOperationException($"the offer reads \"{view.ScreenshotOfferText.Text}\"");
             Note($"goal-screenshot: {view.ScreenshotOfferText.Text}");
             Capture(window, "goal-screenshot-offer");

@@ -56,12 +56,14 @@ public sealed class GoalScreenshotHostTests : IDisposable
             queueFile: Path.Combine(_dir, "task-queue.json"),
             skillLocations: new SkillLocations(_dir, Path.Combine(_dir, "support")),
             vault: new CredentialVault(Path.Combine(_dir, "vault"), new MemoryBlobStore()),
-            memory: new MemoryStore(Path.Combine(_dir, "memory")))
+            memory: new MemoryStore(Path.Combine(_dir, "memory")),
+            // From the start: a relaunched host opens the newest chat while it is made, and its cards' pictures and clips are looked
+            // for here then too, not in the data folder.
+            attachmentsRoot: Path.Combine(_dir, "attachments"))
         {
             HttpHandlerForTesting = _server,
             RetryPolicy = new RetryPolicy { Delay = _ => TimeSpan.FromMilliseconds(50) },
             GoalErrorBackoff = _ => TimeSpan.FromMilliseconds(50),
-            AttachmentsRootForTesting = Path.Combine(_dir, "attachments"),
         };
     }
 
