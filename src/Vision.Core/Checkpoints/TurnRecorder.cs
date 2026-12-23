@@ -93,7 +93,7 @@ public sealed class TurnRecorder
     public void BeforeChange(string path, string by)
     {
         if (Spelled(path) is not { } full) return;
-        _store.NoteWriter(this, full);
+        _store.NoteWriter(this, full, new HeldFile(Look(full).Hash, null));
         lock (_lock)
         {
             if (_files.TryGetValue(full, out var known) && !LeftAsItWas(known)) return;
@@ -127,14 +127,14 @@ public sealed class TurnRecorder
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
-    /// named that did, is one it changed (unless this turn already kept it, or another turn is known to have written to it meanwhile:
-    /// two chats may work in one folder). Returns the changes found, for the editor and the chat's file chips.
+    /// named that did, is one it changed (unless this turn already kept it, or another turn is known to have written to it before the
+    /// command did: two chats may work in one folder). Returns the changes found, for the editor and the chat's file chips.
     /// <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the files it names stay held.</summary>
     public IReadOnlyList<FileChange> AfterShell(ShellSnapshot? before, string by, bool stillRunning = false)
     {
         if (before is null) return [];
         var found = NamedChanges(before, by);
-        foreach (var change in found) _store.NoteWriter(this, change.Path);
+        foreach (var change in found) _store.NoteWriter(this, change.Path, before.Named[change.Path]);
         if (!stillRunning) Close(before);
         var changed = before.Git is null ? null : GitFiles.Status(before.Git.Root);
         // (A command can't commit without git writing a new index.)
@@ -148,12 +148,16 @@ public sealed class TurnRecorder
         candidates.UnionWith(committed);
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
         lock (_lock) candidates.ExceptWith(_files.Keys);
-        candidates.RemoveWhere(full => _store.WroteSince(full, before.TakenAtUtc, except: this));
+
+        // Another turn wrote to it meanwhile, and had found it as it was before the command: not the command's doing. (What it found
+        // changed, the command had changed by then: without it here that change would be in neither turn.)
+        bool IsAnothers(string full, string? was) => _store.FirstWritten(full, before.TakenAtUtc, except: this) is { } other
+            && (other.Held is null || other.Held.Hash == was);
 
         void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt, string? link = null)
         {
             var now = Look(full).Hash;
-            if (was == now || (link is not null && LinkAt(full) == link)) return;
+            if (was == now || (link is not null && LinkAt(full) == link) || IsAnothers(full, was)) return;
             Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped, KeptAt = keptAt, Link = link });
             found.Add(new FileChange(full, was is null ? FileChangeKind.Created : now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
         }
@@ -161,6 +165,7 @@ public sealed class TurnRecorder
         // git couldn't say what it held: recorded, but never touched by a rewind.
         void Unknown(string full)
         {
+            if (_store.FirstWritten(full, before.TakenAtUtc, except: this) is not null) return;
             var now = Look(full).Hash;
             Add(new CheckpointFile { Path = full, Before = null, After = now, By = by, Skipped = GitCouldntSay });
             found.Add(new FileChange(full, now is null && !Path.Exists(full) ? FileChangeKind.Deleted : FileChangeKind.Modified));
@@ -296,7 +301,7 @@ public sealed class TurnRecorder
     public void Reported(string path, string by, bool created, string? was = null)
     {
         if (Spelled(path) is not { } full) return;
-        _store.NoteWriter(this, full);
+        _store.NoteWriter(this, full, null);
         lock (_lock)
         {
             if (_files.ContainsKey(full)) return;
@@ -347,7 +352,7 @@ public sealed class TurnRecorder
             {
                 TakeAfter(file, keep: true);
                 // (What another turn wrote to it since is in there too, and would go with it: a rewind asks first.)
-                if (file is { Unchanged: false, Skipped: null, KeptAt: { } kept } && _store.WroteSince(file.Path, kept.UtcDateTime, except: this))
+                if (file is { Unchanged: false, Skipped: null, KeptAt: { } kept } && _store.FirstWritten(file.Path, kept.UtcDateTime, except: this) is not null)
                     lock (_lock) file.Late = true;
             }
         }

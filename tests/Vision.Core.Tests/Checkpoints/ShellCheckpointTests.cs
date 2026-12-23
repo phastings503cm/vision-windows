@@ -994,6 +994,32 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(5, other.Finish()!.Files.Count);
     }
 
+    [Fact]
+    public void WhatACommandHadChangedWhenAnotherChatWroteToTheFileIsStillTheCommands()
+    {
+        Repository("");
+        var (app, notes, made) = (_tools.Root["src/app.cs"], File_("notes.md", "not committed yet\n"), _tools.Root["made.cs"]);
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Add a line");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("npm run format && npm test"));
+        foreach (var file in new[] { app, notes, made }) File.WriteAllText(file, "formatted\n");
+        foreach (var file in new[] { app, notes })
+        {
+            other.BeforeChange(file, "edit");
+            File.WriteAllText(file, "formatted\nthe other chat's\n");
+        }
+        other.BeforeChange(made, "edit"); // (and then couldn't write it)
+        Assert.Equal(3, _recorder.AfterShell(before, "run_shell_command").Count);
+
+        var (turn, others) = (_recorder.Finish()!, other.Finish()!);
+        Assert.Equal(3, CheckpointRewind.Plan(_store, turn).Conflicts.Count);
+        Rewind(others);
+        Assert.All(new[] { app, notes, made }, file => Assert.Equal("formatted\n", File.ReadAllText(file)));
+        CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, turn), includeConflicts: true);
+        Assert.Equal(("class App;\n", "not committed yet\n"), (File.ReadAllText(app), File.ReadAllText(notes)));
+        Assert.False(File.Exists(made));
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(null, true)]
