@@ -47,6 +47,8 @@ public partial class ChatView
         _follow.ReturnedToEnd += () => Dispatcher.BeginInvoke(DispatcherPriority.Background, TrimWhileFollowing);
         // The pager rows' buttons are not the reader scrolling or opening something.
         _follow.IgnoresPress = source => PagerRowOf(source) is not null;
+        // Pinned to an end that isn't there: the rows built afresh (ChatView.TranscriptEnd.cs).
+        InitTranscriptEnd();
         // Show less: the message's own scroll back to its top is the app's, not the reader breaking away.
         Transcript.AddHandler(MessageBody.ToggledEvent, new RoutedEventHandler((_, e) =>
         {
