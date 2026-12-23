@@ -1,9 +1,11 @@
 using Vision.App.Model;
+using Vision.Core;
 
 namespace Vision.App.Tests;
 
 /// <summary>The default system prompt asks the agent to work like a colleague in a chat (Vision for macOS 0.23): no plan or
-/// todo_write for most messages, short progress lines between tool calls, a short closing reply.</summary>
+/// todo_write for most messages, a plan kept up to date when there is one (0.26), short progress lines between tool calls, a short
+/// closing reply.</summary>
 public sealed class SystemPromptTests
 {
     private static string Flat => AgentHost.DefaultSystemPrompt.Replace("\n", " ");
@@ -16,8 +18,12 @@ public sealed class SystemPromptTests
         Assert.Contains("Use `todo_write` only when the user asks for a plan, or the work is a long job of many distinct steps", Flat);
         Assert.Contains("Keep the user posted between tool calls with a short line of plain text now and then", Flat);
         Assert.Contains("Keep the final reply short: what changed, what you checked, what's left.", Flat);
-        // A list that is kept still tracks progress in the plan panel.
-        Assert.Contains("mark the step you are on in_progress and each one completed the moment it is done", Flat);
+        // A list that is kept moves with the work (Vision for macOS 0.26). How to tick it off is WorkingRules.Plan, which the chat's
+        // prompt adds after this one, in the calls todo_write takes now ({"current":2}, {"done":[2],"current":3}), so the base
+        // prompt no longer names the old status words.
+        Assert.Contains("Then keep it short, and keep it up to date as you work: a plan that stands still tells the user nothing.", Flat);
+        Assert.DoesNotContain("in_progress", Flat);
+        Assert.Contains("Before you start a step, mark it: {\"current\":2}.", WorkingRules.Plan);
         Assert.DoesNotContain("first lay the plan out", Flat);
     }
 
