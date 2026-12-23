@@ -532,6 +532,10 @@ public sealed class AgentFleet
         {
             cancellationToken.ThrowIfCancellationRequested();
             parked.Answer = new TaskCompletionSource<Grant>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // A chat's own server is no configured one: it may have been told to slow down (by the chat's own request) before any
+            // of its subagents came along, which the fleet didn't hear of then. It is eased off like a configured one would be.
+            if (parked.Request.Home is { TakesSubagents: true } home && ServersLocked(home, parked.Request.Pool).LastOrDefault() is { IsHome: true } own)
+                NoteHoldLocked(own, Now);
             _parked.Add(parked);
             answers = SettleLocked();
         }

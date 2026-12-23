@@ -247,6 +247,23 @@ public sealed class FleetCoordinationTests
     }
 
     [Fact]
+    public async Task ARestingServerIsWaitedForRatherThanTryingOneThatIsDown()
+    {
+        var fleet = MakeFleet(Server("down"), Server("resting", key: "k"));
+        var failed = await Acquire(fleet, preferred: "down");
+        Assert.Equal("down", failed.Label);
+        failed.Fail(LlmException.Connection("refused"));
+        failed.Dispose();
+        Rest("k", 10);
+        var waiting = Acquire(fleet);
+        await InLine(fleet, 1);
+        Assert.False(waiting.IsCompleted, "the one that only rests is worth waiting for");
+        _clock.Advance(TimeSpan.FromSeconds(10));
+        using var lease = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("resting", lease.Label);
+    }
+
+    [Fact]
     public async Task AServerThatStartsToRestWhileItIsAskedIsWaitedFor()
     {
         // The only server refuses with "slow down" just as the task is about to start: that is a wait, not a failure.
@@ -443,6 +460,30 @@ public sealed class FleetCoordinationTests
         lease.Fail(LlmException.Throttled(429, TimeSpan.FromSeconds(30), "slow down"));
         lease.Dispose();
         Assert.Equal(4, Status(fleet, "a").CurrentLimit);
+    }
+
+    /// <summary>A chat's own model is no configured server: the chat's own request may hear "slow down" before any of its
+    /// subagents comes along. It rests, and then gets half, like a configured one.</summary>
+    [Fact]
+    public async Task AChatsOwnModelThatWasToldToSlowDownFirstIsEasedOffToo()
+    {
+        var fleet = MakeFleet();
+        var home = Server("spark", primary: true, max: 4, key: "k");
+        Rest("k", 30); // the chat's own request heard it
+        Task<FleetLease> Ask() => fleet.AcquireAsync(new FleetRequest { Home = home, Owner = "chat" }, default);
+        var first = Ask();
+        await InLine(fleet, 1);
+        Assert.False(first.IsCompleted, "it rests");
+        _clock.Advance(TimeSpan.FromSeconds(31));
+        var one = await first.WaitAsync(TimeSpan.FromSeconds(5));
+        var two = await Ask().WaitAsync(TimeSpan.FromSeconds(5));
+        var third = Ask();
+        await InLine(fleet, 1);
+        Assert.False(third.IsCompleted, "half of its 4 at a time after the rest");
+        Assert.Equal(2, Status(fleet, "spark").CurrentLimit);
+        one.Dispose();
+        using var three = await third.WaitAsync(TimeSpan.FromSeconds(5));
+        two.Dispose();
     }
 
     [Fact]
