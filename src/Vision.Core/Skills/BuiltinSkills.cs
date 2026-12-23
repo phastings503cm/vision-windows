@@ -18,7 +18,7 @@ public sealed record BuiltinSkill(string Slug, string SkillMarkdown)
 public static partial class BuiltinSkills
 {
     /// <summary>Every skill the app ships.</summary>
-    public static IReadOnlyList<BuiltinSkill> All => [GodotDebugging, GodotGameplay];
+    public static IReadOnlyList<BuiltinSkill> All => [GodotDebugging, GodotGameplay, GameFeel];
 
     /// <summary>Write every builtin skill into <paramref name="directory"/> unless an identical copy
     /// is already there, and return the slugs whose SKILL.md or bundled files changed (for a launch

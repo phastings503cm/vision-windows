@@ -1,8 +1,8 @@
 namespace Vision.Core.Tests;
 
-/// <summary>The builtin skill for writing Godot 4 gameplay code that moves the way the camera
-/// looks (godot-4-gameplay). Ported from the godot-4-gameplay cases of WorkshopSkillsTests.swift,
-/// plus the Windows wording.</summary>
+/// <summary>The builtin skills for writing Godot 4 gameplay code that moves the way the camera
+/// looks (godot-4-gameplay) and for making a game feel good to play (game-feel). Ported from the
+/// godot-4-gameplay and game-feel cases of WorkshopSkillsTests.swift, plus the Windows wording.</summary>
 public sealed class GameplaySkillsTests : IDisposable
 {
     private readonly TempDirectory _temp = new("vision-gameplay-skills");
@@ -41,7 +41,7 @@ public sealed class GameplaySkillsTests : IDisposable
     public void BothSkillsInstallParseAndAreFound()
     {
         Installed();
-        foreach (var slug in new[] { "godot-4-gameplay" })
+        foreach (var slug in new[] { "godot-4-gameplay", "game-feel" })
         {
             var doc = SkillDocument.Parse(Read($"{slug}/SKILL.md"));
             Assert.Equal(slug, doc["name"]);
@@ -184,6 +184,78 @@ public sealed class GameplaySkillsTests : IDisposable
     }
 
     [Fact]
+    public void TheGameFeelSkillInstallsParsesAndCarriesTheCatalog()
+    {
+        Installed();
+        var text = Read("game-feel/SKILL.md");
+        var doc = SkillDocument.Parse(text);
+        Assert.Equal("game-feel", doc["name"]);
+        var description = doc["description"];
+        Assert.NotNull(description);
+        Assert.True(description.Length <= 300, "the skill catalog shows 300 characters of the description");
+        foreach (var word in new[] { "controls", "camera", "coyote time", "screen shake", "Godot 4" }) Assert.Contains(word, description);
+        var found = SkillCatalog.LoadAll(null, Locations, SkillSources.None);
+        var skill = Assert.Single(found, s => s.Name == "game-feel");
+        Assert.Equal(SkillOrigin.Builtin, skill.Origin);
+        Assert.True(skill.ModelInvocable);
+        Assert.Contains("reference.md", skill.Resources());
+
+        // The skill: the numbers, Godot 4 code, the checks Godot can make, and what needs a playtest.
+        foreach (var needle in new[]
+                 {
+                     "# The numbers that matter", "# Godot 4 patterns", "# Review my game", "reference.md",
+                     "godot-4-gameplay", "movement_check.gd", "--check-only --script", "Needs a playtest",
+                     "python -m periscope.packs godot run TASK FILE.gd", "python -m periscope.packs seed-game-feel",
+                     "1 - exp(-k * delta)", "coyote_time_2d", "jump_buffer_2d", "screen_shake", "springarm_no_clip",
+                     "create_timer(duration, true, false, true)",
+                 })
+        {
+            Assert.Contains(needle, text);
+        }
+        Assert.True(Count(text, "```gdscript") >= 3, "at least three Godot 4 code blocks");
+        Assert.Contains("extends CharacterBody2D", text);
+        Assert.Contains("move_and_slide()", text);
+
+        // reference.md is Periscope's game-feel catalog, rendered: about a hundred notes in nine topics.
+        var reference = Read("game-feel/reference.md");
+        Assert.StartsWith("# Game feel and the 3Cs: reference", reference);
+        Assert.Contains("Generated from Periscope's game-feel catalog", reference);
+        foreach (var topic in new[]
+                 {
+                     "## Character", "## Camera", "## Controls", "## Feedback and juice", "## Readability",
+                     "## Physics setup", "## Performance feel", "## Level and difficulty", "## Accessibility",
+                 })
+        {
+            Assert.Contains($"\n{topic}\n", reference);
+        }
+        Assert.True(reference.Split('\n').Count(l => l.StartsWith("- **")) >= 100, "about a hundred notes");
+        foreach (var needle in new[]
+                 {
+                     "**Coyote time**", "**Jump buffering**", "**Hit-stop**", "**Trauma-based screen shake**",
+                     "Godot task `coyote_time_2d`", "**Limit flashing**",
+                 })
+        {
+            Assert.Contains(needle, reference);
+        }
+        // Godot 4 throughout: none of the Godot 3 spellings the skills exist to stamp out.
+        foreach (var bad in Godot3.Append("Spatial"))
+        {
+            Assert.False(text.Contains(bad), $"SKILL.md: {bad}");
+            Assert.False(reference.Contains(bad), $"reference.md: {bad}");
+        }
+    }
+
+    [Fact]
+    public void TheGameFeelReviewPrintsTheChecklistWithTheCliOrTheRoute()
+    {
+        Installed();
+        var text = Read("game-feel/SKILL.md");
+        Assert.Contains("python -m periscope.packs game-feel checklist --topic camera", text);
+        Assert.Contains("`/packs/game-feel/checklist?topic=camera&format=text` with the `periscope`", text);
+        Assert.Contains("leave the topic out for all of it", text);
+    }
+
+    [Fact]
     public void OnWindowsTheChecksRunTheConsoleBuildOfGodot()
     {
         Installed();
@@ -193,7 +265,9 @@ public sealed class GameplaySkillsTests : IDisposable
         Assert.Contains("the plain `.exe` prints nothing", godot);
         Assert.Contains("& '<godot>_console.exe' --headless", godot);
         Assert.Contains("follow the `godot-debugging` skill", godot);
-        foreach (var text in new[] { godot })
+        var feel = Read("game-feel/SKILL.md");
+        Assert.Contains("`<godot>` is the `_console.exe`", feel);
+        foreach (var text in new[] { godot, feel })
         {
             Assert.DoesNotContain("/Applications", text);
             Assert.DoesNotContain("Godot.app", text);
@@ -208,11 +282,13 @@ public sealed class GameplaySkillsTests : IDisposable
     [Fact]
     public void TheShippedTextMatchesWhatTheInstallWrote()
     {
-        // An identical copy is left alone, so a second launch reports nothing for it.
+        // An identical copy is left alone, so a second launch reports nothing for either skill.
         Assert.Contains("godot-4-gameplay", BuiltinSkills.Install(Builtin));
         Assert.DoesNotContain("godot-4-gameplay", BuiltinSkills.Install(Builtin));
         Assert.Equal(BuiltinSkills.GodotGameplay.SkillMarkdown, Read("godot-4-gameplay/SKILL.md"));
+        Assert.Equal(BuiltinSkills.GameFeel.SkillMarkdown, Read("game-feel/SKILL.md"));
         foreach (var (name, text) in BuiltinSkills.GodotGameplay.Files) Assert.Equal(text, Read($"godot-4-gameplay/{name}"));
+        foreach (var (name, text) in BuiltinSkills.GameFeel.Files) Assert.Equal(text, Read($"game-feel/{name}"));
 
         // A stale bundled script is repaired and reported on the next launch.
         File.WriteAllText(Path.Combine(Builtin, "godot-4-gameplay", "movement_check.gd"), "extends Node\n");
