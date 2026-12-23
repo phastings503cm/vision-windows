@@ -63,8 +63,11 @@ public static class ChatExport
     /// notices quoted, errors and summaries headed.</summary>
     public static string Markdown(LogSession session, IEnumerable<LogItemRow> rows, DateTimeOffset? exportedAt = null)
     {
-        // (The pictures of a finished goal are named in the Markdown; the chat file for another harness leaves them out.)
-        var list = rows.Where(r => Kinds.Contains(r.Kind) || r.Kind == "shots").ToList();
+        // (The pictures of a finished goal are named in the Markdown; the chat file for another harness leaves them out. So are the steps of
+        // a plan ticked off, and the plan as it was left: every change to it is a row of its own, and the last one is how it was left.)
+        var list = rows.Where(r => Kinds.Contains(r.Kind) || r.Kind is "shots" or "ticks" or "todos").ToList();
+        var plan = list.FindLastIndex(r => r.Kind == "todos");
+        var index = -1;
         var lines = new List<string> { "# " + session.Title, "", "- Exported from Vision on " + Stamp(exportedAt ?? DateTimeOffset.Now) };
         if (session.Imported is { Source.Length: > 0 } origin)
             lines.Add($"- Imported from {(ChatSources.FromRaw(origin.Source) ?? ChatSource.Vision).Label()}" + (origin.Id.Length > 0 ? $" ({origin.Id})" : ""));
@@ -76,6 +79,7 @@ public static class ChatExport
         lines.AddRange(["", "---", ""]);
         foreach (var row in list)
         {
+            index++;
             switch (row.Kind)
             {
                 case "user":
@@ -119,8 +123,12 @@ public static class ChatExport
                         lines.AddRange([$"*{(clip ? "Video" : "Screenshot")} of {subject}: {picture}*", ""]);
                     break;
                 case "ticks" when row.Text is { Length: > 0 } ticked:
-                    // A step of the plan ticked off: "✓ Step 2 of 5: Add the option".
-                    lines.AddRange([ticked, ""]);
+                    // A step of the plan ticked off: "*✓ Step 2 of 5: Add the option*" (Vision for macOS 0.26: ChatArchive.render).
+                    lines.AddRange([$"*{ticked}*", ""]);
+                    break;
+                case "todos" when index == plan && WorkPlan.Read(row.Output) is { Count: > 0 } steps:
+                    lines.AddRange(steps.Select(step => $"- [{(step.Status == TodoStatus.Completed ? "x" : " ")}] {step.Content}"));
+                    lines.Add("");
                     break;
             }
         }

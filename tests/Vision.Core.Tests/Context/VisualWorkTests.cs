@@ -226,6 +226,25 @@ public sealed class VisualWorkTests : IDisposable
         Assert.DoesNotContain("Screenshot", ChatExport.Markdown(session, [new LogItemRow("chat-1", 0, "shots", "g", null, null, "not json", false, DateTimeOffset.Now)]));
     }
 
+    /// <summary>The plan's ticks and the plan as it was left are in the export, as in Vision for macOS's (ChatArchive.render, 0.26): of
+    /// the lists only the last, and none when it was cleared.</summary>
+    [Fact]
+    public void TheMarkdownExportHasThePlansTicksAndHowItWasLeft()
+    {
+        var session = new LogSession { Id = "chat-1", Title = "Bakery" };
+        LogItemRow Row(int seq, string kind, string? text, string? output = null) => new("chat-1", seq, kind, text, null, null, output, false, DateTimeOffset.Now);
+        TodoItem Step(string id, string content, TodoStatus status) => new(id, content, status);
+        var first = WorkPlan.Stored([Step("1", "Read the code", TodoStatus.InProgress), Step("2", "Build the page", TodoStatus.Pending)]);
+        var last = WorkPlan.Stored([Step("1", "Read the code", TodoStatus.Completed), Step("2", "Build the page", TodoStatus.Completed)]);
+        var markdown = ChatExport.Markdown(session, [Row(0, "user", "build a page"), Row(1, "todos", null, first),
+            Row(2, "ticks", "✓ Step 1 of 2: Read the code"), Row(3, "todos", null, last), Row(4, "assistant", "The page is built.")]);
+        Assert.Contains("*✓ Step 1 of 2: Read the code*", markdown);
+        Assert.Contains("- [x] Read the code\n- [x] Build the page", markdown);
+        Assert.Equal(2, markdown.Split("Read the code").Length - 1); // the tick, and the plan as it was left, once
+        var cleared = ChatExport.Markdown(session, [Row(0, "todos", null, last), Row(1, "todos", null, WorkPlan.Stored([]))]);
+        Assert.DoesNotContain("- [", cleared);
+    }
+
     [Fact]
     public void AtMostAFewPicturesAreKept()
     {
