@@ -236,8 +236,8 @@ public sealed partial class AppModel : ObservableObject
         // Make sure the context gauge has a number before the user asks.
         Host.EnsureContextProbe();
         // Following a chat into its project keeps both modes in step. (A chat without a project has none to follow; its
-        // scratch folder is not a project.)
-        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd))
+        // scratch folder is not a project.) The chat already on screen chosen again doesn't end a terminal the panes stayed for.
+        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd) && !FilesStayFor(session, cwd))
             OpenProject(cwd, activateSession: false, remember: Host.WorktreeFor(session.Id) is null);
     }
 

@@ -38,6 +38,8 @@ public sealed partial class AgentHost
     public bool ArchiveSession(string id, string reason)
     {
         if (Session(id) is not { } vm || vm.Running) return false;
+        // What was to go as its next turn after a merge goes to its box instead, which stays with the chat (AgentHost.SteeringKept.cs).
+        if (_leftoverAfterMerge.Contains(id)) SettleLeftoverSteering(vm, sendNow: false);
         var wasAgent = vm.IsAgent;
         var wasSelected = SelectedId == id;
         if (Archive.Archive(id, Log, reason) is null)

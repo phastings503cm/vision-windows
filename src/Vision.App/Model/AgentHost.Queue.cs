@@ -375,8 +375,10 @@ public sealed partial class AgentHost
     private bool IsBusy(SessionVM vm) => vm.Running || _runs.ContainsKey(vm.Id);
 
     /// <summary>The list may not start <paramref name="taskId"/> yet: the chat is busy, its first message still waits on its worktree
-    /// (AgentHost.AutoWorktree.cs), or what its last turn finished is still to be merged (AgentHost.AutoMerge.cs).</summary>
-    private bool ListWaits(SessionVM vm, string taskId) => IsBusy(vm) || FirstMessageWaits(vm, taskId) || MergePending(vm);
+    /// (AgentHost.AutoWorktree.cs), or what its last turn finished is still to be merged (AgentHost.AutoMerge.cs) — and what the user
+    /// sent too late for that turn to read goes right after it (AgentHost.SteeringKept.cs).</summary>
+    private bool ListWaits(SessionVM vm, string taskId) =>
+        IsBusy(vm) || FirstMessageWaits(vm, taskId) || MergePending(vm) || _leftoverAfterMerge.Contains(vm.Id);
 
     /// <summary>Wait for the chat to be free, then run one prompt task (see <see cref="WorkPromptAsync"/>).</summary>
     private async Task<(WorkOutcome, string?)> WorkPromptTaskAsync(string chatId, string taskId, ChatQueueRun run)
