@@ -57,7 +57,7 @@ public sealed partial class AgentHost
         if (!_checkpointSlots.TryGetValue(vm.Id, out var slot) || slot.Current is not { IsEmpty: false } recorder) return;
         try
         {
-            await Task.Run(recorder.TakeStock);
+            await Task.Run(() => recorder.TakeStock());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

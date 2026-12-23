@@ -17,23 +17,25 @@ public sealed record SpanChange(CheckpointFile File, DateTimeOffset At, int Turn
 
 public static class CheckpointSpan
 {
-    /// <summary>A chat's turns that changed files, oldest first: the saved ones, and <paramref name="running"/> as it stands now.</summary>
+    /// <summary>A chat's turns that touched files, oldest first: the saved ones, and <paramref name="running"/> as it stands now.</summary>
     public static IReadOnlyList<TurnCheckpoint> Turns(CheckpointStore store, string chatId, TurnRecorder? running = null)
     {
-        var turns = store.List(chatId).ToList();
+        var turns = store.Touched(chatId).ToList();
         if (running is not null && turns.All(t => t.Id != running.TurnId))
         {
-            running.TakeStock();
+            running.TakeStock(keep: false);
             var now = running.Snapshot;
             now.UpdatedAt = DateTimeOffset.Now;
-            if (now.Changed.Count > 0) turns.Add(now);
+            // (What it has made of a file so far isn't in the store before its end: it is what is there now, as with a late one.)
+            foreach (var file in now.Files.Where(f => f.After is { } after && !store.Has(after))) file.Late = true;
+            if (now.Files.Count > 0) turns.Add(now);
         }
         // (Saved times are whole seconds: a rewind in the same second as its turn comes after it.)
         return turns.OrderBy(t => t.StartedAt.ToUnixTimeSeconds()).ThenBy(t => t.IsRewind).ToList();
     }
 
     /// <summary>The turns from the one <paramref name="promptId"/> began (a turn has its prompt's id) to the newest, those the chat
-    /// started by itself after it included. A prompt whose turn changed nothing has no record: then only those the chat started by
+    /// started by itself after it included. A prompt whose turn touched nothing has no record: then only those the chat started by
     /// itself after <paramref name="sentAt"/>.</summary>
     public static IReadOnlyList<TurnCheckpoint> Since(IReadOnlyList<TurnCheckpoint> turns, string promptId, DateTimeOffset sentAt)
     {
@@ -86,28 +88,28 @@ public static class CheckpointSpan
         };
         // What a turn left unknown (it was still at work after its end) is what is there now. And a rewind that found a file back
         // to what it was before the turn, by somebody else's hand, had nothing to record.
-        byte[]? now = null;
+        (byte[]? Bytes, string? Hash, string? Skipped) now = default;
         if (last.IsLate || road.Rewound)
         {
-            now = TurnRecorder.ReadOrNull(file.Path);
-            var hash = now is null ? null : CheckpointStore.Hash(now);
-            if (hash == file.Before && first.Skipped is null) return null;
+            now = TurnRecorder.Look(file.Path);
+            if (now.Hash == file.Before && (now.Hash is not null || (first.Skipped is null && now.Skipped is null))) return null;
+        }
+        if (last.IsLate)
+        {
+            file.Skipped ??= now.Skipped;
+            if (now is { Hash: null, Skipped: null }) (file.After, file.Late) = (null, null); // deleted
         }
         if (file.Unchanged) return null;
         if (ReferenceEquals(first, last) && !last.IsLate && file.Skipped is null)
         {
             (file.Added, file.Removed, file.Binary) = (last.Added, last.Removed, last.Binary);
         }
-        else if (last.IsLate)
+        else if (!last.IsLate || now.Skipped is null) // (one that can't be read now has nothing to count)
         {
-            (file.Added, file.Removed, file.Binary) = Count(file.Before is { } b ? store.Get(b) : [], now ?? []);
-        }
-        else
-        {
-            var key = (file.Before ?? "", file.After ?? "");
+            var key = (file.Before ?? "", (last.IsLate ? now.Hash : file.After) ?? "");
             if (!Counted.TryGetValue(key, out var counts))
             {
-                counts = Count(file.Before is { } b ? store.Get(b) : [], file.After is { } a ? store.Get(a) : []);
+                counts = Count(file.Before is { } b ? store.Get(b) : [], last.IsLate ? now.Bytes ?? [] : file.After is { } a ? store.Get(a) : []);
                 if (Counted.Count > 5_000) Counted.Clear();
                 Counted[key] = counts;
             }

@@ -8,7 +8,7 @@ namespace Vision.Core;
 //
 // Under the data folder, the same layout as Vision for macOS:
 //   checkpoints\objects\<2 hex>\<sha-256 hex>     each version of a file once, however many turns keep it
-//   checkpoints\turns\<chat id>\<turn id>.json    one record per turn that changed something
+//   checkpoints\turns\<chat id>\<turn id>.json    one record per turn that changed something, or changed it back
 // Pruning drops records older than 30 days (and empty ones older than an hour), then the oldest while the contents they
 // keep take more than 1 GB (never the newest), then every content no record — and no turn still recording — names.
 // Contents written in the last hour are never removed: they may belong to a turn whose record isn't saved yet.
@@ -128,13 +128,16 @@ public sealed partial class CheckpointStore
     }
 
     /// <summary>A chat's turns that changed files, newest first.</summary>
-    public IReadOnlyList<TurnCheckpoint> List(string chatId)
+    public IReadOnlyList<TurnCheckpoint> List(string chatId) => Touched(chatId).Where(t => t.Changed.Count > 0).ToList();
+
+    /// <summary>Those, and the turns that left every file they touched as they found it (a script written, run and deleted).</summary>
+    internal IReadOnlyList<TurnCheckpoint> Touched(string chatId)
     {
         var folder = Path.Combine(Turns, Safe(chatId));
         if (!Directory.Exists(folder)) return [];
         var output = new List<TurnCheckpoint>();
         foreach (var file in SafeFiles(folder, "*.json"))
-            if (Read(file) is { Changed.Count: > 0 } turn) output.Add(turn);
+            if (Read(file) is { Files.Count: > 0 } turn) output.Add(turn);
         return output.OrderByDescending(t => t.StartedAt).ToList();
     }
 
@@ -173,7 +176,7 @@ public sealed partial class CheckpointStore
             foreach (var file in Directory.Exists(Turns) ? SafeFiles(Turns, "*.json", recursive: true) : [])
             {
                 var turn = Read(file);
-                var old = turn is null || at - turn.UpdatedAt > age || (turn.Changed.Count == 0 && at - turn.UpdatedAt > Grace);
+                var old = turn is null || at - turn.UpdatedAt > age || (turn.Files.Count == 0 && at - turn.UpdatedAt > Grace);
                 if (old && TryDelete(file)) removed++;
                 else if (!old) kept.Add((file, turn!));
             }

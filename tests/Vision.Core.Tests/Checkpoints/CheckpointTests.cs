@@ -81,7 +81,7 @@ public sealed class CheckpointTests : IDisposable
     }
 
     [Fact]
-    public void ATurnThatChangesNothingOrChangesAFileBackHasNoRecord()
+    public void ATurnThatChangesNothingOrChangesAFileBackIsntListed()
     {
         var file = _tools.Root.Write("a.txt", "same");
         var (recorder, _) = Open();

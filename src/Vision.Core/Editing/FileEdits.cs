@@ -128,9 +128,19 @@ public sealed record FileEditRecord(FileEdit Edit, string? PromptId, DateTimeOff
 
 /// <summary>One row of the Changed Files panel: a file and everything done to it in the chosen span.</summary>
 /// <param name="Operation">What the span did to it overall: created (and maybe edited since), edited, or deleted.</param>
-/// <param name="Added">Sums over the edits that knew their counts; null when none did.</param>
-/// <param name="Touches">How many tool calls touched it.</param>
-public sealed record ChangedFile(string Path, FileEditOperation Operation, int? Added, int? Removed, int Touches, DateTimeOffset LastAt);
+/// <param name="Added">From the checkpoints' contents, else sums over the edits that knew their counts; null when none did.</param>
+/// <param name="Touches">How many tool calls touched it (turns, where the calls aren't known).</param>
+public sealed record ChangedFile(string Path, FileEditOperation Operation, int? Added, int? Removed, int Touches, DateTimeOffset LastAt)
+{
+    /// <summary>The file before and after, as the turns' checkpoints have it; null when none of them does (see
+    /// <see cref="ChangedFiles"/>). What its diff is made of.</summary>
+    public CheckpointFile? Recorded { get; init; }
+
+    /// <summary>Whether <paramref name="other"/> is the same row, and shows the same diff.</summary>
+    public bool Shows(ChangedFile other) =>
+        this with { Recorded = null } == other with { Recorded = null }
+        && (Recorded?.Before, Recorded?.After, Recorded?.Skipped, Recorded?.IsLate) == (other.Recorded?.Before, other.Recorded?.After, other.Recorded?.Skipped, other.Recorded?.IsLate);
+}
 
 /// <summary>
 /// Working out which files a chat's tool calls touched, from the calls themselves.

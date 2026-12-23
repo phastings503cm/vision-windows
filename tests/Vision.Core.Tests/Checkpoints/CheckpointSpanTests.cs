@@ -92,6 +92,26 @@ public sealed class CheckpointSpanTests : IDisposable
     }
 
     [Fact]
+    public void LookingAtATurnAtWorkLeavesNoCopiesBehind()
+    {
+        _root.Write("a.txt", "1\n");
+        Turn("t1", ("a.txt", "1\n2\n"));
+        var running = Begin("t2");
+        for (var i = 0; i < 3; i++)
+        {
+            Write(running, ("a.txt", $"1\n2\nstep {i}\n"));
+            var row = Assert.Single(CheckpointSpan.Changes(_store, CheckpointSpan.Turns(_store, "chat-1", running)));
+            Assert.Equal((2, 0), (row.File.Added, row.File.Removed));
+            Assert.Contains($"+step {i}", CheckpointRewind.Diff(_store, row.File, _root.Path)); // as it stands
+            Assert.False(_store.Has(CheckpointStore.Hash(File.ReadAllBytes(PathOf("a.txt")))));
+        }
+        // The end of the turn keeps what it left, though the file hasn't moved since it was last looked at.
+        var turn = running.Finish()!;
+        Assert.True(_store.Has(Assert.Single(turn.Files).After!));
+        Assert.Contains("+step 2", CheckpointRewind.Diff(_store, turn.Files[0], _root.Path));
+    }
+
+    [Fact]
     public void ARewoundTurnIsLeftOutUntilItsRewindIsRewound()
     {
         _root.Write("a.txt", "1\n");
@@ -160,5 +180,9 @@ public sealed class CheckpointSpanTests : IDisposable
         _root.Write("late.txt", "1\n");
         Write(recorder, ("late.txt", "1\n2\n")); // a background agent of that turn
         Assert.Equal(["a.txt Created +1 −0", "late.txt Modified +1 −0"], Rows());
+        File.Delete(PathOf("late.txt"));
+        Assert.Equal(["a.txt Created +1 −0", "late.txt Deleted +0 −1"], Rows());
+        _root.Write("late.txt", "1\n"); // back to what it was
+        Assert.Equal(["a.txt Created +1 −0"], Rows());
     }
 }

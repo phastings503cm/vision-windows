@@ -1,6 +1,6 @@
 namespace Vision.Core;
 
-/// <summary>What the Changed Files panel's diff shows for one file: git's lines, or a sentence saying why there are none.</summary>
+/// <summary>What the Changed Files panel's diff shows for one file: its lines, or a sentence saying why there are none.</summary>
 public abstract record FileDiffResult
 {
     public sealed record Lines(IReadOnlyList<string> Text) : FileDiffResult;
@@ -8,8 +8,9 @@ public abstract record FileDiffResult
     public sealed record Message(string Text) : FileDiffResult;
 }
 
-/// <summary>Asking git what changed in one file: its <c>git diff</c> against HEAD — or, for a file git doesn't track yet, the
-/// whole file as new (Vision for macOS's ChangedFileDiff). Runs git several times: call it off the UI thread.</summary>
+/// <summary>What changed in one file: from the turns' checkpoints where they have it, before and after. For any other, git is asked
+/// (Vision for macOS's ChangedFileDiff): its <c>git diff</c> against HEAD — or, for a file git doesn't track yet, the whole file as
+/// new. Reads the store and runs git several times: call it off the UI thread.</summary>
 public static class ChangedFileDiff
 {
     /// <summary>The most lines the diff shows.</summary>
@@ -17,6 +18,23 @@ public static class ChangedFileDiff
 
     public const string NotInRepository = "This file isn't in a git repository, so there's no diff to show.";
     public const string NoDifference = "No difference from the last commit — the change may already be committed.";
+
+    /// <summary>What a row of the panel stands for: what the chat did to the file, and nothing anybody else did — also outside a git
+    /// repository, and once it is committed. <paramref name="root"/>: the folder its path is shown relative to.</summary>
+    public static async Task<FileDiffResult> LoadAsync(ChangedFile file, CheckpointStore store, string? root, GitSync.Runner? run = null,
+                                                     CancellationToken cancellationToken = default)
+    {
+        if (file.Recorded is not { } recorded) return await LoadAsync(file.Path, run, cancellationToken).ConfigureAwait(false);
+        var diff = CheckpointRewind.Diff(store, recorded, root, maxLines: int.MaxValue); // (the lines shown are few all the same)
+        if (diff.StartsWith("--- ", StringComparison.Ordinal)) return new FileDiffResult.Lines(Trimmed(diff));
+        if (IsKept(store, recorded)) return new FileDiffResult.Message(diff);
+        // Its contents weren't kept (too large, say): git may still have something to compare it with.
+        return await LoadAsync(file.Path, run, cancellationToken).ConfigureAwait(false) is FileDiffResult.Lines lines ? lines : new FileDiffResult.Message(diff);
+    }
+
+    private static bool IsKept(CheckpointStore store, CheckpointFile file) =>
+        (file.Before is null ? file.Skipped is null : store.Has(file.Before))
+        && (file.IsLate ? file.Skipped is null : file.After is null || store.Has(file.After));
 
     public static async Task<FileDiffResult> LoadAsync(string path, GitSync.Runner? run = null,
                                                      CancellationToken cancellationToken = default)

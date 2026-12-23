@@ -30,8 +30,9 @@ public sealed class TurnRecorder
     private readonly Dictionary<string, CheckpointFile> _files;
     /// <summary>Calls at work now, oldest first, with the files each one names as they were before it.</summary>
     private readonly List<ShellSnapshot> _open = [];
-    /// <summary>What each file looked like when its state was last read: one that looks the same isn't read again.</summary>
-    private readonly Dictionary<string, (long Length, DateTime Written)> _read;
+    /// <summary>What each file looked like when its state was last read, and whether its content was kept then: one that looks the
+    /// same isn't read again.</summary>
+    private readonly Dictionary<string, (long Length, DateTime Written, bool Kept)> _read;
     private readonly Lock _lock = new();
     /// <summary>One reading of the files' state at a time (taken before <see cref="_lock"/>, never after).</summary>
     private readonly Lock _reading = new();
@@ -46,7 +47,7 @@ public sealed class TurnRecorder
     {
         _store = store;
         _files = new Dictionary<string, CheckpointFile>(PathComparer);
-        _read = new Dictionary<string, (long, DateTime)>(PathComparer);
+        _read = new Dictionary<string, (long, DateTime, bool)>(PathComparer);
         var started = at ?? DateTimeOffset.Now;
         _turn = new TurnCheckpoint { Id = turnId, ChatId = chatId, Workspace = workspace, Title = title, StartedAt = started, UpdatedAt = started };
         store.Track(this, live: true);
@@ -218,7 +219,9 @@ public sealed class TurnRecorder
     /// <summary>Bring the record up to date while the turn runs: what the calls at work have changed so far joins it, and each file's
     /// state is read. <see cref="Finish"/> does the same but leaves a file alone that hasn't moved since, so doing this first, off
     /// the UI thread, spares that thread the reading.</summary>
-    public void TakeStock()
+    /// <param name="keep">Put the files' contents in the store, as the end of the turn does. Without it, for a look at the turn as it
+    /// stands, only their hashes and lines are noted: each step of a long turn would leave a copy nothing ever needs.</param>
+    public void TakeStock(bool keep = true)
     {
         lock (_reading)
         {
@@ -229,12 +232,12 @@ public sealed class TurnRecorder
             TakeOpen();
             List<CheckpointFile> files;
             lock (_lock) files = _files.Values.ToList();
-            foreach (var file in files) TakeAfter(file);
+            foreach (var file in files) TakeAfter(file, keep);
         }
     }
 
     /// <summary>The turn is over: take each file's state now, count the lines, save the record. Null when the turn changed nothing
-    /// (a file changed and put back counts as nothing).</summary>
+    /// (a file changed and put back counts as nothing, though the record keeps that it was).</summary>
     public TurnCheckpoint? Finish(DateTimeOffset? at = null)
     {
         lock (_reading)
@@ -246,7 +249,7 @@ public sealed class TurnRecorder
                 _finished = true;
                 files = _files.Values.ToList();
             }
-            foreach (var file in files) TakeAfter(file);
+            foreach (var file in files) TakeAfter(file, keep: true);
         }
         TurnCheckpoint snapshot;
         lock (_lock)
@@ -256,9 +259,8 @@ public sealed class TurnRecorder
             snapshot = _turn.Clone();
         }
         _store.Track(this, live: false);
-        if (snapshot.Changed.Count == 0) return null;
-        TrySave(snapshot);
-        return snapshot;
+        if (snapshot.Files.Count > 0) TrySave(snapshot);
+        return snapshot.Changed.Count == 0 ? null : snapshot;
     }
 
     /// <summary>The turn as recorded so far.</summary>
@@ -321,7 +323,9 @@ public sealed class TurnRecorder
             if (now.Hash == held.Hash || held.IsUnknown) continue;
             var was = EarliestHeld(full) ?? held;
             Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped });
-            found.Add(new FileChange(full, held.Hash is null ? FileChangeKind.Created : now.Hash is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
+            // (One that can't be read just now is still there.)
+            found.Add(new FileChange(full, held.Hash is null ? FileChangeKind.Created
+                : now is { Hash: null, Skipped: null } ? FileChangeKind.Deleted : FileChangeKind.Modified));
         }
         return found;
     }
@@ -369,16 +373,16 @@ public sealed class TurnRecorder
         }
     }
 
-    private void TakeAfter(CheckpointFile file)
+    private void TakeAfter(CheckpointFile file, bool keep)
     {
         if (file.IsLate) return;
         var stamp = Stamp(file.Path);
         lock (_lock)
         {
-            if (_read.TryGetValue(file.Path, out var known) && known == stamp) return;
+            if (_read.TryGetValue(file.Path, out var known) && (known.Length, known.Written) == stamp && (known.Kept || !keep)) return;
         }
         var now = Look(file.Path);
-        var after = now.Bytes is { } kept ? Put(kept) : now.Hash;
+        var after = keep && now.Bytes is { } bytes ? Put(bytes) : now.Hash;
         // (One that can't be read just now can still be put back.)
         var skipped = file.Skipped ?? (now.Bytes is null && now.Hash is not null ? now.Skipped : null);
         var (binary, added, removed) = (false, 0, 0);
@@ -393,7 +397,7 @@ public sealed class TurnRecorder
         lock (_lock)
         {
             (file.After, file.Skipped, file.Binary, file.Added, file.Removed) = (after, skipped, binary, added, removed);
-            if (now.Skipped is null || now.Hash is not null) _read[file.Path] = stamp; // (unreadable just now: tried again next time)
+            if (now.Skipped is null || now.Hash is not null) _read[file.Path] = (stamp.Length, stamp.Written, keep); // (unreadable just now: tried again next time)
         }
     }
 
@@ -419,7 +423,7 @@ public sealed class TurnRecorder
 
     /// <summary>What is at <paramref name="full"/> now: its content and hash (null when there is no file), or why it can't be kept. A
     /// file too large to keep isn't read: its size and date stand in for its hash, which is enough to tell that it changed.</summary>
-    private static (byte[]? Bytes, string? Hash, string? Skipped) Look(string full)
+    internal static (byte[]? Bytes, string? Hash, string? Skipped) Look(string full)
     {
         try
         {
