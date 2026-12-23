@@ -930,9 +930,10 @@ done (*3 of 6*). Click it, or press **Ctrl+Shift+P**, to show or hide the Plan p
   blocked, or while background agents are still working. If you said no to part of the work, it only brings the plan up
   to date and does no more of it. Vision never ticks a step for the agent.
 - **The plan stays with the chat.** After a restart it is still there, and **continue** goes on from the first step
-  that isn't done. Asking for something else sets the plan aside, and **continue** picks it up again; a question or a
-  picture of the work in between changes nothing about it. A plan the agent only proposed is treated as the one to work
-  on once you agree, in any words ("looks good, build it").
+  that isn't done, also after a question or a picture of the work in between. Asking for other work sets the plan
+  aside: once that work has changed files, **continue** is about it, not the plan. A plan the agent wrote but hadn't
+  begun waits for your yes, in any words ("looks good, build it"): when your next message gets files changed and the
+  agent doesn't update the plan, it is asked whether that work was the plan's.
 - **Copy Transcript** (right-click a chat in the sidebar) and **Export as Markdown…** include each tick (*✓ Step 2 of
   5: …*) and the plan as it was left, as a checklist.
 
@@ -1244,7 +1245,7 @@ a scoped task). `todo_write` writes the plan for a long job once, then ticks, st
   cached searches; a search asked a third time runs again; pages on this PC or the local network are
   never cached), and the Plan panel shows what it saved.
 
-Plugins add more (below).
+Plugins add more (see *Memory, skills and plugins*).
 
 ### Videos of what moves
 
@@ -1472,8 +1473,8 @@ with its own **Resume Goal** button. A goal you dropped with `/goal stop` gets n
 it back.
 
 **Pictures of what a goal made.** By default, after each round of a `/goal` or a task-list task that changes something
-you can see, the chat shows a picture of it, or a short video when it moves, and a finished goal the chat has no
-picture of yet is offered one above the prompt box (see *Seeing the work after each iteration*).
+you can see, the chat shows a picture of it, or a short video when it moves, and a finished goal that left something to
+see without a picture of it yet is offered one above the prompt box (see *Seeing the work after each iteration*).
 
 ### No "continue"
 
@@ -1853,10 +1854,10 @@ exact call or `python -m periscope.packs …` command for each step so you can r
 
 The workshop can also fill a Godot pack from Godot's own sources: the manual's best-practice pages, the official demo
 projects, the **Game feel & 3Cs** pack (its facts stay proposed until you've read and approved them) and the test
-suite's own reference answers. It checks one script strictly (with Godot's warnings) or lints it (Godot 3 code, a
-missing `delta`, constant lerp weights and other habits), and runs the **Godot benchmark**: Godot judges every answer
-with the model alone, with the skill's rules, with your packs, or with both. If rules or packs fix the failures,
-nothing needs training, because Vision already puts both into every chat with any model.
+suite's own reference answers. It checks one script strictly (with Godot's warnings) or lints it, or every script in a
+pack (Godot 3 code, a missing `delta`, constant lerp weights and other habits), and runs the **Godot benchmark**:
+Godot judges every answer with the model alone, with the skill's rules, with your packs, or with both. If rules or
+packs fix the failures, nothing needs training, because Vision already puts both into every chat with any model.
 
 **API keys stay away from the model.** The `periscope` tool refuses `/lora/cloud/login` and any cloud call that carries
 a credential. You add keys in Periscope yourself (**Private LoRA › Train in the cloud › Add key…**), or in a terminal
