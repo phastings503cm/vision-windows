@@ -813,14 +813,16 @@
                                 Padding="6,3" Margin="8,0,8,0" FontSize="12" VerticalAlignment="Center" Click="GateFullAccess_Click"
                                 Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
                                 ToolTip="Allow this and never ask again: switches every chat to Full access (the top bar's permission menu sets it back)." />
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource Glyph}" Text="{x:Static infra:Icons.Shield}" Margin="0,0,8,0" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource SystemFillColorCautionBrush}" />
-                            <TextBlock x:Name="GateTitle" Text="The agent needs permission" FontWeight="SemiBold" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" />
+                        <!-- A DockPanel, not a horizontal StackPanel: in a narrow window the title and tool are cut with "…" instead
+                             of running under the buttons. -->
+                        <DockPanel VerticalAlignment="Center" LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="{x:Static infra:Icons.Shield}" Margin="0,0,8,0"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                            <TextBlock x:Name="GateTitle" DockPanel.Dock="Left" Text="The agent needs permission" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <TextBlock x:Name="GateTool" Style="{StaticResource MetaText}" VerticalAlignment="Center" Margin="8,0,0,0"
                                        TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                        </DockPanel>
                     </DockPanel>
                     <TextBox x:Name="GateDetail" Style="{StaticResource SelectableText}" FontFamily="{StaticResource MonoFont}" FontSize="12"
                              VerticalScrollBarVisibility="Disabled" infra:WheelBubbling.IsEnabled="False" />
