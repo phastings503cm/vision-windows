@@ -459,9 +459,12 @@ public sealed partial class AgentHost
         lines.AddRange(SubagentServerLines(vm));
         var running = vm.Agents.Where(a => a.IsRunning).ToList();
         lines.Add("");
+        // Where they are, busiest first ("Spark 2 ×2 · waiting"); a lone server isn't named.
+        var places = AgentRunInfo.Summary(running);
         lines.Add(running.Count == 0
             ? "No subagents running in this chat."
-            : "**Running now:**\n" + string.Join("\n", running.Select(a => $"- {a.Description} ({a.AgentType}{(a.Server is null ? "" : " · " + a.Server)}) — {a.Activity}")));
+            : $"**Running now{(places.Length > 0 ? $" ({places})" : "")}:**\n" +
+              string.Join("\n", running.Select(a => $"- {a.Description} ({a.AgentType}{(a.Server is null ? "" : " · " + a.Server)}) — {a.Activity}")));
         vm.Note(string.Join("\n", lines));
     }
 }
