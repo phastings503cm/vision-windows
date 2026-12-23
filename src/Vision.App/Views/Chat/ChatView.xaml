@@ -550,12 +550,15 @@
                                     </Border>
                                     <Border x:Name="Frame" CornerRadius="8" BorderThickness="1" ClipToBounds="True" Visibility="Collapsed" Cursor="Hand"
                                             BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" MouseLeftButtonUp="ShotPicture_Click"
-                                            ToolTip="{Binding ClickHelp}" AutomationProperties.Name="{Binding Name}">
+                                            ToolTip="{Binding ClickHelp}" AutomationProperties.Name="{Binding Name}"
+                                            ContextMenuOpening="ShotMenu_Opening">
+                                        <!-- A clip's menu is a clip's: Play, Save Video…, Show in Explorer (ChatView.GoalScreenshot.cs). -->
                                         <Border.ContextMenu>
                                             <ContextMenu>
-                                                <MenuItem Header="Open" Click="OpenShotPicture_Click" />
-                                                <MenuItem Header="Copy Image" Click="CopyShotPicture_Click" />
-                                                <MenuItem Header="Save As…" Click="SaveShotPicture_Click" />
+                                                <MenuItem Header="Open Image" Tag="open" Click="OpenShotPicture_Click" />
+                                                <MenuItem Header="Copy Image" Tag="copy" Click="CopyShotPicture_Click" />
+                                                <MenuItem Header="Save As…" Tag="save" Click="SaveShotPicture_Click" />
+                                                <MenuItem Header="Show in Explorer" Tag="reveal" Click="RevealShotPicture_Click" Visibility="Collapsed" />
                                             </ContextMenu>
                                         </Border.ContextMenu>
                                         <Grid>

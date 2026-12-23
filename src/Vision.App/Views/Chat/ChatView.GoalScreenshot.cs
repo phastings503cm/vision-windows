@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Vision.App.Infrastructure;
 using Vision.App.Model;
@@ -65,8 +66,26 @@ public partial class ChatView
 
     private void CopyShotPicture_Click(object sender, RoutedEventArgs e)
     {
-        if (ShotOf(sender) is { Path: { } path } && File.Exists(path) && ImageTools.Load(File.ReadAllBytes(path)) is { } image)
+        // (Not a clip: that would read a whole video here, for nothing.)
+        if (ShotOf(sender) is { IsClip: false, Path: { } path } && File.Exists(path) && ImageTools.Load(File.ReadAllBytes(path)) is { } image)
             ImageClipboard.Copy(image, path);
+    }
+
+    /// <summary>A card's menu says what its item is: a picture opens, copies and saves as one; a clip (or a GIF that plays) plays, and a
+    /// clip saves as a video and shows in Explorer, as on its tool's card.</summary>
+    private void ShotMenu_Opening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is not FrameworkElement { ContextMenu: { } menu, DataContext: ShotThumbnailVM picture }) return;
+        foreach (var item in menu.Items.OfType<MenuItem>())
+        {
+            switch (item.Tag as string)
+            {
+                case "open": item.Header = picture.IsClip || picture.Plays ? "Play" : "Open Image"; break;
+                case "copy": item.Visibility = picture.IsClip ? Visibility.Collapsed : Visibility.Visible; break;
+                case "save": item.Header = picture.IsClip ? "Save Video…" : "Save As…"; break;
+                case "reveal": item.Visibility = picture.IsClip ? Visibility.Visible : Visibility.Collapsed; break;
+            }
+        }
     }
 
     private void SaveShotPicture_Click(object sender, RoutedEventArgs e)
