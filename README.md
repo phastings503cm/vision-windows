@@ -229,8 +229,8 @@ at once. A new chat starts with what its project's chats last chose, else the pr
 what new chats and projects start with, and leads nothing else. Everything a chat does — its turns,
 retries, `/goal`, its task list, compaction, its subagents unless other models take them — uses that
 chat's model. The thinking menu offers only the levels the chat's model takes (GLM-5.4 and GLM-5.3:
-Low, High, Max; Kimi K3.1 Pro: Low, High, Max; Fireworks: Off, Low, Medium, High; Kimi K2.6: Off, On;
-Kimi K2.7 Code: none — it always thinks).
+Low, High, Max; Kimi K3.1 Pro: Low, High, Max; Fireworks: Off, Low, Medium, High — without Off for Kimi
+K3.1 Pro; Kimi K2.6: Off, On; Kimi K2.7 Code: none — it always thinks).
 
 When a server refuses a setting it doesn't take ("invalid temperature: only 1 is allowed for this
 model"), Vision leaves that setting out, tries once more, remembers it for that server and model
@@ -452,7 +452,7 @@ connecting one:
 | Qwen — Alibaba Cloud Coding Plan | International or China. `qwen3.7-plus`, `qwen3.6-plus`, `qwen3.5-plus`, `kimi-k2.5`, `glm-5`, `MiniMax-M2.5`. Keys start with `sk-sp-`. |
 | Qwen — Alibaba Cloud Token Plan | `qwen4-max` (recommended), `qwen3.8-max`, `qwen3.8-flash`, `qwen3.7-plus`, `glm-5.4`, `deepseek-v4-pro`. Monthly credits (Lite $6, Essential $10, Standard $18, Pro $43). The key also starts with `sk-sp-` and comes from **Token Plan ▸ Personal**. |
 | Qwen — Model Studio pay-as-you-go | International or China; what `/models` lists, `qwen3.7-plus` first. |
-| Fireworks AI — pay-as-you-go API | `https://api.fireworks.ai/inference/v1`, a key starting `fw_` from app.fireworks.ai ▸ **API Keys**. What `/models` lists; `accounts/fireworks/models/glm-5p3` recommended, then `kimi-k3p1-pro`, `kimi-k3`, `deepseek-v4p1-flash-1214`, `glm-5p3-flash`, `minimax-m3p1-flash`, `minimax-m3`, `qwen4-max`. Thinking is *Off*, *Low*, *Medium* or *High* (*Max* asks for High, *Off* sends nothing). A Fire Pass key (`fpk_…`) works only on Fire Pass's own route, and the guide says so. |
+| Fireworks AI — pay-as-you-go API | `https://api.fireworks.ai/inference/v1`, a key starting `fw_` from app.fireworks.ai ▸ **API Keys**. What `/models` lists; `accounts/fireworks/models/glm-5p3` recommended, then `kimi-k3p1-pro`, `kimi-k3`, `deepseek-v4p1-flash-1214`, `glm-5p3-flash`, `minimax-m3p1-flash`, `minimax-m3`, `qwen4-max`. Thinking is *Off*, *Low*, *Medium* or *High* (*Max* asks for High, *Off* sends nothing; Kimi K3.1 Pro has no *Off*, which asks for Low). A Fire Pass key (`fpk_…`) works only on Fire Pass's own route, and the guide says so. |
 | DigitalOcean — Gradient AI serverless inference | `https://inference.do-ai.run/v1`, a *model access key* (usually `sk-do-…`) from **Serverless Inference ▸ Model Access Keys**; a key limited to some models lists only those. What `/models` lists; `glm-5.3` recommended, then `kimi-k3`, `deepseek-v4.1-flash`, `qwen3.8-max`, `openai-gpt-oss-120b`. Two DigitalOcean routes count as two servers for subagents, not one machine. |
 | Anthropic API (Claude, with an API key) | `claude-opus-5-5` (recommended), `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5` — what the key's `/v1/models` lists. Also its own card and **Add › Anthropic API (key)…**. |
 
@@ -482,8 +482,10 @@ keys start with `sk-sp-` but work only on their own plan's address.
 - **The GLM Coding Plan names the coding tools it may be used in, and Vision isn't one of them.** Z.ai may restrict
   the plan's benefits when it's used here, and repeated violations can close the account; the guide says so. The
   General API works with any app. Off-peak use (outside 14:00–18:00 China time on weekdays) counts half.
-- **Kimi K3.1 Pro always thinks and sets its own temperature**, on Kimi Code and on Moonshot. Vision sends only how
-  hard: `low`, `high` or `max`, and *Off* asks for `low`.
+- **Kimi K3.1 Pro always thinks**, and refuses a request that switches thinking off, so no host's thinking menu offers
+  *Off* for it — Kimi Code, Moonshot, Fireworks, another service or a server you run. Vision sends only how hard: `low`,
+  `high` or `max` (Fireworks: `low`, `medium` or `high`), and *Off* asks for `low`. On Kimi Code and on Moonshot it also
+  sets its own temperature.
 - **Reasoning goes back where it's asked for.** DeepSeek, Kimi, Moonshot, Z.ai and Fireworks want each turn's
   reasoning sent back with the turns that follow; Vision keeps it with the turn (also when a server answers with
   plain JSON instead of a stream) and shows it under **Thinking…** as it arrives. A turn that no longer has its

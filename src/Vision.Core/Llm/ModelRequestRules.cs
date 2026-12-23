@@ -28,6 +28,8 @@ namespace Vision.Core;
 //     with each turn. Kimi K3.1 Pro (Moonshot's kimi-k3.1-pro, Kimi Code's k3.1-pro and their -highspeed) always thinks
 //     (low/high/max) and fixes its temperature. Fireworks AI: reasoning_effort low/medium/high (Max asks for high), never a
 //     thinking object beside it (Fireworks refuses both together), and each turn's reasoning back.
+//   - K3.1 Pro refuses a request with thinking switched off (HTTP 400, kimi.com/code/docs, 2026-12-23), so no host's rules
+//     offer Off for it, whatever the host calls it (IsKimiK31Pro).
 // Vision for macOS carries the same table (same ids, same rules): ModelRequestRules.swift.
 
 /// <summary>The services whose rules Vision knows, recognised by address.</summary>
@@ -227,7 +229,8 @@ public sealed partial record ModelRequestRules
     /// <summary>The rules for <paramref name="model"/> (default: the profile's own) on <paramref name="profile"/>'s server.</summary>
     public static ModelRequestRules For(ProviderProfile profile, string? model = null)
     {
-        var id = Normalized(string.IsNullOrEmpty(model) ? profile.Model : model);
+        var served = string.IsNullOrEmpty(model) ? profile.Model : model;
+        var id = Normalized(served);
         // An Anthropic route talks the Messages API wherever it points (a proxy too): its own client shapes thinking.
         if (profile.Kind == ProviderKind.Anthropic) return AnthropicRules(id);
         return KnownProviders.Of(profile) switch
@@ -237,8 +240,8 @@ public sealed partial record ModelRequestRules
             KnownProvider.Zai => ZaiRules(id),
             KnownProvider.OpenAI => OpenAiRules(id),
             KnownProvider.DeepSeek => DeepSeekRules(id),
-            KnownProvider.Fireworks => FireworksRules(),
-            _ => OtherRules(profile, id),
+            KnownProvider.Fireworks => FireworksRules(neverOff: IsKimiK31Pro(served)),
+            _ => OtherRules(profile, id, IsKimiK31Pro(served)),
         };
     }
 
@@ -249,7 +252,15 @@ public sealed partial record ModelRequestRules
         return last.Split(':')[0];
     }
 
-    /// <summary>low / high / max, no Off: GLM-5.3, Kimi K3 (and GLM-5 elsewhere).</summary>
+    /// <summary>Kimi K3.1 Pro, whoever serves it: Moonshot's "kimi-k3.1-pro", Kimi Code's "k3.1-pro", Fireworks'
+    /// "accounts/fireworks/models/kimi-k3p1-pro", "moonshotai/Kimi-K3.1-Pro" on a server you run, and what a host adds after the
+    /// name (-highspeed, a quantisation, a deployment). It always thinks, and refuses a request that switches thinking off.</summary>
+    public static bool IsKimiK31Pro(string? model) => KimiK31Pro().IsMatch(model ?? "");
+
+    [GeneratedRegex(@"(?:^|[^a-z0-9])k3[._p-]1[-_]?pro(?![a-z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex KimiK31Pro();
+
+    /// <summary>low / high / max, no Off: GLM-5.3, Kimi K3 (and GLM-5 and Kimi K3.1 Pro elsewhere).</summary>
     public static IReadOnlyDictionary<ThinkingLevel, string> LowHighMax { get; } = new Dictionary<ThinkingLevel, string>
     {
         [ThinkingLevel.Low] = "low", [ThinkingLevel.High] = "high", [ThinkingLevel.Max] = "max",
@@ -341,15 +352,20 @@ public sealed partial record ModelRequestRules
     /// <summary>Fireworks AI: reasoning_effort is low, medium or high — Max asks for high — and Off sends none. Never a
     /// <c>thinking</c> object beside it (Fireworks refuses both together), whichever model, its GLMs included. Each turn's
     /// reasoning that was kept goes back with it.</summary>
-    private static ModelRequestRules FireworksRules() => new()
+    /// <param name="neverOff">Kimi K3.1 Pro: there is no Off to offer (sending nothing would leave it thinking at its default,
+    /// the deepest), so Off asks for the least, low.</param>
+    private static ModelRequestRules FireworksRules(bool neverOff)
     {
-        Provider = KnownProvider.Fireworks,
-        Thinking = ThinkingControl.Effort(new Dictionary<ThinkingLevel, string>
+        var words = new Dictionary<ThinkingLevel, string>
         {
-            [ThinkingLevel.Off] = "", [ThinkingLevel.Low] = "low", [ThinkingLevel.Medium] = "medium", [ThinkingLevel.High] = "high",
-        }),
-        EchoReasoning = true, EchoStandIn = false,
-    };
+            [ThinkingLevel.Low] = "low", [ThinkingLevel.Medium] = "medium", [ThinkingLevel.High] = "high",
+        };
+        if (!neverOff) words[ThinkingLevel.Off] = "";
+        return new()
+        {
+            Provider = KnownProvider.Fireworks, Thinking = ThinkingControl.Effort(words), EchoReasoning = true, EchoStandIn = false,
+        };
+    }
 
     /// <summary>OpenAI: the reasoning models (o1, o3, o4, gpt-5…) take no temperature and want max_completion_tokens.</summary>
     private static ModelRequestRules OpenAiRules(string id)
@@ -395,12 +411,12 @@ public sealed partial record ModelRequestRules
     }
 
     /// <summary>Anything else: a server you run gets the chat-template controls, a hosted one the top-level effort. A GLM-5
-    /// model anywhere always thinks and has its own words for how hard (the Qwen Coding Plan serves glm-5; a vLLM box may
-    /// serve GLM-5.3).</summary>
-    private static ModelRequestRules OtherRules(ProviderProfile profile, string id)
+    /// model or a Kimi K3.1 Pro anywhere always thinks and has its own words for how hard, low/high/max (the Qwen Coding Plan
+    /// serves glm-5; a vLLM box may serve GLM-5.3 or Kimi-K3.1-Pro).</summary>
+    private static ModelRequestRules OtherRules(ProviderProfile profile, string id, bool kimiK31Pro)
     {
         var selfHosted = profile.IsSelfHosted;
-        if (id.StartsWith("glm-5", StringComparison.Ordinal))
+        if (kimiK31Pro || id.StartsWith("glm-5", StringComparison.Ordinal))
         {
             var template = selfHosted && profile.Kind is not (ProviderKind.Ollama or ProviderKind.LmStudio);
             return new() { Provider = KnownProvider.Other, Thinking = ThinkingControl.Effort(LowHighMax, template) };
