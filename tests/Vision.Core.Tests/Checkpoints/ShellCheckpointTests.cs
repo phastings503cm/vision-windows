@@ -141,8 +141,8 @@ public sealed class ShellCheckpointTests : IDisposable
         Repository(".env\nbuild/\n");
         File_("build/out.dll", "built");
         var env = File_(".env", "KEY=1\n");
-        Assert.Equal([env], ShellTargets.Of(Line("git clean -fdx"), Root));
-        Assert.Empty(ShellTargets.Of(Line("git clean -fd"), Root)); // (git's own listing covers what that deletes)
+        Assert.Equal([env], ShellTargets.Of(Line("git clean -fdx"), () => GitFiles.Listing(Root)));
+        Assert.Empty(ShellTargets.Of(Line("git clean -fd"), () => GitFiles.Listing(Root))); // (git's own listing covers what that deletes)
     }
 
     [Fact]
@@ -184,6 +184,224 @@ public sealed class ShellCheckpointTests : IDisposable
         }
         Rewind(_recorder.Finish()!);
         Assert.Equal("one", File.ReadAllText(file));
+    }
+
+    // MARK: What a command only made git see
+
+    /// <summary>Run git's own commands as one shell call, end the turn and rewind it.</summary>
+    private TurnCheckpoint? GitTurn(string command, Action work)
+    {
+        var turn = Turn(command, work);
+        if (turn is not null) Rewind(turn);
+        return turn;
+    }
+
+    [Fact]
+    public void TakingFilesOutOfTheIndexMakesNoneOfThemNew()
+    {
+        Repository(".env\n");
+        var readme = File_("my notes.md", "hi\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "more");
+        var app = _tools.Root["src/app.cs"];
+        Assert.Null(GitTurn("git rm -r -q --cached .", () => Git("rm", "-r", "-q", "--cached", ".")));
+        Assert.Equal("hi\n", File.ReadAllText(readme));
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+    }
+
+    [Fact]
+    public void AFileTakenOutOfTheIndexAndChangedGoesBackToWhatItHeld()
+    {
+        Repository("");
+        var app = _tools.Root["src/app.cs"];
+        var turn = GitTurn("./untrack.sh", () =>
+        {
+            Git("rm", "-r", "-q", "--cached", "src");
+            File.WriteAllText(app, "class Other;\n");
+            File_("src/made.cs", "class Made;\n");
+        })!;
+        Assert.Equal([CheckpointChange.Modified, CheckpointChange.Created], turn.Files.Select(f => f.Change));
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+        Assert.False(File.Exists(_tools.Root["src/made.cs"]));
+    }
+
+    [Theory]
+    [InlineData("echo build/ > .gitignore")]
+    [InlineData("git checkout -q old")]
+    public void AFileGitNoLongerIgnoresWasThereBefore(string command)
+    {
+        Repository("build/\n");
+        Git("branch", "old");
+        File_(".gitignore", ".env.local\nnode_modules/\nbuild/\n");
+        Git("commit", "-q", "-a", "-m", "ignore more");
+        var env = File_(".env.local", "KEY=1\n");
+        var module = File_("node_modules/a/index.js", "x");
+        var turn = GitTurn(command, () =>
+        {
+            if (command.StartsWith("echo", StringComparison.Ordinal)) File_(".gitignore", "build/\n");
+            else Git("checkout", "-q", "old");
+        });
+        Assert.DoesNotContain(turn?.Files ?? [], f => f.Path == env || f.Path == module);
+        Assert.Equal("KEY=1\n", File.ReadAllText(env));
+        Assert.Equal("x", File.ReadAllText(module));
+    }
+
+    [Fact]
+    public void AnIgnoredFileTheCommandWroteToIsListedButNeverTouched()
+    {
+        Repository(".env.local\n");
+        var env = File_(".env.local", "KEY=1\n");
+        File.SetLastWriteTimeUtc(env, DateTime.UtcNow.AddDays(-1));
+        var turn = GitTurn("./setup.sh", () =>
+        {
+            File_(".gitignore", "");
+            File.WriteAllText(env, "KEY=2\n"); // nobody kept what it held
+        })!;
+        Assert.Equal(TurnRecorder.GitCouldntSay, turn.Files.Single(f => f.Path == env).Skipped);
+        Assert.Equal("KEY=2\n", File.ReadAllText(env));
+        Assert.Equal(".env.local\n", File.ReadAllText(_tools.Root[".gitignore"]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AProjectWhoseOwnRepositoryIsRemovedKeepsItsFiles(bool added)
+    {
+        Repository("");
+        var lib = File_("vendor/lib.c", "int x;\n");
+        Git("init", "-q", "vendor");
+        Git("-C", "vendor", "add", ".");
+        Git("-C", "vendor", "commit", "-q", "-m", "lib");
+        if (added) Git("-c", "advice.addEmbeddedRepo=false", "add", "vendor");
+        var turn = Turn("./absorb.sh", () =>
+        {
+            DeleteFolder("vendor/.git");
+            if (added) Git("rm", "-q", "-f", "--cached", "vendor");
+        });
+        Assert.Null(turn);
+        Assert.Equal("int x;\n", File.ReadAllText(lib));
+    }
+
+    [Fact]
+    public void StartingTheRepositoryAnewMakesNoFileNew()
+    {
+        Repository("");
+        Assert.Null(GitTurn("./restart.sh", () =>
+        {
+            DeleteFolder(".git");
+            Git("init", "-q");
+        }));
+        Assert.True(File.Exists(_tools.Root["src/app.cs"]));
+    }
+
+    [Fact]
+    public void ACommitTakenBackChangesNoFile()
+    {
+        Repository("");
+        var app = File_("src/app.cs", "class App2;\n");
+        var made = File_("made.txt", "x\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "second");
+        // The index has the first commit's app.cs now, which the file hasn't held since long before the command.
+        Assert.Null(GitTurn("git reset -q HEAD~1", () => Git("reset", "-q", "HEAD~1")));
+        Assert.Equal("class App2;\n", File.ReadAllText(app));
+        Assert.True(File.Exists(made));
+    }
+
+    [Fact]
+    public void AFileMadeAndStagedByOneCommandIsTheTurns()
+    {
+        Repository("");
+        var turn = GitTurn("./scaffold.sh", () =>
+        {
+            File_("made.txt", "x\n");
+            Git("add", ".");
+        })!;
+        Assert.Equal(CheckpointChange.Created, Assert.Single(turn.Files).Change);
+        Assert.False(File.Exists(_tools.Root["made.txt"]));
+    }
+
+    [Fact]
+    public void ALinkTakenOutOfTheIndexStaysALink()
+    {
+        Repository("");
+        var link = _tools.Root["link.cs"];
+        try
+        {
+            File.CreateSymbolicLink(link, Path.Combine("src", "app.cs"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the right to make links.
+        }
+        Git("-c", "core.symlinks=true", "add", ".");
+        Git("commit", "-q", "-m", "link");
+        GitTurn("git rm -r -q --cached .", () => Git("rm", "-r", "-q", "--cached", "."));
+        Assert.NotNull(new FileInfo(link).LinkTarget);
+    }
+
+    private void DeleteFolder(string name)
+    {
+        var folder = new DirectoryInfo(_tools.Root[name]);
+        foreach (var file in folder.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal; // (git's objects are read-only)
+        folder.Delete(recursive: true);
+    }
+
+    // MARK: Folders git won't be asked about
+
+    [Fact]
+    public void AFolderABackgroundCommandDeletesInARepositoryGoesBack()
+    {
+        Repository("node_modules/\n");
+        for (var i = 0; i <= ShellTargets.MaxFiles; i++) File_($"src/node_modules/{i}.js", "x"); // ignored as a whole: neither kept nor counted
+        var held = _recorder.BeforeShell(Root, Line("rm -rf src && serve", background: true));
+        Assert.Null(held!.RepoRoot);
+        Directory.Delete(_tools.Root["src"], recursive: true);
+        var turn = _recorder.Finish()!;
+        Assert.Single(turn.Files);
+        Rewind(turn);
+        Assert.Equal("class App;\n", File.ReadAllText(_tools.Root["src/app.cs"]));
+    }
+
+    [Fact]
+    public void AFolderDeletedWhereGitListsTooMuchGoesBack()
+    {
+        Repository("");
+        for (var i = 0; i <= GitFiles.MaxDirtyFiles; i++) File_($"new/{i}.txt", "x");
+        Rewind(Turn("rm -rf src", () => Directory.Delete(_tools.Root["src"], recursive: true))!);
+        Assert.Equal("class App;\n", File.ReadAllText(_tools.Root["src/app.cs"]));
+    }
+
+    [Theory]
+    [InlineData("libs/tool")]
+    [InlineData("libs")]
+    public void ADeletedFolderWithARepositoryOfItsOwnGoesBack(string folder)
+    {
+        Repository("");
+        var tool = File_("libs/tool/main.c", "int x;\n");
+        Git("init", "-q", "--template=", "libs/tool");
+        Rewind(Turn("rm -rf " + folder, () => DeleteFolder(folder))!);
+        Assert.Equal("int x;\n", File.ReadAllText(tool));
+        Assert.True(File.Exists(_tools.Root["libs/tool/.git/HEAD"]));
+    }
+
+    [Fact]
+    public void ACommandThatNamesHundredsOfFoldersDoesntWait()
+    {
+        Repository("node_modules/\n.env\n");
+        for (var i = 0; i < 400; i++)
+        {
+            File_($"node_modules/m{i}/index.js", "x");
+            File_($"packages/p{i}/index.js", "x");
+        }
+        var env = File_("packages/p7/.env", "KEY=1\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "packages");
+        var clock = Stopwatch.StartNew();
+        var before = _recorder.BeforeShell(Root, Line("rm -rf node_modules/* packages/*"));
+        // One listing answers for all of them: a git process or two for each took half a minute.
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15), $"took {clock.Elapsed}");
+        Assert.Equal([env], before!.Named.Keys);
     }
 
     // MARK: Limits
@@ -294,6 +512,62 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Null(log.Before);
         Rewind(turn);
         Assert.Equal("KEY=1\n", File.ReadAllText(env));
+    }
+
+    [Fact]
+    public void WhatABackgroundCommandDoesLaterLeavesTheTurnRewound()
+    {
+        var log = File_("out.log", "old\n");
+        var env = File_(".env", "KEY=1\n");
+        var held = _recorder.BeforeShell(Root, Line("rm .env; tool > out.log", background: true))!;
+        File.Delete(env);
+        Rewind(_recorder.Finish()!);
+        Assert.True(_store.Load("chat-1", "turn-1")!.IsRewound);
+        File.WriteAllText(log, "new\n");
+        _recorder.AfterBackground(held);
+        var turn = _store.Load("chat-1", "turn-1")!;
+        Assert.True(turn.IsRewound);
+        Assert.Equal([env, log], turn.Files.Select(f => f.Path));
+        Assert.True(turn.Files[1].IsLate);
+    }
+
+    [Fact]
+    public void WhatJoinedATurnWhileThePersonDecidedStaysInItsRecord()
+    {
+        var log = File_("out.log", "old\n");
+        var env = File_(".env", "KEY=1\n");
+        var held = _recorder.BeforeShell(Root, Line("rm .env; tool > out.log", background: true))!;
+        File.Delete(env);
+        var plan = CheckpointRewind.Plan(_store, _recorder.Finish()!); // the window asks
+        File.WriteAllText(log, "new\n");
+        _recorder.AfterBackground(held);
+        CheckpointRewind.Apply(_store, plan, includeConflicts: false);
+        var turn = _store.Load("chat-1", "turn-1")!;
+        Assert.True(turn.IsRewound);
+        Assert.Contains(turn.Files, f => f.Path == log);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ADeletedChatsBackgroundCommandLeavesNothingBehind(bool saved)
+    {
+        var log = File_("out.log", "old\n");
+        var env = File_(".env", "KEY=1\n");
+        var held = _recorder.BeforeShell(Root, Line("rm .env; tool > out.log", background: true))!;
+        if (saved) File.Delete(env);
+        Assert.Equal(saved, _recorder.Finish() is not null);
+        _store.DeleteChat("chat-1");
+        File.WriteAllText(log, "new\n");
+        _recorder.AfterBackground(held);
+        Assert.Empty(_store.List("chat-1"));
+
+        // A chat that is there again (an archived one brought back) is recorded as before.
+        var again = new TurnRecorder(_store, "chat-1", "turn-2", Root, "Back");
+        again.BeforeChange(log, "edit");
+        File.WriteAllText(log, "newer\n");
+        again.Finish();
+        Assert.Equal("turn-2", Assert.Single(_store.List("chat-1")).Id);
     }
 
     [Fact]

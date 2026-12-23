@@ -185,4 +185,40 @@ public sealed class CheckpointSpanTests : IDisposable
         _root.Write("late.txt", "1\n"); // back to what it was
         Assert.Equal(["a.txt Created +1 −0"], Rows());
     }
+
+    [Fact]
+    public void AFileAnEarlierTurnsAgentCameToLastStaysListed()
+    {
+        _root.Write("f.txt", "0\n");
+        var first = Begin("t1");
+        Write(first, ("a.txt", "x\n"));
+        first.Finish();
+        Turn("t2", ("f.txt", "0\n1\n"));
+        Write(first, ("f.txt", "0\n1\n2\n")); // t1's background agent
+        Assert.Equal(["a.txt Created +1 −0", "f.txt Modified +2 −0"], Rows());
+        Assert.Equal(["f.txt Modified +1 −0"], Rows(since: "t2"));
+        // A turn after that has the last word again: what the person does later isn't the chat's.
+        _at = DateTimeOffset.Now.AddMinutes(1);
+        var third = new TurnRecorder(_store, "chat-1", "t3", _root.Path, "t3", _at);
+        Write(third, ("f.txt", "0\n1\n2\n3\n"));
+        var turn = third.Finish(_at)!;
+        turn.Files[0].KeptAt = _at;
+        _store.Save(turn);
+        _root.Write("f.txt", "the person's own\n");
+        Assert.Equal(["a.txt Created +1 −0", "f.txt Modified +3 −0"], Rows());
+    }
+
+    [Fact]
+    public void ARecordWithoutTimesStillCountsInTheOrderOfItsTurns()
+    {
+        // As Vision wrote them before it noted when a file was kept.
+        _root.Write("f.txt", "0\n");
+        foreach (var turn in new[] { Turn("t1", ("f.txt", "0\n1\n")), Turn("t2", ("f.txt", "0\n1\n2\n")) })
+        {
+            turn.Files[0].KeptAt = null;
+            _store.Save(turn);
+        }
+        Assert.DoesNotContain("keptAt", string.Concat(Directory.GetFiles(_data["checkpoints/turns/chat-1"]).Select(File.ReadAllText)));
+        Assert.Equal(["f.txt Modified +2 −0"], Rows());
+    }
 }

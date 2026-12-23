@@ -35,6 +35,8 @@ public sealed partial class CheckpointStore
     private readonly Lock _lock = new();
     /// <summary>Turns still recording: their contents are in use even before their record is saved.</summary>
     private readonly HashSet<TurnRecorder> _live = [];
+    /// <summary>Chats deleted while Vision runs: what still works for them (a program that takes a while to end) leaves nothing behind.</summary>
+    private readonly HashSet<string> _deleted = new(StringComparer.Ordinal);
 
     public string Root { get; }
     private string Objects => Path.Combine(Root, "objects");
@@ -84,8 +86,8 @@ public sealed partial class CheckpointStore
     {
         lock (_lock)
         {
-            if (live) _live.Add(recorder);
-            else _live.Remove(recorder);
+            if (!live) _live.Remove(recorder);
+            else if (_live.Add(recorder)) _deleted.Remove(recorder.ChatId); // (a chat with a turn is there, or there again)
         }
     }
 
@@ -106,10 +108,37 @@ public sealed partial class CheckpointStore
         var json = JsonSerializer.Serialize(turn, Json);
         lock (_lock)
         {
+            if (_deleted.Contains(turn.ChatId)) return;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
             File.WriteAllText(temp, json);
             File.Move(temp, path, overwrite: true);
+        }
+    }
+
+    /// <summary>A file joins a turn that is over. The record as it is on disk stands, whatever became of it since (rewound, joined by
+    /// others); <paramref name="turn"/> is saved when there is none, as the first file of a turn that had changed nothing.</summary>
+    internal void AddLate(TurnCheckpoint turn, CheckpointFile file, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            var record = Load(turn.ChatId, turn.Id) ?? turn;
+            if (record.Files.All(f => !TurnRecorder.PathComparer.Equals(f.Path, file.Path))) record.Files.Add(file.Clone());
+            record.Files = [.. record.Files.OrderBy(f => f.Path, TurnRecorder.PathComparer)];
+            record.UpdatedAt = at;
+            Save(record);
+        }
+    }
+
+    /// <summary>A turn was rewound: noted in its record as it is on disk (files may have joined it while the person decided).</summary>
+    internal void MarkRewound(TurnCheckpoint turn, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            var record = Load(turn.ChatId, turn.Id) ?? turn;
+            record.RewoundAt = turn.RewoundAt = at;
+            record.UpdatedAt = turn.UpdatedAt = at;
+            Save(record);
         }
     }
 
@@ -147,6 +176,7 @@ public sealed partial class CheckpointStore
         var folder = Path.Combine(Turns, Safe(chatId));
         lock (_lock)
         {
+            _deleted.Add(chatId);
             try
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);

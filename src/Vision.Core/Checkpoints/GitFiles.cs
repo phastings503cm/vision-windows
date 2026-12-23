@@ -8,15 +8,23 @@ namespace Vision.Core;
 // A shell command doesn't say what it changes, so that is found through git when the project is a repository: before it runs,
 // every file `git status` lists (changed, and new files git doesn't ignore) is kept as it is; after it, every file listed
 // before or after whose content moved is one it changed, and its content before the command is what was kept, else — for a
-// file that was clean — git's own copy, else nothing (the command created it). The same rules and git flags as Vision for
-// macOS (GitChanges.swift). Git says nothing about ignored files, nor outside a repository: there only the files the command
-// line itself names are kept (ShellTargets).
+// file that was clean — the copy in the commit that was checked out then (GitChanges.swift on macOS asks the index, which the
+// command may have changed), else nothing (the command created it). Being listed only afterwards doesn't make a file new: the
+// command may have taken it out of the index (`git rm --cached`), or changed what git ignores, or removed a repository inside
+// this one, so what git left out before is noted too (GitListing). Git says nothing of what ignored files hold, nor outside a
+// repository: there only the files the command line itself names are kept (ShellTargets).
 
 /// <summary>What is known of the files a tool may be about to change, as they were before it ran.</summary>
 public sealed class ShellSnapshot
 {
     /// <summary>The repository git is asked about again afterwards; null = none, and only <see cref="Named"/> counts.</summary>
-    public string? RepoRoot { get; init; }
+    public string? RepoRoot => Git?.Root;
+    /// <summary>What git said of that repository before the command.</summary>
+    public GitListing? Git { get; init; }
+    /// <summary>The commit checked out before the command (null = none yet).</summary>
+    public string? Head { get; init; }
+    /// <summary>When this was taken: the command had not begun.</summary>
+    public DateTime TakenAtUtc { get; } = DateTime.UtcNow;
     /// <summary>Full path → what was there before the command, for files git listed as changed.</summary>
     public IReadOnlyDictionary<string, HeldFile> Dirty { get; init; } = new Dictionary<string, HeldFile>();
     /// <summary>Full path → what was there, for the files the call itself names.</summary>
@@ -32,6 +40,140 @@ public sealed record HeldFile(string? Hash, string? Skipped)
 {
     /// <summary>It was there but couldn't be read (another program had it open): whether it changed since can't be told.</summary>
     public bool IsUnknown => Hash is null && Skipped is not null;
+    /// <summary>When it was looked at.</summary>
+    public DateTimeOffset At { get; } = DateTimeOffset.Now;
+}
+
+/// <summary>What `git status` said of a repository at one moment: with the files of the commit checked out, all that was there.
+/// Full paths throughout.</summary>
+public sealed class GitListing
+{
+    private readonly List<string> _ignored = [];
+    private readonly HashSet<string> _ignoredFolders = new(TurnRecorder.PathComparer);
+    private readonly HashSet<string> _repositories = new(TurnRecorder.PathComparer);
+    private bool _sorted;
+
+    public GitListing(string root, IEnumerable<(string Status, string Path)> entries)
+    {
+        Root = root;
+        var changed = new HashSet<string>(TurnRecorder.PathComparer);
+        foreach (var (status, relative) in entries)
+        {
+            if (GitFiles.Full(root, relative.TrimEnd('/')) is not { } full) continue;
+            var folder = relative.EndsWith('/');
+            if (status == "!!")
+            {
+                if (folder) _ignoredFolders.Add(full);
+                else _ignored.Add(full);
+            }
+            // (A repository inside this one: git names it, never its files.)
+            else if (folder || Directory.Exists(full)) _repositories.Add(full);
+            else changed.Add(full);
+        }
+        Changed = [.. changed];
+    }
+
+    public string Root { get; }
+    /// <summary>The files git lists: changed ones, and new ones it doesn't ignore.</summary>
+    public IReadOnlyList<string> Changed { get; }
+
+    /// <summary>Whether git ignores the folder as a whole (build output, node_modules), or one it is in.</summary>
+    public bool Ignores(string folder) => IsIn(_ignoredFolders, folder);
+
+    /// <summary>Whether git kept quiet about a file: ignored, or in a folder it doesn't look into. It may have been there.</summary>
+    public bool LeftOut(string file) => Ignored.BinarySearch(file, TurnRecorder.PathComparer) >= 0 || IsIn(_ignoredFolders, file) || IsIn(_repositories, file);
+
+    /// <summary>The files in a folder that git ignores one by one (.env, *.local) — not those of a folder it ignores as a whole.</summary>
+    public IEnumerable<string> IgnoredIn(string folder)
+    {
+        var start = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var at = Ignored.BinarySearch(start, TurnRecorder.PathComparer);
+        for (at = at < 0 ? ~at : at; at < _ignored.Count && _ignored[at].StartsWith(start, comparison); at++) yield return _ignored[at];
+    }
+
+    /// <summary>The repositories somewhere in a folder: git says nothing of their files either.</summary>
+    public IEnumerable<string> RepositoriesIn(string folder)
+    {
+        var start = Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return _repositories.Where(r => r.StartsWith(start, comparison));
+    }
+
+    /// <summary>In order, which is seldom needed.</summary>
+    private List<string> Ignored
+    {
+        get
+        {
+            if (!_sorted) _ignored.Sort(TurnRecorder.PathComparer);
+            _sorted = true;
+            return _ignored;
+        }
+    }
+
+    private bool IsIn(HashSet<string> folders, string path)
+    {
+        if (folders.Count == 0) return false;
+        for (var at = path; at is not null && at.Length > Root.Length; at = Path.GetDirectoryName(at))
+            if (folders.Contains(at)) return true;
+        return false;
+    }
+}
+
+/// <summary>The files of one commit by their full paths, each with the name its content has in git.</summary>
+public sealed class GitCommit
+{
+    private readonly Dictionary<string, (string Relative, string Blob, bool IsLink)> _files = new(TurnRecorder.PathComparer);
+    private readonly HashSet<string> _submodules = new(TurnRecorder.PathComparer);
+    private readonly string _root;
+
+    /// <param name="tree">`git ls-tree -r -z`: "mode type name\tpath\0" for each.</param>
+    public GitCommit(string root, string tree)
+    {
+        _root = root;
+        foreach (var entry in tree.Split('\0'))
+        {
+            var tab = entry.IndexOf('\t');
+            if (tab < 0 || entry[..tab].Split(' ') is not [var mode, _, var blob] || GitFiles.Full(root, entry[(tab + 1)..]) is not { } full) continue;
+            if (mode == "160000") _submodules.Add(full);
+            else _files[full] = (entry[(tab + 1)..], blob, mode == "120000");
+        }
+    }
+
+    public bool Has(string file) => _files.ContainsKey(file);
+    public bool IsLink(string file) => _files.GetValueOrDefault(file).IsLink;
+
+    /// <summary>Whether a file is in a submodule: the commit has the submodule, not its files.</summary>
+    public bool InSubmodule(string file)
+    {
+        if (_submodules.Count == 0) return false;
+        for (var at = file; at is not null && at.Length > _root.Length; at = Path.GetDirectoryName(at))
+            if (_submodules.Contains(at)) return true;
+        return false;
+    }
+
+    /// <summary>Those of <paramref name="files"/> that hold what the commit has, by git's own measure. (One question for them all:
+    /// `git rm -r --cached .` can make a whole project look new.)</summary>
+    public IReadOnlySet<string> Unchanged(IEnumerable<string> files)
+    {
+        // (A name that would need quoting is looked at by itself later.)
+        var plain = files.Where(f => Has(f) && !IsLink(f) && File.Exists(f) && _files[f].Relative is var name && !name.Contains('\n') && !name.StartsWith('"'));
+        var same = new HashSet<string>(TurnRecorder.PathComparer);
+        // (In lots: one file that can't be read ends the whole answer.)
+        foreach (var asked in plain.Chunk(500))
+        {
+            var output = GitFiles.Run(_root, ["hash-object", "--stdin-paths"], string.Concat(asked.Select(f => _files[f].Relative + "\n")));
+            var names = output is null ? [] : Encoding.UTF8.GetString(output).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            if (names.Length != asked.Length) continue;
+            for (var i = 0; i < asked.Length; i++)
+                if (names[i].Trim() == _files[asked[i]].Blob) same.Add(asked[i]);
+        }
+        return same;
+    }
+
+    /// <summary>What the commit has for a file, as checked out (smudge filters and line endings applied), or null when git can't say.</summary>
+    public byte[]? Content(string file) =>
+        _files.TryGetValue(file, out var entry) ? GitFiles.Run(_root, ["cat-file", "--filters", "--path=" + entry.Relative, entry.Blob]) : null;
 }
 
 /// <summary>The git commands checkpoints need, with a short timeout each. Every method answers null when git isn't installed,
@@ -67,17 +209,31 @@ public static class GitFiles
         return false;
     }
 
-    /// <summary>The files git lists — changed ones and new ones it doesn't ignore (relative to <paramref name="root"/>, forward
-    /// slashes) — or null.</summary>
-    public static IReadOnlyList<string>? ChangedTracked(string root) => Status(root)?.Select(e => e.Path).Distinct(StringComparer.Ordinal).ToList();
+    /// <summary>`git status` as (two-letter status, path) pairs ("??" = new, not ignored), or null. A path is relative to
+    /// <paramref name="root"/>, with forward slashes.</summary>
+    public static IReadOnlyList<(string Status, string Path)>? Status(string root) => StatusWith(root, "--ignore-submodules=all");
 
-    /// <summary>`git status` as (two-letter status, path) pairs ("??" = new, not ignored), or null.</summary>
-    public static IReadOnlyList<(string Status, string Path)>? Status(string root)
-    {
-        if (Run(root, ["-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all"]) is not { } output)
-            return null;
-        return ParseEntries(Encoding.UTF8.GetString(output));
-    }
+    /// <summary>What git lists before a command, with what it leaves out: the files and folders it ignores ("!!"; a folder ignored as a
+    /// whole stands for all in it), and the repositories inside this one. Null when git can't say.</summary>
+    public static GitListing? Listing(string root) =>
+        StatusWith(root, "--ignored=matching", "--ignore-submodules=dirty") is { } entries ? new GitListing(root, entries) : null;
+
+    private static IReadOnlyList<(string Status, string Path)>? StatusWith(string root, params string[] more) =>
+        Run(root, ["-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", .. more]) is { } output
+            ? ParseEntries(Encoding.UTF8.GetString(output)) : null;
+
+    /// <summary>The commit checked out, or null when there is none yet.</summary>
+    public static string? Head(string root) =>
+        Run(root, ["rev-parse", "--verify", "-q", "HEAD"]) is { } output ? Encoding.UTF8.GetString(output).Trim() : null;
+
+    /// <summary>The files of <paramref name="commit"/> (none when there was no commit), or null when it can't be read any more.</summary>
+    public static GitCommit? Commit(string root, string? commit) =>
+        commit is null ? new GitCommit(root, "")
+        : Run(root, ["ls-tree", "-r", "-z", commit]) is { } output ? new GitCommit(root, Encoding.UTF8.GetString(output)) : null;
+
+    /// <summary>A path as git writes it, made whole.</summary>
+    internal static string? Full(string root, string relative) =>
+        TurnRecorder.FullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
 
     /// <summary>The entries of `git status --porcelain=v1 -z` output: "XY path\0", a rename or copy "XY new\0old\0" (both
     /// paths count — the old one was removed).</summary>
@@ -101,26 +257,9 @@ public static class GitFiles
     public static IReadOnlyList<string> ParseStatus(string output) =>
         ParseEntries(output).Select(e => e.Path).Distinct(StringComparer.Ordinal).ToList();
 
-    /// <summary>What git's index has for <paramref name="relative"/> (a clean file's content, as checked out: smudge filters and
-    /// line endings applied), or null when git can't say.</summary>
-    public static byte[]? IndexContent(string root, string relative) => Run(root, ["--literal-pathspecs", "cat-file", "--filters", ":" + relative]);
-
-    /// <summary>Whether git ignores a folder as a whole (build output, node_modules).</summary>
-    public static bool IsIgnored(string root, string folder) => Run(root, ["check-ignore", "-q", "--", Path.GetRelativePath(root, folder)]) is not null;
-
-    /// <summary>The files in <paramref name="folder"/> git ignores one by one (.env, *.local), as full paths — not those of a folder
-    /// it ignores as a whole. Null when git can't say.</summary>
-    public static IReadOnlyList<string>? IgnoredFiles(string root, string folder)
-    {
-        if (Run(root, ["--literal-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--",
-                Path.GetRelativePath(root, folder)]) is not { } output)
-            return null;
-        return Encoding.UTF8.GetString(output).Split('\0').Where(p => p.Length > 0 && !p.EndsWith('/'))
-            .Select(p => Path.GetFullPath(Path.Combine(root, p.Replace('/', Path.DirectorySeparatorChar)))).ToList();
-    }
-
-    /// <summary>Run git in <paramref name="folder"/> and return its standard output; null on any failure.</summary>
-    internal static byte[]? Run(string folder, IReadOnlyList<string> arguments)
+    /// <summary>Run git in <paramref name="folder"/>, with <paramref name="input"/> on its standard input, and return its standard
+    /// output; null on any failure.</summary>
+    internal static byte[]? Run(string folder, IReadOnlyList<string> arguments, string? input = null)
     {
         try
         {
@@ -139,11 +278,13 @@ public static class GitFiles
             start.Environment["GIT_TERMINAL_PROMPT"] = "0";
             using var process = Process.Start(start);
             if (process is null) return null;
-            process.StandardInput.Close();
             using var buffer = new MemoryStream();
             var copy = process.StandardOutput.BaseStream.CopyToAsync(buffer);
             var drain = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit((int)Timeout.TotalMilliseconds))
+            // (Its answers are read meanwhile, so neither side waits for the other.)
+            var told = input is null || process.StandardInput.BaseStream.WriteAsync(TextUtil.Utf8NoBom.GetBytes(input)).AsTask().Wait(Timeout);
+            if (told) process.StandardInput.Close();
+            if (!told || !process.WaitForExit((int)Timeout.TotalMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch (Exception) { /* gone already */ }
                 return null;

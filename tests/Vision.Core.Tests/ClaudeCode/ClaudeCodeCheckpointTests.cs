@@ -13,6 +13,8 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
     private readonly TempDirectory _root = new("vision-claude-work");
     private readonly CheckpointStore _store;
     private readonly TurnRecorder _recorder;
+    /// <summary>The recorder of a run in a folder opened through a link.</summary>
+    private TurnRecorder? _linked;
     private readonly List<EngineEvent> _events = [];
 
     public ClaudeCodeCheckpointTests()
@@ -40,7 +42,7 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
         return input;
     }
 
-    private static string Init() => """{"type":"system","subtype":"init","session_id":"s-1","tools":["Bash"],"model":"claude-sonnet-5-5","permissionMode":"acceptEdits"}""";
+    private static string Init(string version = "2.1.355") => """{"type":"system","subtype":"init","session_id":"s-1","tools":["Bash"],"model":"claude-sonnet-5-5","permissionMode":"acceptEdits","claude_code_version":""" + $"\"{version}\"}}";
 
     private static string Use(string id, string tool, JsonObject input, string? parent = null) => Line(new JsonObject
     {
@@ -49,7 +51,7 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
         ["parent_tool_use_id"] = parent,
     });
 
-    private string Hook(string id, string tool, JsonObject input) => Line(new JsonObject
+    private string Hook(string id, string tool, JsonObject input, string? folder = null) => Line(new JsonObject
     {
         ["type"] = "control_request",
         ["request_id"] = "hook-" + id,
@@ -58,7 +60,7 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
             ["subtype"] = "hook_callback",
             ["callback_id"] = "vision-before-change",
             ["tool_use_id"] = id,
-            ["input"] = new JsonObject { ["hook_event_name"] = "PreToolUse", ["tool_name"] = tool, ["tool_input"] = input, ["tool_use_id"] = id, ["cwd"] = _root.Path },
+            ["input"] = new JsonObject { ["hook_event_name"] = "PreToolUse", ["tool_name"] = tool, ["tool_input"] = input, ["tool_use_id"] = id, ["cwd"] = folder ?? _root.Path },
         },
     });
 
@@ -84,22 +86,48 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
         ["tasks"] = new JsonArray(ids.Select(id => (JsonNode)new JsonObject { ["task_id"] = id, ["task_type"] = "local_bash" }).ToArray()),
     });
 
+    private static string Agent(string id, bool ambient = false) => Line(new JsonObject
+    {
+        ["type"] = "system",
+        ["subtype"] = "background_tasks_changed",
+        ["tasks"] = new JsonArray(new JsonObject { ["task_id"] = id, ["task_type"] = "local_agent", ["ambient"] = ambient }),
+    });
+
     private static string Ended(string id) => $$"""{"type":"system","subtype":"task_notification","task_id":"t","tool_use_id":"{{id}}","status":"completed"}""";
 
     private static string Result() => """{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s-1","num_turns":1}""";
 
     private static ScriptedClaudeProcess.Step Then(string line, Action? does = null, Func<IReadOnlyList<string>, bool>? waitFor = null) => new(line, waitFor) { Does = does };
 
-    private Task<ClaudeCodeTurnResult> Run(ScriptedClaudeProcess process, Func<ClaudeCodePermissionRequest, Task<ClaudeCodePermissionDecision>>? decide = null,
-        CancellationToken ct = default, bool recorded = true, Func<string, string>? mapPath = null)
+    /// <summary>Run with this long for background work after the answer.</summary>
+    private async Task<TimeSpan> RunWithin(TimeSpan limit, ScriptedClaudeProcess process)
     {
+        var usual = ClaudeCodeRunner.BackgroundLimit;
+        ClaudeCodeRunner.BackgroundLimit = limit;
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            Assert.Null((await Run(process)).Failure);
+        }
+        finally
+        {
+            ClaudeCodeRunner.BackgroundLimit = usual;
+        }
+        return clock.Elapsed;
+    }
+
+    private Task<ClaudeCodeTurnResult> Run(ScriptedClaudeProcess process, Func<ClaudeCodePermissionRequest, Task<ClaudeCodePermissionDecision>>? decide = null,
+        CancellationToken ct = default, bool recorded = true, Func<string, string>? mapPath = null, string? opened = null)
+    {
+        var folder = opened ?? _root.Path;
+        var recorder = opened is null ? _recorder : _linked = new TurnRecorder(_store, "chat-1", "turn-1", opened, "Fix it");
         var stream = new ClaudeCodeStream(e =>
         {
             lock (_events) _events.Add(e);
-        }, _root.Path, mapPath: mapPath);
-        return ClaudeCodeRunner.RunAsync(ClaudeCodeLaunch.Direct("claude"), new ClaudeCodeTurnOptions { Model = "sonnet", Preset = PermissionPreset.FullAccess }, _root.Path,
+        }, folder, mapPath: mapPath);
+        return ClaudeCodeRunner.RunAsync(ClaudeCodeLaunch.Direct("claude"), new ClaudeCodeTurnOptions { Model = "sonnet", Preset = PermissionPreset.FullAccess }, folder,
             ClaudeCodeCommand.UserMessage("go"), stream, (q, _) => decide?.Invoke(q) ?? Task.FromResult<ClaudeCodePermissionDecision>(new ClaudeCodePermissionDecision.Allow()), ct,
-            ScriptedClaudeProcess.Starter(process), checkpoints: recorded ? new ClaudeCodeCheckpoints(_recorder, _root.Path, mapPath) : null);
+            ScriptedClaudeProcess.Starter(process), checkpoints: recorded ? new ClaudeCodeCheckpoints(recorder, folder, mapPath) : null);
     }
 
     private void Rewind(TurnCheckpoint turn) => CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, turn), includeConflicts: false);
@@ -189,6 +217,54 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
             Then(Hook("t1", "Edit", Edit("/mnt/proj/a.txt"))), Then(Done("t1"), () => File.WriteAllText(file, "b")), Then(Result()),
         ]), mapPath: p => p.Replace("/mnt/proj", _root.Path, StringComparison.Ordinal));
         Assert.Equal(Path.GetFullPath(file), Assert.Single(_recorder.Finish()!.Files).Path);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("app")]
+    public async Task AProjectOpenedThroughALinkHasOneNameForEachFile(string sub)
+    {
+        // The project is the link, or a folder below it (the repository is above the project then).
+        var file = _root.Write(Path.Combine(sub, "a.txt"), "one\n");
+        var old = _root.Write(Path.Combine(sub, "old.txt"), "old\n");
+        Git("init", "-q");
+        Git("config", "core.autocrlf", "false");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "start");
+        using var links = new TempDirectory("vision-links");
+        var link = links["project"];
+        try
+        {
+            Directory.CreateSymbolicLink(link, _root.Path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the right to make links.
+        }
+        // Claude Code works in the folder the link leads to, and names its files there.
+        var real = ClaudeCodePaths.Real(Path.Combine(_root.Path, sub));
+        var edited = Path.Combine(real, "a.txt");
+        await Run(new ScriptedClaudeProcess(
+        [
+            Then(Init()), Then(Use("t1", "Edit", Edit(edited))), Then(Hook("t1", "Edit", Edit(edited), real)),
+            Then(Done("t1", result: new JsonObject { ["filePath"] = edited }), () => File.WriteAllText(file, "two\n")),
+            Then(Use("t2", "Bash", Command("./rewrite.sh; rm old.txt"))), Then(Hook("t2", "Bash", Command("./rewrite.sh; rm old.txt"), real)),
+            Then(Done("t2"), () =>
+            {
+                File.WriteAllText(file, "three\n");
+                File.Delete(old);
+            }),
+            Then(Result()),
+        ]), opened: Path.Combine(link, sub));
+
+        var opened = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(link, sub)));
+        var names = new[] { Path.Combine(opened, "a.txt"), Path.Combine(opened, "old.txt") };
+        var turn = _linked!.Finish()!;
+        Assert.Equal(names, turn.Files.Select(f => f.Path));
+        Assert.Equal(names, _events.OfType<EngineEvent.FilesChanged>().SelectMany(e => e.Changes).Select(c => c.Path).Distinct().Order(StringComparer.Ordinal));
+        Rewind(turn);
+        Assert.Equal("one\n", File.ReadAllText(file));
+        Assert.Equal("old\n", File.ReadAllText(old));
     }
 
     // MARK: Questions
@@ -401,6 +477,69 @@ public sealed class ClaudeCodeCheckpointTests : IDisposable
         Assert.True(process.Killed);
         Assert.True(clock.Elapsed < ClaudeCodeRunner.InterruptGrace, $"took {clock.Elapsed}");
         Assert.DoesNotContain(process.Written, l => l.Contains("\"interrupt\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnAgentStuckInTheBackgroundEndsWithItsTimeAfterTheAnswer()
+    {
+        var file = _root.Write("a.txt", "a");
+        var process = new ScriptedClaudeProcess(
+        [
+            Then(Init()), Then(Hook("t1", "Edit", Edit(file))), Then(Agent("a1")), Then(Done("t1"), () => File.WriteAllText(file, "b")), Then(Result()),
+            Then(Result(), waitFor: _ => false),
+        ]);
+        var took = await RunWithin(TimeSpan.FromSeconds(0.5), process);
+        Assert.True(process.Killed);
+        Assert.InRange(took.TotalSeconds, 0.4, 10);
+        Rewind(_recorder.Finish()!);
+        Assert.Equal("a", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task ATurnTheBackgroundWorkBeganGivesTheRestItsTimeAnew()
+    {
+        var process = new ScriptedClaudeProcess(
+        [
+            Then(Init()), Then(Agent("a1")), Then(Result()), Then(Init()), Then(Result(), () => Thread.Sleep(3_000)), Then(Tasks()),
+        ]);
+        await RunWithin(TimeSpan.FromSeconds(2), process);
+        Assert.False(process.Killed);
+    }
+
+    [Fact]
+    public async Task ACommandLeftInTheBackgroundHasItsOwnTimeLimit()
+    {
+        var command = Command("npm run build", background: true);
+        ScriptedClaudeProcess process = null!;
+        var closed = true;
+        process = new ScriptedClaudeProcess(
+        [
+            Then(Init()), Then(Hook("t1", "Bash", command)), Then(Tasks("b1")), Then(Done("t1", result: new JsonObject { ["backgroundTaskId"] = "b1" })), Then(Result()),
+            Then(Tasks(), () =>
+            {
+                Thread.Sleep(600);
+                closed = process.InputClosed;
+            }),
+        ]);
+        await RunWithin(TimeSpan.FromSeconds(0.2), process);
+        Assert.False(process.Killed);
+        Assert.False(closed); // (what Claude Code does about it once it is done can still be answered)
+    }
+
+    [Theory]
+    [InlineData("2.1.284", false)] // it ends the command itself, once stdin is closed
+    [InlineData("2.1.355", true)] // work of Claude Code's own, not the turn's
+    public async Task WhatClaudeCodeDoesntWaitForDoesntHoldTheTurn(string version, bool ambient)
+    {
+        var process = new ScriptedClaudeProcess(
+        [
+            Then(Init(version)), Then(Hook("t1", "Bash", Command("npm run dev", background: true))), Then(ambient ? Agent("a1", ambient: true) : Tasks("b1")),
+            Then(Done("t1", result: ambient ? null : new JsonObject { ["backgroundTaskId"] = "b1" })), Then(Result()),
+        ]);
+        var took = await RunWithin(TimeSpan.FromMinutes(10), process);
+        Assert.True(process.InputClosed);
+        Assert.False(process.Killed);
+        Assert.True(took < TimeSpan.FromSeconds(15), $"took {took}");
     }
 
     [Fact]
