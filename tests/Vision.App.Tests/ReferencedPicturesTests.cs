@@ -2,13 +2,14 @@ using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Vision.App.Model;
+using Vision.App.Views.Chat;
 using Vision.Core;
 
 namespace Vision.App.Tests;
 
 /// <summary>Pictures a prompt names by "Attached image:" lines go as pictures again (Vision for macOS
 /// ComposerMediaHostTests.testAPictureNamedByPathGoesAsAPictureAgain): a kept PNG as it is, anything else as a PNG, and what
-/// isn't there — or isn't a picture — listed so the chat can say its line went as text.</summary>
+/// isn't there, is too large or isn't a picture listed with the reason, so the chat can say why its line went as text.</summary>
 public sealed class ReferencedPicturesTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"vision-pictures-{Guid.NewGuid():N}");
@@ -50,12 +51,13 @@ public sealed class ReferencedPicturesTests : IDisposable
         File.WriteAllText(notPicture, "words");
         var gone = Path.Combine(_dir, "gone.png");
 
-        var loaded = ReferencedPictures.Load([kept, gone, notPicture]);
+        var loaded = ReferencedPictures.Load([LinkedPath.Image(kept), LinkedPath.Image(gone), LinkedPath.Image(notPicture)]);
         var picture = Assert.Single(loaded.Attachments);
         Assert.Equal(AttachmentKind.Image, picture.Kind);
         Assert.Equal("pasted-image-1.png", picture.Name);
         Assert.Equal(png, picture.Data); // as it is, so it is kept at the very same path again
-        Assert.Equal([gone, notPicture], loaded.Missing);
+        Assert.Equal([new NamedSkipped(LinkedPath.Image(gone), NamedProblem.NotFound), new NamedSkipped(LinkedPath.Image(notPicture), NamedProblem.Unreadable)],
+            loaded.Skipped);
     }
 
     [Fact]
@@ -63,13 +65,13 @@ public sealed class ReferencedPicturesTests : IDisposable
     {
         var path = Path.Combine(_dir, "photo.jpg");
         File.WriteAllBytes(path, Jpeg(Picture(20, 10)));
-        var picture = Assert.Single(ReferencedPictures.Load([path]).Attachments);
+        var picture = Assert.Single(ReferencedPictures.Load([LinkedPath.Image(path)]).Attachments);
         Assert.Equal("photo.png", picture.Name);
         Assert.Equal("png", ReferencedPictures.PictureType(picture.Data));
     }
 
     [Fact]
-    public void AFileTooLargeIsMissing()
+    public void AFileTooLargeIsSaidToBeTooLarge()
     {
         var path = Path.Combine(_dir, "huge.png");
         using (var file = File.Create(path))
@@ -77,9 +79,9 @@ public sealed class ReferencedPicturesTests : IDisposable
             file.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
             file.SetLength(26L * 1024 * 1024);
         }
-        var loaded = ReferencedPictures.Load([path]);
+        var loaded = ReferencedPictures.Load([LinkedPath.Image(path)]);
         Assert.Empty(loaded.Attachments);
-        Assert.Equal([path], loaded.Missing);
+        Assert.Equal([$"Picture too large to attach (over 25 MB), so its line went as plain text: `{path}`"], NamedAttachments.SkippedNotes(loaded.Skipped));
     }
 
     [Fact]
@@ -106,12 +108,44 @@ public sealed class ReferencedPicturesTests : IDisposable
         Assert.Null(ReferencedPictures.PictureType("words"u8));
     }
 
+    /// <summary>A kept document a line names goes as the file it was; a text file next to it stays a line.</summary>
     [Fact]
-    public void TheChatSaysWhichLinesWentAsText()
+    public void AKeptDocumentGoesAsAFileAgain()
     {
-        Assert.Null(ReferencedPictures.MissingNote([]));
-        Assert.Equal(@"Picture not found, so its line went as plain text: `C:\a.png`", ReferencedPictures.MissingNote([@"C:\a.png"]));
-        Assert.Equal(@"Pictures not found, so their lines went as plain text: `C:\a.png`, `D:\b.png`",
-            ReferencedPictures.MissingNote([@"C:\a.png", @"D:\b.png"]));
+        var kept = Path.Combine(_dir, "files", "0123456789abcdef", "report.pdf");
+        Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
+        File.WriteAllBytes(kept, "%PDF-1.7 not much of one"u8.ToArray());
+        var notes = Path.Combine(_dir, "files", "fedcba9876543210", "notes.md");
+        var named = NamedAttachments.In($"Again\n\n{PromptPaths.Mention(kept)}\n{PromptPaths.Mention(notes)}");
+        var loaded = ReferencedPictures.Load(named);
+        var document = Assert.Single(loaded.Attachments);
+        Assert.Equal((AttachmentKind.File, "report.pdf"), (document.Kind, document.Name));
+        Assert.Empty(loaded.Skipped);
+        // Also waiting in the box as a chip, it goes once.
+        Assert.Single(ReferencedPictures.Merge([document], ReferencedPictures.Load(named).Attachments));
     }
+
+    /// <summary>The composer's card says why a named picture can't go, too.</summary>
+    [Fact]
+    public void ACardSaysWhyItsPictureCantGo() => UiThread.Run(async () =>
+    {
+        var words = Path.Combine(_dir, "words.png");
+        File.WriteAllText(words, "words");
+        var huge = Path.Combine(_dir, "huge.png");
+        using (var file = File.Create(huge)) file.SetLength(26L * 1024 * 1024);
+        var fine = Path.Combine(_dir, "fine.png");
+        File.WriteAllBytes(fine, ImageTools.ToPng(Picture(4, 3))!);
+        async Task<LinkCard> Loaded(string path)
+        {
+            var card = new LinkCard(LinkedPath.Image(path), isReferenced: true);
+            await card.LoadAsync();
+            return card;
+        }
+        Assert.Equal(NamedProblem.NotFound, (await Loaded(Path.Combine(_dir, "gone.png"))).Problem);
+        Assert.Equal(NamedProblem.Unreadable, (await Loaded(words)).Problem);
+        Assert.Equal(NamedProblem.TooLarge, (await Loaded(huge)).Problem);
+        var shown = await Loaded(fine);
+        Assert.Null(shown.Problem);
+        Assert.NotNull(shown.Thumbnail);
+    });
 }

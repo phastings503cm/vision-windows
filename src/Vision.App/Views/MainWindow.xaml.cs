@@ -402,7 +402,7 @@ public partial class MainWindow : Window
         if (Model.Host.Session(record.ChatId) is { } vm && vm.Id != Model.Host.SelectedId) Model.OpenSession(vm.Id);
         if (Model.Host.Selected is null) return;
         Activate();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(PromptTimeline.Quote(record)));
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(Model.Host.QuoteForComposer(record)));
     }
 
     /// <summary>Show the right column on a tab; the same shortcut again hides it.</summary>

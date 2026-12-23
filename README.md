@@ -752,10 +752,11 @@ the model reads absolute paths, and a prompt recalled as text shows them in full
 **Recalled prompts and drafts.** A prompt brought back into the box (Ctrl+Up, Up in an empty box, **Edit and
 Resend**, a draft after a relaunch) brings back its pictures and files: each one a prompt carried is kept with its
 chat (`%APPDATA%\Vision\attachments\<chat>\images` and `…\files`) and comes back as a line — `Attached image:
-C:\…\shot.png` or `@C:\…\report.pdf` — shown above the prompt as a **dashed card**. On sending, each named picture
-still on disk goes as a picture again (a missing one goes as plain text, and the chat says so); a file line only
-names the file. **Unsent drafts are kept**, per chat and, for new chats, per mode and project. See *New chats and
-unsent text*.
+C:\…\shot.png` or `@C:\…\report.pdf` — shown above the prompt as a **dashed card**. On sending, or adding to tasks,
+each named picture still on disk goes as a picture again, and so does a kept document the agent couldn't read by its
+path (a PDF, a Word, PowerPoint, Excel or OpenDocument file); any other file line only names the file. One that can't
+go goes as plain text, and the chat says why: not found, over 25 MB, or not readable. **Unsent drafts are kept**, per
+chat and, for new chats, per mode and project. See *New chats and unsent text*.
 
 **Following the newest output.** The transcript follows a streaming reply until you scroll up yourself (wheel,
 scrollbar, keys, or dragging a selection past its edge); a nudge of less than about 32 pixels springs back. Opening a
@@ -910,7 +911,8 @@ takes, unless two attempts in a row make no progress on the same failure.
 **Prompts** (Ctrl+Shift+H, the history button in the top bar, or the *Prompts* tab beside *Tasks*) —
 every prompt sent in the chat, newest first under day headings: how it ended, how long it took against its
 estimate, attempts, the model and route it ran on, and its evidence. Search it; select one to **Copy** it,
-**Add to composer** (quoted with how it ended), **Jump to it** in the transcript, or open its **Results**.
+**Add to composer** (quoted with how it ended, and with the pictures and files it carried), **Jump to it** in the
+transcript, or open its **Results**.
 **All prompts** (Ctrl+Alt+H, or *Session › All Prompts…*) searches every chat on this PC (the newest 2,000 matches);
 double-click one to open it in its chat.
 
@@ -1025,13 +1027,15 @@ allowed to do.
 ### Active Agents, and chats that need you
 
 **Active Agents**, at the top of the sidebar, lists everything working right now, in every mode. Its header counts
-what is working; folded (the default, remembered), a red stop button beside it stops everything. Unfolded, the work is
-grouped under **Chats**, **Code Agents**, **Agent Threads**, **Queue & Automations** and **Subagents & Background**,
-each row with its model, what it is doing (*Execution · Running edit_file*, *Goal round 3*, *Retrying (attempt 2)*),
-how long it has run and a stop of its own (a task list's row stops the list and puts its task back in line). A chat
-waiting on a permission question shows an orange shield. Click a row to open its chat in its own mode (see *Opening a
-chat from another mode*). **Stop All** (also **Ctrl+Shift+.**, **Session › Stop All Agents**) stops every agent and
-task list; **Details…** opens Background activity.
+what is working; folded (the default, remembered), a red stop button beside it stops everything, after asking.
+Unfolded, the work is grouped under **Chats**, **Code Agents**, **Agent Threads**, **Queue & Automations** and
+**Subagents & Background**, each row with its model, what it is doing (*Execution · Running edit_file*, *Goal round
+3*, *Retrying (attempt 2)*), how long it has run and a stop of its own (a task list's row stops the list and puts its
+task back in line). A chat waiting on a permission question shows an orange shield. Click a row to open its chat in
+its own mode (see *Opening a chat from another mode*); from the keyboard, **Tab** reaches a row, **Enter** opens its
+chat, and the menu key (or a right-click) offers **Open Chat** and its stop. **Stop All…** stops every agent and task
+list, after asking (**Ctrl+Shift+.** and **Session › Stop All Agents** stop them at once); **Details…** opens
+Background activity.
 
 **Chats that need you** — one with a permission question, or whose turn ended in an error you haven't seen — carry an
 amber dot on their icon in the sidebar (point at it for which), and put a count on Vision's taskbar button (*9+*
@@ -1347,10 +1351,11 @@ soon as the chat is free, in order, and you can keep adding while the list moves
 **Now** card for what the chat is doing — the prompt, `/goal` or task, its phase and runtime against the
 estimate, its plan steps and the subagent on each — then *Up next* and *Done*. A Stop, a failure or a goal
 that needs you pauses the rest (*Paused — you stopped the current work.*) until **Resume**, and after a
-restart they wait for Resume too. A queued prompt takes its attachments with it — files, pictures and a
-large paste's chip (a 10,000-line prompt goes on the list like any other): they are kept in the chat's
-attachments folder until the task is deleted and are read and sent with the prompt when its turn comes. A
-queued prompt whose chat's model server is switching models waits for it, and runs once it's ready.
+restart they wait for Resume too. A queued prompt takes its attachments with it — files, pictures (those
+its lines name too) and a large paste's chip (a 10,000-line prompt goes on the list like any other): they
+are kept in the chat's attachments folder until the task is deleted and are read and sent with the prompt
+when its turn comes. A queued prompt whose chat's model server is switching models waits for it, and runs
+once it's ready.
 
 Task lists are saved to `task-queue.json` and survive restarts: if the app quits or crashes mid-task, the task goes
 back in line and that chat's list picks up where it left off on the next launch (unless you had pressed Stop). Three

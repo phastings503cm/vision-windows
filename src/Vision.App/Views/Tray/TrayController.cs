@@ -36,7 +36,7 @@ public sealed class TrayController : IDisposable, ILauncherHost
 
     // The questions and notices it shows, which the app tests answer instead.
     internal Func<int, bool> ConfirmStopAll { get; set; } =
-        count => Dialog.ConfirmOnTop("Stop all agents?", LaunchReplies.StopQuestion(count), "Stop All", destructive: true);
+        count => Dialog.ConfirmOnTop(LaunchReplies.StopTitle, LaunchReplies.StopQuestion(count), "Stop All", destructive: true);
     internal Func<int, bool> ConfirmLinkStopAll { get; set; } = LinkConfirmation.AskToStopAll;
     internal Func<AgentLaunchRequest, AgentLaunchPlan, PermissionPreset, bool> ConfirmLinkStart { get; set; } = LinkConfirmation.AskToStart;
     internal Action<string, string> Inform { get; set; } = Dialog.InfoOnTop;

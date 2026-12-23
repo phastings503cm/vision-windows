@@ -312,6 +312,9 @@ public static class LaunchReplies
         return parts.Count == 0 ? App : $"{App} — {string.Join(" · ", parts)}";
     }
 
+    /// <summary>The title over <see cref="StopQuestion"/>.</summary>
+    public const string StopTitle = "Stop all agents?";
+
     /// <summary>The question Stop All asks first: everything stops at once and work in progress is lost.</summary>
     public static string StopQuestion(int count)
     {

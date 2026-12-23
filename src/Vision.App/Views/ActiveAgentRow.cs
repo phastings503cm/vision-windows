@@ -1,29 +1,40 @@
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Vision.App.Infrastructure;
 using Vision.Core;
 
 namespace Vision.App.Views;
 
 /// <summary>One working agent, as the sidebar's Active Agents list and the tray launcher show it: what it is, on which model,
-/// what it is doing, for how long, and a stop where it can be stopped on its own; a click opens its chat. Its words and clock are
-/// rewritten in place (<see cref="Update"/>), so a click never loses its button to a redraw. Vision for macOS's ActiveAgentRow.</summary>
+/// what it is doing, for how long, and a stop where it can be stopped on its own; a click opens its chat. From the
+/// keyboard, Tab reaches the row, Enter or Space opens the chat, and the menu key or Shift+F10 (as a right-click) shows a menu with
+/// both. Its words and clock are rewritten in place (<see cref="Update"/>), so a click never loses its button to a redraw. Vision
+/// for macOS's ActiveAgentRow.</summary>
 public sealed class ActiveAgentRow : Border
 {
     private readonly TextBlock _title;
     private readonly TextBlock _subtitle;
     private readonly TextBlock _elapsed;
+    private readonly Action<ActiveAgent> _onOpen;
 
     /// <param name="agent">The agent the row shows.</param>
     /// <param name="now">The clock its elapsed time counts to.</param>
-    /// <param name="onStop">Stops it (the row's stop button, shown when it can be stopped on its own).</param>
-    /// <param name="onOpen">Opens its chat (a click on the row).</param>
+    /// <param name="onStop">Stops it (the row's stop button and its menu, shown when it can be stopped on its own).</param>
+    /// <param name="onOpen">Opens its chat (a click on the row, Enter, its menu).</param>
     public ActiveAgentRow(ActiveAgent agent, DateTimeOffset now, Action<ActiveAgent> onStop, Action<ActiveAgent> onOpen)
     {
         Agent = agent;
+        _onOpen = onOpen;
+        var menu = new ContextMenu();
+        var open = new MenuItem { Header = "Open Chat" };
+        open.Click += (_, _) => Open();
+        menu.Items.Add(open);
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -83,8 +94,21 @@ public sealed class ActiveAgentRow : Border
             button.Click += (_, _) => onStop(Agent);
             Grid.SetColumn(button, 3);
             grid.Children.Add(button);
+            var stopItem = new MenuItem
+            {
+                Header = stop switch
+                {
+                    ActiveAgentStop.Queue => "Stop Task List",
+                    ActiveAgentStop.BackgroundJob => "Stop Background Agent",
+                    _ => "Stop Agent",
+                },
+                ToolTip = button.ToolTip,
+            };
+            stopItem.Click += (_, _) => onStop(Agent);
+            menu.Items.Add(stopItem);
             HasStop = true;
         }
+        ContextMenu = menu;
 
         Child = grid;
         Padding = new Thickness(8, 3, 4, 3);
@@ -94,13 +118,65 @@ public sealed class ActiveAgentRow : Border
         Cursor = Cursors.Hand;
         ToolTip = Tooltip(agent);
         AutomationProperties.SetName(this, agent.Title);
-        MouseEnter += (_, _) => SetResourceReference(BackgroundProperty, "SubtleFillColorSecondaryBrush");
-        MouseLeave += (_, _) => Background = Brushes.Transparent;
+        Focusable = true;
+        FocusVisualStyle = null;
+        MouseEnter += (_, _) => Fill();
+        MouseLeave += (_, _) => Fill();
+        IsKeyboardFocusedChanged += (_, _) => Fill();
         MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            onOpen(Agent);
+            Open();
         };
+        KeyDown += (_, e) =>
+        {
+            // (Its stop button has keys of its own.)
+            if (e.Key is not (Key.Enter or Key.Space) || !ReferenceEquals(e.OriginalSource, this)) return;
+            e.Handled = true;
+            Open();
+        };
+    }
+
+    /// <summary>Open its chat.</summary>
+    private void Open() => _onOpen(Agent);
+
+    /// <summary>Lit while it is pointed at or has the keyboard's focus, as the sidebar's buttons are.</summary>
+    private void Fill()
+    {
+        if (IsMouseOver || IsKeyboardFocused) SetResourceReference(BackgroundProperty, "SubtleFillColorSecondaryBrush");
+        else Background = Brushes.Transparent;
+    }
+
+    /// <summary>The agent whose row (or its stop button) has the keyboard's focus; null when none has.</summary>
+    public static string? FocusedId(IReadOnlyDictionary<string, ActiveAgentRow> rows) =>
+        rows.Where(r => r.Value.IsKeyboardFocusWithin).Select(r => r.Key).FirstOrDefault();
+
+    /// <summary>Give the focus back to <paramref name="id"/>'s row after its list was drawn again, when it is still there: another
+    /// agent finishing must not take the keyboard's place away.</summary>
+    public static void Refocus(IReadOnlyDictionary<string, ActiveAgentRow> rows, string? id)
+    {
+        if (id is null || !rows.TryGetValue(id, out var row)) return;
+        // (Once it is laid out, which it can't be focused before — unless the user has gone on to something else by then.)
+        row.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (Keyboard.FocusedElement is null or Window or UIElement { IsVisible: false }) row.Focus();
+        });
+    }
+
+    /// <summary>A screen reader has it as a button named for its agent, which opens the chat.</summary>
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+    private sealed class Peer(ActiveAgentRow row) : FrameworkElementAutomationPeer(row), IInvokeProvider
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Button;
+
+        protected override string GetClassNameCore() => nameof(ActiveAgentRow);
+
+        public override object? GetPattern(PatternInterface patternInterface) =>
+            patternInterface == PatternInterface.Invoke ? this : base.GetPattern(patternInterface);
+
+        // (Answered at once, and opened after: the caller must not wait on what opening does.)
+        public void Invoke() => row.Dispatcher.BeginInvoke(DispatcherPriority.Input, row.Open);
     }
 
     /// <summary>The agent shown now (the last <see cref="Update"/>'s).</summary>

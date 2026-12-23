@@ -43,11 +43,13 @@ public partial class ChatView : UserControl
     private GateVM? _gate;
 
     /// <summary>Attachments larger than this are refused: no model reads a 50 MB file usefully.</summary>
-    private const long MaxAttachmentBytes = 25L * 1024 * 1024;
+    private const long MaxAttachmentBytes = NamedAttachments.MaxBytes;
 
     public ChatView(AppModel model)
     {
         _model = model;
+        _named = new NamedAttachmentHold<ReferencedPictures.Loaded>(ReferencedPictures.LoadAsync,
+            () => _session is { } session ? (session.Id, ComposedText()) : null, ShowNamedReading);
         InitializeComponent();
         InitPaging();
         _attachments.CollectionChanged += (_, _) =>
@@ -446,8 +448,10 @@ public partial class ChatView : UserControl
 
     private void UpdateSendState()
     {
-        SendButton.IsEnabled = (Composer.Text.Trim().Length > 0 || _attachments.Count > 0 || _links.Count > 0) && !_sendingPictures;
-        AddTaskButton.IsEnabled = Composer.Text.Trim().Length > 0 || _links.Count > 0;
+        // Off while what this prompt names is being read: it goes by itself then.
+        var reading = _named.Reading && _session is { } session && _named.ReadsFor(session.Id, ComposedText());
+        SendButton.IsEnabled = (Composer.Text.Trim().Length > 0 || _attachments.Count > 0 || _links.Count > 0) && !reading;
+        AddTaskButton.IsEnabled = (Composer.Text.Trim().Length > 0 || _links.Count > 0) && !reading;
     }
 
     private void UpdateMeta()
@@ -779,8 +783,8 @@ public partial class ChatView : UserControl
         // A last correction on the way out, so a prompt typed fast enough to beat the pause is still corrected.
         // (RunAutoCorrect leaves the box alone when the setting is off, or when there is nothing to fix.)
         RunAutoCorrect();
-        // Pictures the prompt names by "Attached image:" lines are read first, and Send comes back here (ChatView.Composer.cs).
-        if (WaitsForReferencedPictures(session)) return;
+        // Pictures and documents the prompt names by lines are read first, and Send comes back here (ChatView.Composer.cs).
+        if (HoldsForNamed(session, Send)) return;
         var text = ComposedText();
         // A reply being read aloud goes quiet once there is something to send.
         if (text.Length > 0 || _attachments.Count > 0) StopReading();
@@ -842,22 +846,24 @@ public partial class ChatView : UserControl
 
     private void AddTask_Click(object sender, RoutedEventArgs e) => AddToTasks();
 
-    /// <summary>"Add to tasks": what is typed — and the files, pictures and large pastes in the box — goes on this chat's
-    /// tasks, after whatever is there, and runs as the chat's next prompt once the work before it is done (at once when the
+    /// <summary>"Add to tasks": what is typed — and the files, pictures and large pastes in the box, and the pictures and documents
+    /// the prompt's lines name, read first as Send reads them — goes on this chat's tasks, after whatever is there, and runs as the chat's next prompt once the work before it is done (at once when the
     /// chat is free).</summary>
     private void AddToTasks()
     {
         if (_session is not { } session) return;
         // Corrected the same way a sent prompt is.
         RunAutoCorrect();
+        if (HoldsForNamed(session, AddToTasks)) return;
         var text = ComposedText();
         if (text.Length == 0 && _attachments.Count == 0) return;
-        var payload = _attachments.Select(c => c.Attachment).ToList();
+        var payload = OutgoingAttachments();
         if (_model.Host.AddToTasks(session.Id, text, attachments: payload) is null) return;
         _attachments.Clear();
         _links.Clear();
         Composer.Clear();
         ClearDraftAfterSend(session);
+        NoteSkipped(session);
         SlashPopup.IsOpen = false;
         JumpToLatest(sent: true);
     }
@@ -922,8 +928,9 @@ public partial class ChatView : UserControl
 
     // MARK: - Linked files and folders (issue #3)
 
-    /// <summary>The prompt as it is sent, queued and kept: what is typed, then each linked file and folder by its full path.</summary>
-    private string ComposedText() => PromptPaths.Compose(Composer.Text.Trim(), _links.Select(l => l.Path));
+    /// <summary>The prompt as it is sent, queued and kept: what is typed, then each linked file and folder by its full path (a
+    /// picture that came back as a chip, by its "Attached image:" line).</summary>
+    private string ComposedText() => PromptPaths.ComposeLinks(Composer.Text.Trim(), _links);
 
     /// <summary>"Mention in Chat" from the code view or a changed-file chip: the file or folder is linked to the prompt.</summary>
     private void MentionInChat(string path)

@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Vision.App.Infrastructure;
+using Vision.Core;
 
 namespace Vision.App.Views.Chat;
 
@@ -215,7 +216,7 @@ public abstract class AttachmentCard : Grid
     }
 }
 
-/// <summary>A picture as a square card: its thumbnail (or "Missing" when the file isn't there), a small link badge when the
+/// <summary>A picture as a square card: its thumbnail (or why there is none, "Missing" when the file isn't there), a small link badge when the
 /// prompt names it by a line, and a spinner while it is being read.</summary>
 public sealed class PictureCard : AttachmentCard
 {
@@ -262,7 +263,7 @@ public sealed class PictureCard : AttachmentCard
         PictureName = name;
         FilePath = path;
         SetLabel((namedByLine ? "Picture named in the prompt, " : "Picture ") + name);
-        Update(null, missing: false);
+        Update(null, null);
     }
 
     /// <summary>The picture's name (a file's, or a pasted picture's).</summary>
@@ -271,8 +272,8 @@ public sealed class PictureCard : AttachmentCard
     /// <summary>The file it is, when it is one (a picture named by a line, a sent picture kept with the chat).</summary>
     public string? FilePath { get; }
 
-    /// <summary>Show the thumbnail, or that the picture can't be shown.</summary>
-    public void Update(BitmapSource? thumbnail, bool missing)
+    /// <summary>Show the thumbnail, or why the picture can't be shown (<paramref name="problem"/>).</summary>
+    public void Update(BitmapSource? thumbnail, NamedProblem? problem)
     {
         if (!ReferenceEquals(thumbnail, _shown))
         {
@@ -285,11 +286,11 @@ public sealed class PictureCard : AttachmentCard
             }
             else _picture.SetResourceReference(Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
         }
-        _placeholder.Visibility = thumbnail is null && !missing ? Visibility.Visible : Visibility.Collapsed;
-        _missing.Visibility = thumbnail is null && missing ? Visibility.Visible : Visibility.Collapsed;
-        _missingText.Text = FilePath is null ? "Can't show" : "Missing";
+        _placeholder.Visibility = thumbnail is null && problem is null ? Visibility.Visible : Visibility.Collapsed;
+        _missing.Visibility = thumbnail is null && problem is not null ? Visibility.Visible : Visibility.Collapsed;
+        _missingText.Text = problem switch { NamedProblem.NotFound => "Missing", NamedProblem.TooLarge => "Too large", _ => "Can't show" };
         _badge.Visibility = _named && thumbnail is not null ? Visibility.Visible : Visibility.Collapsed;
-        ToolTip = missing && FilePath is not null ? $"Not found: {FilePath}"
+        ToolTip = problem is { } why && FilePath is not null ? $"{why.Label()}: {FilePath}"
             : _named ? $"{FilePath}\nNamed in the prompt — sent as a picture with it. Click to enlarge."
             : $"{PictureName} — click to enlarge, right-click to copy or save";
     }

@@ -491,6 +491,7 @@ public sealed class TrayLauncherWindow : Window
 
     private void DrawAgents(IReadOnlyList<ActiveAgent> agents, DateTimeOffset now)
     {
+        var focused = ActiveAgentRow.FocusedId(_rows);
         _rows.Clear();
         if (agents.Count == 0)
         {
@@ -514,6 +515,7 @@ public sealed class TrayLauncherWindow : Window
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             }
             : rows;
+        ActiveAgentRow.Refocus(_rows, focused);
         if (IsVisible) Place();
     }
 
@@ -523,7 +525,7 @@ public sealed class TrayLauncherWindow : Window
         Refresh();
     }
 
-    /// <summary>A row's click: its chat, in the window brought forward.</summary>
+    /// <summary>A row's click (or Enter): its chat, in the window brought forward.</summary>
     private void OpenAgent(ActiveAgent agent)
     {
         Dismiss();

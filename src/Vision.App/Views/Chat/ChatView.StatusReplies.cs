@@ -11,8 +11,8 @@ namespace Vision.App.Views.Chat;
 // going; a run that is stopping takes nothing. Enter then:
 //  * while stopping — keeps the words in the box
 //  * a command — waits for the agent to be done, in the box
-//  * into a run that takes no messages — gets a status reply (AgentHost.AskStatus), or, with files or folders attached or no
-//    model to ask, goes on this chat's task list as before
+//  * into a run that takes no messages — gets a status reply (AgentHost.AskStatus), or, with files or folders attached, pictures
+//    or documents named by its lines, or no model to ask, goes on this chat's task list as before
 //  * otherwise — goes into the running turn (AgentHost.Steer), where a status reply answers it if the agent doesn't read it soon
 
 public partial class ChatView
@@ -34,6 +34,10 @@ public partial class ChatView
         if (Placeholder.GetText(Composer) != text) Placeholder.SetText(Composer, text);
     }
 
+    /// <summary>Whether a prompt with nothing attached may only be asking how it's going: not one whose lines name pictures or
+    /// documents to go with it, which a status reply would drop.</summary>
+    internal static bool CanBeStatusQuestion(string text) => text.Length > 0 && NamedAttachments.In(text).Count == 0;
+
     /// <summary>Enter while the open chat works, for what doesn't go into the running turn. True when it was handled here (the
     /// words were sent somewhere, or a line says why they stay in the box); false: it goes into the turn.</summary>
     private bool SendWhileWorking(SessionVM session, string text)
@@ -53,7 +57,7 @@ public partial class ChatView
         }
         if (_model.Host.AcceptsSteering(session.Id)) return false;
         // Work that takes no messages (a task-list run, a compaction) can still be asked how it is going.
-        if (_attachments.Count == 0 && _links.Count == 0 && text.Length > 0 && _model.Host.AskStatus(session.Id, text) is not null)
+        if (_attachments.Count == 0 && _links.Count == 0 && CanBeStatusQuestion(text) && _model.Host.AskStatus(session.Id, text) is not null)
         {
             Composer.Clear();
             SlashPopup.IsOpen = false;

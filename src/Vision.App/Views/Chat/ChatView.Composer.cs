@@ -14,10 +14,10 @@ namespace Vision.App.Views.Chat;
 // Everything waiting to go out sits above the prompt as cards in one sideways-scrolling row (ComposerTray): attached pictures,
 // the pictures the prompt's text names by "Attached image:" lines (dashed), folders, linked files, attached files, then the
 // files the text names by "@path" lines (dashed). × on a dashed card takes its line out of the text. Sending a prompt whose
-// lines name pictures reads them off the UI thread first and sends each one still on disk as a picture again; one that isn't
-// there goes as its line, and the chat says so. A prompt recalled with Up in an empty box writes the pictures and files it
-// carried back as lines. Under a sent message, the same cards, compact (SentCardsView). A paste is a picture only when the
-// clipboard's text is empty or one address (ComposerPaste).
+// lines name pictures, or kept documents only Vision can read, reads them off the UI thread first and attaches each one again —
+// on the way to the task list too; one that can't go goes as its line, and the chat says why. A prompt recalled with Up in an
+// empty box writes the pictures and files it carried back as lines. Under a sent message, the same cards, compact
+// (SentCardsView). A paste is a picture only when the clipboard's text is empty or one address (ComposerPaste).
 
 public partial class ChatView
 {
@@ -32,10 +32,8 @@ public partial class ChatView
     /// <summary>Cards for linked paths, kept while their link is in the box (so a size or a thumbnail isn't read again).</summary>
     private readonly Dictionary<string, LinkCard> _linkCards = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Set while the pictures a prompt names are being read to go with it (Send is off meanwhile).</summary>
-    private bool _sendingPictures;
-    /// <summary>Those pictures, read, for the chat and text they were read for.</summary>
-    private (string Chat, string Text, ReferencedPictures.Loaded Pictures)? _picturesForSend;
+    /// <summary>Holds a prompt back while what its lines name is read (Send and "Add to tasks" are off meanwhile).</summary>
+    private readonly NamedAttachmentHold<ReferencedPictures.Loaded> _named;
     /// <summary>What the composer last sent in each chat, for Try Again when the failed turn kept no copy of its pictures.</summary>
     private readonly Dictionary<string, (string Text, IReadOnlyList<MessageAttachment> Attachments)> _lastSent = new(StringComparer.Ordinal);
 
@@ -149,7 +147,7 @@ public partial class ChatView
         }, namedByLine: false);
         void Refresh()
         {
-            card.Update(chip.Thumbnail, missing: false);
+            card.Update(chip.Thumbnail, null);
             card.SetReading(chip.IsReading);
         }
         Follow(card, chip, Refresh);
@@ -186,7 +184,7 @@ public partial class ChatView
     private PictureCard LinkPictureCard(LinkCard link)
     {
         var path = link.Link.Path;
-        void Remove() => RemoveReference(link.Link);
+        void Remove() => RemoveLink(link);
         var card = new PictureCard(link.Name, AttachmentCard.CardHeight, new CardActions
         {
             Open = () => EnlargeFile(path),
@@ -195,8 +193,9 @@ public partial class ChatView
         }, namedByLine: link.IsReferenced, path: path);
         void Refresh()
         {
-            card.Update(link.Thumbnail, link.IsMissing);
-            card.ContextMenu = AttachmentCard.Menu(link.IsMissing ? [("Copy Path", () => Copy(path)), ("-", null), ("Remove", Remove)] : PictureFileMenu(path, link.Name, Remove));
+            card.Update(link.Thumbnail, link.Problem);
+            card.SetReading(link.IsReading);
+            card.ContextMenu = AttachmentCard.Menu(link.Problem is not null ? [("Copy Path", () => Copy(path)), ("-", null), ("Remove", Remove)] : PictureFileMenu(path, link.Name, Remove));
         }
         Follow(card, link, Refresh);
         return card;
@@ -205,11 +204,7 @@ public partial class ChatView
     private FileCard LinkFileCard(LinkCard link)
     {
         var path = link.Link.IsFolder ? link.Link.Bare : link.Link.Path;
-        void Remove()
-        {
-            if (link.IsReferenced) RemoveReference(link.Link);
-            else _links.Remove(link.Link);
-        }
+        void Remove() => RemoveLink(link);
         var card = new FileCard(link.Name, compact: false, new CardActions
         {
             Open = () => OpenPath(path, link.IsFolder),
@@ -220,8 +215,9 @@ public partial class ChatView
         {
             var missing = link.Exists == false;
             card.SetFolder(link.IsFolder);
-            card.SetSecondary(link.Secondary, missing);
-            var note = link.IsReferenced ? "named in the prompt by its full path" : "linked by its path: the agent reads it from there";
+            card.SetSecondary(link.IsReading ? "Reading…" : link.Secondary, missing, reading: link.IsReading);
+            var note = NamedAttachments.GoesAlong(link.Link) ? "named in the prompt: attached again when it is sent"
+                : link.IsReferenced ? "named in the prompt by its full path" : "linked by its path: the agent reads it from there";
             card.Describe(missing ? $"Not found: {link.Link.Path}" : $"{link.Link.Path} — {note}\nClick to open",
                 $"{(link.IsFolder ? "Folder" : "File")} {link.Name}, {link.Secondary}");
         }
@@ -256,10 +252,15 @@ public partial class ChatView
         return menu;
     }
 
-    /// <summary>A card's × on a line the prompt's text names: the line comes out of the text.</summary>
-    private void RemoveReference(LinkedPath link)
+    /// <summary>A card's ×: a chip goes, or — on a line the prompt's text names — the line comes out of the text.</summary>
+    private void RemoveLink(LinkCard card)
     {
-        Composer.Text = PromptPaths.Removing(link, Composer.Text);
+        if (!card.IsReferenced)
+        {
+            _links.Remove(card.Link);
+            return;
+        }
+        Composer.Text = PromptPaths.Removing(card.Link, Composer.Text);
         Composer.CaretIndex = Composer.Text.Length;
     }
 
@@ -382,7 +383,7 @@ public partial class ChatView
     private static async Task LoadSentPicture(PictureCard card, string path)
     {
         var image = await ImageThumbnails.LoadAsync(path, ImageThumbnails.ChipEdge);
-        card.Update(image, missing: image is null);
+        card.Update(image, image is null ? await Task.Run(() => NamedAttachments.ProblemAt(path)) ?? NamedProblem.Unreadable : null);
         if (image is null) card.ContextMenu = AttachmentCard.Menu([("Copy Path", () => Copy(path))]);
     }
 
@@ -422,57 +423,42 @@ public partial class ChatView
         return card;
     }
 
-    // MARK: Pictures a prompt names, sent as pictures again
+    // MARK: Pictures and documents a prompt names, attached again
 
-    /// <summary>Send: when the prompt names pictures by "Attached image:" lines, they are read off the UI thread first (Send is
-    /// off meanwhile) and Send runs again with them. True while that waits; false when Send can go on now. Another chat coming
-    /// up, or the prompt changing, while they are read: nothing goes, and the box keeps what it has.</summary>
-    private bool WaitsForReferencedPictures(SessionVM session)
+    /// <summary>Send and "Add to tasks": when the prompt names pictures, or documents only Vision can read, they are read off the UI
+    /// thread first and <paramref name="go"/> runs again with them (NamedAttachmentHold). True while that waits; false when it can
+    /// go on now. Another chat coming up, or the prompt changing, while they are read: nothing goes, and the box keeps what it
+    /// has.</summary>
+    private bool HoldsForNamed(SessionVM session, Action go) =>
+        _named.Holds(session.Id, ComposedText(), withText: _model.Host.AcceptsSteering(session.Id), go);
+
+    /// <summary>Reading what the prompt names began or ended: the buttons, and the cards of what is being read.</summary>
+    private void ShowNamedReading()
     {
-        var text = Composer.Text;
-        if (_picturesForSend is { } ready && ready.Chat == session.Id && ready.Text == text) return false;
-        _picturesForSend = null;
-        var pictures = PromptPaths.Referenced(text.Trim()).Where(l => l.IsImage).Select(l => l.Path).ToList();
-        if (pictures.Count == 0) return false;
-        if (_sendingPictures) return true;
-        _sendingPictures = true;
         UpdateSendState();
-        _ = ReadPicturesThenSend(session.Id, text, pictures);
-        return true;
+        foreach (var card in _linkCards.Values) card.IsReading = _named.Reading && NamedAttachments.GoesAlong(card.Link);
     }
 
-    private async Task ReadPicturesThenSend(string chat, string text, IReadOnlyList<string> pictures)
-    {
-        ReferencedPictures.Loaded loaded;
-        try
-        {
-            loaded = await ReferencedPictures.LoadAsync(pictures);
-        }
-        finally
-        {
-            _sendingPictures = false;
-            UpdateSendState();
-        }
-        if (_session?.Id != chat || Composer.Text != text) return;
-        _picturesForSend = (chat, text, loaded);
-        Send();
-    }
-
-    /// <summary>What goes out with the prompt: the box's attachments, and the pictures its lines name not already among them.</summary>
+    /// <summary>What goes out with the prompt: the box's attachments, and what its lines name not already among them.</summary>
     private List<MessageAttachment> OutgoingAttachments()
     {
         var waiting = _attachments.Select(c => c.Attachment);
-        return _picturesForSend is { } ready && _session?.Id == ready.Chat
-            ? ReferencedPictures.Merge(waiting, ready.Pictures.Attachments)
-            : waiting.ToList();
+        return _named.Ready is { } named ? ReferencedPictures.Merge(waiting, named.Attachments) : waiting.ToList();
     }
 
-    /// <summary>The prompt went (sent, or into the running turn): a line for pictures whose lines went as plain text, the draft
-    /// on disk cleared, and what it carried remembered for Try Again.</summary>
+    /// <summary>The prompt went (sent, into the running turn, or onto the task list): the chat says what its lines named that
+    /// couldn't go with it, and why.</summary>
+    private void NoteSkipped(SessionVM session)
+    {
+        if (_named.Ready is not { } named) return;
+        foreach (var note in NamedAttachments.SkippedNotes(named.Skipped)) session.Note(note);
+    }
+
+    /// <summary>The prompt was sent, or went into the running turn: a line for what couldn't go with it, the draft on disk cleared,
+    /// and what it carried remembered for Try Again.</summary>
     private void AfterComposerSent(SessionVM session, string text, IReadOnlyList<MessageAttachment> attachments)
     {
-        if (_picturesForSend is { } ready && ReferencedPictures.MissingNote(ready.Pictures.Missing) is { } note) session.Note(note);
-        _picturesForSend = null;
+        NoteSkipped(session);
         _lastSent[session.Id] = (text, attachments);
         ClearDraftAfterSend(session);
     }

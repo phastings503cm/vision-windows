@@ -23,7 +23,7 @@ public static class LinkConfirmation
     public static bool AskToStopAll(int count)
     {
         if (SelfTest.Current is not null) return false;
-        var question = new LinkQuestion("Stop all agents?",
+        var question = new LinkQuestion(LaunchReplies.StopTitle,
             $"A vision:// link — from a browser, another app, or a link clicked in {AppPaths.FolderName} — asks to stop everything. " +
             LaunchReplies.StopQuestion(count), "Stop All", destructive: true);
         question.ShowDialog();
