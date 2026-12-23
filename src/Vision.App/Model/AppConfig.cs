@@ -710,6 +710,10 @@ public sealed partial class AppConfig : ObservableObject
         public double? PlanPanelWidth { get; set; }
         public bool? PlanPanelAutoOpen { get; set; }
         public int? ValidationRetryCap { get; set; }
+        /// <summary>Settings › General › Cap how long a turn can run (AppConfig.GoalScreenshots.cs); absent while there is none.</summary>
+        public int? TurnStepCap { get; set; }
+        /// <summary>Settings › General › Offer a screenshot when a goal is done; only a "no" is written.</summary>
+        public bool? OffersGoalScreenshots { get; set; }
         public bool? MemoryEnabled { get; set; }
         public bool? SubagentsUsePrimary { get; set; }
         public int? PicturesPerRequest { get; set; }
@@ -801,6 +805,8 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelWidth = stored?.PlanPanelWidth ?? 340;
             PlanPanelAutoOpen = stored?.PlanPanelAutoOpen ?? true;
             ValidationRetryCap = stored?.ValidationRetryCap is > 0 and var cap ? cap : null;
+            TurnStepCap = ClampTurnStepCap(stored?.TurnStepCap);
+            OffersGoalScreenshots = stored?.OffersGoalScreenshots ?? true;
             MemoryEnabled = stored?.MemoryEnabled ?? true;
             SubagentsUsePrimary = stored?.SubagentsUsePrimary ?? true;
             PicturesPerRequest = Math.Clamp(stored?.PicturesPerRequest ?? 8, 0, 64);
@@ -1001,6 +1007,8 @@ public sealed partial class AppConfig : ObservableObject
             PlanPanelWidth = PlanPanelWidth,
             PlanPanelAutoOpen = PlanPanelAutoOpen,
             ValidationRetryCap = ValidationRetryCap,
+            TurnStepCap = TurnStepCap,
+            OffersGoalScreenshots = OffersGoalScreenshots ? null : false,
             MemoryEnabled = MemoryEnabled,
             PicturesPerRequest = PicturesPerRequest,
             Voice = WriteVoice(),

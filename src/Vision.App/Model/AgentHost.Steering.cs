@@ -50,6 +50,8 @@ public sealed partial class AgentHost
         if (text.Trim().Length == 0 && attachments is not { Count: > 0 }) return null;
         var message = SteeringFor(sessionId).Post(text, attachments);
         vm.AppendSteering(message.Id, text, DateTimeOffset.Now);
+        // The user is here, as when they send a prompt (AgentHost.GoalScreenshot.cs).
+        NoteSteered(vm);
         ShowSteeringAttachments(vm, message.Id, text, attachments);
         // (It reaches the chat's log once the agent reads it — LogReadSteering — as part of the turn.)
         // Not read within a few seconds, it gets a status reply (AgentHost.StatusReply.cs). Not one carrying files or pictures:

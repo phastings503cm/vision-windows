@@ -420,6 +420,10 @@ public sealed partial class AgentHost : ObservableObject
                     // "Files changed (N)": the checkpoint is read from disk (null when it was pruned).
                     vm.Entries.Add(new CheckpointEntryVM(turnId, row.Text ?? "Files changed", row.At) { Turn = Checkpoints.Load(vm.Id, turnId) });
                     break;
+                case "shots" when WorkShots.FromStored(row.Text, row.Output) is { } shots:
+                    // The pictures of a finished goal, kept in the chat's folder (AgentHost.GoalScreenshot.cs).
+                    vm.Entries.Add(new ShotsEntryVM(shots, ShotResolver(chatId), row.At));
+                    break;
             }
         }
         return [.. vm.Entries];
@@ -591,6 +595,7 @@ public sealed partial class AgentHost : ObservableObject
         var registry = builtins.Adding(extra);
 
         if (!_grants.TryGetValue(sessionId, out var grants)) _grants[sessionId] = grants = new ComputerGrants();
+        var limits = StepLimitsFor(vm);
         var engine = new Engine(client, registry, prompt,
             new EngineConfig(profile.Model)
             {
@@ -602,10 +607,11 @@ public sealed partial class AgentHost : ObservableObject
                 VisionEnabled = VisionOn(profile) && !WithholdsPictures(vm, profile),
                 Shell = shell,
                 Retry = RetryPolicy,
-                // The step limit is a checkpoint, not a stop: nobody has to type "continue". Twelve of them (360 steps in one
-                // turn) is the backstop for a run that explores for ever with ever-different calls.
-                ContinueAfterLimit = true,
-                MaxCheckpoints = 12,
+                // No step cap unless the user set one (Settings › General, AgentHost.TurnCap.cs): without one the step limit is a
+                // checkpoint, not a stop, and nobody has to type "continue". A goal works in rounds of 100 steps.
+                MaxIterations = limits.MaxIterations,
+                ContinueAfterLimit = limits.ContinueAfterLimit,
+                MaxCheckpoints = limits.MaxCheckpoints,
                 // The model's own per-request picture ceiling; older pictures roll off (kept on disk).
                 MaxPictures = Config.PicturesPerRequest,
                 // The folder is the app's own scratch area (a chat without a project, or Agent mode's folder), not a project.
@@ -781,6 +787,8 @@ public sealed partial class AgentHost : ObservableObject
     private Task? Dispatch(SessionVM vm, string text, IReadOnlyList<MessageAttachment> attachments)
     {
         var sessionId = vm.Id;
+        // The screenshot's own prompt sent again (Try Again after an error, or recalled): take it, rather than send the bare words.
+        if (attachments.Count == 0 && text == GoalScreenshot.Prompt && vm.ScreenshotOffer is not null) return TakeGoalScreenshot(vm);
         if (attachments.Count == 0 && SlashCommand.Parse(text) is { } command)
         {
             // A command may read the chat's timeline (/goal-resume, a bare /goal): one that was let go comes back first.
@@ -1180,6 +1188,9 @@ public sealed partial class AgentHost : ObservableObject
         var sessionId = vm.Id;
         // The run's token: whatever ends it checks this first (Force Stop may have let it go by then).
         var generation = BeginRun(vm);
+        // Somebody asked for this one (not the chat carrying on by itself): an earlier goal's offer has passed.
+        if (!automatic) NoteAskedRun(vm, generation);
+        var turnBegan = DateTimeOffset.UtcNow;
         // A new prompt begins a new turn: fresh phases. A resumed goal continues the same turn when it is still on screen.
         // Either way the prompt gets its row in the Prompts timeline.
         if (!automatic && (!resumingGoal || vm.TurnPhase is not { IsOver: false })) PhasesBegin(vm, modelText ?? goal ?? text);
@@ -1195,6 +1206,8 @@ public sealed partial class AgentHost : ObservableObject
         var naming = NamingTurnStarted(vm);
         // A goal that completed, or a turn that ended by itself (not at the step limit, not stalled): Auto-merge may merge it.
         var finished = false;
+        // What stopped a plain turn before its work was done (AgentHost.TurnCap.cs); null when it finished.
+        string? cutShort = null;
         try
         {
             if (goal is not null)
@@ -1207,11 +1220,19 @@ public sealed partial class AgentHost : ObservableObject
                     reason = blocked.Reason;
                 }
             }
-            else finished = await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null) is { HitIterationLimit: false, Stalled: false };
+            else
+            {
+                cutShort = CutShort(await TurnAsync(vm, generation, modelText ?? text, text, attachments, ct, recall ? text : null));
+                finished = cutShort is null;
+                // How to go on is the user's to say: background agents finishing don't start the chat again.
+                if (cutShort is not null) PauseForTheUser(sessionId);
+            }
             // The engine run ended: validate what happened (a goal validated itself before it was accepted).
             if (!automatic)
             {
                 if (outcome == PromptOutcome.NeedsYou) PhasesAbandon(vm, "Paused — the agent needs you: " + reason, completed: false);
+                // Mid-work, whatever it said last: the card says why it ended instead of calling it validated.
+                else if (cutShort is not null) PhasesAbandon(vm, cutShort, completed: false);
                 else PhasesValidate(vm);
                 if (outcome != PromptOutcome.NeedsYou && vm.TurnPhase is { Phase: TurnPhase.Results, LastValidationFailure: { } failure })
                 {
@@ -1276,6 +1297,8 @@ public sealed partial class AgentHost : ObservableObject
                 AfterWork(vm, outcome);
                 // What was sent into the turn and never read: sent next after a turn that ended by itself, else back in the box.
                 SettleLeftoverSteering(vm, outcome);
+                // The chat carrying on with what its background agents found may have made what a finished goal has to show.
+                if (automatic && outcome == PromptOutcome.Completed) ReconsiderGoalScreenshot(vm, turnBegan);
             }
         }
     }
@@ -1297,9 +1320,10 @@ public sealed partial class AgentHost : ObservableObject
     /// goal); null for automatic messages, which never trigger a lookup.</param>
     /// <param name="generation">The token of the run this turn belongs to (<see cref="BeginRun"/>), handed down rather than read here:
     /// once Force Stop has let that run go, what the turn brings back (its engine, its transcript, its events) is dropped.</param>
+    /// <param name="circles">What an earlier part of the same work had already repeated (a goal's last round).</param>
     private async Task<RunResult> TurnAsync(SessionVM vm, int generation, string modelText, string displayText,
                                             IReadOnlyList<MessageAttachment> attachments, CancellationToken ct,
-                                            string? recallQuery = null)
+                                            string? recallQuery = null, CircleWatch? circles = null)
     {
         var sessionId = vm.Id;
         // Let go of before it got here: its prompt doesn't go in the chat at all. (Everything from the run's start to the user's
@@ -1385,7 +1409,7 @@ public sealed partial class AgentHost : ObservableObject
                 vm.Note($"The server is now serving `{profile.Model}` (was `{ModelOf(previous.Profile)}`) — switched to it, {Fmt.N(window)}-token window.");
         }
         LookForBrowser();
-        if (!_engines.TryGetValue(sessionId, out var engine) || _engineKeys.GetValueOrDefault(sessionId) != key)
+        if (!_engines.TryGetValue(sessionId, out var engine) || _engineKeys.GetValueOrDefault(sessionId) != key || StepLimitsChanged(vm, engine))
         {
             engine = BuildEngine(vm, MakeChatClient(profile, sessionId), window, thinking, skillState, subagentPool);
             _engineKeys[sessionId] = key;
@@ -1413,7 +1437,7 @@ public sealed partial class AgentHost : ObservableObject
                 ChatProcesses.Current = sessionId;
                 // And what the engine reports on its own thread is known to come from this run.
                 FlowRunToken.Value = generation;
-                return engine.RunAsync(input, modelText, attachments, sink, ct, progress);
+                return engine.RunAsync(input, modelText, attachments, sink, ct, progress, circles);
             }, CancellationToken.None);
         }
         catch (Exception) when (!IsCurrentRun(vm, generation))
@@ -1462,14 +1486,9 @@ public sealed partial class AgentHost : ObservableObject
             vm.Note("⚠️ " + result.LastReplyText, MessageRole.Error);
             Log.RecordItem(sessionId, "error", result.LastReplyText, isError: true);
         }
-        // The only limit left: hundreds of steps in one turn, none of them the same. (A /goal simply goes on in its next round.)
-        if (result.HitIterationLimit && vm.Goal is null)
-        {
-            var steps = engine.Config.MaxIterations * Math.Max(1, engine.Config.MaxCheckpoints);
-            var text = $"⏸ Stopped after {steps} steps in one turn without finishing — a safety limit, so a run can't spend for ever. Send a message (“keep going” will do) to carry on.";
-            vm.Note(text);
-            Log.RecordItem(sessionId, "notice", text);
-        }
+        // Paused at the turn cap, or stopped short of what it was doing: the chat says so instead of looking finished. (A /goal
+        // simply goes on in its next round.)
+        NoteStoppedEarly(vm, result, engine.Config);
         return result;
     }
 
@@ -1666,9 +1685,12 @@ public sealed partial class AgentHost : ObservableObject
             case ToolThumbnails thumbnails:
                 // Decoded off the UI thread on their way here (AgentHost.ToolThumbnails.cs).
                 vm.AttachImages(thumbnails.Id, thumbnails.Images);
+                // A picture of a finished goal is kept as it was captured, not as the card's small copy.
+                CollectShots(vm, thumbnails.Id, thumbnails.Images.Select(i => i.Original));
                 break;
 
             case EngineEvent.ToolImages images:
+                CollectShots(vm, images.Id, images.Images.Select(i => (byte[]?)i.Data));
                 vm.AttachImages(images.Id, images.Images
                     .Select(i => (Thumbnail: ImageTools.Thumbnail(i.Data), Original: i.Data))
                     .Where(i => i.Thumbnail is not null)
@@ -2167,6 +2189,8 @@ public sealed partial class AgentHost : ObservableObject
                 CompactionEntryVM c => new LogItemRow(sessionId, seq, "compaction", c.Summary, "compaction", c.Removed.ToString(), null, false, entry.At),
                 // The turn's id rides in ArgSummary; the checkpoint itself is on disk.
                 CheckpointEntryVM k => new LogItemRow(sessionId, seq, "checkpoint", k.StoredTitle, "checkpoint", k.TurnId, null, false, entry.At),
+                // The goal rides in the text, the pictures (where they are kept) in the output.
+                ShotsEntryVM p => new LogItemRow(sessionId, seq, "shots", p.Goal, null, null, p.Shots.Stored, false, entry.At),
                 _ => new LogItemRow(sessionId, seq, "todos", null, null, null, null, false, entry.At),
             };
             output.Add(row);

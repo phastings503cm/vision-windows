@@ -30,6 +30,10 @@ public sealed partial class AgentHost
         // The run's own ending no longer finds itself in charge, so the toolbar's count and the PC's keep-awake are settled here.
         if (_chatQueues.Remove(id)) QueueStateChanged();
         _runningSince.Remove(id);
+        // A finished goal's offer and picture-taking run, and what its background agents last brought (AgentHost.GoalScreenshot.cs,
+        // AgentHost.TurnCap.cs).
+        ForgetGoalScreenshotState(id);
+        ForgetLongRunState(id);
     }
 
     /// <summary>A chat that still exists (not deleted meanwhile).</summary>

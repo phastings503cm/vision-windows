@@ -39,6 +39,8 @@ public sealed partial class AgentHost
         // While it runs, a long chat's changes are gathered for longer (ConversationLog.BeginTurn).
         Log.BeginTurn(vm.Id);
         ReconcileKeepAwake();
+        // A picture-taking run Force Stop let go of gives back the screen access it was lent (AgentHost.GoalScreenshot.cs).
+        DropStaleShotRun(vm);
         return vm.RunGeneration;
     }
 
@@ -142,6 +144,8 @@ public sealed partial class AgentHost
     {
         if (Session(id) is not { Running: true } vm) return;
         vm.RunGeneration++;
+        // Letting a run go is the user's own doing too: nothing it had to offer (a finished goal's picture) comes up later.
+        NoteAskedRun(vm, vm.RunGeneration);
         ResolveAllGates(id, false);
         if (_runs.Remove(id, out var cts)) cts.Cancel();
         if (_backgroundPools.TryGetValue(id, out var pool)) pool.StopAll();

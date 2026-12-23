@@ -58,10 +58,10 @@ public sealed partial class AgentHost
     public const int QueueMaxErroredTasks = 3;
     /// <summary>How many tasks one chat's agent may add to its list (queue_task).</summary>
     public const int MaxAgentQueuedTasksPerChat = 20;
-    /// <summary>How many times in a row an idle chat picks itself up after background agents finish.
-    /// A guard against a model that keeps relaunching agents for ever, not a limit on real work: a chat that
-    /// coordinates subagents needs many hand-backs, and every message of the user's starts the count over.</summary>
-    public const int MaxAutoContinuations = 25;
+    /// <summary>How many times in a row an idle chat picks itself up after background agents finish when that counts: with a turn
+    /// cap, or when they bring nothing new (AgentHost.TurnCap.cs). Without a cap, agents that bring something new each time let
+    /// a chat that coordinates subagents carry on as long as it needs; every message of the user's starts the count over.</summary>
+    public const int MaxAutoContinuations = 3;
 
     /// <summary>Rounds in a row that may end because the agent kept repeating one action before a /goal gives
     /// up on it and asks the user for a different direction.</summary>
@@ -83,7 +83,9 @@ public sealed partial class AgentHost
     private readonly Dictionary<string, BackgroundAgents> _backgroundPools = new();
     private readonly Dictionary<string, int> _autoContinuations = new();
     private readonly Dictionary<string, int> _agentQueuedCount = new();
-    /// <summary>Chats the user pressed Stop in and hasn't written to since: a background agent that finishes doesn't wake them.</summary>
+    /// <summary>Chats the user pressed Stop in, or whose last turn stopped before its work was done (the turn cap, going in circles,
+    /// short of what it said it would do), and that the user hasn't written to since: a background agent that finishes doesn't
+    /// wake them.</summary>
     private readonly HashSet<string> _stoppedChats = new();
     /// <summary>Chats whose latest run ended by reporting a failure (its hand-back of finished agents is skipped).</summary>
     private readonly HashSet<string> _failedRuns = new();
@@ -420,6 +422,8 @@ public sealed partial class AgentHost
         QueueStateChanged();
 
         var generation = BeginRun(vm);
+        // Somebody asked for this (the task list): an earlier goal's offer has passed.
+        NoteAskedRun(vm, generation);
         var cts = new CancellationTokenSource();
         _runs[chatId] = cts;
         // The run finishing — or Force Stop (or deleting the chat) letting it go, when something in it never finishes.
@@ -637,6 +641,9 @@ public sealed partial class AgentHost
             var markerMisplaced = false;
             var stalled = false;
             var stalledInARow = 0;
+            // What the last round had already repeated when it used up its steps: the next one counts on from there, so a circle
+            // that runs across rounds is noticed too (CircleWatch).
+            CircleWatch? circles = null;
             // Validation sent the goal back: the next round is told why (see TurnValidation).
             string? validationFailure = null;
             (string? Failure, int Done, int Streak) lastValidation = (null, 0, 0);
@@ -695,7 +702,8 @@ public sealed partial class AgentHost
                 {
                     // The first round looks up notes about the goal (or the user's answer); later ones don't.
                     var result = await TurnAsync(vm, generation, modelText, displayText, kickedOff ? [] : attachments ?? [], ct,
-                        kickedOff ? null : reply ?? goal);
+                        kickedOff ? null : reply ?? goal, circles);
+                    circles = result.HitIterationLimit ? result.Circles : null;
                     if (auto && _queueSessions.TryGetValue(vm.Id, out var taskId))
                         Queue.RecordRound(taskId, round, result.Usage?.PromptTokens ?? 0, result.Usage?.CompletionTokens ?? 0);
                     kickedOff = true;
@@ -728,6 +736,9 @@ public sealed partial class AgentHost
                                     Notice($"✅ Goal complete after {round} round{(round == 1 ? "" : "s")}" +
                                            (failed is null ? "." : $" — but validation still found a problem: {failed}.") +
                                            (done.Summary is { } summary ? "\n" + summary : ""));
+                                // Something to look at? Offer a picture of it (AgentHost.GoalScreenshot.cs). All of the goal's work counts,
+                                // also what it did before it was stopped and brought back.
+                                OfferGoalScreenshot(vm, goal, GoalBegan(vm, goal, auto, started), generation);
                                 return new GoalOutcome.Complete();
                             case GoalStatus.Blocked blocked:
                                 if (!auto)
@@ -777,6 +788,7 @@ public sealed partial class AgentHost
                     // carry on with continuations, not a restart.
                     if (!kickedOff && ReachedModel(vm.Id, modelText)) kickedOff = true;
                     markerMisplaced = false;
+                    circles = null;
                     errorsInARow++;
                     var why = Describe(error);
                     if (errorsInARow >= GoalProtocol.MaxConsecutiveErrors)
@@ -939,6 +951,8 @@ public sealed partial class AgentHost
         if (Session(sessionId) is not { } vm) return;
         vm.UpsertBackgroundJob(job);
         if (job.Status == BackgroundAgentStatus.Running) return;
+        // What it changed belongs to the chat like the chat's own changes, also when it failed or was stopped.
+        if (job.Files.Count > 0) BackgroundAgentChangedFiles(vm, job.Files);
         var verb = job.Status == BackgroundAgentStatus.Done ? "finished" : job.StatusWord;
         var text = $"🤖 Background agent {job.Id} “{job.Description}” {verb} after {job.Elapsed.FormattedDuration()}.";
         vm.Note(text);
@@ -951,30 +965,18 @@ public sealed partial class AgentHost
     /// itself: the main agent gets their reports and carries on.</summary>
     private void ContinueAfterBackgroundAgents(SessionVM vm)
     {
-        // Not while the chat is busy, waiting on the user (a paused goal, a Stop) or on a server that is switching models: the
-        // reports stay unread and go to the model with whatever happens next.
+        // Not while the chat is busy or on a server that is switching models: the reports stay unread and go to the model with
+        // whatever happens next.
         if (vm.Running || _runs.ContainsKey(vm.Id) || _queueSessions.ContainsKey(vm.Id) || vm.RunningBackgroundJobs.Count > 0
-            || vm.BlockedGoal is not null || _stoppedChats.Contains(vm.Id)
             || !_backgroundPools.TryGetValue(vm.Id, out var pool) || !pool.HasUnreported
-            || !pool.All.Any(j => j.Status is BackgroundAgentStatus.Done or BackgroundAgentStatus.Failed)
+            || pool.WaitingToReport is not { Count: > 0 } waiting
             || ChatServerSwitching(vm)) return;
-        // At most a few automatic continuations in a row: a model that keeps relaunching agents must
-        // not loop unattended forever. (Said once; the count starts over with the user's next message.)
-        var continued = _autoContinuations.GetValueOrDefault(vm.Id);
-        if (continued >= MaxAutoContinuations)
-        {
-            if (continued == MaxAutoContinuations)
-            {
-                _autoContinuations[vm.Id] = continued + 1;
-                vm.Note("Background agents finished — reply to continue.");
-            }
-            return;
-        }
-        _autoContinuations[vm.Id] = continued + 1;
+        // Waiting on the user (a paused goal, a Stop, a turn that stopped short), on an interactive-only plan, or the agents keep
+        // bringing nothing new: the user is asked instead (AgentHost.TurnCap.cs).
+        if (!MayCarryOnAfterAgents(vm, waiting)) return;
         // (The engine hands the reports over itself, at the start of the run: taken there they are put back if the run ends before
         // the model has replied, whatever ended it — a failure, a Stop.)
-        const string modelText = "(Automatic — not from the user.) Your background agents finished. Their reports follow; continue the task with them.";
-        StartRun(vm, ct => RunTurnAsync(vm, "🤖 Background agents finished — continuing", [], goal: null, modelText: modelText, ct, recall: false, automatic: true));
+        StartRun(vm, ct => RunTurnAsync(vm, "🤖 Background agents finished — continuing", [], goal: null, modelText: AgentsFinishedModelText, ct, recall: false, automatic: true));
     }
 
     /// <summary>Whether a message's text is in the chat's model transcript (a turn that failed part-way may or may not have got it there).</summary>
