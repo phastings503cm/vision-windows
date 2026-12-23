@@ -92,88 +92,95 @@ public sealed class TurnRecorder
     /// have changed (<see cref="AfterShell"/>, or the end of the turn if that comes first); until then the call is open.</summary>
     public ShellSnapshot Hold(IEnumerable<string> paths, string by) => Open(new ShellSnapshot { Named = Held(paths), By = by });
 
-    /// <summary>Before a shell command: the repository's changed tracked files as they are now, and with <paramref name="command"/>
-    /// the files it names (<see cref="ShellTargets"/>). Null when that is nothing: a folder that isn't in a git repository (or git
-    /// isn't there, or too much is already changed to keep), and a command that names no files.</summary>
+    /// <summary>Before a shell command: the repository's changed files as they are now, and with <paramref name="command"/> the files it
+    /// names (<see cref="ShellTargets"/>). Null when that is nothing: a folder that isn't in a git repository (or git isn't there, or
+    /// too much is already changed to keep), and a command that names no files.</summary>
     public ShellSnapshot? BeforeShell(string workspace, ShellCommandLine? command = null)
     {
         var root = RepoRoot(workspace);
-        var named = Held(command is null ? [] : ShellTargets.Of(command, root));
+        var listing = new Lazy<GitListing?>(() => root is null ? null : GitFiles.Listing(root));
+        // Whether git finds what the command changes. Where it can't, the folders it names are kept file by file as well.
+        var git = command is { Background: true } || listing.Value is not { } all || all.Changed.Count > GitFiles.MaxDirtyFiles ? null : all;
         var by = command?.By ?? "";
-        if (root is null || command is { Background: true } || GitFiles.ChangedTracked(root) is not { } changed || changed.Count > GitFiles.MaxDirtyFiles)
-            return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
+        var named = Held(command is null ? [] : ShellTargets.Of(command, () => listing.Value, git is not null));
+        if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
-        foreach (var relative in changed)
-        {
-            if (Full(root, relative) is not { } full) continue;
-            dirty[full] = named.GetValueOrDefault(full) ?? Keep(full);
-        }
-        return Open(new ShellSnapshot { RepoRoot = root, Dirty = dirty, Named = named, By = by });
+        foreach (var full in git.Changed) dirty[full] = named.GetValueOrDefault(full) ?? Keep(full);
+        return Open(new ShellSnapshot { Git = git, Head = GitFiles.Head(git.Root), Dirty = dirty, Named = named, By = by });
     }
 
-    /// <summary>After a shell command: every tracked file whose status or content moved since <paramref name="before"/>, and every
-    /// file it named that did, is one it changed (unless this turn already kept it). Returns the changes found, for the editor and
-    /// the chat's file chips. <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the
-    /// files it names stay held.</summary>
+    /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
+    /// named that did, is one it changed (unless this turn already kept it). Returns the changes found, for the editor and the
+    /// chat's file chips. <paramref name="stillRunning"/>: its call answered, but the command goes on in the background; the files
+    /// it names stay held.</summary>
     public IReadOnlyList<FileChange> AfterShell(ShellSnapshot? before, string by, bool stillRunning = false)
     {
         if (before is null) return [];
         var found = NamedChanges(before, by);
         if (!stillRunning) Release(before);
-        if (before.RepoRoot is not { } root || GitFiles.Status(root) is not { } changed) return found;
+        if (before.Git is not { } git || GitFiles.Status(git.Root) is not { } changed) return found;
         var candidates = new HashSet<string>(before.Dirty.Keys, PathComparer);
-        var relativeOf = new Dictionary<string, string>(PathComparer);
-        var untracked = new HashSet<string>(PathComparer);
-        foreach (var (status, relative) in changed)
-        {
-            if (Full(root, relative) is not { } full) continue;
-            candidates.Add(full);
-            relativeOf[full] = relative;
-            if (status == "??") untracked.Add(full);
-        }
+        foreach (var (_, relative) in changed)
+            if (!relative.EndsWith('/') && GitFiles.Full(git.Root, relative) is { } full) candidates.Add(full); // (a folder is a repository of its own)
         candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
-        foreach (var full in candidates)
+        lock (_lock) candidates.ExceptWith(_files.Keys);
+
+        void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt)
         {
-            lock (_lock)
-            {
-                if (_files.ContainsKey(full)) continue;
-            }
             var now = Look(full).Hash;
-            string? was;
-            string? skipped = null;
-            if (before.Dirty.TryGetValue(full, out var kept))
-            {
-                if (kept.IsUnknown) continue;
-                (was, skipped) = (kept.Hash, kept.Skipped);
-            }
-            else
-            {
-                // Clean before the command: what git has is what it was — or, when git has nothing, the command created it.
-                var relative = relativeOf.GetValueOrDefault(full) ?? Path.GetRelativePath(root, full).Replace('\\', '/');
-                var content = untracked.Contains(full) ? null : GitFiles.IndexContent(root, relative);
-                if (content is null && !untracked.Contains(full))
-                {
-                    // git couldn't say what it held: recorded, but never touched by a rewind.
-                    Add(new CheckpointFile { Path = full, Before = null, After = now, By = by, Skipped = GitCouldntSay });
-                    found.Add(new FileChange(full, now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
-                    continue;
-                }
-                if (content is null) was = null;
-                else if (content.LongLength > CheckpointStore.MaxFileBytes)
-                {
-                    was = CheckpointStore.Hash(content);
-                    skipped = TooLarge(content.LongLength);
-                }
-                else
-                {
-                    was = Put(content);
-                }
-            }
-            if (was == now) continue;
-            Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped });
+            if (was == now) return;
+            Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped, KeptAt = keptAt });
             found.Add(new FileChange(full, was is null ? FileChangeKind.Created : now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
         }
+
+        // git couldn't say what it held: recorded, but never touched by a rewind.
+        void Unknown(string full)
+        {
+            var now = Look(full).Hash;
+            Add(new CheckpointFile { Path = full, Before = null, After = now, By = by, Skipped = GitCouldntSay });
+            found.Add(new FileChange(full, now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
+        }
+
+        foreach (var full in candidates)
+            if (before.Dirty.TryGetValue(full, out var kept) && !kept.IsUnknown) Changed(full, kept.Hash, kept.Skipped, kept.At);
+        candidates.ExceptWith(before.Dirty.Keys);
+        if (candidates.Count == 0) return found;
+
+        // Not listed before the command: a clean file then, which held what the commit has — or one git left out — or none at all.
+        var commit = GitFiles.Commit(git.Root, before.Head);
+        var unchanged = commit?.Unchanged(candidates) ?? new HashSet<string>();
+        foreach (var full in candidates)
+        {
+            if (unchanged.Contains(full)) continue; // the command only made git list it
+            if (commit is null || (!commit.Has(full) && (git.LeftOut(full) || commit.InSubmodule(full))))
+            {
+                // It may well have been there, holding anything: one the command hasn't written to isn't its doing.
+                if (WrittenSince(full, before.TakenAtUtc)) Unknown(full);
+            }
+            else if (!commit.Has(full)) Changed(full, null, null, before.TakenAtUtc);
+            else if (commit.IsLink(full) && new FileInfo(full).LinkTarget is not null)
+            {
+                // What it says where it leads is no file's content to put back.
+            }
+            else if (commit.Content(full) is not { } content) Unknown(full);
+            else if (content.LongLength > CheckpointStore.MaxFileBytes) Changed(full, CheckpointStore.Hash(content), TooLarge(content.LongLength), before.TakenAtUtc);
+            else Changed(full, Put(content), null, before.TakenAtUtc);
+        }
         return found;
+    }
+
+    /// <summary>Made or written to since <paramref name="at"/>, or gone.</summary>
+    private static bool WrittenSince(string full, DateTime at)
+    {
+        try
+        {
+            var file = new FileInfo(full);
+            return !file.Exists || file.CreationTimeUtc >= at || file.LastWriteTimeUtc >= at;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     /// <summary>A command that went on in the background has ended: what it changed of the files it names joins the turn (marked, when
@@ -484,9 +491,7 @@ public sealed class TurnRecorder
         return root;
     }
 
-    private static string? Full(string root, string relative) => FullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
-
-    private static string? FullPath(string path)
+    internal static string? FullPath(string path)
     {
         try
         {

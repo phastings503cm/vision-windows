@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace Vision.Core;
 
 // MARK: - The files a command line names, before it runs
@@ -9,25 +11,38 @@ namespace Vision.Core;
 //
 // A folder deleted, moved or copied over is kept file by file, up to a limit: a bigger one is left alone, as is one git ignores
 // as a whole (build output, node_modules), which is never looked at. In a repository only the files git ignores one by one are
-// looked for in a folder, since git knows the rest.
+// looked for in a folder, since git knows the rest — if it is asked about the command at all, and unless the folder belongs to a
+// repository of its own. What git ignores is read from the one listing made before the command (GitListing), however many
+// folders it names.
 
 /// <summary>A command line about to run: where, in which shell, and the tool that runs it.</summary>
 /// <param name="Background">It keeps running after its call has answered: nobody can say when it is done, so git isn't asked
-/// what changed meanwhile (that could as well be the person's own work) and only the files it names are kept.</param>
+/// what changed meanwhile (that could as well be the person's own work) and only the files it names are kept, those of a folder
+/// it names among them.</param>
 public sealed record ShellCommandLine(string Text, string Folder, ShellKind Kind, string By, bool Background = false);
 
 public static class ShellTargets
 {
     /// <summary>Files kept for one command, and in one folder of it; more than that and the folder (or pattern) is left alone.</summary>
     public const int MaxFiles = 500;
-    /// <summary>What the files of one folder or pattern may come to.</summary>
+    /// <summary>What the files of one folder or pattern may come to (a pattern's folders share it).</summary>
     public const long MaxBytes = 32L * 1024 * 1024;
     /// <summary>A longer command line is a script, not a line that names files.</summary>
     public const int MaxCommandLength = 20_000;
 
+    /// <summary>What still fits.</summary>
+    private sealed class Room(int files, long bytes)
+    {
+        public int Files { get; set; } = files;
+        public long Bytes { get; set; } = bytes;
+    }
+
     /// <summary>The full paths of the files <paramref name="command"/> evidently deletes, moves or writes, whether they are there or
-    /// not (one that isn't is one it creates). <paramref name="repoRoot"/>: the repository the command's workspace is in.</summary>
-    public static IReadOnlyList<string> Of(ShellCommandLine command, string? repoRoot = null)
+    /// not (one that isn't is one it creates).</summary>
+    /// <param name="git">What git says of the repository the command's workspace is in (null = it is in none, or git can't say). Asked
+    /// for only when the command deletes a folder.</param>
+    /// <param name="gitFindsTheRest">Git is asked again after the command, so what it lists by itself needn't be named.</param>
+    public static IReadOnlyList<string> Of(ShellCommandLine command, Func<GitListing?>? git = null, bool gitFindsTheRest = true)
     {
         if (command.Text.Length > MaxCommandLength) return [];
         var files = new HashSet<string>(TurnRecorder.PathComparer);
@@ -36,12 +51,14 @@ public static class ShellTargets
             foreach (var edit in ShellEdits.OnDisk(command.Text, command.Folder, command.Kind))
             {
                 if (!Path.IsPathFullyQualified(edit.Path)) continue;
+                var room = new Room(0, MaxBytes);
                 foreach (var path in Matching(edit.Path))
                 {
+                    if (files.Count >= MaxFiles) return [.. files];
+                    room.Files = MaxFiles - files.Count;
                     // (Something put into a folder, or a folder made: which file isn't said.)
-                    var found = !Directory.Exists(path) ? [path] : edit.Operation == FileEditOperation.Deleted ? Inside(path, repoRoot) : null;
-                    if (found is null || files.Count + found.Count > MaxFiles) continue;
-                    files.UnionWith(found);
+                    var found = !Directory.Exists(path) ? [path] : edit.Operation == FileEditOperation.Deleted ? Inside(path, git?.Invoke(), gitFindsTheRest, room) : null;
+                    if (found is not null) files.UnionWith(found);
                 }
             }
         }
@@ -59,19 +76,38 @@ public static class ShellTargets
         if (!path.AsSpan().ContainsAny('*', '?')) return [path];
         var folder = Path.GetDirectoryName(path);
         if (string.IsNullOrEmpty(folder) || folder.AsSpan().ContainsAny('*', '?')) return [];
-        return Listed(() => new DirectoryInfo(folder).EnumerateFileSystemInfos(Path.GetFileName(path), Look(recursive: false))) ?? [];
+        return Listed(() => new DirectoryInfo(folder).EnumerateFileSystemInfos(Path.GetFileName(path), Look(recursive: false)), new Room(MaxFiles, MaxBytes)) ?? [];
     }
 
     /// <summary>Every file in a folder and the folders in it, or null when that is too much to keep (or the folder is a link:
     /// deleting it leaves what it points to).</summary>
-    internal static IReadOnlyList<string>? FilesIn(string folder) =>
-        Listed(() => new DirectoryInfo(folder) is { LinkTarget: null } real ? real.EnumerateFiles("*", Look(recursive: true)) : []);
+    internal static IReadOnlyList<string>? FilesIn(string folder) => FilesIn(folder, new Room(MaxFiles, MaxBytes));
 
-    private static IReadOnlyList<string>? Inside(string folder, string? repoRoot)
+    private static IReadOnlyList<string>? FilesIn(string folder, Room room, GitListing? git = null) => Listed(() => Files(folder, git), room);
+
+    /// <param name="git">Folders this ignores as a whole aren't looked into.</param>
+    private static IEnumerable<FileSystemInfo> Files(string folder, GitListing? git) =>
+        new DirectoryInfo(folder).LinkTarget is not null ? []
+            : new FileSystemEnumerable<FileSystemInfo>(folder, (ref FileSystemEntry entry) => entry.ToFileSystemInfo(), Look(recursive: true))
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory,
+                ShouldRecursePredicate = (ref FileSystemEntry entry) => git is null || !git.Ignores(entry.ToFullPath()),
+            };
+
+    private static IReadOnlyList<string>? Inside(string folder, GitListing? git, bool gitFindsTheRest, Room room)
     {
-        if (repoRoot is null || !IsIn(folder, repoRoot)) return FilesIn(folder);
-        if (GitFiles.IsIgnored(repoRoot, folder)) return null;
-        return GitFiles.IgnoredFiles(repoRoot, folder) is { } ignored ? Listed(() => ignored.Select(path => new FileInfo(path))) : FilesIn(folder);
+        if (git is null || !IsIn(folder, git.Root)) return FilesIn(folder, room);
+        if (git.Ignores(folder)) return null;
+        if (!gitFindsTheRest || InItsOwnRepository(folder, git.Root)) return FilesIn(folder, room, git);
+        return Listed(() => git.IgnoredIn(folder).Select(path => new FileInfo(path)).Concat(git.RepositoriesIn(folder).SelectMany(r => Files(r, git))), room);
+    }
+
+    /// <summary>The folder is, or is in, a repository inside the one at <paramref name="root"/>, which knows nothing of its files.</summary>
+    private static bool InItsOwnRepository(string folder, string root)
+    {
+        for (var at = Path.TrimEndingDirectorySeparator(folder); at is not null && at.Length > root.Length; at = Path.GetDirectoryName(at))
+            if (Path.Exists(Path.Combine(at, ".git"))) return true;
+        return false;
     }
 
     private static bool IsIn(string path, string root)
@@ -86,8 +122,9 @@ public static class ShellTargets
         RecurseSubdirectories = recursive, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint, MatchType = MatchType.Win32,
     };
 
-    /// <summary>The full paths, or null when there are too many or they come to too much (a file too large to keep takes no room).</summary>
-    private static List<string>? Listed(Func<IEnumerable<FileSystemInfo>> list)
+    /// <summary>The full paths, or null when there are too many or they come to too much for <paramref name="room"/> (a file too large
+    /// to keep takes none); what they come to is taken from it.</summary>
+    private static List<string>? Listed(Func<IEnumerable<FileSystemInfo>> list, Room room)
     {
         try
         {
@@ -97,8 +134,9 @@ public static class ShellTargets
             {
                 found.Add(entry.FullName);
                 if (entry is FileInfo { Exists: true, Length: <= CheckpointStore.MaxFileBytes } file) bytes += file.Length;
-                if (found.Count > MaxFiles || bytes > MaxBytes) return null;
+                if (found.Count > room.Files || bytes > room.Bytes) return null;
             }
+            room.Bytes -= bytes;
             return found;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
