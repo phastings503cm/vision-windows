@@ -2,6 +2,12 @@ using System.Text.RegularExpressions;
 
 namespace Vision.Core;
 
+/// <summary>A move or a copy a command line makes.</summary>
+/// <param name="To">The file or folder it goes to, or into.</param>
+/// <param name="Files">Its files, where they are (when they move) and where they go; null when the line doesn't say which they are, or
+/// a folder has more than can be kept.</param>
+internal sealed record ShellTransfer(string To, IReadOnlyList<string>? Files);
+
 /// <summary>
 /// The files a shell command evidently changes, read from its command line in the dialect of the shell it runs in.
 ///
@@ -17,16 +23,19 @@ namespace Vision.Core;
 /// </summary>
 public static partial class ShellEdits
 {
-    public static IReadOnlyList<FileEdit> For(string command, string? baseFolder, ShellKind kind) => Read(command, baseFolder, kind, onDisk: false);
+    public static IReadOnlyList<FileEdit> For(string command, string? baseFolder, ShellKind kind) => Read(command, baseFolder, kind, transfers: null);
 
     /// <summary>The same reading before the command runs, with a look at the disk where the text leaves something open: into a
     /// folder that is there (<c>cp new.env config</c>), several files at once (<c>mv a b folder</c>, <c>sed -i … a b</c>), folders
     /// copied or moved whole (one entry per file), and a command line handed to another shell (<c>cmd /c "del x"</c>). A path may
     /// have <c>*</c> and <c>?</c> in it, or be a folder: the caller finds its files.</summary>
-    internal static IReadOnlyList<FileEdit> OnDisk(string command, string baseFolder, ShellKind kind) => Read(command, baseFolder, kind, onDisk: true);
+    /// <param name="transfers">Gets the moves and copies instead: the files of each belong together.</param>
+    internal static IReadOnlyList<FileEdit> OnDisk(string command, string baseFolder, ShellKind kind, List<ShellTransfer> transfers) =>
+        Read(command, baseFolder, kind, transfers);
 
-    private static List<FileEdit> Read(string command, string? baseFolder, ShellKind kind, bool onDisk, bool nested = false)
+    private static List<FileEdit> Read(string command, string? baseFolder, ShellKind kind, List<ShellTransfer>? transfers, bool nested = false)
     {
+        var onDisk = transfers is not null;
         var output = new List<FileEdit>();
         var folder = baseFolder;
 
@@ -46,7 +55,7 @@ public static partial class ShellEdits
         // `mv`, `cp` and their kin in every shell.
         void Transfer(IReadOnlyList<string> sources, string destination, bool move)
         {
-            if (!onDisk)
+            if (transfers is null)
             {
                 if (sources is not [var source]) return;
                 if (move) Add(source, FileEditOperation.Deleted);
@@ -56,16 +65,23 @@ public static partial class ShellEdits
             if (!IsPlainPath(destination, kind)) return;
             var target = ResolveIn(destination, folder, kind);
             var into = sources.Count > 1 || destination[^1] is '/' or '\\' || Directory.Exists(target);
-            foreach (var source in sources.SelectMany(s => ShellTargets.Matching(IsPlainPath(s, kind) || IsWildcardPath(s, kind) ? ResolveIn(s, folder, kind) : null)))
+            var (files, all) = (new List<string>(), true);
+            foreach (var found in sources.Select(s => ShellTargets.Matching(IsPlainPath(s, kind) || IsWildcardPath(s, kind) ? ResolveIn(s, folder, kind) : null)))
             {
-                var to = into ? Path.Combine(target, FileEdits.NameOf(source)) : target;
-                // A folder too full to keep file by file says nothing (null).
-                foreach (var file in Directory.Exists(source) ? ShellTargets.FilesIn(source) ?? [] : [source])
+                all &= found.Count > 0;
+                foreach (var source in found)
                 {
-                    if (move) output.Add(new FileEdit(file, FileEditOperation.Deleted));
-                    output.Add(new FileEdit(file == source ? to : Path.Combine(to, Path.GetRelativePath(source, file)), FileEditOperation.Created));
+                    var to = into ? Path.Combine(target, FileEdits.NameOf(source)) : target;
+                    var there = Directory.Exists(source) ? ShellTargets.FilesIn(source) : [source];
+                    all &= there is not null;
+                    foreach (var file in there ?? [])
+                    {
+                        if (move) files.Add(file);
+                        files.Add(file == source ? to : Path.Combine(to, Path.GetRelativePath(source, file)));
+                    }
                 }
             }
+            transfers.Add(new ShellTransfer(target, all ? files : null));
         }
 
         foreach (var segment in ShellWords.Segments(command, kind))
@@ -92,7 +108,7 @@ public static partial class ShellEdits
             }
             if (onDisk && !nested && Handed(words) is var (line, shell))
             {
-                output.AddRange(Read(line, folder, shell, onDisk: true, nested: true));
+                output.AddRange(Read(line, folder, shell, transfers, nested: true));
                 continue;
             }
             switch (kind)

@@ -1353,6 +1353,24 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal("", Named("rm -rf heavy"));
     }
 
+    [Theory]
+    [InlineData("mv many app")]
+    [InlineData("mkdir -p app; mv many/* app/")]
+    [InlineData("bash -c 'mv many app'")]
+    public void AMoveOfMoreFilesThanAreKeptIsLeftAloneAsAWhole(string command)
+    {
+        for (var i = 0; i <= ShellTargets.MaxFiles / 2; i++) File_($"many/{i}.txt", "x"); // (each has two names)
+        File_("few/a.txt", "x");
+        Assert.Equal("", Named(command));
+        Assert.Equal("few/a.txt less/a.txt", Named($"{command}; mv few less"));
+        // (Nor is a file it moved and then wrote to one it created: it is all there is of it.)
+        Assert.Equal("made.txt", Named($"{command} && echo y >> app/0.txt && echo > made.txt"));
+        // Some of them put back and the others not would leave half a folder here and half there.
+        Assert.Null(Turn("mv many app", () => Directory.Move(_tools.Root["many"], _tools.Root["app"])));
+        File.Delete(_tools.Root["app/0.txt"]);
+        Assert.Equal(ShellTargets.MaxFiles, Named("mv app many").Split(' ').Length);
+    }
+
     [Fact]
     public void ALinkedFolderIsntFollowed()
     {
