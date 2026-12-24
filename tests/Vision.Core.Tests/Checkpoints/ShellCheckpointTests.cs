@@ -1691,6 +1691,9 @@ public sealed class ShellCheckpointTests : IDisposable
     {
         Repository("");
         var file = Path.GetFullPath(_tools.Root["src/app.cs"]);
+        // (Git reads a file that is as new as its index to be sure of it, and lists it when it can't.)
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-1));
+        Git("add", ".");
         Wait();
         ShellSnapshot before;
         // (As a database has its file open, until the command stops the server.)
