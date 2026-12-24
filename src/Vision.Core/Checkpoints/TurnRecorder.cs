@@ -148,7 +148,7 @@ public sealed class TurnRecorder
         candidates.UnionWith(committed);
         var moved = elsewhere.Value;
         // (What they held is known: no need to ask git, unless it wrote them anew.)
-        candidates.ExceptWith(before.Named.Keys.Where(full => moved?.Files.Contains(full) != true));
+        candidates.ExceptWith(before.Looked.Where(full => moved?.Files.Contains(full) != true));
         lock (_lock) candidates.ExceptWith(_files.Keys);
 
         // Another turn wrote to it meanwhile, and had found it as it was before the command: not the command's doing. (What it found

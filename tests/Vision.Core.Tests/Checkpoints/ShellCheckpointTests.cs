@@ -1600,4 +1600,19 @@ public sealed class ShellCheckpointTests : IDisposable
         _recorder.AfterShell(before, "run_shell_command");
         Assert.Null(_recorder.Finish()); // (a rewind would have deleted it)
     }
+
+    [Fact]
+    public void AFileAnotherProgramHadOpenGoesBackToWhatGitHas()
+    {
+        Repository("");
+        var file = Path.GetFullPath(_tools.Root["src/app.cs"]);
+        Wait();
+        ShellSnapshot before;
+        // (As a database has its file open, until the command stops the server.)
+        using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) before = _recorder.BeforeShell(Root, Line("kill 4711; rm src/app.cs"))!;
+        File.Delete(file);
+        _recorder.AfterShell(before, "run_shell_command");
+        Rewind(_recorder.Finish()!);
+        Assert.Equal("class App;\n", File.ReadAllText(file));
+    }
 }
