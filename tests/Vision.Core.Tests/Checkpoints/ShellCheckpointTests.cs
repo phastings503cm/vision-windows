@@ -1643,6 +1643,21 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.Equal(2, _recorder.Finish()!.Files.Single().Added);
     }
 
+    [Fact]
+    public void AFileThatWasTooLargeToKeepWhenStockWasTakenGoesBackOnceItIsSmallAgain()
+    {
+        var file = File_("bundle.js", "one\n");
+        _recorder.BeforeChange(file, "edit");
+        using (var big = File.OpenWrite(file)) big.SetLength(CheckpointStore.MaxFileBytes + 1);
+        _recorder.TakeStock(keep: false);
+        Assert.StartsWith("too large to keep", _recorder.Snapshot.Files.Single().Skipped);
+        File.WriteAllText(file, "minified\n");
+        var turn = _recorder.Finish()!;
+        Assert.Null(turn.Files.Single().Skipped);
+        Rewind(turn);
+        Assert.Equal("one\n", File.ReadAllText(file));
+    }
+
     /// <summary>Two writes within one step of the clock (about 16 ms on Windows) leave the same time; as many bytes, and nothing but
     /// the content tells them apart.</summary>
     [Fact]

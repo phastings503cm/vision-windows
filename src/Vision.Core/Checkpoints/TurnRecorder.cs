@@ -33,6 +33,9 @@ public sealed class TurnRecorder
     /// <summary>What each file looked like when its state was last read, and whether its content was kept then: one that looks the
     /// same isn't read again.</summary>
     private readonly Dictionary<string, (long Length, DateTime Written, bool Kept)> _read;
+    /// <summary>Files that couldn't be kept as they were when last read, though what they held before the turn is: they may be smaller
+    /// again by the end.</summary>
+    private readonly HashSet<string> _skippedNow = new(PathComparer);
     /// <summary>A file's time moves in steps (about 16 ms on Windows): one written this shortly before it was read may be written
     /// again and look the same.</summary>
     private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(100);
@@ -565,7 +568,9 @@ public sealed class TurnRecorder
         var now = Look(file.Path);
         var after = keep && now.Bytes is { } bytes ? Put(bytes) : now.Hash;
         // (One that can't be read just now can still be put back.)
-        var skipped = file.Skipped ?? (now.Bytes is null && now.Hash is not null ? now.Skipped : null);
+        var fromBefore = _skippedNow.Remove(file.Path) ? null : file.Skipped;
+        var skipped = fromBefore ?? (now.Bytes is null && now.Hash is not null ? now.Skipped : null);
+        if (fromBefore is null && skipped is not null) _skippedNow.Add(file.Path);
         var (binary, added, removed) = (false, 0, 0);
         if (skipped is null)
         {
