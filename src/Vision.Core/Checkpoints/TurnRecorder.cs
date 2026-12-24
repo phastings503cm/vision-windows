@@ -133,20 +133,22 @@ public sealed class TurnRecorder
     public IReadOnlyList<FileChange> AfterShell(ShellSnapshot? before, string by, bool stillRunning = false)
     {
         if (before is null) return [];
-        var found = NamedChanges(before, by);
+        var log = new Lazy<IReadOnlyList<(string, string)>>(() => HeadLog(before));
+        var elsewhere = new Lazy<GitMove?>(() => GitFiles.Moved(before, log.Value));
+        var found = NamedChanges(before, by, elsewhere);
         foreach (var change in found) _store.NoteWriter(this, change.Path, before.Named[change.Path]);
         if (!stillRunning) Close(before);
         var changed = before.Git is null ? null : GitFiles.Status(before.Git.Root);
-        // (A command can't commit without git writing a new index.)
-        var committed = changed is not null && IndexFile(before.Git!.Root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc
-            ? GitFiles.Committed(before, _firstHead) : [];
+        var committed = changed is not null ? GitFiles.Committed(before, log.Value, _firstHead) : [];
         if (_store.CommandEnds(before)) committed = []; // (another turn's ran there too: nobody can say whose they are)
         if (before.Git is not { } git || changed is null) return found;
         var candidates = new HashSet<string>(before.Dirty.Keys, PathComparer);
         foreach (var (_, relative) in changed)
             if (!relative.EndsWith('/') && GitFiles.Full(git.Root, relative) is { } full) candidates.Add(full); // (a folder is a repository of its own)
         candidates.UnionWith(committed);
-        candidates.ExceptWith(before.Named.Keys); // (what they held is known: no need to ask git)
+        var moved = elsewhere.Value;
+        // (What they held is known: no need to ask git, unless it wrote them anew.)
+        candidates.ExceptWith(before.Named.Keys.Where(full => moved?.Files.Contains(full) != true));
         lock (_lock) candidates.ExceptWith(_files.Keys);
 
         // Another turn wrote to it meanwhile, and had found it as it was before the command: not the command's doing. (What it found
@@ -177,18 +179,24 @@ public sealed class TurnRecorder
         foreach (var full in candidates)
             if (before.Dirty.TryGetValue(full, out var kept) && !kept.IsUnknown) Changed(full, kept.Hash, kept.Skipped, kept.At, kept.Link);
         candidates.ExceptWith(before.Dirty.Keys);
+        // (One that holds what it held before all that isn't changed: `git checkout feature && git checkout main -- file`.)
+        if (moved is not null && candidates.Where(moved.Files.Contains).ToList() is { Count: > 0 } others)
+            candidates.ExceptWith(GitFiles.Commit(before)?.Unchanged(others) ?? new HashSet<string>());
         if (candidates.Count == 0) return found;
 
         // Not listed before the command: a clean file then, which held what the commit has — or one git left out — or none at all.
         var began = FileTimeOf(before.TakenAtUtc, git.Root);
-        var commit = GitFiles.Commit(before);
-        bool WasThere(string full) => commit is null || commit.Has(full) || git.LeftOut(full) || commit.InSubmodule(full);
+        var commit = GitFiles.Commit(before, moved);
+        // (After a reset nobody can say which of two commits' files the command found.)
+        bool EitherOfTwo(string full) => moved is { Written: false } && moved.Files.Contains(full);
+        bool WasThere(string full) => commit is null || commit.Has(full) || git.LeftOut(full) || commit.InSubmodule(full) || (EitherOfTwo(full) && Path.Exists(full));
         // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
         // taken out of the index, or git compares it in another way (line endings, LFS), or was told to look at it after all
         // (`git update-index --assume-unchanged`: it may hold something else than the commit).
         var touched = GitFiles.Touched(before, compare: commit is not null && before.Conversion?.AttributeSource == true);
         // (Without git's word on it, the file's own times: on a share they may be minutes off.)
-        bool HeldTheCommits(string full) => commit?.Has(full) == true && (touched?.Contains(full) ?? WrittenSince(full, began));
+        bool HeldTheCommits(string full) => commit?.Has(full) == true && !EitherOfTwo(full)
+            && (commit.BroughtIn(full) || (touched?.Contains(full) ?? WrittenSince(full, began)));
         // (The index also knows what is another file now when the commit is gone: the repository was made anew.)
         candidates.RemoveWhere(full => WasThere(full) && !HeldTheCommits(full) && touched?.Contains(full) != true && !WrittenSince(full, before.TakenAtUtc - ClockStep));
         // Any file, also one that isn't a candidate: another than before the command, or new.
@@ -458,14 +466,21 @@ public sealed class TurnRecorder
         }
     }
 
-    private List<FileChange> NamedChanges(ShellSnapshot before, string by)
+    /// <summary>What HEAD's log says when the command may have moved it (it can't without git writing a new index).</summary>
+    private IReadOnlyList<(string, string)> HeadLog(ShellSnapshot before) =>
+        before.Git is { Root: var root } && IndexFile(root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc ? GitFiles.HeadLog(root) : [];
+
+    /// <param name="elsewhere">Where the command took HEAD, when that is asked for elsewhere too.</param>
+    private List<FileChange> NamedChanges(ShellSnapshot before, string by, Lazy<GitMove?>? elsewhere = null)
     {
+        elsewhere ??= new Lazy<GitMove?>(() => GitFiles.Moved(before, HeadLog(before)));
         var found = new List<FileChange>();
         foreach (var (full, held) in before.Named)
         {
             var now = Look(full);
             if (now.Hash == held.Hash || held.IsUnknown) continue;
             if (held.Link is not null && LinkAt(full) == held.Link) continue; // (the file it leads to changed)
+            if (elsewhere.Value?.Files.Contains(full) == true) continue; // (a checkout brought in another first: git is asked what it held)
             var was = EarliestHeld(full) ?? held;
             Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At, Link = was.Link });
             // (One that can't be read just now is still there.)

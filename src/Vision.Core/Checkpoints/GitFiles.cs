@@ -10,7 +10,8 @@ namespace Vision.Core;
 // before or after whose content moved is one it changed, and its content before the command is what was kept, else — for a
 // file that was clean — the copy in the commit that was checked out then (GitChanges.swift on macOS asks the index, which the
 // command may have changed), written out as git would have before the command and only when that is as long as the file was,
-// else nothing (the command created it). Being listed only afterwards doesn't make a file new, nor changed: the command may have
+// else nothing (the command created it). A command that checks out another commit first (`git pull && npm install`) began with
+// what that one brought in (GitMove). Being listed only afterwards doesn't make a file new, nor changed: the command may have
 // taken it out of the index (`git rm --cached`), or changed what git ignores or how it compares files, or removed a repository
 // inside this one, so what git left out before is noted too (GitListing), and a file nobody wrote to counts as untouched: one that
 // still looks as git's index from before the command says (Touched). Git says nothing of what ignored files hold, nor outside a
@@ -142,6 +143,13 @@ public sealed record GitIndex(byte[] Bytes, DateTime WrittenUtc);
 /// <param name="AttributeSource">It can take the .gitattributes files of a commit instead of those on disk (2.41 and later).</param>
 public sealed record GitConversion(IReadOnlyList<string> Options, bool Links = true, bool AttributeSource = true);
 
+/// <summary>Where a command took HEAD by more than commits of its own: a checkout, a pull, a rebase, a reset.</summary>
+/// <param name="Commit">The commit the last such step left checked out.</param>
+/// <param name="Files">The files that aren't the same in it as in the commit from before the command.</param>
+/// <param name="Written">Git wrote them out, so what the command did to them after that it did to this commit's. A reset may as well
+/// have left them as they were (then <paramref name="Files"/> are only those that still aren't the same in what was committed since).</param>
+public sealed record GitMove(string Commit, IReadOnlySet<string> Files, bool Written);
+
 /// <summary>The files of one commit by their full paths, each with the name its content has in git. They are compared and read as git
 /// wrote them out before the command: by the commit's own .gitattributes and by the settings of then. The command may have changed
 /// both, or deleted a folder with its .gitattributes in it, and what git makes of the commit now is another text (LF for CRLF) or none
@@ -156,12 +164,16 @@ public sealed class GitCommit
     /// <summary>It goes by the commit's own .gitattributes, whatever is on disk.</summary>
     private readonly bool _attributesAsThen;
     private readonly Lazy<IReadOnlyDictionary<string, uint>?> _sizes;
+    private readonly IReadOnlySet<string>? _broughtIn;
 
     /// <param name="tree">`git ls-tree -r -z`: "mode type name\tpath\0" for each.</param>
     /// <param name="sizes">How long the files were before the command (<see cref="GitFiles.Sizes"/>); asked for only when it matters.</param>
-    public GitCommit(string root, string tree, string? commit = null, GitConversion? conversion = null, Func<IReadOnlyDictionary<string, uint>?>? sizes = null)
+    /// <param name="broughtIn">The files the command itself had git write out from this commit.</param>
+    public GitCommit(string root, string tree, string? commit = null, GitConversion? conversion = null, Func<IReadOnlyDictionary<string, uint>?>? sizes = null,
+                     IReadOnlySet<string>? broughtIn = null)
     {
         _root = root;
+        _broughtIn = broughtIn;
         _sizes = new Lazy<IReadOnlyDictionary<string, uint>?>(() => sizes?.Invoke());
         _attributesAsThen = conversion?.AttributeSource == true && commit is not null;
         if (conversion is not null) _asThen = _attributesAsThen ? ["--attr-source=" + commit, .. conversion.Options] : conversion.Options;
@@ -176,6 +188,8 @@ public sealed class GitCommit
 
     public bool Has(string file) => _files.ContainsKey(file);
     public bool IsLink(string file) => _files.GetValueOrDefault(file).IsLink;
+    /// <summary>It came with this commit, which the command checked out: what git knew of the file before says nothing of it.</summary>
+    public bool BroughtIn(string file) => _broughtIn?.Contains(file) == true;
 
     /// <summary>Whether a file is in a submodule: the commit has the submodule, not its files.</summary>
     public bool InSubmodule(string file)
@@ -238,7 +252,7 @@ public sealed class GitCommit
     }
 
     /// <summary>How long a file of the commit was before the command; 0 when that isn't known (or it was empty).</summary>
-    public uint Size(string file) => _files.TryGetValue(file, out var entry) && _sizes.Value is { } sizes ? sizes.GetValueOrDefault(entry.Relative) : 0;
+    public uint Size(string file) => !BroughtIn(file) && _files.TryGetValue(file, out var entry) && _sizes.Value is { } sizes ? sizes.GetValueOrDefault(entry.Relative) : 0;
 
     /// <summary>As many files at a time as may be in memory together, and as git writes out in good time.</summary>
     private IEnumerable<List<string>> Lots(IEnumerable<string> files)
@@ -485,18 +499,15 @@ public static class GitFiles
     /// None when HEAD moved in any other way as well (a pull, a merge, a rebase, a checkout). What those bring in isn't work of the turn's,
     /// however new the commits are — a rebase makes the person's own anew — and with the files alone put back, the project would undo
     /// it.</summary>
+    /// <param name="log">HEAD's own log (<see cref="HeadLog"/>), which says how it moved: a commit's dates don't tell.</param>
     /// <param name="first">The commit checked out before the turn's first command, when there was one: a file that is as it was in that
     /// one (the turn checked out another branch and brought it in there) wasn't changed by the turn.</param>
-    public static IReadOnlyList<string> Committed(ShellSnapshot before, string? first = null)
+    public static IReadOnlyList<string> Committed(ShellSnapshot before, IReadOnlyList<(string Commit, string How)> log, string? first = null)
     {
-        // (HEAD's own log says how it moved: a commit's dates don't tell.)
-        if (before is not { Git.Root: var root, Head: { } head }
-            || Run(root, ["log", "-g", "--no-show-signature", "--format=%H %gs", "--max-count=100", "HEAD"]) is not { } output) return [];
+        if (before is not { Git.Root: var root, Head: { } head }) return [];
         string? now = null;
-        // ("commit how it got there", the newest first.)
-        foreach (var line in Encoding.UTF8.GetString(output).Split('\n'))
+        foreach (var (commit, how) in log)
         {
-            if (line.Split(' ', 2) is not [var commit, var how]) break;
             if (commit == head)
             {
                 if (now is null) break;
@@ -509,18 +520,37 @@ public static class GitFiles
         return [];
     }
 
+    /// <summary>The last step that took HEAD elsewhere than a commit of the command's own does; null when there was none.</summary>
+    public static GitMove? Moved(ShellSnapshot before, IReadOnlyList<(string Commit, string How)> log)
+    {
+        if (before is not { Git.Root: var root, Head: { } head }) return null;
+        foreach (var (commit, how) in log)
+        {
+            if (commit == head) return null;
+            if (how.StartsWith("commit:", StringComparison.Ordinal) || how.StartsWith("commit (amend):", StringComparison.Ordinal)) continue;
+            var written = !how.StartsWith("reset:", StringComparison.Ordinal);
+            return new GitMove(commit, Between(root, head, written ? commit : log[0].Commit).ToHashSet(TurnRecorder.PathComparer), written);
+        }
+        return null;
+    }
+
+    /// <summary>The commits HEAD was at and how it got to each, the newest first.</summary>
+    public static IReadOnlyList<(string Commit, string How)> HeadLog(string root) =>
+        Run(root, ["log", "-g", "--no-show-signature", "--format=%H %gs", "--max-count=100", "HEAD"]) is { } output
+            ? [.. Encoding.UTF8.GetString(output).Split('\n').Select(line => line.Split(' ', 2)).TakeWhile(parts => parts.Length == 2).Select(parts => (parts[0], parts[1]))] : [];
+
     /// <summary>The files that aren't the same in two commits; none when git can't say.</summary>
     private static IReadOnlyList<string> Between(string root, string one, string other) =>
         Run(root, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=all", one, other]) is { } names
             ? [.. Encoding.UTF8.GetString(names).Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(name => Full(root, name)).OfType<string>()] : [];
 
-    /// <summary>The files of the commit that was checked out before the command (none when there was no commit), or null when it can't be
-    /// read any more.</summary>
-    public static GitCommit? Commit(ShellSnapshot before) =>
+    /// <summary>The files of the commit that was checked out before the command (none when there was no commit) — or, with
+    /// <paramref name="moved"/>, of the one the command had git write out — or null when it can't be read any more.</summary>
+    public static GitCommit? Commit(ShellSnapshot before, GitMove? moved = null) =>
         before.Git is not { Root: var root } ? null
-        : before.Head is not { } commit ? new GitCommit(root, "")
+        : (moved is { Written: true } ? moved.Commit : before.Head) is not { } commit ? new GitCommit(root, "")
         : Run(root, ["ls-tree", "-r", "-z", commit]) is { } output
-            ? new GitCommit(root, Encoding.UTF8.GetString(output), commit, before.Conversion, () => Sizes(before)) : null;
+            ? new GitCommit(root, Encoding.UTF8.GetString(output), commit, before.Conversion, () => Sizes(before), moved is { Written: true } ? moved.Files : null) : null;
 
     /// <summary>A path as git writes it, made whole.</summary>
     internal static string? Full(string root, string relative) =>

@@ -963,6 +963,64 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.True(File.Exists(_tools.Root["wizard.cs"]));
     }
 
+    [Theory]
+    [InlineData("git checkout -q feature")]
+    [InlineData("git merge -q --no-edit feature")]
+    public void WhatACommandDoesToFilesItHadGitBringInGoesBackToWhatGitBroughtIn(string command)
+    {
+        var (app, wizard) = Branches();
+        Git("checkout", "-q", "feature");
+        var help = File_("src/help.cs", "class Help;\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "help");
+        Git("checkout", "-q", "base");
+        var made = _tools.Root["src/made.cs"];
+        var turn = GitTurn(command + " && sed -i s/class/struct/ src/wizard.cs && rm src/help.cs && ./format.sh", () =>
+        {
+            Git(command.Split(' ')[1..]);
+            File.WriteAllText(wizard, "struct Wizard;\n");
+            File.Delete(help);
+            File.WriteAllText(app, "class  Mine;\n");
+            File.WriteAllText(made, "class Made;\n");
+        })!;
+        // Put back as they were on "base", they would undo what the branch brought: its new files would be gone.
+        Assert.Equal(4, turn.Files.Count);
+        Assert.Equal(("class Mine;\n", "class Wizard;\n"), (File.ReadAllText(app), File.ReadAllText(wizard)));
+        Assert.Equal("class Help;\n", File.ReadAllText(help));
+        Assert.False(File.Exists(made));
+        Git("diff", "--exit-code");
+    }
+
+    [Theory]
+    [InlineData("--hard")]
+    [InlineData("--mixed")] // (leaves them as they are)
+    public void AfterAResetNobodyCanSayWhatTheFilesOfTheOtherCommitHeld(string mode)
+    {
+        var (app, wizard) = Branches();
+        Git("checkout", "-q", mode == "--hard" ? "base" : "feature");
+        var git = _tools.Root[".gitignore"];
+        var turn = GitTurn("./again.sh", () =>
+        {
+            Git("reset", "-q", mode, mode == "--hard" ? "feature" : "HEAD~1");
+            foreach (var file in new[] { app, wizard, git }) File.WriteAllText(file, "formatted\n");
+        })!;
+        Assert.Equal(3, turn.Files.Count);
+        Assert.Equal(2, turn.Files.Count(f => f.Skipped == TurnRecorder.GitCouldntSay));
+        Assert.Equal(("formatted\n", "formatted\n", ""), (File.ReadAllText(app), File.ReadAllText(wizard), File.ReadAllText(git)));
+    }
+
+    [Fact]
+    public void AFileTakenBackFromTheBranchBeforeIsntChanged()
+    {
+        var (app, _) = Branches();
+        Assert.Null(GitTurn("git checkout -q feature && git checkout -q base -- src/app.cs", () =>
+        {
+            Git("checkout", "-q", "feature");
+            Git("checkout", "-q", "base", "--", "src/app.cs");
+        }));
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+    }
+
     // MARK: Two chats in one folder
 
     [Fact]
