@@ -81,7 +81,7 @@ public sealed class CheckpointTests : IDisposable
     }
 
     [Fact]
-    public void ATurnThatChangesNothingOrChangesAFileBackHasNoRecord()
+    public void ATurnThatChangesNothingOrChangesAFileBackIsntListed()
     {
         var file = _tools.Root.Write("a.txt", "same");
         var (recorder, _) = Open();
@@ -194,6 +194,42 @@ public sealed class CheckpointTests : IDisposable
         var saved = Store.Load("chat-1", "turn-1")!;
         Assert.True(saved.Files.Single(f => f.Path == file).IsLate);
         Assert.Contains(CheckpointRewind.Plan(Store, saved).Conflicts, c => c.Path == file);
+    }
+
+    [Fact]
+    public void AFileTheTurnPutBackAndChangedOnceItWasOverJoinsItToo()
+    {
+        var file = _tools.Root.Write("a.txt", "before");
+        var (recorder, _) = Open();
+        recorder.BeforeChange(file, "edit");
+        File.WriteAllText(file, "tried");
+        File.WriteAllText(file, "before");
+        Assert.Null(recorder.Finish());
+        // Its background agent comes back to the file.
+        recorder.BeforeChange(file, "edit");
+        File.WriteAllText(file, "after");
+
+        var plan = CheckpointRewind.Plan(Store, Assert.Single(Store.List("chat-1")));
+        Assert.Equal(file, Assert.Single(plan.Conflicts).Path);
+        CheckpointRewind.Apply(Store, plan, includeConflicts: true);
+        Assert.Equal("before", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task AFileChangedJustAsTheTurnEndsIsInItsRecordAllTheSame()
+    {
+        var store = Store;
+        var files = Enumerable.Range(0, 12).Select(i => _tools.Root.Write($"late/{i}.txt", "before")).ToList();
+        var first = _tools.Root.Write("first.txt", "1");
+        for (var i = 0; i < 100; i++)
+        {
+            var recorder = new TurnRecorder(store, "chat-1", $"turn-{i}", _tools.Root.Path, "Two at work");
+            recorder.BeforeChange(first, "edit");
+            var agent = Task.Run(() => files.ForEach(file => recorder.BeforeChange(file, "edit")));
+            recorder.Finish();
+            await agent;
+            Assert.Equal(13, store.Load("chat-1", $"turn-{i}")!.Files.Count);
+        }
     }
 
     [Fact]

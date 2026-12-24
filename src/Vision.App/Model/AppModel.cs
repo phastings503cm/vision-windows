@@ -236,8 +236,8 @@ public sealed partial class AppModel : ObservableObject
         // Make sure the context gauge has a number before the user asks.
         Host.EnsureContextProbe();
         // Following a chat into its project keeps both modes in step. (A chat without a project has none to follow; its
-        // scratch folder is not a project.)
-        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd))
+        // scratch folder is not a project.) The chat already on screen chosen again doesn't end a terminal the panes stayed for.
+        if (session.WorkspacePath is { } cwd && !SamePath(cwd, Project) && Directory.Exists(cwd) && !FilesStayFor(session, cwd))
             OpenProject(cwd, activateSession: false, remember: Host.WorktreeFor(session.Id) is null);
     }
 
@@ -245,7 +245,11 @@ public sealed partial class AppModel : ObservableObject
     /// next new chat). Otherwise a new chat of the same kind already on screen is the one (AppModel.NewChats.cs).</param>
     public SessionVM NewChat(bool emptyBox = false)
     {
-        if (!emptyBox && ReusableNewChat() is { } open) return open;
+        if (!emptyBox && ReusableNewChat() is { } open)
+        {
+            FollowNewCodeChat(open);
+            return open;
+        }
         // A chat started in Code mode is a Code chat, so it takes that section's preset (which follows the default
         // unless Code mode has been given one of its own).
         var session = Mode == WorkspaceMode.Code
@@ -256,6 +260,8 @@ public sealed partial class AppModel : ObservableObject
         if (emptyBox) Host.StartWithEmptyBox(session);
         // Selected once it is what it is: the prompt box it opens is the one for its mode and project.
         Host.SelectedId = session.Id;
+        // One that starts in the repository rather than the worktree that was open takes Code mode there (AppModel.Worktrees.cs).
+        FollowNewCodeChat(session);
         Host.EnsureContextProbe();
         return session;
     }

@@ -313,5 +313,9 @@ public sealed class StatusReplyHostTests : RunControlHarness
         Assert.Equal("The agent is stopping…", ChatView.ComposerPlaceholder(true, true, true));
         Assert.Equal("Ask how it's going, or add to what the agent is doing", ChatView.ComposerPlaceholder(true, false, true));
         Assert.Equal("Ask how it's going — this run takes no other messages", ChatView.ComposerPlaceholder(true, false, false));
+        // A prompt whose line names a picture goes on the task list with it, rather than being answered without it.
+        Assert.True(ChatView.CanBeStatusQuestion("how's it going?"));
+        Assert.False(ChatView.CanBeStatusQuestion("why is this wrong?\n\nAttached image: C:\\shots\\a.png"));
+        Assert.False(ChatView.CanBeStatusQuestion(""));
     }
 }

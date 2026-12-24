@@ -215,7 +215,7 @@ public sealed partial class SessionVM
     }
 
     /// <summary>Files changed with no tool call of the chat's own to put them on: a background agent's, known once it ended. (They
-    /// aren't on a row of the timeline, so they are gone when it is read back from disk.)</summary>
+    /// aren't on a row of the timeline, so they are gone when it is read back from disk: then only its turn's checkpoint has them.)</summary>
     public void AddFileEdits(IReadOnlyList<FileChange> changes)
     {
         var edits = FileEdits.Edits(AgentTool.ToolName, null, "", changes, null);

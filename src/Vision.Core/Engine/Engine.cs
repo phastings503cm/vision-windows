@@ -721,7 +721,8 @@ public sealed class Engine
             progress?.Update(messages);
             var ok = !resultOutput.StartsWith("Error:", StringComparison.Ordinal);
             Tell(new EngineEvent.ToolFinished(call.Id, call.Name, ok, Summary(resultOutput), truncated,
-                FileEdits.OfFinishedCall(call.Name, call.Arguments, resultOutput, ok, result.Files, Workspace, Config.Shell.Kind)));
+                FileEdits.OfFinishedCall(call.Name, call.Arguments, resultOutput, ok, result.Files, Workspace, Config.Shell.Kind,
+                    result.Looked, result.Lines)));
             // Behind the call that changed it.
             if (result.Todos is not null) OnTodos(result.Todos);
         }

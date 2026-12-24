@@ -106,6 +106,26 @@ public sealed partial class SessionVM
         }
     }
 
+    /// <summary>The file edits since the prompt sent at <paramref name="sentAt"/>: its own turn's, and those of what the chat did by
+    /// itself after it (a goal's next round, carrying on once its background agents finished). Without a time, the newest prompt's.</summary>
+    public IReadOnlyList<FileEditRecord> EditsSince(DateTimeOffset? sentAt)
+    {
+        var prompts = new HashSet<string>(StringComparer.Ordinal);
+        if (TranscriptStamp.Known(sentAt) is { } since)
+        {
+            for (var i = Entries.Count - 1; i >= 0; i--)
+            {
+                if (Entries[i] is not MessageEntryVM { Role: MessageRole.User, Steering: null } prompt) continue;
+                // (Saved times are whole seconds. One that isn't tells two prompts sent in the same second apart.)
+                var isWhole = prompt.At.Ticks % TimeSpan.TicksPerSecond == 0;
+                if (isWhole ? prompt.At.ToUnixTimeSeconds() < since.ToUnixTimeSeconds() : prompt.At < since) break;
+                prompts.Add(prompt.Id);
+            }
+        }
+        else if (LatestPromptId is { } latest) prompts.Add(latest);
+        return EditRecords.Where(r => r.PromptId is { } id && prompts.Contains(id)).ToList();
+    }
+
     /// <summary>A tool call finished having changed these files: keep them on its card and in <see cref="EditRecords"/>,
     /// under the prompt whose turn this is.</summary>
     public void RecordToolEdits(string toolId, IReadOnlyList<FileEdit> edits)

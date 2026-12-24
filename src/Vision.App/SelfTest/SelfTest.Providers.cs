@@ -57,6 +57,10 @@ public sealed partial class SelfTest
             await ShowAndCapture(zai, "route-editor-zai");
             await ShowAndCapture(new ProviderEditorWindow(model, new ProviderProfile(ProviderKind.OpenAICompat, "Moonshot",
                 "https://api.moonshot.ai/v1", "kimi-k2.7-code") { Temperature = 0.6 }) { Owner = window, Height = 1200 }, "route-editor-kimi");
+            var kimiCode = new ProviderEditorWindow(model, new ProviderProfile(ProviderKind.OpenAICompat, "Kimi Code (subscription)",
+                "https://api.kimi.ai/coding/v1", "k3.1-pro")) { Owner = window, Height = 1200 };
+            kimiCode.Loaded += (_, _) => kimiCode.ShowMembershipDemo();
+            await ShowAndCapture(kimiCode, "route-editor-kimi-code");
         }
         catch (Exception error)
         {

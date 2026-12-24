@@ -26,6 +26,10 @@ namespace Vision.App.Views.Chat;
 //
 // While following, it pins the end in view whenever the content or the visible area changes size; a message you sent and the
 // jump pill scroll there animated (0.2 s, ease-out). Nothing pins while a scroll of the reader's is under way.
+//
+// A row the reader opens stays where it is, to be read. The view says when they open one (ReaderToggled), with the mouse or from
+// the keyboard: a press alone can't tell, and one on plain text, a link or a button with new output landing just after it is no
+// reason to stop following.
 
 /// <summary>Applies <see cref="TranscriptFollow"/> to the transcript's <see cref="ScrollViewer"/>. UI thread only.</summary>
 internal sealed partial class TranscriptScrollDriver
@@ -35,7 +39,7 @@ internal sealed partial class TranscriptScrollDriver
     public static readonly TimeSpan WheelQuiet = TimeSpan.FromMilliseconds(600);
     /// <summary>The same for a scrolling key, and after the mouse button comes up.</summary>
     public static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(250);
-    /// <summary>How soon after a click growth still counts as the click's doing (something the reader opened).</summary>
+    /// <summary>How soon after the reader opened a row growth still counts as that row's.</summary>
     public const long ExpansionWindowMs = 1_000;
     /// <summary>The animated scroll's length (a message you sent, the jump pill).</summary>
     public static readonly TimeSpan AnimationDuration = TimeSpan.FromMilliseconds(200);
@@ -49,8 +53,8 @@ internal sealed partial class TranscriptScrollDriver
     private DateTime _quietUntil;
     private bool _mouseHeld;
     private readonly DispatcherTimer _quietTimer;
-    private long _clickAt = long.MinValue / 2;
-    private double _extentAtClick;
+    private long _openedAt = long.MinValue / 2;
+    private double _extentAtOpening;
     private bool _expansionHandled = true;
     private bool _pinCheckQueued;
     private bool _lastFollowing = true;
@@ -94,7 +98,7 @@ internal sealed partial class TranscriptScrollDriver
     /// <summary>A scroll of the reader's ended with the transcript following again.</summary>
     public event Action? ReturnedToEnd;
 
-    /// <summary>A mouse press here is not the reader scrolling or opening something (the pager rows' buttons).</summary>
+    /// <summary>A mouse press here is not the reader scrolling (the pager rows' buttons).</summary>
     public Func<DependencyObject, bool>? IgnoresPress { get; set; }
 
     // MARK: Hooking up
@@ -129,7 +133,7 @@ internal sealed partial class TranscriptScrollDriver
             or TranscriptFollow.Event.Appeared or TranscriptFollow.Event.BreakAway)
         {
             // Back to the end, or somewhere else altogether: what the reader was doing is over. What grows next is rows on the
-            // way, not something they opened (the pill and the pager rows are clicks too).
+            // way, not a row they opened just before.
             _expansionHandled = true;
             EndQuietWatch();
             // (A send or the pill starts its own animated scroll; anything else lands where it lands now.)
@@ -148,7 +152,20 @@ internal sealed partial class TranscriptScrollDriver
         if (Apply(new TranscriptFollow.Event.ContentChanged())) Pin();
     }
 
-    /// <summary>What a click asked for has been answered (a jump, a send, a page): growth after it is not something opened.</summary>
+    /// <summary>The reader is opening a row (a run of tools, a card, a long message), with the mouse or from the keyboard, or
+    /// shutting one. Said as they do it, before the row is laid out again: what it grows by soon after stays where it is, and a
+    /// row they shut again has nothing more to show.</summary>
+    public void ReaderToggled(bool opening)
+    {
+        _expansionHandled = !opening;
+        if (!opening) return;
+        _openedAt = Environment.TickCount64;
+        _extentAtOpening = _scroller?.ExtentHeight ?? 0;
+        // As under a press of the mouse, nothing pins until it has been laid out (Enter on it, or a screen reader, is no press).
+        Begin(Quiet);
+    }
+
+    /// <summary>What the reader asked for has been answered (a jump, a send, a page): growth after it is not something opened.</summary>
     public void ExpansionHandled() => _expansionHandled = true;
 
     /// <summary>Run <paramref name="move"/> as the app's own scroll: the scroll changes it makes (lay out inside it, with
@@ -211,10 +228,6 @@ internal sealed partial class TranscriptScrollDriver
     {
         if (e.OriginalSource is DependencyObject source && IgnoresPress?.Invoke(source) == true) return;
         _mouseHeld = true;
-        // Growth soon after is something the reader opened (a tool card, a long message), not new output.
-        _clickAt = Environment.TickCount64;
-        _extentAtClick = _scroller?.ExtentHeight ?? 0;
-        _expansionHandled = false;
         Begin(Quiet);
     }
 
@@ -293,10 +306,10 @@ internal sealed partial class TranscriptScrollDriver
             Apply(new TranscriptFollow.Event.ProgrammaticScroll());
             return;
         }
-        // A jump in height (a card opening, not a streamed chunk) right after a click in the transcript: what the reader
-        // opened stays where it is, and if it pushed the end out of reach that's a break-away.
-        if (e.ExtentHeightChange > 0 && !_expansionHandled && Environment.TickCount64 - _clickAt < ExpansionWindowMs
-            && e.ExtentHeight - _extentAtClick >= TranscriptFollow.Threshold)
+        // A jump in height (a card opening, not a streamed chunk) right after the reader opened a row: what they opened stays
+        // where it is, and if it pushed the end out of reach that's a break-away.
+        if (e.ExtentHeightChange > 0 && !_expansionHandled && Environment.TickCount64 - _openedAt < ExpansionWindowMs
+            && e.ExtentHeight - _extentAtOpening >= TranscriptFollow.Threshold)
         {
             _expansionHandled = true;
             Apply(new TranscriptFollow.Event.UserExpanded(current));

@@ -5,8 +5,9 @@ namespace Vision.Core;
 // Every file the turn changed goes back to what it held before the turn (a file the turn created is removed). A file
 // that changed again since the turn — by you, by a later turn — is a conflict: rewinding it would throw that change away,
 // so the person decides (rewind it anyway, or leave it). A file whose content wasn't kept can't be rewound and is left
-// alone. The rewind is itself recorded as a turn of its own, so it can be rewound in turn. The words and the rules are
-// Vision for macOS's (Rewind.swift).
+// alone; when the turn deleted that one, what it created of the same kind stays as well, for it may be all there is of it
+// (a file written anew under another name). The rewind is itself recorded as a turn of its own, so it can be rewound in
+// turn. The words and the rules are Vision for macOS's (Rewind.swift).
 
 /// <summary>What rewinding does to one file.</summary>
 /// <param name="Restore">The content to put back (null = remove the file: the turn created it).</param>
@@ -17,6 +18,8 @@ namespace Vision.Core;
 public sealed record RewindItem(CheckpointFile File, string? Restore, string? Conflict, string? Skipped, bool AlreadyThere, string? Seen = null)
 {
     public string Path => File.Path;
+    /// <summary>The turn deleted it, and it can't be put back.</summary>
+    public bool StaysDeleted => Skipped is not null && File.Change == CheckpointChange.Deleted && !System.IO.Path.Exists(Path);
 }
 
 public sealed record RewindPlan(TurnCheckpoint Turn, IReadOnlyList<RewindItem> Items)
@@ -40,6 +43,8 @@ public sealed class RewindResult
     public List<string> Removed { get; } = [];
     /// <summary>Files left as they are (changed since and kept, or not rewindable).</summary>
     public List<string> Left { get; } = [];
+    /// <summary>Those of <see cref="Left"/> that the turn deleted: they are still gone.</summary>
+    public List<string> StillDeleted { get; } = [];
     /// <summary>Files that couldn't be written, and why.</summary>
     public Dictionary<string, string> Failed { get; } = new(StringComparer.Ordinal);
 
@@ -60,12 +65,19 @@ public static class CheckpointRewind
             var already = false;
             var (now, readable) = Current(file.Path);
             if (!readable) skipped ??= "it can't be read now";
-            else if (now == file.Before) already = true;
+            else if (now == file.Before && !file.IsUnknown) already = true;
             else if (file.IsLate || now != file.After) conflict = now is null ? "deleted since this turn" : "changed since this turn";
             items.Add(new RewindItem(file, file.Before, conflict, skipped, already, now));
         }
+        var gone = items.Where(i => i.StaysDeleted).Select(i => Path.GetExtension(i.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < items.Count; i++)
+            if (items[i] is { Skipped: null, AlreadyThere: false, File.Change: CheckpointChange.Created } made && gone.Contains(Path.GetExtension(made.Path)))
+                items[i] = made with { Skipped = MayBeAllThereIs };
         return new RewindPlan(turn, items);
     }
+
+    /// <summary>Why a file the turn created isn't removed: it deleted another of its kind that can't be put back.</summary>
+    public const string MayBeAllThereIs = "it may be all there is of a file the turn deleted";
 
     /// <summary>Why a file the person confirmed as safe wasn't written: it changed between the plan and the rewind.</summary>
     public const string ChangedWhileDeciding = "it changed after you confirmed — left as it is";
@@ -79,12 +91,14 @@ public static class CheckpointRewind
                                      DateTimeOffset? at = null)
     {
         var result = new RewindResult();
-        foreach (var item in plan.Items)
+        // (Links first: what is read through one changes once the file it leads to is put back.)
+        foreach (var item in plan.Items.OrderBy(i => i.File.Link is null && TurnRecorder.LinkAt(i.Path) is null).ToList())
         {
             if (item.AlreadyThere) continue;
             if (item.Skipped is not null || (item.Conflict is not null && !includeConflicts))
             {
                 result.Left.Add(item.Path);
+                if (item.StaysDeleted) result.StillDeleted.Add(item.Path);
                 continue;
             }
             var (current, readable) = Current(item.Path);
@@ -111,7 +125,7 @@ public static class CheckpointRewind
                             result.Failed[item.Path] = "its earlier content is no longer kept";
                             continue;
                         }
-                        WriteAtomically(item.Path, bytes);
+                        if (item.File.Link is not { } link || !Relink(item.Path, link, plan)) WriteAtomically(item.Path, bytes);
                         result.Restored.Add(item.Path);
                     }
                     else
@@ -126,12 +140,9 @@ public static class CheckpointRewind
                 result.Failed[item.Path] = ex.Message;
             }
         }
-        var turn = plan.Turn;
-        turn.RewoundAt = at ?? DateTimeOffset.Now;
-        turn.UpdatedAt = turn.RewoundAt.Value;
         try
         {
-            store.Save(turn);
+            store.MarkRewound(plan.Turn, at ?? DateTimeOffset.Now);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -152,6 +163,7 @@ public static class CheckpointRewind
         if (result.Removed.Count > 0) parts.Add($"removed {Files(result.Removed.Count)} it created ({Names(result.Removed)})");
         var text = $"↺ Rewound “{title}”: " + (parts.Count == 0 ? "nothing needed changing" : string.Join(" and ", parts)) + ".";
         if (result.Left.Count > 0) text += $" Left {Files(result.Left.Count)} as they are ({Names(result.Left)}).";
+        if (result.StillDeleted.Count > 0) text += $" Still deleted: {Names(result.StillDeleted)}.";
         if (result.Failed.Count > 0)
             text += " Couldn't rewind " + string.Join(", ", result.Failed.OrderBy(f => f.Key, StringComparer.Ordinal).Take(3)
                 .Select(f => $"{Display(f.Key, root)} ({f.Value})")) + ".";
@@ -182,17 +194,22 @@ public static class CheckpointRewind
             parts.Add($"{plan.Conflicts.Count} file{S(plan.Conflicts.Count)} changed since this turn ({Names(plan.Conflicts)}): " +
                       $"rewinding {(plan.Conflicts.Count == 1 ? "it" : "them")} throws those later changes away.");
         if (plan.Skipped.Count > 0) parts.Add($"{plan.Skipped.Count} can't be rewound ({Names(plan.Skipped)}).");
+        if (plan.Skipped.Where(i => i.StaysDeleted).ToList() is { Count: > 0 } gone)
+            parts.Add($"{gone.Count} of them {(gone.Count == 1 ? "stays" : "stay")} deleted ({Names(gone)}).");
         return string.Join("\n\n", parts);
     }
 
-    /// <summary>The unified diff of one file across the turn, or a sentence saying why there is none.</summary>
-    public static string Diff(CheckpointStore store, CheckpointFile file, string? root = null)
+    /// <summary>The unified diff of one file across the turn, or a sentence saying why there is none. A file of more than
+    /// <paramref name="maxLines"/> lines isn't compared.</summary>
+    public static string Diff(CheckpointStore store, CheckpointFile file, string? root = null, int maxLines = MaxDiffLines)
     {
         var name = Display(file.Path, root);
         if (file.Skipped is { } skipped && (file.Before is null || file.After is null || !store.Has(file.Before) || !store.Has(file.After)))
             return $"No diff: {skipped}.";
+        var now = file.IsLate ? TurnRecorder.Look(file.Path) : default;
+        if (now.Skipped is { } unread) return $"No diff: {unread}.";
         var before = file.Before is { } b ? store.Get(b) : [];
-        var after = file.IsLate ? TurnRecorder.ReadOrNull(file.Path) ?? [] : file.After is { } a ? store.Get(a) : [];
+        var after = file.IsLate ? now.Bytes ?? [] : file.After is { } a ? store.Get(a) : [];
         if (before is null) return "The earlier content is no longer kept.";
         if (after is null) return "The turn's content is no longer kept.";
         var beforeText = FileText.Decode(before)?.Text;
@@ -200,7 +217,7 @@ public static class CheckpointRewind
         if (beforeText is null || afterText is null)
             return $"Binary file: {AttachmentFormat.Bytes(before.LongLength)} → {AttachmentFormat.Bytes(after.LongLength)}.";
         var (oldLines, newLines) = (LineDiff.Lines(beforeText).Length, LineDiff.Lines(afterText).Length);
-        if (Math.Max(oldLines, newLines) > MaxDiffLines)
+        if (Math.Max(oldLines, newLines) > maxLines)
             return $"Too large to compare line by line ({oldLines.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} → " +
                    $"{newLines.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} lines).";
         var diff = LineDiff.Unified(beforeText, afterText, file.Before is null ? "/dev/null" : "a/" + name,
@@ -232,6 +249,31 @@ public static class CheckpointRewind
         if (Directory.Exists(path)) return (null, false);
         if (!File.Exists(path)) return (null, true);
         return TurnRecorder.ReadOrNull(path) is { } bytes ? (CheckpointStore.Hash(bytes), true) : (null, false);
+    }
+
+    /// <summary>Make the link again that was at <paramref name="path"/>. False when it would lead nowhere, or Windows doesn't let Vision make
+    /// one: then its content goes back as a file.</summary>
+    private static bool Relink(string path, string link, RewindPlan plan)
+    {
+        var temp = path + ".vision-tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Delete(temp);
+            if (File.CreateSymbolicLink(temp, link).ResolveLinkTarget(returnFinalTarget: true) is { } target
+                && (target.Exists || plan.Items.Any(i => i.Restore is not null && TurnRecorder.PathComparer.Equals(i.Path, target.FullName))))
+            {
+                File.Move(temp, path, overwrite: true);
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No links here.
+        }
+        // (Never left behind: what is written to this name next would go where it leads.)
+        File.Delete(temp);
+        return false;
     }
 
     private static void WriteAtomically(string path, byte[] bytes)

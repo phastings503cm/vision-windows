@@ -9,6 +9,8 @@ namespace Vision.App.Model;
 // What the person sends while the agent works waits in the chat's steering inbox until the agent's next step. A run can end
 // before that step (it finished, was stopped, failed), and the app can quit meanwhile. Nothing is lost either way, as on the Mac:
 //  * a run that ended by itself sends what was left as the next turn; one that was stopped (or failed) puts it back in the box
+//  * in a worktree chat with Auto-merge on, what the run finished is merged before that next turn, which may end badly; until then
+//    the messages stay in the inbox (and on disk)
 //  * until the agent reads it, a copy is kept on disk (drafts\<chat id>.steer.txt beside the conversations), and the next
 //    launch puts it back in the chat's box
 //  * words that went back to a box stay in that file too until the composer has them, so a chat nobody opened before the next
@@ -58,9 +60,19 @@ public sealed partial class AgentHost
     /// box, with a line saying so.</summary>
     private void SettleLeftoverSteering(SessionVM vm, bool sendNow)
     {
+        if (TakeLeftover(vm) is not var (text, attachments)) return;
+        // Once the run has let go of the chat (its own clean-up is still on the way out).
+        if (sendNow) _dispatcher.BeginInvoke(DispatcherPriority.Background, () => SendLeftover(vm, text, attachments));
+        else ReturnLeftover(vm, text, attachments);
+    }
+
+    /// <summary>The messages the chat's last run never read, taken out of its inbox and its transcript, as one prompt (null when it
+    /// read them all).</summary>
+    private (string Text, IReadOnlyList<MessageAttachment> Attachments)? TakeLeftover(SessionVM vm)
+    {
         IReadOnlyList<SteerMessage> leftovers;
         lock (_steering) leftovers = _steering.TryGetValue(vm.Id, out var inbox) ? inbox.TakeRemaining() : [];
-        if (leftovers.Count == 0) return;
+        if (leftovers.Count == 0) return null;
         // Nothing waits in the turn any more (what goes back to the box is kept again by ReturnToBox).
         KeepWaitingSteers(vm.Id);
         // Their bubbles go: the words come back as the next prompt, or in the box.
@@ -68,14 +80,7 @@ public sealed partial class AgentHost
         foreach (var bubble in vm.Entries.Where(e => ids.Contains(e.Id)).ToList()) vm.Entries.Remove(bubble);
         // (The user's own words: a note a status reply added for the agent doesn't come back with them.)
         var text = string.Join("\n\n", leftovers.Select(m => StatusReply.WithoutRelayNote(m.Text)).Where(t => t.Length > 0));
-        var attachments = leftovers.SelectMany(m => m.Attachments).ToList();
-        if (sendNow)
-        {
-            // Once the run has let go of the chat (its own clean-up is still on the way out).
-            _dispatcher.BeginInvoke(DispatcherPriority.Background, () => SendLeftover(vm, text, attachments));
-            return;
-        }
-        ReturnLeftover(vm, text, attachments);
+        return (text, leftovers.SelectMany(m => m.Attachments).ToList());
     }
 
     /// <summary>Send what the last run never read as the chat's next turn — or, when the chat is busy again (or its model server
@@ -100,8 +105,49 @@ public sealed partial class AgentHost
     }
 
     /// <summary>A run that ended by itself sends what was left next; one that was stopped (or failed) puts it back.</summary>
-    private void SettleLeftoverSteering(SessionVM vm, PromptOutcome outcome) =>
-        SettleLeftoverSteering(vm, sendNow: outcome is not (PromptOutcome.Stopped or PromptOutcome.Failed));
+    private void SettleLeftoverSteering(SessionVM vm, PromptOutcome outcome)
+    {
+        var sendNow = outcome is not (PromptOutcome.Stopped or PromptOutcome.Failed);
+        // The run's finished work is merged first: the next turn would take that merge over, and leave the work unmerged if it ends
+        // badly. (A merge that waits for background agents doesn't hold the user's words back as well.)
+        if (sendNow && HasWaitingSteers(vm.Id) && MergePending(vm) && !BackgroundAgentsWorking(vm))
+        {
+            _leftoverAfterMerge.Add(vm.Id);
+            // (Once the run has let go of the chat, as above.)
+            _dispatcher.BeginInvoke(DispatcherPriority.Background, () => _ = SendLeftoverAfterMergeAsync(vm));
+        }
+        else SettleLeftoverSteering(vm, sendNow);
+    }
+
+    /// <summary>Chats whose last run left messages it never read, which go as the next turn once its work is merged. The chat is
+    /// about to carry on: its task list waits, and its worktree isn't finished or removed meanwhile.</summary>
+    private readonly HashSet<string> _leftoverAfterMerge = new(StringComparer.Ordinal);
+
+    /// <summary>Do the merge the chat's last run left, then send what that run never read. Whatever keeps the merge from being done
+    /// (Auto-merge switched off, a prompt the user sent meanwhile) doesn't hold the messages back.</summary>
+    private async Task SendLeftoverAfterMergeAsync(SessionVM vm)
+    {
+        try
+        {
+            while (_merging.Contains(vm.Id) || ReadyToAutoMerge(vm))
+            {
+                await MergeDueWorkAsync(vm.Id);
+                // (The merge of the run before may still be under way: it does this one after it.)
+                if (_merging.Contains(vm.Id)) await Task.Delay(QueueBusyPoll);
+            }
+        }
+        finally
+        {
+            _leftoverAfterMerge.Remove(vm.Id);
+            // Quitting: the copy on disk goes back in the box at the next launch.
+            if (!_shuttingDown && Sessions.Contains(vm) && TakeLeftover(vm) is var (text, attachments))
+            {
+                // (Stop All came meanwhile: nothing more starts by itself.)
+                if (_stoppedChats.Contains(vm.Id)) ReturnLeftover(vm, text, attachments);
+                else SendLeftover(vm, text, attachments);
+            }
+        }
+    }
 
     // MARK: Kept on disk until read
 

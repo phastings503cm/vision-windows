@@ -59,6 +59,14 @@ public sealed record SubscriptionPlan
     /// server on it costs nothing more per task (a region may say otherwise: <see cref="PlanRegion.IsSubscription"/>). The
     /// same values as Vision for macOS.</summary>
     public bool IsSubscription { get; init; }
+    /// <summary>The memberships the plan is sold in, the smallest first (Kimi Code's Plus, Pro, Max and Ultra:
+    /// SubscriptionPlans.Tiers.cs). Empty: everyone on the plan has the same models.</summary>
+    public IReadOnlyList<PlanTier> Tiers { get; init; } = [];
+    /// <summary>Said under the choice of membership: what else to know before picking one.</summary>
+    public string? TierNote { get; init; }
+    /// <summary>The model every membership has, older ones included, when the recommended one isn't in them all: what a key refused
+    /// only for the recommended model is checked with (<see cref="SubscriptionPlans.CheckWithReplyAsync"/>).</summary>
+    public string? BasicModel { get; init; }
     /// <summary>What the guide calls the choice between regions: "Region", or "Endpoint" (Z.ai).</summary>
     public string RegionLabel { get; init; } = "Region";
     /// <summary>Checking the key takes a one-token reply even when /models answers (Z.ai lists models for any valid key, on any
@@ -69,20 +77,56 @@ public sealed record SubscriptionPlan
     public PlanRegion DefaultRegion => Regions[0];
     public PlanModel Recommended => Models[0];
     public bool HasRegions => Regions.Count > 1;
+    public bool HasTiers => Tiers.Count > 0;
 
     public PlanRegion Region(string? id) => Regions.FirstOrDefault(r => r.Id == id) ?? DefaultRegion;
 
+    /// <summary>The membership <paramref name="id"/>, or null when none is set or the plan doesn't know it.</summary>
+    public PlanTier? Tier(string? id) => Tiers.FirstOrDefault(t => t.Id.Equals(id?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The models <paramref name="tier"/> includes; all of the plan's when no membership is known.</summary>
+    public IReadOnlyList<PlanModel> ModelsFor(string? tier) => Tier(tier)?.Models ?? Models;
+
+    /// <summary>The context window <paramref name="model"/> has on this plan with <paramref name="tier"/>, when known.</summary>
+    public int? Window(string model, string? tier) =>
+        ModelsFor(tier).FirstOrDefault(m => m.Id == model)?.Context ?? Models.FirstOrDefault(m => m.Id == model)?.Context;
+
+    /// <summary>The context window for a saved route on <paramref name="model"/> whose membership is set to
+    /// <paramref name="tier"/>: the membership's, when the route has none or one this plan gives the model (Vision set that
+    /// one); a figure of the user's own stays, and so does everything when no membership is chosen.</summary>
+    public int? WindowOnTier(string model, int? current, string? tier)
+    {
+        if (Tier(tier) is null || Window(model, tier) is not { } window) return current;
+        var known = Tiers.Select(t => Window(model, t.Id)).Append(Window(model, null));
+        return current is null || known.Contains(current) ? window : current;
+    }
+
+    /// <summary>What doesn't fit on a route with <paramref name="tier"/>: a model that membership doesn't include, or a context
+    /// window (<paramref name="window"/>) longer than the one it gets. Null when all is well, or no membership is set.</summary>
+    public string? TierCaution(string model, int? window, string? tier)
+    {
+        if (Tier(tier) is not { } on) return null;
+        if (on.Models.FirstOrDefault(m => m.Id == model) is not { } included)
+            return Tiers.FirstOrDefault(t => t.Models.Any(m => m.Id == model)) is { } from
+                ? $"{on.Label} doesn't include {model}: it starts at {from.Label}."
+                : null;
+        return included.Context is { } most && window > most
+            ? $"{on.Label} gives {model} a {Fmt.Short(most)} context window ({most}). With a longer one set here, long chats are summarized too late."
+            : null;
+    }
+
     /// <summary>The route the guide saves for this plan in <paramref name="region"/> with <paramref name="model"/>.
     /// Hosted, so not private (the user may change that); a known context window is set so long chats are budgeted
-    /// against the real window.</summary>
-    public ProviderProfile Route(string? region, string model)
+    /// against the real window — the one <paramref name="tier"/> gets, for a plan with memberships, which the route keeps.</summary>
+    public ProviderProfile Route(string? region, string model, string? tier = null)
     {
         var where = Region(region);
         var name = where.RouteName ?? (HasRegions && where.Id != DefaultRegion.Id ? $"{Name} ({where.Label})" : Name);
         return new ProviderProfile(Kind, name, where.BaseUrl, model)
         {
-            ContextWindow = Models.FirstOrDefault(m => m.Id == model)?.Context,
+            ContextWindow = Window(model, tier),
             InteractiveOnly = InteractiveOnly ? true : null,
+            PlanTier = Tier(tier)?.Id,
         };
     }
 
@@ -206,7 +250,7 @@ public static partial class SubscriptionPlans
         new()
         {
             Id = KimiCode, IsSubscription = true, Provider = "Kimi", Name = "Kimi Code (subscription)",
-            Summary = "Kimi's coding subscription: K3.1 Pro and K2.8, with up to 1M context.",
+            Summary = "Kimi's coding subscription, with a Plus, Pro, Max or Ultra membership: K3.1 Pro and K2.8, with up to 1M context.",
             Regions =
             [
                 new(International, "International", "https://api.kimi.ai/coding/v1", "https://www.kimi.ai/code/console", "API Keys (up to 5)"),
@@ -221,14 +265,12 @@ public static partial class SubscriptionPlans
                 "Copy it. Each key is shown only once, so paste it into Vision straight away.",
             ],
             KeyHint = "Starts with sk-.",
-            // K3 and K3 256K retire on 2026-12-18 (see RetiredModels); K3.1 Pro leads.
-            Models =
-            [
-                new("k3.1-pro", "K3.1 Pro, the flagship; always thinks; up to 1M on Allegretto and up", 1_048_576),
-                new("k3.1-pro-highspeed", "K3.1 Pro, 2–3× faster for about twice the quota; Allegretto and up", 1_048_576),
-                new("kimi-for-coding", "K2.8 Preview, up to 1M", 1_000_000),
-                new("kimi-for-coding-highspeed", "K2.7 Code HighSpeed; Allegretto and up"),
-            ],
+            // K3 and K3 256K retire on 2026-12-18 (see RetiredModels); K3.1 Pro leads. Which of them, and with how much context,
+            // depends on the membership.
+            Models = KimiMemberships.Models,
+            Tiers = KimiMemberships.Tiers,
+            TierNote = KimiMemberships.Note,
+            BasicModel = "kimi-for-coding",
             TermsNote = "Kimi Code checks which app is calling. Vision identifies itself honestly as Vision and never pretends to be another tool — Kimi's terms call that a violation.",
             Note = "If Kimi says the plan is only for certain coding agents, use the Moonshot pay-as-you-go API instead.",
         },
@@ -262,7 +304,8 @@ public static partial class SubscriptionPlans
         },
         // DeepSeek (api-docs.deepseek.com, 2026-10-19): deepseek-v4-pro and deepseek-flash (DeepSeek-V4.1-Flash), both 1M
         // context and up to 384K output, thinking on by default; Flash reads images. OpenAI-compatible at the bare host.
-        // DeepSeek sells no subscription or coding plan: this pay-as-you-go API is the official way in.
+        // DeepSeek sells no subscription or coding plan: this pay-as-you-go API is the official way in. The prices in the note
+        // are from api-docs.deepseek.com/quick_start/pricing (2026-12-23); input it still has cached costs a fraction of them.
         new()
         {
             Id = DeepSeek, Provider = "DeepSeek", Name = "DeepSeek API",
@@ -284,6 +327,7 @@ public static partial class SubscriptionPlans
             ],
             ListsModels = true,
             TermsNote = "Paid from a prepaid balance, and half price off-peak — everything outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend. DeepSeek has no subscription or coding plan: this API is the official way in, and V4.1 Flash off-peak is the cheapest. DeepSeek's servers are in China: the route isn't private, so Vision masks sensitive details before sending.",
+            Note = "In December 2026, a million tokens cost, at peak hours: V4.1 Flash $0.30 in and $1.20 out, V4 Pro $1.32 in and $3.96 out. Off-peak is half that, and input DeepSeek has just seen costs far less. Prices change — api-docs.deepseek.com/quick_start/pricing has today's.",
         },
         new()
         {

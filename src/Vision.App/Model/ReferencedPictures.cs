@@ -4,63 +4,63 @@ using Vision.Core;
 
 namespace Vision.App.Model;
 
-// MARK: - Pictures a prompt names by path, read for sending (Vision for macOS 0.22: ReferencedPictures)
+// MARK: - Pictures (and kept documents) a prompt names by path, read for sending (Vision for macOS 0.22: ReferencedPictures)
 //
 // A prompt that names pictures by "Attached image: C:\…" lines (a recalled prompt, a draft brought back after a relaunch, a
 // failed turn tried again) sends each one still on disk as a picture of the message again, so the model sees it as well as
 // its path. The type is checked from the file's first bytes before it is read whole; a PNG inside the limits every model
 // server takes goes as it is (so it is kept at the very same path again), anything else is re-encoded the way the composer
-// attaches pictures. A path that isn't there, or isn't a picture, is listed so the chat can say its line went as text only.
+// attaches pictures. A kept document its lines name that only Vision can read goes along too (NamedAttachments). What isn't
+// there, is too large or can't be read is listed with the reason, so the chat can say its line went as text only.
 
 public static class ReferencedPictures
 {
-    /// <summary>A file larger than this isn't read: no picture a model takes is anywhere near it (the composer's own limit).</summary>
-    public const long MaxBytes = 25L * 1024 * 1024;
-
-    /// <summary>The pictures read, and the paths that went as plain text (not there, or not a picture), in the prompt's order.</summary>
-    public sealed record Loaded(IReadOnlyList<MessageAttachment> Attachments, IReadOnlyList<string> Missing)
+    /// <summary>The pictures and documents read, and those whose lines went as plain text with why, in the prompt's order.</summary>
+    public sealed record Loaded(IReadOnlyList<MessageAttachment> Attachments, IReadOnlyList<NamedSkipped> Skipped)
     {
         public static readonly Loaded None = new([], []);
     }
 
     /// <summary><see cref="Load"/> off the UI thread.</summary>
-    public static Task<Loaded> LoadAsync(IReadOnlyList<string> paths) =>
-        paths.Count == 0 ? Task.FromResult(Loaded.None) : Task.Run(() => Load(paths));
+    public static Task<Loaded> LoadAsync(IReadOnlyList<LinkedPath> links, bool withText = false) =>
+        links.Count == 0 ? Task.FromResult(Loaded.None) : Task.Run(() => Load(links, withText));
 
-    /// <summary>Read each picture a prompt names, as a picture to send. Reads files: call it off the UI thread.</summary>
-    public static Loaded Load(IReadOnlyList<string> paths)
+    /// <summary>Read each picture and document a prompt names (<see cref="NamedAttachments.In"/>), to send with it;
+    /// <paramref name="withText"/> reads a document's text out too, for a running turn. Reads files: call it off the UI thread.</summary>
+    public static Loaded Load(IReadOnlyList<LinkedPath> links, bool withText = false)
     {
         var attachments = new List<MessageAttachment>();
-        var missing = new List<string>();
-        foreach (var path in paths)
+        var skipped = new List<NamedSkipped>();
+        foreach (var link in links)
         {
-            if (Read(path) is { } picture) attachments.Add(picture);
-            else missing.Add(path);
+            var (attachment, problem) = link.IsImage ? Read(link.Path) : NamedAttachments.ReadDocument(link.Path, withText);
+            if (attachment is not null) attachments.Add(attachment);
+            else skipped.Add(new NamedSkipped(link, problem ?? NamedProblem.Unreadable));
         }
-        return new Loaded(attachments, missing);
+        return new Loaded(attachments, skipped);
     }
 
-    private static MessageAttachment? Read(string path)
+    private static (MessageAttachment? Picture, NamedProblem? Problem) Read(string path)
     {
+        if (NamedAttachments.ProblemAt(path) is { } problem) return (null, problem);
         try
         {
             var info = new FileInfo(path);
-            if (!info.Exists || info.Length > MaxBytes) return null;
             var head = new byte[12];
             int read;
             using (var stream = info.OpenRead()) read = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
-            if (PictureType(head.AsSpan(0, read)) is not { } type) return null;
+            if (PictureType(head.AsSpan(0, read)) is not { } type) return (null, NamedProblem.Unreadable);
             var bytes = File.ReadAllBytes(path);
             var name = info.Name;
             if (type == "png" && bytes.Length <= MaxPngBytes && Sides(bytes) is { } sides && Math.Max(sides.Width, sides.Height) <= MaxSide)
-                return new MessageAttachment(AttachmentKind.Image, name, bytes);
+                return (new MessageAttachment(AttachmentKind.Image, name, bytes), null);
             return ImageTools.ToAttachmentPng(bytes) is { } png
-                ? new MessageAttachment(AttachmentKind.Image, Path.ChangeExtension(name, ".png"), png)
-                : null;
+                ? (new MessageAttachment(AttachmentKind.Image, Path.ChangeExtension(name, ".png"), png), null)
+                : (null, NamedProblem.Unreadable);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception error) when (NamedAttachments.IsFileError(error))
         {
-            return null;
+            return (null, NamedAttachments.ProblemOf(error));
         }
     }
 
@@ -96,26 +96,15 @@ public static class ReferencedPictures
         return null;
     }
 
-    /// <summary>What goes out: <paramref name="existing"/> (the box's attachments), then each loaded picture not already there by
+    /// <summary>What goes out: <paramref name="existing"/> (the box's attachments), then each one loaded that isn't already there by
     /// its bytes — so a picture named by two paths, or also waiting in the box, goes once.</summary>
     public static List<MessageAttachment> Merge(IEnumerable<MessageAttachment> existing, IEnumerable<MessageAttachment> loaded)
     {
         var output = existing.ToList();
-        foreach (var picture in loaded)
+        foreach (var attachment in loaded)
         {
-            if (!output.Any(a => a.Data.AsSpan().SequenceEqual(picture.Data))) output.Add(picture);
+            if (!output.Any(a => a.Data.AsSpan().SequenceEqual(attachment.Data))) output.Add(attachment);
         }
         return output;
-    }
-
-    /// <summary>The chat's line for pictures whose lines went as plain text: "Picture not found, so its line went as plain text:
-    /// `C:\…`", or the plural for several.</summary>
-    public static string? MissingNote(IReadOnlyList<string> missing)
-    {
-        if (missing.Count == 0) return null;
-        var names = string.Join(", ", missing.Select(p => $"`{p}`"));
-        return missing.Count == 1
-            ? $"Picture not found, so its line went as plain text: {names}"
-            : $"Pictures not found, so their lines went as plain text: {names}";
     }
 }

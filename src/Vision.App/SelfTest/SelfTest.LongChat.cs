@@ -166,6 +166,7 @@ public sealed partial class SelfTest
             Note($"probe paging: back to the latest ({(pager.IsLive ? "live" : "NOT LIVE")}, pinned {view.SelfTestPagingPinned}); a streamed reply of 40 chunks " +
                  $"was followed to the end after {followed} of them; window {pager.Items.Count} rows");
             if (followed < 38) Fail("probe-long-chat", new InvalidOperationException("the streamed reply wasn't followed"));
+            await CheckClicksAtTheEnd(view, chat, scroller);
 
             // A long session followed at its bottom: the window lets go of its oldest rows.
             for (var i = 0; i < 400; i++) chat.AppendMessage(i % 2 == 0 ? MessageRole.User : MessageRole.Assistant, $"follow-up {i}");
@@ -253,6 +254,45 @@ public sealed partial class SelfTest
         {
             Fail("probe-long-chat", error);
         }
+    }
+
+    /// <summary>At the end of the chat, following: a click that opens nothing, with a long reply landing just after it, is followed;
+    /// a run of tool calls opened from its line without the mouse (as Enter and a screen reader do) stays where it is, and so
+    /// does what comes after it. Back at the end when done.</summary>
+    private async Task CheckClicksAtTheEnd(ChatView view, SessionVM chat, ScrollViewer scroller)
+    {
+        void Raise(RoutedEvent what) =>
+            scroller.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = what });
+        var lines = string.Join("\n\n", Enumerable.Range(1, 12).Select(i => $"Paragraph {i} of a reply that lands in one piece."));
+        Raise(UIElement.PreviewMouseLeftButtonDownEvent);
+        Raise(UIElement.PreviewMouseLeftButtonUpEvent);
+        var grownFrom = scroller.ExtentHeight;
+        chat.AppendMessage(MessageRole.Assistant, lines);
+        await Settle(600);
+        Note($"probe paging: a click on plain text, then a reply {scroller.ExtentHeight - grownFrom:F0} px tall — following {view.SelfTestFollow.Following}, " +
+             $"{scroller.ScrollableHeight - scroller.VerticalOffset:F0} px from the end");
+        if (!view.SelfTestFollow.Following || scroller.VerticalOffset < scroller.ScrollableHeight - 2)
+            Fail("probe-long-chat", new InvalidOperationException("a click that opened nothing stopped the transcript following"));
+
+        for (var i = 0; i < 4; i++) chat.AddFinishedTool($"probe-open-{i}", "read_file", $"file{i}.cs", "Read", "1 | x", ok: true, DateTimeOffset.Now);
+        await Settle(400);
+        var run = view.Transcript.Items.OfType<ToolRunRow>().LastOrDefault() ?? throw new InvalidOperationException("no run of tool calls");
+        double Top() => view.SelfTestPagingContainer(run)?.TranslatePoint(new Point(0, 0), scroller).Y ?? double.NaN;
+        var line = view.SelfTestPagingContainer(run) is { } container ? LongChatFind<Button>(container) : null;
+        if (line is null) throw new InvalidOperationException("the run of tool calls has no line to open");
+        var top = Top();
+        (new System.Windows.Automation.Peers.ButtonAutomationPeer(line).GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)
+            as System.Windows.Automation.Provider.IInvokeProvider)?.Invoke();
+        await Settle(500);
+        var opened = Top();
+        chat.AppendMessage(MessageRole.Assistant, lines);
+        await Settle(400);
+        Note($"probe paging: a run of 4 calls opened without the mouse (open {run.IsExpanded}) — its line went from {top:F0} px to {opened:F0} px into the " +
+             $"viewport, then {Top():F0} px with a reply under it; following {view.SelfTestFollow.Following}");
+        if (!run.IsExpanded || view.SelfTestFollow.Following || !(Math.Abs(opened - top) <= 2) || !(Math.Abs(Top() - top) <= 2))
+            Fail("probe-long-chat", new InvalidOperationException("a run opened from the keyboard didn't stay where it was"));
+        view.JumpToLatest();
+        await Settle(400);
     }
 
     /// <summary>Copy on the very long prompt (its Copy button, then Ctrl+C in it with nothing selected) gives back exactly what

@@ -41,9 +41,9 @@ public sealed record TranscriptFollow
         public sealed record UserScrollEnded(Position Position) : Event;
         /// <summary>The content grew or shrank: a streamed chunk, a new row, a row folding, the window resizing.</summary>
         public sealed record ContentChanged : Event;
-        /// <summary>Content grew right after the person clicked in the transcript (they opened a tool card's output, a long
-        /// message): what they opened stays where it is instead of the end jumping up past it. If it pushed the end out of
-        /// reach that's a break-away, as if they had scrolled.</summary>
+        /// <summary>Content grew right after the person opened a row of the transcript (a tool card's output, a long message),
+        /// with the mouse or from the keyboard: what they opened stays where it is instead of the end jumping up past it. If it
+        /// pushed the end out of reach that's a break-away, as if they had scrolled.</summary>
         public sealed record UserExpanded(Position Position) : Event;
         /// <summary>The app scrolled the transcript itself.</summary>
         public sealed record ProgrammaticScroll : Event;
@@ -111,7 +111,7 @@ public sealed record TranscriptFollow
                 return Following && CurrentGesture is null;
             case Event.UserExpanded expanded:
                 Following = EndInWindow && expanded.Position.DistanceFromBottom <= Threshold;
-                // The click's gesture (if still open) is measured from here, by the rule for the state it left us in.
+                // The gesture it came with (if still open) is measured from here, by the rule for the state it left us in.
                 if (CurrentGesture is not null) CurrentGesture = new Gesture(expanded.Position, Following);
                 return false;
             case Event.ProgrammaticScroll:

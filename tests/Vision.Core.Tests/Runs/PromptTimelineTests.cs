@@ -131,6 +131,29 @@ public sealed class PromptTimelineTests
         Assert.DoesNotContain("line 13", quote);
     }
 
+    /// <summary>The pictures and files the prompt carried come along as lines under the quote, so they show as cards and the
+    /// picture goes again.</summary>
+    [Fact]
+    public void AddToComposerBringsThePicturesAndFilesAlong()
+    {
+        const string shot = @"C:\Vision\attachments\c1\images\0123456789abcdef\shot.png";
+        const string report = @"C:\Vision\attachments\c1\files\fedcba9876543210\Q3 report.pdf";
+        // Sent from a recalled prompt, so its own text names the picture: inside the quote that names nothing.
+        var record = Record("What is wrong here?\n\nAttached image: " + shot, new DateTimeOffset(2026, 10, 18, 14, 5, 0, TimeSpan.Zero), seconds: 312);
+        var quote = PromptTimeline.Quote(record, Utc,
+        [
+            new PromptPaths.KeptAttachment(new AttachmentBadge("shot.png", "Image", image: true) { Preview = "images/0123456789abcdef/shot.png" }, shot),
+            new PromptPaths.KeptAttachment(new AttachmentBadge("Q3 report.pdf", "PDF · 3 pages"), report),
+            new PromptPaths.KeptAttachment(new AttachmentBadge("Pasted text", "Pasted text · 900 lines"), null),
+        ]);
+        Assert.StartsWith("About my earlier prompt (sent Oct 18 at 14:05 — Completed, 5m 12s):\n> What is wrong here?\n> \n> Attached image: ", quote);
+        Assert.EndsWith("\n\nAttached image: " + shot + "\n@\"" + report + "\"\n\n", quote);
+        Assert.Equal([LinkedPath.Image(shot), new LinkedPath(report)], PromptPaths.Referenced(quote));
+        Assert.Equal([LinkedPath.Image(shot), new LinkedPath(report)], NamedAttachments.In(quote));
+        // Nothing carried, or nothing kept: the quote alone.
+        Assert.Equal(PromptTimeline.Quote(record, Utc), PromptTimeline.Quote(record, Utc, []));
+    }
+
     // MARK: Jumping back to it
 
     [Fact]

@@ -11,7 +11,7 @@ namespace Vision.Core;
 // turn's "Files changed (N)" row shows them with their diffs, and "Rewind this turn…" puts them back — after checking
 // that nothing changed them since. The record is the one Vision for macOS writes (checkpoints/turns/<chat>/<turn>.json:
 // version, id, chatID, title, startedAt, updatedAt, files[path, before, after, by, skipped], rewoundAt), with a few
-// fields of Windows' own that the Mac ignores (added, removed, binary, late, workspace).
+// fields of Windows' own that the Mac ignores (added, removed, binary, late, keptAt, link, workspace).
 
 /// <summary>How a turn changed one file.</summary>
 public enum CheckpointChange { Created, Modified, Deleted }
@@ -25,8 +25,8 @@ public sealed class CheckpointFile
     public string? Before { get; set; }
     /// <summary>SHA-256 of what the turn left; null = the turn deleted it.</summary>
     public string? After { get; set; }
-    /// <summary>What changed it: the tool ("edit", "write_file", "run_shell_command" — a shell command's change found through git — an
-    /// MCP tool, "rewind").</summary>
+    /// <summary>What changed it: the tool ("edit", "write_file", "run_shell_command" — a shell command's change, found through git or by
+    /// the files it names — an MCP tool, "rewind"). Claude Code's own tools go by Vision's names for them.</summary>
     public string By { get; set; } = "";
     /// <summary>Why it can't be rewound (its content wasn't kept: too large, unreadable); null = it can.</summary>
     public string? Skipped { get; set; }
@@ -35,19 +35,29 @@ public sealed class CheckpointFile
     public int Removed { get; set; }
     /// <summary>Not text: no line diff. Windows only.</summary>
     public bool Binary { get; set; }
-    /// <summary>Changed after its turn had ended (a background agent of that turn): what it left can't be told apart from a later
-    /// edit, so rewinding it asks first. Windows only.</summary>
+    /// <summary>Changed after its turn had ended (a background agent or command of that turn), or by another turn as well while this one was
+    /// at work, or in a commit made meanwhile, by whomever: what it left can't be told apart from a later edit, so rewinding it asks
+    /// first. Windows only.</summary>
     public bool? Late { get; set; }
+    /// <summary>When it held <see cref="Before"/> (null in older records): turns that touched one file while a background agent of another
+    /// did follow each other by this. Windows only.</summary>
+    public DateTimeOffset? KeptAt { get; set; }
+    /// <summary>It was a symbolic link: where it led, as the link said it (<see cref="Before"/> is the content of the file there). A rewind
+    /// makes the link again. Windows only.</summary>
+    public string? Link { get; set; }
 
     [JsonIgnore] public bool IsLate => Late == true;
 
+    /// <summary>It was there before the turn, though nobody can say what it held (<see cref="Before"/> is null all the same).</summary>
+    [JsonIgnore] public bool IsUnknown => Before is null && Skipped == TurnRecorder.GitCouldntSay;
+
     [JsonIgnore]
-    public CheckpointChange Change => Before is null ? CheckpointChange.Created
+    public CheckpointChange Change => Before is null && !IsUnknown ? CheckpointChange.Created
         : After is null && !IsLate ? CheckpointChange.Deleted
         : CheckpointChange.Modified;
 
     /// <summary>The file ended the turn holding what it began it with (changed and put back): no change.</summary>
-    [JsonIgnore] public bool Unchanged => !IsLate && Before == After;
+    [JsonIgnore] public bool Unchanged => !IsLate && Before == After && !IsUnknown;
 
     public CheckpointFile Clone() => (CheckpointFile)MemberwiseClone();
 }
@@ -74,6 +84,13 @@ public sealed class TurnCheckpoint
     [JsonIgnore] public IReadOnlyList<CheckpointFile> Changed => Files.Where(f => !f.Unchanged).ToList();
 
     [JsonIgnore] public bool IsRewound => RewoundAt is not null;
+
+    /// <summary>It is a rewind, not work the agent did.</summary>
+    [JsonIgnore] public bool IsRewind => Id.StartsWith(RewindPrefix, StringComparison.Ordinal);
+
+    public const string RewindPrefix = "rewind-";
+    /// <summary>A turn the chat began by itself (its background agents finished): no prompt's id to go by.</summary>
+    public const string AutoPrefix = "auto-";
 
     /// <summary>"Files changed (3)" — the same words on every harness.</summary>
     [JsonIgnore] public string Heading => $"Files changed ({Changed.Count})";

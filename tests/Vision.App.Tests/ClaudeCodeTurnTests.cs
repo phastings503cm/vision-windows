@@ -169,6 +169,133 @@ public sealed class ClaudeCodeTurnTests : IDisposable
         host.StopAll();
     });
 
+    /// <summary>A turn in which Claude Code edits <paramref name="file"/> with its own tool, the way the real one does under Full access:
+    /// it says so and waits for the answer, asks nothing, and the file has changed by the time the result comes.</summary>
+    private static ScriptedClaudeProcess Edits(string file, string text, Action edited, Func<bool> holdUntil)
+    {
+        JsonObject Input() => new() { ["file_path"] = file, ["old_string"] = "v1", ["new_string"] = "v2" };
+        var use = new JsonObject
+        {
+            ["type"] = "assistant",
+            ["message"] = new JsonObject { ["role"] = "assistant", ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_use", ["id"] = "t1", ["name"] = "Edit", ["input"] = Input() }) },
+            ["session_id"] = FixtureSession,
+        };
+        var hook = new JsonObject
+        {
+            ["type"] = "control_request",
+            ["request_id"] = "hook-1",
+            ["request"] = new JsonObject
+            {
+                ["subtype"] = "hook_callback", ["callback_id"] = "vision-before-change", ["tool_use_id"] = "t1",
+                ["input"] = new JsonObject { ["hook_event_name"] = "PreToolUse", ["tool_name"] = "Edit", ["tool_input"] = Input(), ["cwd"] = Path.GetDirectoryName(file) },
+            },
+        };
+        var done = new JsonObject
+        {
+            ["type"] = "user",
+            ["message"] = new JsonObject { ["role"] = "user", ["content"] = new JsonArray(new JsonObject { ["type"] = "tool_result", ["tool_use_id"] = "t1", ["content"] = "Updated." }) },
+            ["tool_use_result"] = new JsonObject { ["filePath"] = file },
+        };
+        return new ScriptedClaudeProcess(
+        [
+            new ScriptedClaudeProcess.Step($$"""{"type":"system","subtype":"init","session_id":"{{FixtureSession}}","model":"claude-sonnet-5-5"}"""),
+            new ScriptedClaudeProcess.Step(use.ToJsonString()),
+            new ScriptedClaudeProcess.Step(hook.ToJsonString()),
+            new ScriptedClaudeProcess.Step(done.ToJsonString())
+            {
+                Does = () =>
+                {
+                    File.WriteAllText(file, text);
+                    edited();
+                },
+            },
+            new ScriptedClaudeProcess.Step($$"""{"type":"result","subtype":"success","is_error":false,"result":"Updated the notes.","session_id":"{{FixtureSession}}","num_turns":1}""",
+                _ => holdUntil()),
+        ]);
+    }
+
+    [Fact]
+    public void WhatClaudeCodeEditsUnderFullAccessIsListedAndCanBeRewound() => UiThread.Run(async () =>
+    {
+        var file = Path.Combine(_dir, "proj", "notes.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "v1\n");
+        bool edited = false, goOn = false;
+        var first = Edits(file, "v2\nmore\n", () => Volatile.Write(ref edited, true), () => Volatile.Read(ref goOn));
+        var second = Reply(FixtureSession, "Right.");
+        var host = MakeHost(PermissionPreset.FullAccess, first, second);
+        var vm = ClaudeChat(host);
+
+        host.Send("update the notes", vm.Id);
+        await WaitUntil("the edit", () => Volatile.Read(ref edited));
+        // While the turn is still at work, what it has done so far can be read already.
+        var soFar = Assert.Single(await host.ChangedFilesAsync(vm, wholeChat: false));
+        Assert.True(vm.Running);
+        Assert.Equal(("notes.md", FileEditOperation.Modified, 2, 1), (Path.GetFileName(soFar.Path), soFar.Operation, soFar.Added ?? 0, soFar.Removed ?? 0));
+        Volatile.Write(ref goOn, true);
+        await Finish(vm);
+
+        var row = Assert.Single(vm.Entries.OfType<CheckpointEntryVM>());
+        Assert.Equal("Files changed (1)", row.Title);
+        Assert.Equal("update the notes", row.TurnTitle);
+        Assert.Equal("+2 −1", row.LineSummary);
+        Assert.True(row.CanRewind);
+        Assert.Single(await host.ChangedFilesAsync(vm, wholeChat: true));
+
+        host.Rewind(vm, host.PlanRewind(vm, row.TurnId)!, includeConflicts: false);
+        Assert.Equal("v1\n", File.ReadAllText(file));
+        Assert.True(row.IsRewound);
+        Assert.Empty(await host.ChangedFilesAsync(vm, wholeChat: false));
+        Assert.Empty(await host.ChangedFilesAsync(vm, wholeChat: true));
+
+        // Claude Code hears of it with the next message, in the session it carries on.
+        host.Send("what now?", vm.Id);
+        await Finish(vm);
+        Assert.Contains("the user rewound the file changes of an earlier turn (“update the notes”)", PromptOf(second));
+        Assert.Empty(await host.ChangedFilesAsync(vm, wholeChat: false));
+        host.StopAll();
+    });
+
+    /// <summary>The footer under the turn's last answer, as after any other model's: Claude Code's own figures, on that answer
+    /// alone, kept in the chat's log and back with it after a relaunch.</summary>
+    [Fact]
+    public void AClaudeCodeTurnHasTheFooterOtherTurnsHave() => UiThread.Run(async () =>
+    {
+        var first = ScriptedClaudeProcess.Replay(ClaudeFixtures.Lines("write-partial.jsonl"));
+        var second = ScriptedClaudeProcess.Replay(ClaudeFixtures.Lines("resume.jsonl"));
+        var host = MakeHost(PermissionPreset.FullAccess, first, second);
+        var vm = ClaudeChat(host);
+        List<MessageEntryVM> Answers() => vm.Entries.OfType<MessageEntryVM>().Where(m => m.Role == MessageRole.Assistant).ToList();
+
+        host.Send("write hello.txt", vm.Id);
+        await Finish(vm);
+        Assert.Equal(["I'll create the file.", "Done — the file is written."], Answers().Select(a => a.Text));
+        Assert.Null(Answers()[0].Stats);
+        var stats = Answers()[1].Stats;
+        Assert.NotNull(stats);
+        // 42 + 42 tokens written; the 11,000 it read (8,000 of them cached) are no part of it. (The speed depends on how fast the
+        // capture is played back here, so it isn't checked.)
+        Assert.Equal(new GenerationStats(84, true, stats.TokensPerSecond, 0.049, 0.09), stats);
+        Assert.StartsWith("84 tokens · ", Answers()[1].StatsSummary);
+
+        // The next turn's footer goes under its own answer.
+        host.Send("and now say hello", vm.Id);
+        await Finish(vm);
+        Assert.Equal(3, Answers().Count);
+        Assert.Equal(42, Answers()[2].Stats?.OutputTokens);
+        Assert.Equal(stats, Answers()[1].Stats);
+
+        var kept = host.Log.LoadItems(vm.Id).Where(r => r.Kind == "assistant").Select(r => r.Stats).ToList();
+        Assert.Equal(Answers().Select(a => a.Stats), kept);
+        host.StopAll();
+        host.Log.Flush(wait: true);
+        var again = MakeHost(PermissionPreset.FullAccess);
+        var reopened = again.Session(vm.Id)!;
+        again.Hydrate(reopened);
+        Assert.Equal(kept, reopened.Entries.OfType<MessageEntryVM>().Where(m => m.Role == MessageRole.Assistant).Select(m => m.Stats));
+        again.StopAll();
+    });
+
     [Fact]
     public void ASensitiveChatCannotUseClaudeCodeAndSaysWhy() => UiThread.Run(async () =>
     {

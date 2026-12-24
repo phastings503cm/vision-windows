@@ -8,7 +8,7 @@ namespace Vision.Core;
 //
 // Under the data folder, the same layout as Vision for macOS:
 //   checkpoints\objects\<2 hex>\<sha-256 hex>     each version of a file once, however many turns keep it
-//   checkpoints\turns\<chat id>\<turn id>.json    one record per turn that changed something
+//   checkpoints\turns\<chat id>\<turn id>.json    one record per turn that changed something, or changed it back
 // Pruning drops records older than 30 days (and empty ones older than an hour), then the oldest while the contents they
 // keep take more than 1 GB (never the newest), then every content no record — and no turn still recording — names.
 // Contents written in the last hour are never removed: they may belong to a turn whose record isn't saved yet.
@@ -35,6 +35,13 @@ public sealed partial class CheckpointStore
     private readonly Lock _lock = new();
     /// <summary>Turns still recording: their contents are in use even before their record is saved.</summary>
     private readonly HashSet<TurnRecorder> _live = [];
+    /// <summary>Full path → the turns that wrote there, and when, in that order.</summary>
+    private readonly Dictionary<string, List<Written>> _writers = new(TurnRecorder.PathComparer);
+    /// <summary>The commands at work now whose repository git is asked about, each with its turn, and whether another turn's has been at
+    /// work there too meanwhile.</summary>
+    private readonly Dictionary<ShellSnapshot, (string Turn, bool Shared)> _commands = [];
+    /// <summary>Chats deleted while Vision runs: what still works for them (a program that takes a while to end) leaves nothing behind.</summary>
+    private readonly HashSet<string> _deleted = new(StringComparer.Ordinal);
 
     public string Root { get; }
     private string Objects => Path.Combine(Root, "objects");
@@ -80,13 +87,57 @@ public sealed partial class CheckpointStore
 
     public bool Has(string hash) => hash.Length > 2 && File.Exists(ObjectPath(hash));
 
-    internal void Track(TurnRecorder recorder, bool live)
+    internal void Track(TurnRecorder recorder)
     {
         lock (_lock)
         {
-            if (live) _live.Add(recorder);
-            else _live.Remove(recorder);
+            if (_live.Add(recorder)) _deleted.Remove(recorder.ChatId); // (a chat with a turn is there, or there again)
         }
+    }
+
+    /// <summary>A turn writes to a file (or has, by <paramref name="AtUtc"/>), which <paramref name="Held"/> something before that; null =
+    /// nobody can say what.</summary>
+    /// <param name="Sure">Its file tools did, or its command named the file; else it only changed while a command of the turn ran.</param>
+    internal sealed record Written(string Turn, DateTime AtUtc, HeldFile? Held, bool Sure);
+
+    /// <summary>A turn writes to a file: another chat's command at work in the same folder didn't.</summary>
+    internal void NoteWriter(TurnRecorder recorder, string full, HeldFile? held, bool sure = true)
+    {
+        lock (_lock)
+        {
+            if (!_writers.TryGetValue(full, out var known)) _writers[full] = known = [];
+            known.Add(new Written(recorder.Key, DateTime.UtcNow, held, sure));
+        }
+    }
+
+    /// <summary>The first another turn is known to have written to a file since then, if any has — or, with <paramref name="sure"/> false,
+    /// may have.</summary>
+    internal Written? FirstWritten(string full, DateTime sinceUtc, TurnRecorder except, bool sure = true)
+    {
+        lock (_lock) return _writers.GetValueOrDefault(full)?.Find(w => w.AtUtc >= sinceUtc && w.Turn != except.Key && (w.Sure || !sure));
+    }
+
+    /// <summary>When another turn last wrote to a file for certain.</summary>
+    internal DateTime? LastWritten(string full, TurnRecorder except)
+    {
+        lock (_lock) return _writers.GetValueOrDefault(full)?.FindLast(w => w.Turn != except.Key && w.Sure)?.AtUtc;
+    }
+
+    /// <summary>A command is about to run.</summary>
+    internal void CommandBegins(TurnRecorder recorder, ShellSnapshot command)
+    {
+        lock (_lock)
+        {
+            var beside = _commands.Where(c => c.Value.Turn != recorder.Key && TurnRecorder.PathComparer.Equals(c.Key.RepoRoot, command.RepoRoot)).ToList();
+            foreach (var (other, known) in beside) _commands[other] = known with { Shared = true };
+            _commands[command] = (recorder.Key, beside.Count > 0);
+        }
+    }
+
+    /// <summary>It is done, or won't run. Whether another turn's command was at work in its repository meanwhile.</summary>
+    internal bool CommandEnds(ShellSnapshot command)
+    {
+        lock (_lock) return _commands.Remove(command, out var known) && known.Shared;
     }
 
     // MARK: Records
@@ -106,10 +157,51 @@ public sealed partial class CheckpointStore
         var json = JsonSerializer.Serialize(turn, Json);
         lock (_lock)
         {
+            if (_deleted.Contains(turn.ChatId)) return;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
             File.WriteAllText(temp, json);
             File.Move(temp, path, overwrite: true);
+        }
+    }
+
+    /// <summary>A turn is over. Its <paramref name="record"/> is made and saved in one step: a file that joins the turn meanwhile is in it,
+    /// or finds it on disk (<see cref="AddLate"/>). False when there was nothing to save.</summary>
+    internal bool End(TurnRecorder recorder, Func<TurnCheckpoint> record)
+    {
+        lock (_lock)
+        {
+            _live.Remove(recorder);
+            if (record() is not { Files.Count: > 0 } turn) return false;
+            Save(turn);
+            return true;
+        }
+    }
+
+    /// <summary>A file joins a turn that is over. The record as it is on disk stands, whatever became of it since (rewound, joined by
+    /// others); <paramref name="turn"/> is saved when there is none, as the first file of a turn that had changed nothing.</summary>
+    internal void AddLate(TurnCheckpoint turn, CheckpointFile file, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            var record = Load(turn.ChatId, turn.Id) ?? turn;
+            record.Files.RemoveAll(f => f.Unchanged && TurnRecorder.PathComparer.Equals(f.Path, file.Path)); // (it changed after all)
+            if (record.Files.All(f => !TurnRecorder.PathComparer.Equals(f.Path, file.Path))) record.Files.Add(file.Clone());
+            record.Files = [.. record.Files.OrderBy(f => f.Path, TurnRecorder.PathComparer)];
+            record.UpdatedAt = at;
+            Save(record);
+        }
+    }
+
+    /// <summary>A turn was rewound: noted in its record as it is on disk (files may have joined it while the person decided).</summary>
+    internal void MarkRewound(TurnCheckpoint turn, DateTimeOffset at)
+    {
+        lock (_lock)
+        {
+            var record = Load(turn.ChatId, turn.Id) ?? turn;
+            record.RewoundAt = turn.RewoundAt = at;
+            record.UpdatedAt = turn.UpdatedAt = at;
+            Save(record);
         }
     }
 
@@ -128,13 +220,16 @@ public sealed partial class CheckpointStore
     }
 
     /// <summary>A chat's turns that changed files, newest first.</summary>
-    public IReadOnlyList<TurnCheckpoint> List(string chatId)
+    public IReadOnlyList<TurnCheckpoint> List(string chatId) => Touched(chatId).Where(t => t.Changed.Count > 0).ToList();
+
+    /// <summary>Those, and the turns that left every file they touched as they found it (a script written, run and deleted).</summary>
+    internal IReadOnlyList<TurnCheckpoint> Touched(string chatId)
     {
         var folder = Path.Combine(Turns, Safe(chatId));
         if (!Directory.Exists(folder)) return [];
         var output = new List<TurnCheckpoint>();
         foreach (var file in SafeFiles(folder, "*.json"))
-            if (Read(file) is { Changed.Count: > 0 } turn) output.Add(turn);
+            if (Read(file) is { Files.Count: > 0 } turn) output.Add(turn);
         return output.OrderByDescending(t => t.StartedAt).ToList();
     }
 
@@ -144,6 +239,7 @@ public sealed partial class CheckpointStore
         var folder = Path.Combine(Turns, Safe(chatId));
         lock (_lock)
         {
+            _deleted.Add(chatId);
             try
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
@@ -173,7 +269,7 @@ public sealed partial class CheckpointStore
             foreach (var file in Directory.Exists(Turns) ? SafeFiles(Turns, "*.json", recursive: true) : [])
             {
                 var turn = Read(file);
-                var old = turn is null || at - turn.UpdatedAt > age || (turn.Changed.Count == 0 && at - turn.UpdatedAt > Grace);
+                var old = turn is null || at - turn.UpdatedAt > age || (turn.Files.Count == 0 && at - turn.UpdatedAt > Grace);
                 if (old && TryDelete(file)) removed++;
                 else if (!old) kept.Add((file, turn!));
             }
@@ -194,6 +290,7 @@ public sealed partial class CheckpointStore
                 }
             }
             var inMemory = _live.Select(r => r.Snapshot).ToList();
+            var held = _live.SelectMany(r => r.HeldHashes).ToHashSet(StringComparer.Ordinal);
             HashSet<string> Referenced(IEnumerable<TurnCheckpoint> turns) =>
                 turns.Concat(inMemory).SelectMany(t => t.Files).SelectMany(f => new[] { f.Before, f.After }).OfType<string>().ToHashSet(StringComparer.Ordinal);
             // Newest first; the oldest go while over budget (the newest always stays).
@@ -212,7 +309,7 @@ public sealed partial class CheckpointStore
             var objects = 0;
             foreach (var (hash, _) in sizes)
             {
-                if (live.Contains(hash) || recent.Contains(hash) || hash.Length < 3) continue;
+                if (live.Contains(hash) || held.Contains(hash) || recent.Contains(hash) || hash.Length < 3) continue;
                 if (TryDelete(ObjectPath(hash))) objects++;
             }
             return new PruneResult(removed, objects, total);

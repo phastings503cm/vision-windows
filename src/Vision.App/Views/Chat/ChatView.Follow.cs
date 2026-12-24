@@ -45,14 +45,21 @@ public partial class ChatView
         // Back down to the end by hand: pages read earlier can go while a reply streams. On a later dispatcher turn: this can
         // come from inside a scroll change, and letting rows go lays the transcript out again.
         _follow.ReturnedToEnd += () => Dispatcher.BeginInvoke(DispatcherPriority.Background, TrimWhileFollowing);
-        // The pager rows' buttons are not the reader scrolling or opening something.
+        // The pager rows' buttons are not the reader scrolling.
         _follow.IgnoresPress = source => PagerRowOf(source) is not null;
         // Pinned to an end that isn't there: the rows built afresh (ChatView.TranscriptEnd.cs).
         InitTranscriptEnd();
-        // Show less: the message's own scroll back to its top is the app's, not the reader breaking away.
+        // Show more opens a row like any other. Show less: the message's own scroll back to its top is the app's, not the reader
+        // breaking away.
         Transcript.AddHandler(MessageBody.ToggledEvent, new RoutedEventHandler((_, e) =>
         {
-            if (e.OriginalSource is MessageBody { IsOpen: false }) _follow.ProgrammaticUntilSettled();
+            if (e.OriginalSource is not MessageBody body) return;
+            _follow.ReaderToggled(opening: body.IsOpen);
+            if (!body.IsOpen) _follow.ProgrammaticUntilSettled();
+        }));
+        Transcript.AddHandler(PhaseCardView.ToggledEvent, new RoutedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is PhaseCardView card) _follow.ReaderToggled(opening: card.IsOpen);
         }));
         // The transcript coming on screen (the chat's first row, the chat shown again in another mode) follows its end.
         Transcript.IsVisibleChanged += (_, e) =>

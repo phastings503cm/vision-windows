@@ -103,6 +103,20 @@ public sealed partial class SelfTest
             Note($"named by a line: {view.SelfTestReferencedCards} dashed card(s), {view.SelfTestReferencedThumbnails} with a thumbnail");
             if (view.SelfTestReferencedCards != 1 || view.SelfTestReferencedThumbnails != 1)
                 throw new InvalidOperationException("The picture the prompt names by a line shows no dashed card with its thumbnail");
+            // Add to tasks reads that picture first and takes it along, once however often it is pressed meanwhile. (The list is
+            // paused, so the task waits instead of running against no model.)
+            model.Host.PauseChatTasks(chat.Id);
+            view.SelfTestAddToTasks();
+            view.SelfTestAddToTasks();
+            await Settle(1200);
+            var queued = model.Host.Queue.Tasks.Where(t => t.SessionId == chat.Id && t.AsPrompt).ToList();
+            Note($"named by a line, added to tasks: {queued.Count} task(s), with {string.Join(", ", queued.SelectMany(t => t.Attachments).Select(a => a.Name))}");
+            if (queued.Count != 1 || queued[0].Attachments.Count(a => a.Name == Path.GetFileName(named)) != 1)
+                throw new InvalidOperationException("Add to tasks didn't queue the prompt once with the picture its line names");
+            if (view.SelfTestComposer.Text.Length != 0 || view.SelfTestAttachmentCount != 0)
+                throw new InvalidOperationException("The prompt added to tasks is still in the box");
+            model.Host.QueueRemove(queued[0].Id);
+            model.Host.ResumeChatTasks(chat.Id);
 
             await ShowAndCapture(TextViewerWindow.ForSelfTest("Pasted text", ProbeText(400), editable: true), "pasted-text-viewer");
 

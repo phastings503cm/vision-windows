@@ -150,6 +150,7 @@ public sealed partial class AgentHost
         ResolveAllGates(id, false);
         if (_runs.Remove(id, out var cts)) cts.Cancel();
         if (_backgroundPools.TryGetValue(id, out var pool)) pool.StopAll();
+        DropDueMerge(id);
         // Unattended work ends here, so the servers and watchers it started go too, as when it ends by itself (FinishTaskSession,
         // EndAutomationRun) — whose clean-up a let-go run no longer reaches.
         if (_queueSessions.ContainsKey(id)) StopTaskProcesses(id);
@@ -227,10 +228,11 @@ public sealed partial class AgentHost
         (running && (!waitingForPermission || subagentsWorking)) || backgroundJobs > 0;
 
     /// <summary>Whether anything should hold off sleep right now: a chat's work, a task list (between its tasks too), or an
-    /// automation. Worked out from the state each time, never counted up and down, so nothing missed can keep the PC awake for
-    /// good.</summary>
+    /// automation. Not a task list that can't go on until the user says what to do with the chat's first message (its worktree
+    /// couldn't be made). Worked out from the state each time, never counted up and down, so nothing missed can keep the PC awake
+    /// for good.</summary>
     public bool NeedsToStayAwake =>
-        _chatQueues.Count > 0 || AutomationChatIds.Count > 0
+        _chatQueues.Keys.Any(id => Session(id)?.WorktreeSetup is not WorktreeSetup.Failed) || AutomationChatIds.Count > 0
         || Sessions.Any(vm => KeepsPcAwake(vm.Running, vm.PendingGates.Count > 0, vm.Agents.Any(a => a.IsRunning), vm.RunningBackgroundJobs.Count));
 
     /// <summary>Holding off sleep right now.</summary>
@@ -560,6 +562,10 @@ public sealed partial class AgentHost
                 if (vm.Running) _runningSince[vm.Id] = DateTimeOffset.Now;
                 else _runningSince.Remove(vm.Id);
                 ReconcileKeepAwake();
+                break;
+            case nameof(SessionVM.WorktreeSetup):
+                // What the chat's list waits for changed (a list waiting on the user doesn't keep the PC awake).
+                if (_chatQueues.ContainsKey(vm.Id)) QueueStateChanged();
                 break;
             case nameof(SessionVM.UnseenError):
                 RecountAttention();

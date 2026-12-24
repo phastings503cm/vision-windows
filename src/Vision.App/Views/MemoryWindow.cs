@@ -278,6 +278,6 @@ public sealed class MemoryWindow : Window
             ? selected.Preset
             : _model.Config.AsPreset;
         return AutoMerge.AddTo(AgentHost.DefaultSystemPrompt + "\n\n" + context.PromptSupplement(environment),
-                               _model.Config.AutoMerges(project), preset);
+                               _model.Host.AutoMergesFolder(project), preset);
     }
 }

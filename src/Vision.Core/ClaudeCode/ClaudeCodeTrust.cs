@@ -184,6 +184,16 @@ public static class ClaudeCodePaths
     /// the project that points out of it compares as where it really goes. The path itself when it can't be resolved.</summary>
     public static string Real(string path)
     {
+        var links = MaxLinks;
+        return Real(path, ref links);
+    }
+
+    /// <summary>As many links as this on the way and the system won't open the path either (Windows stops at 63): the rest is taken as
+    /// written. So it ends where links go round in circles, and at a drive mounted in a folder, a link that leads to itself.</summary>
+    private const int MaxLinks = 64;
+
+    private static string Real(string path, ref int links)
+    {
         string full;
         try
         {
@@ -204,7 +214,8 @@ public static class ClaudeCodePaths
             {
                 FileSystemInfo? info = Directory.Exists(next) ? new DirectoryInfo(next) : File.Exists(next) ? new FileInfo(next) : null;
                 if (info is null) return Path.Combine([current, .. parts[i..]]);
-                if (info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target) next = target.FullName;
+                if (info.LinkTarget is not null && links-- > 0 && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                    next = Real(target.FullName, ref links); // (links may lead to it)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -213,6 +224,24 @@ public static class ClaudeCodePaths
             current = next;
         }
         return current;
+    }
+
+    /// <summary>For a folder opened through a link: what gives the files below where it really is the names they have through the
+    /// link. (Claude Code works in the real folder and names files there; git and Vision's own tools go by the folder that was
+    /// opened. One file must not have two names.) Null when no link leads to the folder.</summary>
+    public static Func<string, string>? AsOpened(string? folder)
+    {
+        if (string.IsNullOrEmpty(folder) || !Path.IsPathFullyQualified(folder)) return null;
+        var opened = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var real = Path.TrimEndingDirectorySeparator(Real(opened));
+        bool Same(string? a, string? b) => a is not null && b is not null && Contains(a, b) && Contains(b, a);
+        if (Same(opened, real)) return null;
+        // The link may be a folder above it: then what is beside it (the rest of its repository) has two names as well.
+        while (Path.GetDirectoryName(opened) is { } up && Path.GetDirectoryName(real) is { } realUp
+               && Same(Path.GetFileName(opened), Path.GetFileName(real)) && Same(Real(up), realUp))
+            (opened, real) = (up, realUp);
+        return path => Path.IsPathFullyQualified(path) && Path.GetFullPath(path) is var full && Contains(real, full) && !Contains(opened, full)
+            ? Path.GetFullPath(Path.Combine(opened, Path.GetRelativePath(real, full))) : path;
     }
 
     /// <summary><paramref name="path"/> is <paramref name="root"/> or inside it (both full paths; case-insensitive on Windows).</summary>

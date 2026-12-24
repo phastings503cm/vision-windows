@@ -78,7 +78,7 @@ public sealed class HostedThinkingTests
     /// <summary>Fireworks: low, medium or high — Max asks for high — nothing for Off, and never a thinking object (Fireworks
     /// refuses both together). Its GLMs too: Fireworks' words, not Z.ai's.</summary>
     [Theory]
-    [InlineData("accounts/fireworks/models/kimi-k3p1-pro")]
+    [InlineData("accounts/fireworks/models/kimi-k3")]
     [InlineData("accounts/fireworks/models/glm-5p3")]
     [InlineData("accounts/fireworks/models/deepseek-v4p1-flash-1214")]
     public void FireworksTopsOutAtHigh(string model)
@@ -105,6 +105,91 @@ public sealed class HostedThinkingTests
         Assert.Contains("so it gets High", rules.Caveat(ThinkingLevel.Max));
         Assert.Equal("Fireworks AI", KnownProvider.Fireworks.Label());
     }
+
+    /// <summary>K3.1 Pro on Fireworks: Fireworks' own words, still topping out at high, but no Off — it always thinks, and a
+    /// request that says nothing gets its default, the deepest. Off asks for the least instead.</summary>
+    [Theory]
+    [InlineData("accounts/fireworks/models/kimi-k3p1-pro")]
+    [InlineData("accounts/fireworks/models/kimi-k3p1-pro#accounts/me/deployments/fast")]
+    public void KimiK31ProOnFireworksNeverOffersOff(string model)
+    {
+        var route = Route(Fireworks, model);
+        var expected = new Dictionary<ThinkingLevel, string>
+        {
+            [ThinkingLevel.Off] = "low", [ThinkingLevel.Low] = "low", [ThinkingLevel.Medium] = "medium",
+            [ThinkingLevel.High] = "high", [ThinkingLevel.Max] = "high",
+        };
+        foreach (var (level, word) in expected)
+        {
+            var body = Body(route, level);
+            Assert.Equal(word, Effort(body));
+            Assert.Null(body["thinking"]);
+            Assert.Null(body["chat_template_kwargs"]);
+        }
+        var rules = ModelRequestRules.For(route);
+        Assert.Equal(KnownProvider.Fireworks, rules.Provider);
+        Assert.Equal([ThinkingLevel.Low, ThinkingLevel.Medium, ThinkingLevel.High], rules.ThinkingLevels);
+        Assert.True(rules.AlwaysThinks);
+        Assert.True(rules.EchoReasoning); // the rest of Fireworks' rules stand
+        Assert.Contains("so it gets Low", rules.Caveat(ThinkingLevel.Off));
+        // The model a request names counts, not only the route's own (a subagent on the same key).
+        Assert.True(ModelRequestRules.For(Route(Fireworks, "accounts/fireworks/models/glm-5p3"), model).AlwaysThinks);
+    }
+
+    /// <summary>K3.1 Pro on any other host, or on a server you run: low, high or max, never a word that switches thinking off —
+    /// a self-hosted one reads the effort in its chat template too, and isn't sent enable_thinking.</summary>
+    [Theory]
+    [InlineData(ProviderKind.OpenAICompat, "https://inference.do-ai.run/v1", "kimi-k3.1-pro", false)]
+    [InlineData(ProviderKind.OpenRouter, "https://openrouter.ai/api/v1", "moonshotai/kimi-k3.1-pro", false)]
+    [InlineData(ProviderKind.OpenAICompat, "http://spark.local:8002/v1", "moonshotai/Kimi-K3.1-Pro-FP8", true)]
+    [InlineData(ProviderKind.OpenAICompat, "http://spark.local:8002/v1", "kimi-k3p1-pro", true)]
+    [InlineData(ProviderKind.Ollama, "http://127.0.0.1:11434/v1", "kimi-k3.1-pro:cloud", false)]
+    public void KimiK31ProNeverOffersOffOnAnyHost(ProviderKind kind, string baseUrl, string model, bool inTemplate)
+    {
+        var route = new ProviderProfile(kind, "r", baseUrl, model);
+        var expected = new Dictionary<ThinkingLevel, string>
+        {
+            [ThinkingLevel.Off] = "low", [ThinkingLevel.Low] = "low", [ThinkingLevel.Medium] = "high",
+            [ThinkingLevel.High] = "high", [ThinkingLevel.Max] = "max",
+        };
+        foreach (var (level, word) in expected)
+        {
+            var body = Body(route, level);
+            Assert.Equal(word, Effort(body));
+            Assert.Null(body["thinking"]);
+            Assert.Equal(inTemplate ? word : null, body["chat_template_kwargs"]?["reasoning_effort"]?.GetValue<string>());
+            Assert.Null(body["chat_template_kwargs"]?["enable_thinking"]);
+        }
+        var rules = ModelRequestRules.For(route);
+        Assert.True(rules.AlwaysThinks);
+        Assert.Equal([ThinkingLevel.Low, ThinkingLevel.High, ThinkingLevel.Max], rules.ThinkingLevels);
+    }
+
+    /// <summary>The family is told by the name, whatever a host does to it — and its neighbours aren't taken for it.</summary>
+    [Theory]
+    [InlineData("k3.1-pro", true)]
+    [InlineData("k3.1-pro-highspeed", true)]
+    [InlineData("Kimi-K3.1-Pro", true)]
+    [InlineData("moonshot.kimi-k3-1-pro-v1:0", true)]
+    [InlineData("moonshotai_Kimi-K3.1-Pro-GGUF", true)]
+    [InlineData("hf.co/unsloth/Kimi-K3.1-Pro-GGUF:Q4_K_M", true)]
+    [InlineData("C:\\models\\Kimi-K3.1-Pro.gguf", true)]
+    [InlineData("/hub/models--moonshotai--Kimi-K3.1-Pro/snapshots/0a1b2c", true)]
+    // Another model, trained on what it wrote: that one's thinking switches off as its base model's does.
+    [InlineData("TeichAI/Qwen3-14B-Kimi-K3.1-Pro-Distill-GGUF", false)]
+    [InlineData("qwen3-8b-kimi-k3.1-pro-reasoning", false)]
+    [InlineData("kimi-k3.1-pro-distill-llama-8b", false)]
+    [InlineData("someone/Kimi-K3.1-Pro-Distilled-8B", false)]
+    [InlineData("k3", false)]
+    [InlineData("kimi-k3", false)]
+    [InlineData("kimi-k3.1", false)]
+    [InlineData("kimi-k3.2-flash", false)]
+    [InlineData("kimi-k31-pro", false)]
+    [InlineData("qwen3.1-pro", false)]
+    [InlineData("deepseek-v4-pro", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void KimiK31ProIsToldByItsName(string? model, bool expected) => Assert.Equal(expected, ModelRequestRules.IsKimiK31Pro(model));
 
     /// <summary>GLM is never told not to think, gets its own words, and on Z.ai's own API the request also keeps the earlier
     /// reasoning in play (thinking enabled, clear_thinking false). A GLM on your own server gets no Z.ai thinking object.</summary>

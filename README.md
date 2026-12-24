@@ -209,9 +209,9 @@ screenshots in them are from its repository (MIT, see `SWAPPER-SCREENSHOTS-LICEN
   Bedrock and every plan included — is not private unless you switch it on.
 
 A route that is off is never used and stays in the list, greyed; the primary can't be switched off
-until another route is primary. **Add ▾** offers a Spark Swapper (connection code), a subscription plan,
-DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other OpenAI-compatible server, with **Setup
-Wizard…** at the bottom; **Test All** checks every route that is on and shows the result as a dot beside it
+until another route is primary. **Add ▾** offers a Spark Swapper (connection code), a subscription plan, Z.ai
+(GLM), Kimi Code (Plus, Pro, Max or Ultra), DeepSeek, the Anthropic API (key), Amazon Bedrock, or any other
+OpenAI-compatible server, with **Setup Wizard…** at the bottom; **Test All** checks every route that is on and shows the result as a dot beside it
 (its **▾** has **Test Primary Only**). Each row has **Edit…** and a **⋯** menu (also on right-click) with
 **Duplicate** and **Remove…**. **Duplicate** copies a model's whole setup — address, headers, model, context
 window, thinking, privacy, certificate and API key — into a new row named "<name> copy" just below it,
@@ -219,7 +219,10 @@ switched on with no role, and opens it in the editor, so another model on the sa
 Each route keeps its own Credential Manager entry, so removing one never takes the other's key. Claude Code
 rows have only **Remove…** (their **Edit…** opens **Settings › Claude Code**). Saving a route under a new name
 or model keeps its place in the list (and the primary stays the primary); if another route already has that
-name and model, the saved one gets a number instead of replacing it. The model menu under the composer
+name and model, the saved one gets a number instead of replacing it. A route you add by hand with the name and
+model of one you have isn't saved: Vision says so, suggests a free name, and leaves the route you have, its key
+and the primary as they were. The setup wizard updates the route when it is the same server's, and gives the new one
+a number when it isn't. The model menu under the composer
 groups routes the same way (Primary, Subagents, Backups, Other), with a lock or a shield beside each, and —
 while you are signed in to Guardian — Guardian's models under **Guardian** (see *Guardian*).
 
@@ -229,8 +232,8 @@ at once. A new chat starts with what its project's chats last chose, else the pr
 what new chats and projects start with, and leads nothing else. Everything a chat does — its turns,
 retries, `/goal`, its task list, compaction, its subagents unless other models take them — uses that
 chat's model. The thinking menu offers only the levels the chat's model takes (GLM-5.4 and GLM-5.3:
-Low, High, Max; Kimi K3.1 Pro: Low, High, Max; Fireworks: Off, Low, Medium, High; Kimi K2.6: Off, On;
-Kimi K2.7 Code: none — it always thinks).
+Low, High, Max; Kimi K3.1 Pro: Low, High, Max; Fireworks: Off, Low, Medium, High — without Off for Kimi
+K3.1 Pro; Kimi K2.6: Off, On; Kimi K2.7 Code: none — it always thinks).
 
 When a server refuses a setting it doesn't take ("invalid temperature: only 1 is allowed for this
 model"), Vision leaves that setting out, tries once more, remembers it for that server and model
@@ -340,7 +343,8 @@ marked *[The report was cut off here by the output-token limit.]*, and one that 
 is marked *[It ended here, without doing what it says last.]* The files a subagent changed show in the chat
 like the chat's own changes: in **Changed files**, in an open editor, and in the pictures of the work the chat
 shows or offers (see *Seeing the work after each iteration*). That includes the subtasks of `delegate`, a
-subagent that failed or was stopped half way, and a background agent, whose changes show once it ends.
+subagent that failed or was stopped half way, and a background agent, whose changes show once it ends (in
+**Changed files**, while it works).
 
 **`/agents`** shows where subagents run (or that they are off, and how to turn them on: tick **Subagent** in
 **Settings › AI Models** or under **Subagents** in the model menu); each server with how busy it is
@@ -445,14 +449,14 @@ connecting one:
 | Plan | Models and notes |
 |---|---|
 | Z.ai (GLM) | One provider, four endpoints: Coding Plan, General API, and both in China (BigModel). `glm-5.4` (recommended: 1M context, 128K output, reads images), `glm-5.3`, `glm-5.2`, `glm-5.1`, `glm-5`, `glm-4.7`, `glm-4.6`, `glm-5.3-flash`. A Coding Plan key works only on the Coding Plan endpoint; if a key is on the wrong one, the check says which endpoint it belongs to and switches with one click. A China Coding Plan key comes from **Coding Plan ▸ Personal (or Team)** at bigmodel.cn. Also in **Settings › AI Models › Add › Z.ai (GLM)…**, with an endpoint picker and a **Test** button. |
-| Kimi Code (subscription) | Overseas or China. `k3.1-pro` (K3.1 Pro, up to 1M), `k3.1-pro-highspeed`, `kimi-for-coding` (K2.8), `kimi-for-coding-highspeed`. Keys come from the Kimi Code console (**API Keys**, up to 5). Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
+| Kimi Code (subscription) | Overseas or China, with a **Plus, Pro, Max or Ultra** membership (below). `k3.1-pro` (K3.1 Pro: 256K on Plus, 1M from Pro up), `kimi-for-coding` (K2.8) and, from Pro up, `k3.1-pro-highspeed` and `kimi-for-coding-highspeed`. Also its own card on the wizard's first page and **Add › Kimi Code (Plus, Pro, Max or Ultra)…**. Keys come from the Kimi Code console (**API Keys**, up to 5). Vision tells Kimi who is calling (`Vision/<version> (Windows)`) and never poses as another tool; if Kimi refuses that, the guide suggests the Moonshot API. |
 | Moonshot (Kimi) — pay-as-you-go API | What `/models` lists; `kimi-k3.1-pro` recommended, then `kimi-k3.1-pro-highspeed`, `kimi-k3`. Keys come from platform.kimi.ai (platform.moonshot.cn in China) and work only in their region. K3.1 Pro unlocks once the account has topped up at least $1. |
 | DeepSeek API | What `/models` lists; `deepseek-v4-pro` (1M context, text) recommended, then `deepseek-flash` (V4.1 Flash, 1M, reads images). Also its own card on the wizard's first page and **Add › DeepSeek…**. |
 | OpenAI API | What `/models` lists, the newest `gpt-*` chat model recommended. A ChatGPT Plus or Pro subscription doesn't include API access — the API is billed separately. |
 | Qwen — Alibaba Cloud Coding Plan | International or China. `qwen3.7-plus`, `qwen3.6-plus`, `qwen3.5-plus`, `kimi-k2.5`, `glm-5`, `MiniMax-M2.5`. Keys start with `sk-sp-`. |
 | Qwen — Alibaba Cloud Token Plan | `qwen4-max` (recommended), `qwen3.8-max`, `qwen3.8-flash`, `qwen3.7-plus`, `glm-5.4`, `deepseek-v4-pro`. Monthly credits (Lite $6, Essential $10, Standard $18, Pro $43). The key also starts with `sk-sp-` and comes from **Token Plan ▸ Personal**. |
 | Qwen — Model Studio pay-as-you-go | International or China; what `/models` lists, `qwen3.7-plus` first. |
-| Fireworks AI — pay-as-you-go API | `https://api.fireworks.ai/inference/v1`, a key starting `fw_` from app.fireworks.ai ▸ **API Keys**. What `/models` lists; `accounts/fireworks/models/glm-5p3` recommended, then `kimi-k3p1-pro`, `kimi-k3`, `deepseek-v4p1-flash-1214`, `glm-5p3-flash`, `minimax-m3p1-flash`, `minimax-m3`, `qwen4-max`. Thinking is *Off*, *Low*, *Medium* or *High* (*Max* asks for High, *Off* sends nothing). A Fire Pass key (`fpk_…`) works only on Fire Pass's own route, and the guide says so. |
+| Fireworks AI — pay-as-you-go API | `https://api.fireworks.ai/inference/v1`, a key starting `fw_` from app.fireworks.ai ▸ **API Keys**. What `/models` lists; `accounts/fireworks/models/glm-5p3` recommended, then `kimi-k3p1-pro`, `kimi-k3`, `deepseek-v4p1-flash-1214`, `glm-5p3-flash`, `minimax-m3p1-flash`, `minimax-m3`, `qwen4-max`. Thinking is *Off*, *Low*, *Medium* or *High* (*Max* asks for High, *Off* sends nothing; Kimi K3.1 Pro has no *Off*, which asks for Low). A Fire Pass key (`fpk_…`) works only on Fire Pass's own route, and the guide says so. |
 | DigitalOcean — Gradient AI serverless inference | `https://inference.do-ai.run/v1`, a *model access key* (usually `sk-do-…`) from **Serverless Inference ▸ Model Access Keys**; a key limited to some models lists only those. What `/models` lists; `glm-5.3` recommended, then `kimi-k3`, `deepseek-v4.1-flash`, `qwen3.8-max`, `openai-gpt-oss-120b`. Two DigitalOcean routes count as two servers for subagents, not one machine. |
 | Anthropic API (Claude, with an API key) | `claude-opus-5-5` (recommended), `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5` — what the key's `/v1/models` lists. Also its own card and **Add › Anthropic API (key)…**. |
 
@@ -482,8 +486,10 @@ keys start with `sk-sp-` but work only on their own plan's address.
 - **The GLM Coding Plan names the coding tools it may be used in, and Vision isn't one of them.** Z.ai may restrict
   the plan's benefits when it's used here, and repeated violations can close the account; the guide says so. The
   General API works with any app. Off-peak use (outside 14:00–18:00 China time on weekdays) counts half.
-- **Kimi K3.1 Pro always thinks and sets its own temperature**, on Kimi Code and on Moonshot. Vision sends only how
-  hard: `low`, `high` or `max`, and *Off* asks for `low`.
+- **Kimi K3.1 Pro always thinks**, and refuses a request that switches thinking off, so no host's thinking menu offers
+  *Off* for it — Kimi Code, Moonshot, Fireworks, another service or a server you run. Vision sends only how hard: `low`,
+  `high` or `max` (Fireworks: `low`, `medium` or `high`), and *Off* asks for `low`. On Kimi Code and on Moonshot it also
+  sets its own temperature.
 - **Reasoning goes back where it's asked for.** DeepSeek, Kimi, Moonshot, Z.ai and Fireworks want each turn's
   reasoning sent back with the turns that follow; Vision keeps it with the turn (also when a server answers with
   plain JSON instead of a stream) and shows it under **Thinking…** as it arrives. A turn that no longer has its
@@ -491,7 +497,8 @@ keys start with `sk-sp-` but work only on their own plan's address.
   stand-in they require; Z.ai and Fireworks get none unless their own refusal asks for one, which Vision then
   remembers for that server and model.
 - **DeepSeek** sells no subscription or coding plan: its pay-as-you-go API is the official way in, at half price
-  off-peak (outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend). The thinking menu maps to its
+  off-peak (outside 01:00–04:00 and 06:00–10:00 UTC on weekdays, and all weekend); the guide gives both models' prices
+  per million tokens, and where to look up today's. The thinking menu maps to its
   switch and effort: *Off* sends `thinking: {"type": "disabled"}`, *Low* / *High* / *Max* send `"enabled"` with
   `reasoning_effort` `low` / `high` / `max` (*Medium* is `high`, as DeepSeek maps it). If DeepSeek still asks for
   reasoning a chat no longer has, that one turn runs without thinking and the chat says so. A key it refuses, an
@@ -504,10 +511,30 @@ keys start with `sk-sp-` but work only on their own plan's address.
   moves to the model Anthropic recommends, with a line saying so). A request Claude declines is said in Anthropic's
   words. A Claude Pro or Max subscription isn't an API key — the guide says so if you paste a subscription token.
 
+**Kimi Code asks which membership you have**, right under its card, with what each costs and gives:
+
+| Membership | International | China | What it gives |
+|---|---|---|---|
+| Plus | $19 a month | ¥99 a month | K3.1 Pro with a 256K window, and K2.8 |
+| Pro | $39 | ¥199 | K3.1 Pro with a 1M window, K2.8 and the HighSpeed models; twice Plus's quota |
+| Max | $99 | ¥699 | The same models as Pro; 5 times Plus's quota (7 times in China) |
+| Ultra | $199 | ¥1,399 | The same models as Pro; 10 times Plus's quota (14 times in China) |
+
+(Prices as Kimi listed them in December 2026, paid monthly; paid yearly they are about a fifth lower.) The guide offers
+the models your membership includes and sets the context window it gets. On one of Kimi's older plans, pick Plus for
+Andante or Moderato and Pro for anything above; Andante has no K3.1 Pro, which the key check notices, and the guide goes
+on with `kimi-for-coding`. The route keeps the membership, and its row in
+**Settings › AI Models** shows it. To set it on a route you already have, or after an upgrade, open **Edit…** and pick
+it under **Membership**: the context window follows, unless you had typed one of your own. A route without a membership
+works as before. When Kimi refuses a chat for being longer than the membership allows, Vision summarizes it and carries
+on.
+
 **Routes on retired models move when Vision starts.** A saved route at a plan's own address whose model the service
-has retired moves to the replacement, with the new model's context window. It keeps its key, stays the primary if
-it was, and its projects' next chats and the chats already on it follow it. If a route with the same name is
-already on the replacement, the old one is left for you to remove.
+has retired moves to the replacement. It keeps its key, stays the primary if it was, and its projects' next chats and
+the chats already on it follow it. A context window that was set stays as it was (a `k3-256k` route keeps its 256K); a
+route without one gets the new model's — except on Kimi Code, where that depends on your membership, so the server's
+own figure counts. If a route with the same name is already on the replacement, the moved one gets a number ("Kimi
+Code (subscription) 2"). The banner says which routes moved, once: until you have seen it, it comes back at the next start.
 
 | Plan | Retired model | Moves to |
 |---|---|---|
@@ -656,10 +683,10 @@ format takes effect at once. Hover a chat in the sidebar for its full title and 
 finishes, a small line under its last answer says what it took — *412 tokens · 38.2 tok/s · first token 0.8s ·
 12.4s*: the output tokens (the server's own count; a `~` marks an estimate from the text), the decode speed (from the
 first streamed token to the end of each reply, so time spent in tools doesn't drag it down), the time to the first
-token and the time for the whole turn. Turns answered by Claude Code have no such line. Under a finished turn, while
-the chat is idle, one quiet line says what the turn left: **4 files changed ›** (the files as chips — click one to open
-it, right-click to reveal it, copy its path or mention it), **Review** (the Changed Files panel) and **12 prompts ›**
-(the Prompts panel).
+token and the time for the whole turn. A turn answered by Claude Code has the same line, from what Claude Code reports
+as it works; a figure it gives nothing for is left out. Under a finished turn, while the chat is idle, one quiet line
+says what the turn left: **4 files changed ›** (the files as chips — click one to open it, right-click to reveal it,
+copy its path or mention it), **Review** (the Changed Files panel) and **12 prompts ›** (the Prompts panel).
 
 **The composer.** **Enter** sends, **Shift+Enter** adds a line. **While the agent works the composer stays open**:
 Enter sends into the running turn and the model reads it at its next step (the bubble is faint and says *Sent while
@@ -728,17 +755,20 @@ the model reads absolute paths, and a prompt recalled as text shows them in full
 **Recalled prompts and drafts.** A prompt brought back into the box (Ctrl+Up, Up in an empty box, **Edit and
 Resend**, a draft after a relaunch) brings back its pictures and files: each one a prompt carried is kept with its
 chat (`%APPDATA%\Vision\attachments\<chat>\images` and `…\files`) and comes back as a line — `Attached image:
-C:\…\shot.png` or `@C:\…\report.pdf` — shown above the prompt as a **dashed card**. On sending, each named picture
-still on disk goes as a picture again (a missing one goes as plain text, and the chat says so); a file line only
-names the file. **Unsent drafts are kept**, per chat and, for new chats, per mode and project. See *New chats and
-unsent text*.
+C:\…\shot.png` or `@C:\…\report.pdf` — shown above the prompt as a **dashed card**. On sending, or adding to tasks,
+each named picture still on disk goes as a picture again, and so does a kept document the agent couldn't read by its
+path (a PDF, a Word, PowerPoint, Excel or OpenDocument file); any other file line only names the file. One that can't
+go goes as plain text, and the chat says why: not found, over 25 MB, or not readable. Leave the chat before they have
+been read (a long scan sent into a running turn takes a while) and the prompt stays in its box; the chat says so.
+**Unsent drafts are kept**, per chat and, for new chats, per mode and project. See *New chats and unsent text*.
 
 **Following the newest output.** The transcript follows a streaming reply until you scroll up yourself (wheel,
 scrollbar, keys, or dragging a selection past its edge); a nudge of less than about 32 pixels springs back. Opening a
-tool line, a plan or **Show more** near the end keeps what you opened in place. While it isn't following, a **Jump to
-latest** pill floats over the bottom (*Jump to end* when the chat is idle, *Jump to latest · Run dotnet test* while a
-tool runs). Sending, steering, **Add to tasks** or a starter suggestion goes back to the end; messages the app sends
-by itself (a `/goal` round, a queued task starting) leave you where you are.
+tool line, a plan or **Show more** near the end, with the mouse or the keyboard, keeps what you opened in place; a click
+that opens nothing leaves it following. While it isn't following, a **Jump to latest** pill floats over the bottom
+(*Jump to end* when the chat is idle, *Jump to latest · Run dotnet test* while a tool runs). Sending, steering,
+**Add to tasks** or a starter suggestion goes back to the end; messages the app sends by itself (a `/goal` round, a
+queued task starting) leave you where you are.
 
 **Chats never open blank.** Sometimes the transcript is following the end of the chat but that end hasn't been laid
 out, for example when a chat is opened just as its messages arrive from disk. Vision then rebuilds the transcript's
@@ -886,7 +916,8 @@ takes, unless two attempts in a row make no progress on the same failure.
 **Prompts** (Ctrl+Shift+H, the history button in the top bar, or the *Prompts* tab beside *Tasks*) —
 every prompt sent in the chat, newest first under day headings: how it ended, how long it took against its
 estimate, attempts, the model and route it ran on, and its evidence. Search it; select one to **Copy** it,
-**Add to composer** (quoted with how it ended), **Jump to it** in the transcript, or open its **Results**.
+**Add to composer** (quoted with how it ended, and with the pictures and files it carried), **Jump to it** in the
+transcript, or open its **Results**.
 **All prompts** (Ctrl+Alt+H, or *Session › All Prompts…*) searches every chat on this PC (the newest 2,000 matches);
 double-click one to open it in its chat.
 
@@ -894,13 +925,16 @@ double-click one to open it in its chat.
 *Files* tab beside *Tasks* and *Prompts*) — every file the chat's agent or its subagents created, edited or deleted
 (see *Subagent servers*), for the **Latest prompt** or the **Whole chat**. Each row shows **A**, **M** or **D**, the
 name, its folder and the lines added and removed, under a total (*4 files · +120 −35*), most recently touched first.
-It is worked out from the agent's tool calls (`write_file`, `edit`, a plugin's `apply_patch`, Claude Code's Write,
-Edit and MultiEdit) and from commands that plainly change files in the agent's shell — PowerShell's `Remove-Item`,
-`Move-Item`, `Set-Content`, `Out-File`, `>` and the like (not with `-WhatIf`), cmd's `del`, `move`, `copy`, Git Bash's
-`rm`, `mv`, `sed -i`, and `git rm` / `git mv`; paths with wildcards or variables, and what a script changes, are left
-out, and in a git repository the turn's checkpoint adds what git saw change. Click a row to open the file; **±** (or
-**Show Diff**) shows `git diff` against the last commit; right-click for **Reveal in Explorer** and **Copy Path**. The
-list is kept with the chat.
+It comes from the turns' checkpoints (what `/rewind` puts back), which hold each file as it was before and after,
+whichever tool, command or subagent changed it: a file that was changed and changed back isn't listed, nor is what you
+have rewound. For work no checkpoint has (they are kept for 30 days), the list is worked out from the agent's tool calls
+(`write_file`, `edit`, a plugin's `apply_patch`, Claude Code's Write, Edit and MultiEdit) and from commands that plainly
+change files in the agent's shell — PowerShell's `Remove-Item`, `Move-Item`, `Set-Content`, `Out-File`, `>` and the like
+(not with `-WhatIf`), cmd's `del`, `move`, `copy`, Git Bash's `rm`, `mv`, `sed -i`, and `git rm` / `git mv`; what a
+script changes, and paths with wildcards or variables, neither can always tell. Click a row (or press **Enter** on it) to
+open the file; **±** (or **Show Diff**) shows what the chat changed in it, in a git repository or not and committed or
+not — without a checkpoint, `git diff` against the last commit; right-click (or the menu key) for **Reveal in Explorer**
+and **Copy Path**. The list is kept with the chat.
 
 **Background activity** (Ctrl+Shift+A, or the bolt in the top bar, which counts what is working) — what
 every agent is doing, grouped by chat: each main agent, subagent, background agent and task list, what it
@@ -998,13 +1032,15 @@ allowed to do.
 ### Active Agents, and chats that need you
 
 **Active Agents**, at the top of the sidebar, lists everything working right now, in every mode. Its header counts
-what is working; folded (the default, remembered), a red stop button beside it stops everything. Unfolded, the work is
-grouped under **Chats**, **Code Agents**, **Agent Threads**, **Queue & Automations** and **Subagents & Background**,
-each row with its model, what it is doing (*Execution · Running edit_file*, *Goal round 3*, *Retrying (attempt 2)*),
-how long it has run and a stop of its own (a task list's row stops the list and puts its task back in line). A chat
-waiting on a permission question shows an orange shield. Click a row to open its chat in its own mode (see *Opening a
-chat from another mode*). **Stop All** (also **Ctrl+Shift+.**, **Session › Stop All Agents**) stops every agent and
-task list; **Details…** opens Background activity.
+what is working; folded (the default, remembered), a red stop button beside it stops everything, after asking.
+Unfolded, the work is grouped under **Chats**, **Code Agents**, **Agent Threads**, **Queue & Automations** and
+**Subagents & Background**, each row with its model, what it is doing (*Execution · Running edit_file*, *Goal round
+3*, *Retrying (attempt 2)*), how long it has run and a stop of its own (a task list's row stops the list and puts its
+task back in line). A chat waiting on a permission question shows an orange shield. Click a row to open its chat in
+its own mode (see *Opening a chat from another mode*); from the keyboard, **Tab** reaches a row, **Enter** opens its
+chat, and the menu key (or a right-click) offers **Open Chat** and its stop. **Stop All…** stops every agent and task
+list, after asking (**Ctrl+Shift+.** and **Session › Stop All Agents** stop them at once); **Details…** opens
+Background activity.
 
 **Chats that need you** — one with a permission question, or whose turn ended in an error you haven't seen — carry an
 amber dot on their icon in the sidebar (point at it for which), and put a count on Vision's taskbar button (*9+*
@@ -1320,10 +1356,11 @@ soon as the chat is free, in order, and you can keep adding while the list moves
 **Now** card for what the chat is doing — the prompt, `/goal` or task, its phase and runtime against the
 estimate, its plan steps and the subagent on each — then *Up next* and *Done*. A Stop, a failure or a goal
 that needs you pauses the rest (*Paused — you stopped the current work.*) until **Resume**, and after a
-restart they wait for Resume too. A queued prompt takes its attachments with it — files, pictures and a
-large paste's chip (a 10,000-line prompt goes on the list like any other): they are kept in the chat's
-attachments folder until the task is deleted and are read and sent with the prompt when its turn comes. A
-queued prompt whose chat's model server is switching models waits for it, and runs once it's ready.
+restart they wait for Resume too. A queued prompt takes its attachments with it — files, pictures (those
+its lines name too) and a large paste's chip (a 10,000-line prompt goes on the list like any other): they
+are kept in the chat's attachments folder until the task is deleted and are read and sent with the prompt
+when its turn comes. A queued prompt whose chat's model server is switching models waits for it, and runs
+once it's ready.
 
 Task lists are saved to `task-queue.json` and survive restarts: if the app quits or crashes mid-task, the task goes
 back in line and that chat's list picks up where it left off on the next launch (unless you had pressed Stop). Three
@@ -1938,7 +1975,8 @@ of the branch your checkout is on — then the chat moves in and the message run
 checkout don't stop it. A chat that already began in your checkout stays there; Chat-mode conversations, Agent threads
 and chats without a project never get a worktree. **Ctrl+.** while it is being made puts the message back in the box.
 If git can't make it (a detached HEAD, a repository with no commits), the message waits with the reason and **Send in
-My Checkout**, **Try Again** or **Edit Message** — nothing runs anywhere you didn't choose.
+My Checkout**, **Try Again** or **Edit Message** — nothing runs anywhere you didn't choose, and what you put on the
+chat's task list runs after it, never in its place.
 
 **File › New Chat in a Worktree…** makes one up front instead, named after a title you give it, on a `dsh/<name>`
 branch, so the two kinds are easy to tell apart in `git branch`.
@@ -1946,8 +1984,11 @@ branch, so the two kinds are easy to tell apart in `git branch`.
 **The worktree bar** above a worktree chat's composer shows the branch, what the worktree holds (*· 2 commits, 1
 uncommitted*, *· no changes yet*, *· the folder is gone*), an **Auto-merge** checkbox, and **Merge Back…** while there
 is work to merge (otherwise **Finish…**). In the sidebar worktree chats carry a ⎇ mark and file under their
-repository; opening one moves the open project, file tree, editor and terminal into its worktree. They reopen as
-worktree chats after a restart.
+repository; opening one moves the open project, file tree, editor and terminal into its worktree. They follow a new
+chat into the worktree its first message makes too, and a new chat started from a worktree chat back to the repository
+— unless a terminal is open or a file has unsaved changes: then they stay where they are, a line above the box says
+which folder they show, and its **Show This Chat's Files** moves them, asking first. Worktree chats reopen as worktree
+chats after a restart.
 
 **Finishing.** The bar's button, **Merge or Discard Worktree…** on the chat's right-click menu, or **Session › Merge
 This Chat's Worktree…** / **Discard This Chat's Worktree…** offer: **Merge into <base>** (uncommitted changes are
@@ -1961,13 +2002,16 @@ merge commit when it has — and the chat says what happened (*🔀 Auto-merge: 
 “vision/fix-login-bug” (2 commits). Nothing was pushed.*). Untracked files don't hold it up; uncommitted edits to
 tracked files wait until they're committed; a conflict is aborted and reported, leaving the base branch unchanged. It
 never forces and never pushes, and stopped, failed or blocked turns, a turn paused at the turn cap or stopped short, a
-turn stopped for repeating itself and one whose checks failed don't merge. Merges into a checkout run one at a time.
+turn stopped for repeating itself and a turn or goal whose checks failed don't merge. While the chat's background agents
+still work, the merge waits for them and the chat says so; what is on its task list, or was sent too late for the turn to
+read, starts after the merge. Merges into a checkout run one at a time.
 The agent is told that Vision merges for it, so it commits its work and leaves merging and pushing alone. A new
 worktree chat's Auto-merge starts as its project's switch has it: the **Auto-merge** checkbox on Code mode's project
-status bar. For chats that aren't in a worktree, that project switch tells the agent to finish code work by merging it
-— turning on auto-merge for a pull request it opens, or merging its local branch once the tests pass — with pushing
-and merging still asking your permission like any outward action. On a worktree chat the status bar's checkbox shows
-and changes the chat's own Auto-merge.
+status bar, kept for the whole repository also when the open project is a folder inside it. For chats that aren't in a
+worktree, that project switch tells the agent to finish code work by merging it — turning on auto-merge for a pull
+request it opens, or merging its local branch once the tests pass — with pushing and merging still asking your
+permission like any outward action. On a worktree chat the status bar's checkbox shows and changes the chat's own
+Auto-merge.
 
 **Archiving a worktree chat** (**Settings › General › Git › Clean up a worktree when its chat is archived**, on by
 default) removes its worktree and branch with it — but only when they hold nothing unmerged and no files `.gitignore`
@@ -2178,8 +2222,8 @@ To produce the release files locally (installers need [Inno Setup](https://jrsof
 ./scripts/package.ps1 -Arch x64 -SkipInstaller # just a portable x64 build
 ```
 
-`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (5,514 on macOS, 47 of them skipped there: the
-Windows-only ones and the live tests that need a real CLI). The app tests (855, three of them the soak test, skipped
+`dotnet test tests/Vision.Core.Tests` runs the core tests anywhere (5,814 on macOS, 47 of them skipped there: the
+Windows-only ones and the live tests that need a real CLI). The app tests (923, three of them the soak test, skipped
 unless `VISION_SOAK=1`) and the computer-use tests (147) need Windows.
 
 `Vision.exe --self-test <folder> [--theme light|dark] [--color-theme <id>]` renders every main view and window to PNGs

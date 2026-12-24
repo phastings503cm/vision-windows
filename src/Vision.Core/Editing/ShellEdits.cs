@@ -2,6 +2,12 @@ using System.Text.RegularExpressions;
 
 namespace Vision.Core;
 
+/// <summary>A move or a copy a command line makes.</summary>
+/// <param name="To">The file or folder it goes to, or into.</param>
+/// <param name="Files">Its files, where they are (when they move) and where they go; null when the line doesn't say which they are, or
+/// a folder has more than can be kept.</param>
+internal sealed record ShellTransfer(string To, IReadOnlyList<string>? Files);
+
 /// <summary>
 /// The files a shell command evidently changes, read from its command line in the dialect of the shell it runs in.
 ///
@@ -11,17 +17,31 @@ namespace Vision.Core;
 /// Out-File, Tee-Object, Export-Csv, Export-Clixml and their aliases; del, erase, rd, move, ren, copy; and redirections into
 /// a file. Paths with wildcards or variables are skipped (what they name isn't known without running the shell), and so are
 /// the null devices. A path named again later replaces the earlier entry.
+///
+/// That is what the text alone says. <see cref="OnDisk"/> also looks at the folders the command is about to work in, for the
+/// checkpoint kept before it runs (<see cref="ShellTargets"/>).
 /// </summary>
 public static partial class ShellEdits
 {
-    public static IReadOnlyList<FileEdit> For(string command, string? baseFolder, ShellKind kind)
+    public static IReadOnlyList<FileEdit> For(string command, string? baseFolder, ShellKind kind) => Read(command, baseFolder, kind, transfers: null);
+
+    /// <summary>The same reading before the command runs, with a look at the disk where the text leaves something open: into a
+    /// folder that is there (<c>cp new.env config</c>), several files at once (<c>mv a b folder</c>, <c>sed -i … a b</c>), folders
+    /// copied or moved whole (one entry per file), and a command line handed to another shell (<c>cmd /c "del x"</c>). A path may
+    /// have <c>*</c> and <c>?</c> in it, or be a folder: the caller finds its files.</summary>
+    /// <param name="transfers">Gets the moves and copies instead: the files of each belong together.</param>
+    internal static IReadOnlyList<FileEdit> OnDisk(string command, string baseFolder, ShellKind kind, List<ShellTransfer> transfers) =>
+        Read(command, baseFolder, kind, transfers);
+
+    private static List<FileEdit> Read(string command, string? baseFolder, ShellKind kind, List<ShellTransfer>? transfers, bool nested = false)
     {
+        var onDisk = transfers is not null;
         var output = new List<FileEdit>();
         var folder = baseFolder;
 
         void Add(string raw, FileEditOperation operation)
         {
-            if (!IsPlainPath(raw, kind)) return;
+            if (!IsPlainPath(raw, kind) && !(onDisk && IsWildcardPath(raw, kind))) return;
             var path = ResolveIn(raw, folder, kind);
             output.RemoveAll(e => FileEdits.SamePath(e.Path, path));
             output.Add(new FileEdit(path, operation));
@@ -30,6 +50,38 @@ public static partial class ShellEdits
         void MoveTo(string raw)
         {
             if (IsPlainPath(raw, kind)) folder = ResolveIn(raw, folder, kind);
+        }
+
+        // `mv`, `cp` and their kin in every shell.
+        void Transfer(IReadOnlyList<string> sources, string destination, bool move)
+        {
+            if (transfers is null)
+            {
+                if (sources is not [var source]) return;
+                if (move) Add(source, FileEditOperation.Deleted);
+                Add(IntoFolder(destination, source), FileEditOperation.Created);
+                return;
+            }
+            if (!IsPlainPath(destination, kind)) return;
+            var target = ResolveIn(destination, folder, kind);
+            var into = sources.Count > 1 || destination[^1] is '/' or '\\' || Directory.Exists(target);
+            var (files, all) = (new List<string>(), true);
+            foreach (var found in sources.Select(s => ShellTargets.Matching(IsPlainPath(s, kind) || IsWildcardPath(s, kind) ? ResolveIn(s, folder, kind) : null)))
+            {
+                all &= found.Count > 0;
+                foreach (var source in found)
+                {
+                    var to = into ? Path.Combine(target, FileEdits.NameOf(source)) : target;
+                    var there = Directory.Exists(source) ? ShellTargets.FilesIn(source) : [source];
+                    all &= there is not null;
+                    foreach (var file in there ?? [])
+                    {
+                        if (move) files.Add(file);
+                        files.Add(file == source ? to : Path.Combine(to, Path.GetRelativePath(source, file)));
+                    }
+                }
+            }
+            transfers.Add(new ShellTransfer(target, all ? files : null));
         }
 
         foreach (var segment in ShellWords.Segments(command, kind))
@@ -54,20 +106,45 @@ public static partial class ShellEdits
                 }
                 index++;
             }
+            if (onDisk && !nested && Handed(words) is var (line, shell))
+            {
+                output.AddRange(Read(line, folder, shell, transfers, nested: true));
+                continue;
+            }
             switch (kind)
             {
                 case ShellKind.PowerShell:
-                    PowerShellCommand(words, Add, MoveTo, () => folder);
+                    PowerShellCommand(words, Add, MoveTo, Transfer, () => folder, onDisk);
                     break;
                 case ShellKind.Cmd:
-                    CmdCommand(words.Where(w => !w.IsOperator).Select(w => w.Text).ToList(), Add, MoveTo, () => folder);
+                    CmdCommand(words.Where(w => !w.IsOperator).Select(w => w.Text).ToList(), Add, MoveTo, Transfer, () => folder, onDisk);
                     break;
                 default:
-                    BashCommand(words.Where(w => !w.IsOperator).Select(w => w.Text).ToList(), Add, MoveTo);
+                    BashCommand(words.Where(w => !w.IsOperator).Select(w => w.Text).ToList(), Add, MoveTo, Transfer, onDisk);
                     break;
             }
         }
         return output;
+    }
+
+    /// <summary>The command line a segment hands to another shell: <c>cmd /c "…"</c>, <c>powershell -Command "…"</c>,
+    /// <c>bash -lc "…"</c>. Null when it doesn't.</summary>
+    private static (string Line, ShellKind Shell)? Handed(List<ShellWord> words)
+    {
+        var args = words.Where(w => !w.IsOperator).Select(w => w.Text).ToList();
+        if (args.Count < 3) return null;
+        bool Flag(string arg, params string[] names) => names.Contains(arg, StringComparer.OrdinalIgnoreCase);
+        var (at, shell) = ProgramName(args[0]) switch
+        {
+            "cmd" => (args.FindIndex(a => Flag(a, "/c", "/k")), ShellKind.Cmd),
+            "powershell" or "pwsh" => (args.FindIndex(a => Flag(a, "-c", "-command")), ShellKind.PowerShell),
+            "bash" or "sh" or "zsh" or "dash" => (args.FindIndex(a => a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.EndsWith('c')), ShellKind.Bash),
+            _ => (-1, ShellKind.Bash),
+        };
+        if (at < 1 || at + 1 >= args.Count) return null;
+        // bash takes one word (the rest are its $0, $1…); the others take the rest of the line.
+        var rest = args.Skip(at + 1).ToList();
+        return (shell == ShellKind.Bash || rest.Count == 1 ? rest[0] : string.Join(' ', rest.Select(w => w.Contains(' ') ? $"\"{w}\"" : w)), shell);
     }
 
     /// <summary>A redirection of the command's own output into a file.</summary>
@@ -80,7 +157,10 @@ public static partial class ShellEdits
 
     // MARK: bash
 
-    private static void BashCommand(List<string> args, Action<string, FileEditOperation> add, Action<string> moveTo)
+    /// <summary>Files into a file or a folder: what they were, where to, and whether they go from where they were.</summary>
+    private delegate void TransferFiles(IReadOnlyList<string> sources, string destination, bool move);
+
+    private static void BashCommand(List<string> args, Action<string, FileEditOperation> add, Action<string> moveTo, TransferFiles transfer, bool onDisk)
     {
         // `sudo`, `env X=1`, `command` in front don't change what runs.
         while (args.Count > 0 && (args[0] is "sudo" or "command" or "env" or "nohup" or "time"
@@ -100,21 +180,17 @@ public static partial class ShellEdits
                 foreach (var operand in operands) add(operand, FileEditOperation.Deleted);
                 break;
             case "git":
-                Git(rest, add);
+                Git(rest, add, transfer, onDisk);
                 break;
             case "mv":
-                if (operands.Count == 2)
-                {
-                    add(operands[0], FileEditOperation.Deleted);
-                    add(IntoFolder(operands[1], operands[0]), FileEditOperation.Created);
-                }
+                if (operands.Count == 2 || (onDisk && operands.Count > 2)) transfer(operands[..^1], operands[^1], move: true);
                 break;
             case "cp":
                 // A folder copied whole (`-r`, `-R`, `-a`) names no single file.
                 var recursive = flags.Any(flag => flag.StartsWith("--", StringComparison.Ordinal)
                     ? flag is "--recursive" or "--archive"
                     : flag.Contains('r') || flag.Contains('R') || flag.Contains('a'));
-                if (operands.Count == 2 && !recursive) add(IntoFolder(operands[1], operands[0]), FileEditOperation.Created);
+                if (onDisk ? operands.Count >= 2 : operands.Count == 2 && !recursive) transfer(operands[..^1], operands[^1], move: false);
                 break;
             case "touch":
                 foreach (var operand in operands) add(operand, FileEditOperation.Created);
@@ -126,27 +202,32 @@ public static partial class ShellEdits
                 // In place only: `sed -i '' 's/a/b/' file`, `sed -i.bak …`, `sed --in-place …`.
                 if (flags.Any(f => f.StartsWith("-i", StringComparison.Ordinal) || f.StartsWith("--in-place", StringComparison.Ordinal))
                     && operands.Count >= 2)
-                    add(operands[^1], FileEditOperation.Modified);
+                    InPlace();
                 break;
             case "perl":
                 // `perl -pi -e '…' file`: the script follows -e, the file comes last.
                 if (flags.Any(f => !f.StartsWith("--", StringComparison.Ordinal) && f.Contains('i')) && operands.Count >= 2)
-                    add(operands[^1], FileEditOperation.Modified);
+                    InPlace();
                 break;
+        }
+
+        // The last operand is a file for certain; before it may be more of them, or the script (which names no file on disk).
+        void InPlace()
+        {
+            foreach (var operand in onDisk ? operands : operands[^1..]) add(operand, FileEditOperation.Modified);
         }
     }
 
     /// <summary>`git rm a` deletes; `git mv a b` moves. The same in every shell.</summary>
-    private static void Git(List<string> rest, Action<string, FileEditOperation> add)
+    private static void Git(List<string> rest, Action<string, FileEditOperation> add, TransferFiles transfer, bool onDisk)
     {
         var paths = rest.Skip(1).Where(a => !a.StartsWith('-')).ToList();
         var sub = rest.FirstOrDefault();
         if (sub == "rm") foreach (var path in paths) add(path, FileEditOperation.Deleted);
-        if (sub == "mv" && paths.Count == 2)
-        {
-            add(paths[0], FileEditOperation.Deleted);
-            add(IntoFolder(paths[1], paths[0]), FileEditOperation.Created);
-        }
+        if (sub == "mv" && (paths.Count == 2 || (onDisk && paths.Count > 2))) transfer(paths[..^1], paths[^1], move: true);
+        // `git clean -fdx` deletes what git ignores too, which no `git status` would show afterwards.
+        if (onDisk && sub == "clean" && rest.Any(a => a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && a.AsSpan().ContainsAny('x', 'X')))
+            foreach (var path in paths.Count > 0 ? paths : ["."]) add(path, FileEditOperation.Deleted);
     }
 
     /// <summary>`mv a.txt dir/`: a destination written as a folder takes the source's name.</summary>
@@ -155,7 +236,8 @@ public static partial class ShellEdits
 
     // MARK: cmd
 
-    private static void CmdCommand(List<string> args, Action<string, FileEditOperation> add, Action<string> moveTo, Func<string?> folder)
+    private static void CmdCommand(List<string> args, Action<string, FileEditOperation> add, Action<string> moveTo, TransferFiles transfer,
+                                   Func<string?> folder, bool onDisk)
     {
         if (args.Count > 0 && args[0].StartsWith('@')) args[0] = args[0][1..];
         while (args.Count > 0 && args[0].Equals("call", StringComparison.OrdinalIgnoreCase)) args.RemoveAt(0);
@@ -172,34 +254,37 @@ public static partial class ShellEdits
                 foreach (var operand in operands) add(operand, FileEditOperation.Deleted);
                 break;
             case "move":
-                if (operands.Count == 2)
-                {
-                    add(operands[0], FileEditOperation.Deleted);
-                    add(IntoFolder(operands[1], operands[0]), FileEditOperation.Created);
-                }
+                if (operands.Count == 2) transfer(operands[..1], operands[1], move: true);
                 break;
             case "ren" or "rename":
-                if (operands.Count == 2) Rename(operands[0], operands[1], add, folder(), ShellKind.Cmd);
+                if (operands.Count == 2) Rename(operands[0], operands[1], add, transfer, folder(), ShellKind.Cmd, onDisk);
                 break;
             case "copy":
                 // `copy a+b c` joins files: the target is still the one file written.
-                if (operands.Count == 2) add(IntoFolder(operands[1], operands[0]), FileEditOperation.Created);
+                if (operands.Count == 2) transfer(operands[..1], operands[1], move: false);
                 break;
             case "git":
-                Git(rest, add);
+                Git(rest, add, transfer, onDisk);
                 break;
         }
     }
 
     /// <summary>`ren old new` / `Rename-Item old new`: the new name is in the old one's folder.</summary>
-    private static void Rename(string old, string newName, Action<string, FileEditOperation> add, string? folder, ShellKind kind)
+    private static void Rename(string old, string newName, Action<string, FileEditOperation> add, TransferFiles transfer, string? folder,
+                               ShellKind kind, bool onDisk)
     {
         if (!IsPlainPath(old, kind) || !IsPlainPath(newName, kind)) return;
         var from = ResolveIn(old, folder, kind);
-        add(old, FileEditOperation.Deleted);
         var name = FileEdits.NameOf(newName);
         var parent = FileEdits.FolderOf(from);
-        add(parent.Length == 0 ? name : FileEdits.Resolve(name, parent.EndsWith(':') ? parent + "\\" : parent), FileEditOperation.Created);
+        var to = parent.Length == 0 ? name : FileEdits.Resolve(name, parent.EndsWith(':') ? parent + "\\" : parent);
+        if (onDisk)
+        {
+            transfer([old], to, move: true); // (a folder's files go with it)
+            return;
+        }
+        add(old, FileEditOperation.Deleted);
+        add(to, FileEditOperation.Created);
     }
 
     // MARK: PowerShell
@@ -267,7 +352,8 @@ public static partial class ShellEdits
         ["tee"] = "tee-object", ["epcsv"] = "export-csv",
     };
 
-    private static void PowerShellCommand(List<ShellWord> words, Action<string, FileEditOperation> add, Action<string> moveTo, Func<string?> folder)
+    private static void PowerShellCommand(List<ShellWord> words, Action<string, FileEditOperation> add, Action<string> moveTo, TransferFiles transfer,
+                                          Func<string?> folder, bool onDisk)
     {
         // What runs: the call operator and `sudo` in front don't change it.
         var tokens = words.Where(w => !w.IsOperator || w.Text == ",").ToList();
@@ -278,7 +364,7 @@ public static partial class ShellEdits
         var rest = tokens.Skip(1).ToList();
         if (program == "git")
         {
-            Git(rest.Where(t => !t.IsOperator).Select(t => t.Text).ToList(), add);
+            Git(rest.Where(t => !t.IsOperator).Select(t => t.Text).ToList(), add, transfer, onDisk);
             return;
         }
         if (program == "touch")
@@ -301,19 +387,15 @@ public static partial class ShellEdits
                 foreach (var path in paths) add(path, FileEditOperation.Deleted);
                 break;
             case "move-item":
-                if (paths.Count == 1 && Values("Destination") is [var to])
-                {
-                    add(paths[0], FileEditOperation.Deleted);
-                    add(IntoFolder(to, paths[0]), FileEditOperation.Created);
-                }
+                if ((paths.Count == 1 || (onDisk && paths.Count > 1)) && Values("Destination") is [var to]) transfer(paths, to, move: true);
                 break;
             case "copy-item":
                 // A folder copied whole (-Recurse) names no single file.
-                if (!switches.Contains("Recurse") && paths.Count == 1 && Values("Destination") is [var target])
-                    add(IntoFolder(target, paths[0]), FileEditOperation.Created);
+                if ((onDisk ? paths.Count >= 1 : !switches.Contains("Recurse") && paths.Count == 1) && Values("Destination") is [var target])
+                    transfer(paths, target, move: false);
                 break;
             case "rename-item":
-                if (paths.Count == 1 && Values("NewName") is [var newName]) Rename(paths[0], newName, add, folder(), ShellKind.PowerShell);
+                if (paths.Count == 1 && Values("NewName") is [var newName]) Rename(paths[0], newName, add, transfer, folder(), ShellKind.PowerShell, onDisk);
                 break;
             case "new-item":
                 // Folders and links aren't files the panel lists.
@@ -435,6 +517,10 @@ public static partial class ShellEdits
         if (text.Any(c => "*?[]$`{}".Contains(c))) return false;
         return kind != ShellKind.Cmd || !text.Any(c => c is '%' or '!');
     }
+
+    /// <summary>A path whose only unknown is what its <c>*</c> and <c>?</c> match (<c>logs/*.txt</c>).</summary>
+    private static bool IsWildcardPath(string text, ShellKind kind) =>
+        text.AsSpan().ContainsAny('*', '?') && IsPlainPath(text.Replace('*', '_').Replace('?', '_'), kind);
 
     /// <summary>A word of a command made absolute against the folder the command is in. Git Bash and WSL write C:\x as
     /// /c/x and /mnt/c/x; PowerShell and cmd take / as well as \.</summary>

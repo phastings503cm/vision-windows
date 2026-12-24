@@ -169,6 +169,10 @@ public static class ClaudeCodeTools
         return (added, removed);
     }
 
+    /// <summary>The lines a Write over an existing file added and removed, as its result has them; null when it doesn't say.</summary>
+    public static (int Added, int Removed)? Rewritten(string tool, JsonNode? result) =>
+        tool == "Write" && result?["structuredPatch"] is JsonArray { Count: > 0 } patch ? PatchCounts(patch) : null;
+
     /// <summary>The files a finished call created or changed (the editor reloads them; the turn's "files changed" list).</summary>
     public static IReadOnlyList<FileChange> Changes(string tool, JsonNode? input, JsonNode? result, Func<string, string> mapPath)
     {
@@ -260,7 +264,13 @@ public sealed class ClaudeCodeStream
     private readonly Action<string?>? _activity;
     private readonly Action<string>? _notice;
     private readonly Func<string, string> _mapPath;
+    /// <summary>For a project opened through a link: its files under the names the project has them by.</summary>
+    private readonly Lazy<Func<string, string>?> _asOpened;
     private readonly string? _workingDirectory;
+    /// <summary>The background work Claude Code last listed, by id, and the commands it said it left there (a Monitor's watch is listed
+    /// as a command too, but isn't one of these).</summary>
+    private IReadOnlyList<string>? _atWork;
+    private readonly HashSet<string> _commands = new(StringComparer.Ordinal);
 
     private sealed record PendingTool(string Name, JsonNode? Input);
     private readonly Dictionary<string, PendingTool> _tools = new(StringComparer.Ordinal);
@@ -284,7 +294,12 @@ public sealed class ClaudeCodeStream
         _workingDirectory = workingDirectory;
         _activity = activity;
         _notice = notice;
-        _mapPath = mapPath ?? (p => p);
+        _asOpened = new Lazy<Func<string, string>?>(() => ClaudeCodePaths.AsOpened(workingDirectory));
+        _mapPath = path =>
+        {
+            var mapped = mapPath?.Invoke(path) ?? path;
+            return _asOpened.Value?.Invoke(mapped) ?? mapped;
+        };
     }
 
     public string? SessionId { get; private set; }
@@ -311,6 +326,23 @@ public sealed class ClaudeCodeStream
     /// <summary>The permission question the line just fed withdrew (<c>control_cancel_request</c>): Claude Code no longer waits
     /// for its answer. Null for every other line.</summary>
     public string? CancelledRequest { get; private set; }
+    /// <summary>Records what the calls change (null = nobody does, and Claude Code wasn't asked to say).</summary>
+    public ClaudeCodeCheckpoints? Checkpoints { get; set; }
+    /// <summary>The call the line just fed is about to make: Claude Code waits for an answer
+    /// (<see cref="ClaudeCodeCommand.HookAnswer"/>). Null for every other line.</summary>
+    public ClaudeCodeHookCall? HookCall { get; private set; }
+    /// <summary>How much Claude Code has at work in the background that it waits for before it ends; null until it says so for the
+    /// first time.</summary>
+    public int? BackgroundTasks => _atWork?.Count(id => WaitsForCommands || !_commands.Contains(id));
+    /// <summary>Some of it is an agent, a workflow or a watch, which Claude Code gives ten minutes after its answer; a plain command
+    /// has a time limit of its own.</summary>
+    public bool BackgroundAgents => _atWork?.Any(id => !_commands.Contains(id)) == true;
+    /// <summary>Until 2.1.292 a command left in the background was ended a few seconds after the answer.</summary>
+    private bool WaitsForCommands => !System.Version.TryParse(Version?.Split('-')[0], out var version) || version >= new Version(2, 1, 292);
+    /// <summary>A reply is in and no new turn has begun since (background work that ends begins one by itself).</summary>
+    public bool Idle { get; private set; }
+    /// <summary>Times the turn for the footer under its answer.</summary>
+    public ClaudeCodeMeter Meter { get; init; } = new();
 
     /// <summary>Read one stdout line. A permission question comes back to the caller (who answers it on stdin); every
     /// other control request is the caller's to refuse (<see cref="ClaudeCodeCommand.Unhandled"/>), reported here as
@@ -319,6 +351,7 @@ public sealed class ClaudeCodeStream
     {
         unhandled = null;
         CancelledRequest = null;
+        HookCall = null;
         if (string.IsNullOrWhiteSpace(line)) return null;
         JsonNode? node;
         try
@@ -332,6 +365,7 @@ public sealed class ClaudeCodeStream
         }
         if (node is not JsonObject o) return null;
         var parent = Str(o["parent_tool_use_id"]);
+        if (parent is null) Meter.Read(o);
         switch (Str(o["type"]))
         {
             case "system":
@@ -344,8 +378,8 @@ public sealed class ClaudeCodeStream
                 if (parent is null) OnAssistant(o);
                 else OnSubagent(o);
                 break;
-            case "user" when parent is null:
-                OnUser(o);
+            case "user":
+                OnUser(o, ofSubagent: parent is not null);
                 break;
             case "rate_limit_event":
                 OnRateLimit(o["rate_limit_info"]);
@@ -355,7 +389,9 @@ public sealed class ClaudeCodeStream
                 break;
             case "control_request":
                 if (ClaudeCodePermissionRequest.From(o) is { } permission) return permission;
-                unhandled = (Str(o["request_id"]) ?? "", Str(o["request"]?["subtype"]) ?? "unknown");
+                var (requestId, subtype) = (Str(o["request_id"]) ?? "", Str(o["request"]?["subtype"]) ?? "unknown");
+                if (subtype == "hook_callback" && Checkpoints is not null) HookCall = ClaudeCodeHookCall.From(requestId, o["request"]);
+                else unhandled = (requestId, subtype);
                 break;
             case "control_cancel_request":
                 CancelledRequest = Str(o["request_id"]);
@@ -371,6 +407,7 @@ public sealed class ClaudeCodeStream
         switch (Str(o["subtype"]))
         {
             case "init":
+                Idle = false;
                 SessionId = Str(o["session_id"]) ?? SessionId;
                 Model = Str(o["model"]) ?? Model;
                 Version = Str(o["claude_code_version"]) ?? Version;
@@ -404,6 +441,16 @@ public sealed class ClaudeCodeStream
                 _notice?.Invoke(before is { } b && after is { } a ? $"{how}: ~{b:N0} → ~{a:N0} tokens." : how + ".");
                 break;
             }
+            case "background_tasks_changed" when o["tasks"] is JsonArray tasks:
+                // (Other kinds — a workflow service, a teammate — don't keep the CLI from ending, and "ambient" ones aren't the
+                // turn's work, so nothing waits for them.)
+                _atWork = tasks.Where(t => Str(t?["task_type"]) is "local_bash" or "local_agent" or "local_workflow"
+                                           && !(t?["ambient"] is JsonValue flag && flag.TryGetValue<bool>(out var ambient) && ambient))
+                    .Select(t => Str(t?["task_id"]) ?? "").ToList();
+                break;
+            case "task_notification" when Str(o["tool_use_id"]) is { } ended:
+                if (Checkpoints?.Ended(ended) is { Count: > 0 } late) _sink(new EngineEvent.FilesChanged(late));
+                break;
             case "informational":
                 if (Str(o["level"]) is "warning" or "error" && Str(o["content"]) is { } content)
                     _notice?.Invoke("Claude Code: " + TextUtil.Prefix(content, 400));
@@ -443,6 +490,7 @@ public sealed class ClaudeCodeStream
 
     private void OnAssistant(JsonObject o)
     {
+        Idle = false;
         Recovered();
         var message = o["message"];
         if (Str(o["error"]) is { } error && (o["is_api_error_message"] is JsonValue flag && flag.TryGetValue<bool>(out var isApi) && isApi
@@ -535,7 +583,8 @@ public sealed class ClaudeCodeStream
         }
     }
 
-    private void OnUser(JsonObject o)
+    /// <param name="ofSubagent">One of Claude Code's subagents made the calls: no rows, but what they changed is the turn's.</param>
+    private void OnUser(JsonObject o, bool ofSubagent)
     {
         if (o["message"]?["content"] is not JsonArray blocks) return;
         var structured = o["tool_use_result"];
@@ -547,6 +596,13 @@ public sealed class ClaudeCodeStream
             var isError = block?["is_error"] is JsonValue ev && ev.TryGetValue<bool>(out var err) && err;
             var content = ClaudeCodeTools.ContentText(block?["content"]);
             var result = structured is JsonObject ? structured : null;
+            if (Str(result?["backgroundTaskId"]) is { } command) _commands.Add(command);
+            var (found, looked, folder) = Checkpoints?.Finished(id, ofSubagent ? null : tool.Name, tool.Input, result, isError) ?? ([], [], null);
+            if (ofSubagent)
+            {
+                if (found.Count > 0) _sink(new EngineEvent.FilesChanged(found));
+                continue;
+            }
             if (!isError && tool.Name == "TaskCreate" && Str(result?["task"]?["id"]) is { } taskId)
             {
                 _tasks.Add(new TodoItem(taskId, Str(result?["task"]?["subject"]) ?? _taskCreates.GetValueOrDefault(id) ?? "Task"));
@@ -567,10 +623,12 @@ public sealed class ClaudeCodeStream
                     "TaskCreate" or "TaskUpdate" => TodoWriteTool.Describe(_tasks),
                     _ => content,
                 };
-                IReadOnlyList<FileChange> changes = isError ? [] : ClaudeCodeTools.Changes(tool.Name, tool.Input, result, _mapPath);
+                var changes = isError ? [] : ClaudeCodeTools.Changes(tool.Name, tool.Input, result, _mapPath);
+                if (changes.Count == 0) changes = found; // a command: what it was seen to change
                 _sink(new EngineEvent.ToolFinished(id, ClaudeCodeTools.VisionName(tool.Name), !isError,
                     ClaudeCodeTools.Summary(tool.Name, tool.Input, result, content, isError, _workingDirectory), TextUtil.Prefix(output, 20_000),
-                    FileEdits.OfClaudeCodeCall(tool.Name, tool.Input, content, !isError, changes, _workingDirectory)));
+                    FileEdits.OfClaudeCodeCall(tool.Name, tool.Input, content, !isError, changes, folder ?? _workingDirectory, looked,
+                        ClaudeCodeTools.Rewritten(tool.Name, result))));
                 if (Images(block?["content"]) is { Count: > 0 } images) _sink(new EngineEvent.ToolImages(id, images));
                 if (changes.Count > 0) _sink(new EngineEvent.FilesChanged(changes));
             }
@@ -616,6 +674,7 @@ public sealed class ClaudeCodeStream
 
     private void OnResult(JsonObject o)
     {
+        Idle = true;
         SessionId = Str(o["session_id"]) ?? SessionId;
         LlmUsage? usage = null;
         if (o["usage"] is JsonObject u && Int(u["input_tokens"]) is { } input)

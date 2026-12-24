@@ -29,7 +29,7 @@ public sealed partial class AgentHost
     /// <summary>checkpoints\ in the data folder.</summary>
     public CheckpointStore Checkpoints => _checkpointStore ??= WatchCheckpointSaves(new CheckpointStore(Path.Combine(DataFolder, CheckpointStore.FolderName)));
 
-    /// <summary>Raised when a chat's checkpoints change (one was added or rewound) — the Rewind window listens.</summary>
+    /// <summary>Raised when a chat's checkpoints change (one was added or rewound) and when a turn ends — the Rewind window listens.</summary>
     public event Action<string>? CheckpointsChanged;
 
     /// <summary>/rewind: the UI opens the Rewind window for the chat — at a turn to confirm (null = the list).</summary>
@@ -46,8 +46,23 @@ public sealed partial class AgentHost
     {
         var slot = CheckpointSlotFor(vm.Id);
         if (slot.Current is not null) FinishCheckpoint(vm); // a turn that never closed its own
-        slot.Current = new TurnRecorder(Checkpoints, vm.Id, vm.CurrentPromptId ?? "auto-" + Guid.NewGuid(), vm.WorkingFolder,
+        slot.Current = new TurnRecorder(Checkpoints, vm.Id, vm.CurrentPromptId ?? TurnCheckpoint.AutoPrefix + Guid.NewGuid(), vm.WorkingFolder,
             TurnCheckpoint.TitleOf(prompt));
+    }
+
+    /// <summary>The turn is about to end: its files' last state is read here, off the UI thread, so <see cref="FinishCheckpoint"/>
+    /// only has to look at what moved since.</summary>
+    private async Task TakeCheckpointStockAsync(SessionVM vm)
+    {
+        if (!_checkpointSlots.TryGetValue(vm.Id, out var slot) || slot.Current is not { IsEmpty: false } recorder) return;
+        try
+        {
+            await Task.Run(() => recorder.TakeStock());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // FinishCheckpoint tries again.
+        }
     }
 
     /// <summary>The turn is over: its checkpoint is saved and, when it changed files, "Files changed (N)" goes under it.</summary>
@@ -66,6 +81,7 @@ public sealed partial class AgentHost
         }
         PruneCheckpointsOnce();
         if (turn is not null) AddCheckpointRow(vm, turn);
+        else CheckpointsChanged?.Invoke(vm.Id);
     }
 
     private void AddCheckpointRow(SessionVM vm, TurnCheckpoint turn)
@@ -99,6 +115,32 @@ public sealed partial class AgentHost
     /// <summary>The chat's recent turns that changed files, newest first.</summary>
     public IReadOnlyList<TurnCheckpoint> CheckpointsOf(SessionVM vm, int limit = 30) => Checkpoints.List(vm.Id).Take(limit).ToList();
 
+    /// <summary>What the chat's latest prompt (or, with <paramref name="wholeChat"/>, the chat) has changed so far, one row per file,
+    /// the most recently touched first — subagents' files, shell commands' and Claude Code's included, and without what a rewind
+    /// put back. From the turns' checkpoints, and from the chat's own records where there is none (see <see cref="ChangedFiles"/>).
+    /// Read off the UI thread, while a turn runs too. A row's diff: <see cref="ChangedFileDiff"/>, off the UI thread as well.</summary>
+    public async Task<IReadOnlyList<ChangedFile>> ChangedFilesAsync(SessionVM vm, bool wholeChat)
+    {
+        // (Neither the timeline nor the prompts are read from disk for this: a chat that is opened has them in a moment.)
+        var prompt = vm.PromptHistoryLoaded ? vm.PromptHistory.LastOrDefault() : null;
+        IReadOnlyList<FileEditRecord> told = wholeChat ? vm.EditRecords.ToList() : vm.EditsSince(prompt?.At);
+        if (!vm.Loaded || (!wholeChat && prompt is null)) return FileEdits.Summarize(told, null);
+        (string, DateTimeOffset)? since = wholeChat ? null : (prompt!.Id, prompt.At);
+        var (store, chat) = (Checkpoints, vm.Id);
+        var running = _checkpointSlots.GetValueOrDefault(chat)?.Current;
+        return await Task.Run(() =>
+        {
+            try
+            {
+                return ChangedFiles.Rows(store, chat, running, told, since);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return FileEdits.Summarize(told, null);
+            }
+        });
+    }
+
     public TurnCheckpoint? CheckpointOf(SessionVM vm, string turnId) => Checkpoints.Load(vm.Id, turnId);
 
     /// <summary>What rewinding a turn would do now (null when its record is gone).</summary>
@@ -114,7 +156,7 @@ public sealed partial class AgentHost
     public RewindResult Rewind(SessionVM vm, RewindPlan plan, bool includeConflicts)
     {
         if (RewindBlocked(vm) is { } why) throw new InvalidOperationException(why);
-        var recorder = new TurnRecorder(Checkpoints, vm.Id, "rewind-" + Guid.NewGuid(), vm.WorkingFolder, $"Rewind of “{plan.Turn.Title}”");
+        var recorder = new TurnRecorder(Checkpoints, vm.Id, TurnCheckpoint.RewindPrefix + Guid.NewGuid(), vm.WorkingFolder, $"Rewind of “{plan.Turn.Title}”");
         var result = CheckpointRewind.Apply(Checkpoints, plan, includeConflicts, recorder);
         var root = vm.WorkspacePath ?? plan.Turn.Workspace;
         var text = CheckpointRewind.Summary(result, plan.Turn.Title, root);
@@ -182,7 +224,7 @@ public sealed partial class AgentHost
     }
 
     public const string NothingToRewind =
-        "No turn in this chat has changed files yet — nothing to rewind. (Changes made by shell commands are tracked in git repositories only.)";
+        "No turn in this chat has changed files yet — nothing to rewind. (Outside a git repository, a shell command's changes are kept only for the files its command line names.)";
 
     // MARK: MCP servers
 

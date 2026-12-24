@@ -316,6 +316,8 @@ public sealed class QueuePanel : UserControl
         if (running)
         {
             var active = (Host.QueueActiveTask(chatId) is { } id ? Queue.Find(id) : null) ?? Queue.RunningTaskFor(chatId);
+            if (active is null && s.Queued > 0 && Host.Session(chatId)?.WorktreeSetup is WorktreeSetup.Failed)
+                return $"Starting after your first message · {s.Queued} waiting";
             if (active is null) return s.Queued > 0 ? $"Starting once the chat is free · {s.Queued} waiting" : "Running";
             return s.Queued == 0 ? $"Working “{active.Title}”" : $"Working “{active.Title}” · {s.Queued} waiting";
         }

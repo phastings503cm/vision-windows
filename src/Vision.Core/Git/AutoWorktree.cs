@@ -127,4 +127,20 @@ public static class AutoWorktree
         && !chat.InWorktree
         && !chat.HasMessages
         && !chat.OptedOut;
+
+    // MARK: Files and terminals left where they are
+
+    /// <summary>The button that moves the file tree, editor and terminal to the folder the chat on screen works in.</summary>
+    public const string ShowFilesButton = "Show This Chat's Files";
+
+    /// <summary>What the chat says when it moved into its worktree but the file tree, editor and terminal stayed at
+    /// <paramref name="shown"/>, because following it would have ended a terminal or dropped unsaved changes.</summary>
+    public static string FilesStayedNotice(string shown, bool terminals, bool unsaved)
+    {
+        var why = terminals && unsaved ? "a terminal is open there and a file has unsaved changes"
+            : terminals ? "a terminal is open there"
+            : "a file there has unsaved changes";
+        return $"📂 The file tree, editor and terminal still show “{shown}”: {why}. {ShowFilesButton}, above the box in Code mode, " +
+               "moves them to this chat's worktree.";
+    }
 }

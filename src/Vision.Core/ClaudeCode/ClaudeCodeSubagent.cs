@@ -104,6 +104,9 @@ public sealed class ClaudeCodeSubagent(ClaudeCodeLaunch launch, string model, Th
                     case EngineEvent.ToolFinished { Ok: false } finished:
                         log.Fail(finished.Id);
                         break;
+                    case EngineEvent.FilesChanged files:
+                        job.Changed(files.Changes);
+                        break;
                 }
             }
             var stream = new ClaudeCodeStream(Sink, job.Workspace, text =>
@@ -111,8 +114,10 @@ public sealed class ClaudeCodeSubagent(ClaudeCodeLaunch launch, string model, Th
                 if (text is { Length: > 0 }) job.Activity(text, false);
             }, mapPath: MapPath);
             var options = Options(job, folder.LoadsProjectSettings);
+            // What it changes with its own tools belongs to the turn that started it, like any subagent's work.
+            var checkpoints = job.Checkpoint is { } recorder ? new ClaudeCodeCheckpoints(recorder, job.Workspace, MapPath) : null;
             var outcome = await ClaudeCodeRunner.RunAsync(Launch, options, job.Workspace, ClaudeCodeCommand.UserMessage(job.Prompt), stream, Decide,
-                cancellationToken, Starter).ConfigureAwait(false);
+                cancellationToken, Starter, checkpoints: checkpoints).ConfigureAwait(false);
             // An older CLI that doesn't know an optional flag: left out from now on, and the job starts again (it did nothing yet).
             if (outcome.Failure is { Kind: ClaudeCodeFailureKind.UnknownOption, Detail: { } flag } && !stream.Progressed && attempt < 4
                 && (ClaudeCodeCommand.OptionalFlags.Contains(flag) || flag == "--setting-sources") && AddUnsupported(flag))

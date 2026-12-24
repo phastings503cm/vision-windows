@@ -107,6 +107,28 @@ public sealed class ClaudeCodeReviewTests
     }
 
     [Fact]
+    public void LinksThatGoRoundInCirclesComeToAnEnd()
+    {
+        using var project = new TempDirectory("vision-cc-proj");
+        using var elsewhere = new TempDirectory("vision-cc-elsewhere");
+        try
+        {
+            Directory.CreateSymbolicLink(project["a"], project["b/x"]);
+            Directory.CreateSymbolicLink(project["b"], project["a/y"]);
+            Directory.CreateSymbolicLink(project["one"], project["two"]);
+            Directory.CreateSymbolicLink(project["two"], elsewhere.Path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // Windows without the right to make links: nothing to check.
+        }
+        // (A drive mounted in a folder without a letter of its own is such a link as well: it leads to itself.)
+        Assert.EndsWith("file", ClaudeCodePaths.Real(project["a/file"]));
+        // One link that leads to another is still followed to the end.
+        Assert.Equal(Path.Combine(ClaudeCodePaths.Real(elsewhere.Path), "x"), ClaudeCodePaths.Real(project["one/x"]));
+    }
+
+    [Fact]
     public void ACommandThatNamesAFileInTheHomeFolderOutsideTheProjectAsksEvenWhenItOnlyReads()
     {
         var home = PermissionPolicy.HomeDirectory;

@@ -52,7 +52,7 @@ public static class FileEditOperations
 /// <summary>One file a tool call created, changed or deleted, with how many lines it added and removed when that can be told
 /// from the call. Kept on the tool's row in the chat's log, so the Changed Files panel survives a relaunch.</summary>
 /// <param name="Path">Absolute when the tool or the chat's folder made that possible; otherwise as the call gave it.</param>
-/// <param name="Added">Lines added; null when the call doesn't say (a command, a whole file written over another).</param>
+/// <param name="Added">Lines added; null when neither the call nor its tool says (a command).</param>
 /// <param name="Removed">Lines removed; null when the call doesn't say.</param>
 [JsonConverter(typeof(FileEditJsonConverter))]
 public sealed record FileEdit(string Path, FileEditOperation Operation, int? Added = null, int? Removed = null)
@@ -128,9 +128,19 @@ public sealed record FileEditRecord(FileEdit Edit, string? PromptId, DateTimeOff
 
 /// <summary>One row of the Changed Files panel: a file and everything done to it in the chosen span.</summary>
 /// <param name="Operation">What the span did to it overall: created (and maybe edited since), edited, or deleted.</param>
-/// <param name="Added">Sums over the edits that knew their counts; null when none did.</param>
-/// <param name="Touches">How many tool calls touched it.</param>
-public sealed record ChangedFile(string Path, FileEditOperation Operation, int? Added, int? Removed, int Touches, DateTimeOffset LastAt);
+/// <param name="Added">From the checkpoints' contents, else sums over the edits that knew their counts; null when none did.</param>
+/// <param name="Touches">How many tool calls touched it (turns, where the calls aren't known).</param>
+public sealed record ChangedFile(string Path, FileEditOperation Operation, int? Added, int? Removed, int Touches, DateTimeOffset LastAt)
+{
+    /// <summary>The file before and after, as the turns' checkpoints have it; null when none of them does (see
+    /// <see cref="ChangedFiles"/>). What its diff is made of.</summary>
+    public CheckpointFile? Recorded { get; init; }
+
+    /// <summary>Whether <paramref name="other"/> is the same row, and shows the same diff.</summary>
+    public bool Shows(ChangedFile other) =>
+        this with { Recorded = null } == other with { Recorded = null }
+        && (Recorded?.Before, Recorded?.After, Recorded?.Skipped, Recorded?.IsLate) == (other.Recorded?.Before, other.Recorded?.After, other.Recorded?.Skipped, other.Recorded?.IsLate);
+}
 
 /// <summary>
 /// Working out which files a chat's tool calls touched, from the calls themselves.
@@ -156,9 +166,12 @@ public static partial class FileEdits
 
     /// <summary>The files a finished call touched. <paramref name="changes"/> are the <see cref="FileChange"/>s the tool
     /// reported; <paramref name="output"/> its result (for an edit's occurrence count); <paramref name="baseFolder"/> the folder
-    /// relative paths are resolved against; <paramref name="shell"/> the dialect a command is written in.</summary>
+    /// relative paths are resolved against; <paramref name="shell"/> the dialect a command is written in;
+    /// <paramref name="looked"/> the files a command names that were looked at before and after it (<see cref="ToolResult.Looked"/>);
+    /// <paramref name="lines"/> a whole file's line counts when the tool knows them (<see cref="ToolResult.Lines"/>).</summary>
     public static IReadOnlyList<FileEdit> Edits(string tool, string? arguments, string output, IReadOnlyList<FileChange> changes,
-                                                string? baseFolder, ShellKind shell = ShellKind.Bash)
+                                                string? baseFolder, ShellKind shell = ShellKind.Bash,
+                                                IReadOnlyList<string>? looked = null, (int Added, int Removed)? lines = null)
     {
         var output_ = new List<FileEdit>();
         var args = arguments is null ? null : JsonArgs.Object(arguments);
@@ -168,9 +181,9 @@ public static partial class FileEdits
                 var content = args is null ? null : JsonArgs.String(args, "content");
                 foreach (var change in changes)
                 {
-                    int? lines = content is null ? null : LineCount(content);
-                    output_.Add(new FileEdit(ChangePath(change), Operation(change.Kind), lines,
-                        change.Kind == FileChangeKind.Created ? 0 : null));
+                    int? all = content is null ? null : LineCount(content);
+                    output_.Add(new FileEdit(ChangePath(change), Operation(change.Kind), lines?.Added ?? all,
+                        lines?.Removed ?? (change.Kind == FileChangeKind.Created ? 0 : null)));
                 }
                 break;
             case "edit":
@@ -187,7 +200,7 @@ public static partial class FileEdits
                 break;
             case "run_shell_command":
                 if (args is not null && JsonArgs.String(args, "command") is { } command)
-                    output_ = ShellEdits.For(command, baseFolder, shell).ToList();
+                    output_ = ShellEdits.For(command, baseFolder, shell).Select(e => AsFound(e, changes, looked ?? [])).OfType<FileEdit>().ToList();
                 break;
         }
         // Anything else a tool reported (a plugin's own file tools, what git saw a command change) counts too, without line counts.
@@ -199,16 +212,28 @@ public static partial class FileEdits
         return output_;
     }
 
+    /// <summary>What a command line says of one file, put right by what the disk showed: a file seen to change changed the way it was
+    /// seen to (<c>&gt;</c> may have made it), and one that was looked at and hadn't is left out (<c>rm</c> of a file that wasn't
+    /// there). A folder isn't a file: what went into it or came out of it is listed by itself.</summary>
+    private static FileEdit? AsFound(FileEdit said, IReadOnlyList<FileChange> changes, IReadOnlyList<string> looked)
+    {
+        if (changes.FirstOrDefault(c => SamePath(ChangePath(c), said.Path)) is { } change) return said with { Operation = Operation(change.Kind) };
+        if (changes.Select(ChangePath).Concat(looked).Any(path => SamePath(path, said.Path) || IsInside(path, said.Path))) return null;
+        // Nobody looked before the command ran: what is there now still tells a little.
+        return Directory.Exists(said.Path) || (said.Operation == FileEditOperation.Deleted && File.Exists(said.Path)) ? null : said;
+    }
+
     /// <summary>The edits of a call that finished (empty for one that touched nothing) — never throws: reading a call
     /// is a nicety, and a tool's result must not fail over it. A call that failed did nothing its arguments say, only what it
     /// reports itself (a subagent stopped half way, whose changes stay changed).</summary>
     public static IReadOnlyList<FileEdit> OfFinishedCall(string tool, string? arguments, string output, bool ok,
-                                                         IReadOnlyList<FileChange> changes, string? baseFolder, ShellKind shell)
+                                                         IReadOnlyList<FileChange> changes, string? baseFolder, ShellKind shell,
+                                                         IReadOnlyList<string>? looked = null, (int Added, int Removed)? lines = null)
     {
         if (changes.Count == 0 && (!ok || !ToolNames.Contains(tool))) return [];
         try
         {
-            return Edits(tool, ok ? arguments : null, output, changes, baseFolder, shell);
+            return Edits(tool, ok ? arguments : null, output, changes, baseFolder, shell, looked, lines);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or RegexMatchTimeoutException
                                           or NotSupportedException or PathTooLongException or IndexOutOfRangeException)
@@ -220,7 +245,8 @@ public static partial class FileEdits
     /// <summary>The edits of a Claude Code tool call (a Claude Code turn runs its own tools): Write and Edit as write_file and edit
     /// (their arguments have the same names), MultiEdit as the sum of its edits, Bash and PowerShell as commands in those shells.</summary>
     public static IReadOnlyList<FileEdit> OfClaudeCodeCall(string tool, JsonNode? input, string output, bool ok,
-                                                           IReadOnlyList<FileChange> changes, string? baseFolder)
+                                                           IReadOnlyList<FileChange> changes, string? baseFolder,
+                                                           IReadOnlyList<string>? looked = null, (int Added, int Removed)? lines = null)
     {
         var arguments = input?.ToJsonString() ?? "{}";
         switch (tool)
@@ -244,10 +270,10 @@ public static partial class FileEdits
                 }
                 return changes.Select(c => new FileEdit(ChangePath(c), Operation(c.Kind), added, removed)).ToList();
             case "PowerShell":
-                return OfFinishedCall("run_shell_command", arguments, output, ok, changes, baseFolder, ShellKind.PowerShell);
+                return OfFinishedCall("run_shell_command", arguments, output, ok, changes, baseFolder, ShellKind.PowerShell, looked);
             default:
                 var name = tool switch { "Write" => "write_file", "Edit" => "edit", "Bash" => "run_shell_command", _ => tool };
-                return OfFinishedCall(name, arguments, output, ok, changes, baseFolder, ShellKind.Bash);
+                return OfFinishedCall(name, arguments, output, ok, changes, baseFolder, ShellKind.Bash, looked, lines);
         }
     }
 
@@ -445,7 +471,12 @@ public static partial class FileEdits
     private static StringComparison ComparisonFor(string path) =>
         IsWindowsRooted(path) || OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private static string Key(string path) => IsWindowsRooted(path) || OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
+    /// <summary>Whether <paramref name="path"/> is in <paramref name="folder"/> or a folder in it.</summary>
+    private static bool IsInside(string path, string folder) =>
+        path.Length > folder.Length && path[folder.Length] is '\\' or '/' && path.StartsWith(folder, ComparisonFor(folder));
+
+    /// <summary>What two spellings of one file have in common.</summary>
+    internal static string Key(string path) => IsWindowsRooted(path) || OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
 
     /// <summary><paramref name="path"/> as the panel shows it: relative to <paramref name="root"/> when it's inside it, otherwise
     /// with "~" for the home folder.</summary>

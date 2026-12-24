@@ -82,6 +82,7 @@ public sealed class MessageBody : ContentControl
         _toggle.SetResourceReference(ForegroundProperty, "AccentTextFillColorPrimaryBrush");
         _toggle.Click += (_, _) => Toggle();
         DataContextChanged += (_, _) => Update();
+        RequestBringIntoView += OnRequestBringIntoView;
     }
 
     /// <summary>The message is very long and shows only its first lines.</summary>
@@ -134,6 +135,17 @@ public sealed class MessageBody : ContentControl
             _rich.Document.FontSize = FontSize;
             _rich.Document.FontFamily = FontFamily;
         }
+    }
+
+    /// <summary>Whether the left button is down (tests, which can't press it, say so themselves).</summary>
+    internal Func<bool> LeftButtonDown { get; set; } = () => Mouse.LeftButton == MouseButtonState.Pressed;
+
+    /// <summary>A click in the text gives it the focus, and what gets the focus asks to be scrolled into view. For a message taller
+    /// than the window that would move the transcript under the pointer, and count as the reader scrolling away from the end:
+    /// where they clicked is in view already, so the transcript stays as it is.</summary>
+    private void OnRequestBringIntoView(object sender, RequestBringIntoViewEventArgs e)
+    {
+        if (e.TargetRect.IsEmpty && !ReferenceEquals(e.TargetObject, this) && LeftButtonDown()) e.Handled = true;
     }
 
     /// <summary>The text controls take this control's font, whatever their theme style says.</summary>

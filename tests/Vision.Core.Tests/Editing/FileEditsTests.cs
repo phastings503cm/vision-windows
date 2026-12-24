@@ -64,6 +64,69 @@ public sealed class FileEditsTests
         Assert.Equal([Edit(@"C:\r\old.txt", FileEditOperation.Deleted), Edit(@"C:\r\out\app.dll", FileEditOperation.Modified)], shell);
     }
 
+    /// <summary>The edits of a bash command, given what was seen of its files before and after it.</summary>
+    private static IReadOnlyList<FileEdit> Ran(string command, IReadOnlyList<FileChange> changes, params string[] looked) =>
+        FileEdits.OfFinishedCall("run_shell_command", JsonSerializer.Serialize(new { command }), "Command exited with code 1.", ok: true, changes, @"C:\r",
+            ShellKind.Bash, looked);
+
+    [Fact]
+    public void ACommandIsBelievedOnlyAsFarAsTheDiskBearsItOut()
+    {
+        // It failed, or the file wasn't there: nothing was deleted.
+        Assert.Empty(Ran("rm missing.txt", [], @"C:\r\missing.txt"));
+        // The files nobody looked at are still taken at the command's word.
+        Assert.Equal([Edit(@"C:\r\b.txt", FileEditOperation.Deleted)], Ran("rm a.txt b.txt", [], @"C:\r\a.txt"));
+        // A redirection may have made its file.
+        Assert.Equal([Edit(@"C:\r\new.txt", FileEditOperation.Created)],
+            Ran("echo x > new.txt", [new FileChange(@"C:\r\new.txt", FileChangeKind.Created)], @"C:\r\new.txt"));
+        // `touch` of a file that is there makes nothing.
+        Assert.Empty(Ran("touch a.txt", [], @"c:\R\A.txt"));
+        // Into a folder: the file in it, not the folder.
+        Assert.Equal([Edit(@"C:\r\a.txt", FileEditOperation.Deleted), Edit(@"C:\r\dir\a.txt", FileEditOperation.Created)],
+            Ran("mv a.txt dir", [new FileChange(@"C:\r\a.txt", FileChangeKind.Deleted), new FileChange(@"C:\r\dir\a.txt", FileChangeKind.Created)],
+                @"C:\r\a.txt", @"C:\r\dir\a.txt"));
+        Assert.Empty(Ran("mv missing.txt dir", [], @"C:\r\missing.txt", @"C:\r\dir\missing.txt"));
+        // (A name that only begins like another isn't in it.)
+        Assert.Equal([Edit(@"C:\r\dir", FileEditOperation.Deleted)], Ran("rm -r dir", [], @"C:\r\dir2\a.txt"));
+    }
+
+    [Fact]
+    public void WithoutALookBeforehandWhatIsThereNowStillCounts()
+    {
+        using var root = new TempDirectory("vision-edits");
+        root.Write("dir/a.txt", "x");
+        root.Write("kept.txt", "x");
+        IReadOnlyList<FileEdit> Edits(string command) =>
+            FileEdits.OfFinishedCall("run_shell_command", JsonSerializer.Serialize(new { command }), "", ok: true, [], root.Path, ShellKind.Bash);
+        Assert.Equal([FileEdits.Resolve("a.txt", root.Path)], Edits("mv a.txt dir").Select(e => e.Path)); // not the folder
+        Assert.Empty(Edits("rm kept.txt")); // still there
+        Assert.Single(Edits("rm gone.txt"));
+    }
+
+    [Fact]
+    public async Task TheToolsSayWhatTheySaw()
+    {
+        using var tools = new ToolTestContext();
+        using var data = new TempDirectory("vision-checkpoints");
+        var recorder = new TurnRecorder(new CheckpointStore(data["checkpoints"]), "chat-1", "turn-1", tools.Root.Path, "x");
+        tools.Root.Write("a.txt", "one\ntwo\nthree\n");
+        // A whole file written over another: the lines that changed, not all of them.
+        var arguments = JsonSerializer.Serialize(new { file_path = "a.txt", content = "one\n2\nthree\nfour\n" });
+        var wrote = await new WriteFileTool().ExecuteAsync(arguments, tools.Context, default);
+        var edit = Assert.Single(FileEdits.OfFinishedCall("write_file", arguments, wrote.Output, true, wrote.Files, tools.Root.Path, ShellKind.Bash, wrote.Looked, wrote.Lines));
+        Assert.Equal((FileEditOperation.Modified, 2, 1), (edit.Operation, edit.Added, edit.Removed));
+        arguments = JsonSerializer.Serialize(new { file_path = "b.txt", content = "one\ntwo\n" });
+        wrote = await new WriteFileTool().ExecuteAsync(arguments, tools.Context, default);
+        edit = Assert.Single(FileEdits.OfFinishedCall("write_file", arguments, wrote.Output, true, wrote.Files, tools.Root.Path, ShellKind.Bash, wrote.Looked, wrote.Lines));
+        Assert.Equal((FileEditOperation.Created, 2, 0), (edit.Operation, edit.Added, edit.Removed));
+
+        // (`rm` is a command of every shell the tool runs in but cmd, which is never the default.)
+        arguments = JsonSerializer.Serialize(new { command = "rm missing.txt" });
+        var ran = await new RunShellCommandTool().ExecuteAsync(arguments, tools.Context with { Checkpoint = recorder }, default);
+        Assert.Equal([Path.GetFullPath(tools.Root["missing.txt"])], ran.Looked);
+        Assert.Empty(FileEdits.OfFinishedCall("run_shell_command", arguments, ran.Output, true, ran.Files, tools.Context.Workspace, tools.Context.Shell.Kind, ran.Looked, ran.Lines));
+    }
+
     [Fact]
     public void ClaudeCodeCallsAreReadToo()
     {
@@ -78,6 +141,13 @@ public sealed class FileEditsTests
         Assert.Equal([Edit(@"C:\r\n.txt", FileEditOperation.Created, 1, 0)],
             FileEdits.OfClaudeCodeCall("Write", System.Text.Json.Nodes.JsonNode.Parse("""{"file_path":"n.txt","content":"x"}"""), "ok", true,
                 [new FileChange(@"C:\r\n.txt", FileChangeKind.Created)], @"C:\r"));
+        // A Write over an existing file: its result has the lines.
+        var written = System.Text.Json.Nodes.JsonNode.Parse(
+            """{"type":"update","filePath":"C:\\r\\n.txt","structuredPatch":[{"oldStart":1,"lines":[" a","-b","+c","+d"]}]}""");
+        Assert.Equal([Edit(@"C:\r\n.txt", FileEditOperation.Modified, 2, 1)],
+            FileEdits.OfClaudeCodeCall("Write", System.Text.Json.Nodes.JsonNode.Parse("""{"file_path":"n.txt","content":"a\nc\nd"}"""), "ok", true,
+                [new FileChange(@"C:\r\n.txt", FileChangeKind.Modified)], @"C:\r", lines: ClaudeCodeTools.Rewritten("Write", written)));
+        Assert.Null(ClaudeCodeTools.Rewritten("Write", System.Text.Json.Nodes.JsonNode.Parse("""{"type":"create","structuredPatch":[]}""")));
         Assert.Empty(FileEdits.OfClaudeCodeCall("Read", null, "1 | a", true, [], @"C:\r"));
         Assert.Empty(FileEdits.OfClaudeCodeCall("Bash", System.Text.Json.Nodes.JsonNode.Parse("""{"command":"rm b.txt"}"""), "Error", false, [], @"C:\r"));
     }

@@ -402,7 +402,7 @@ public partial class MainWindow : Window
         if (Model.Host.Session(record.ChatId) is { } vm && vm.Id != Model.Host.SelectedId) Model.OpenSession(vm.Id);
         if (Model.Host.Selected is null) return;
         Activate();
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(PromptTimeline.Quote(record)));
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => _chatView.InsertText(Model.Host.QuoteForComposer(record)));
     }
 
     /// <summary>Show the right column on a tab; the same shortcut again hides it.</summary>
@@ -595,6 +595,7 @@ public partial class MainWindow : Window
         BannerCard.Visibility = banner is null ? Visibility.Collapsed : Visibility.Visible;
         BannerText.Text = banner ?? "";
         BannerText.ToolTip = banner; // a long one is cut at three lines
+        WatchRouteNotice();
         BannerSetupButton.Visibility = !Model.Config.IsConfigured ? Visibility.Visible : Visibility.Collapsed;
         BannerAwsButton.Visibility = Model.Host.AwsSignInProfile is not null ? Visibility.Visible : Visibility.Collapsed;
         BannerAwsButton.IsEnabled = !_signingInToAws;
@@ -1306,7 +1307,7 @@ public partial class MainWindow : Window
     private void Shortcuts_Click(object sender, RoutedEventArgs e) => ShowShortcuts();
     private void DataFolder_Click(object sender, RoutedEventArgs e) => ShellIntegration.OpenFolder(AppPaths.Root);
     private void Releases_Click(object sender, RoutedEventArgs e) => ShellIntegration.Open(UpdateChecker.ReleasesPage);
-    private void DismissBanner_Click(object sender, RoutedEventArgs e) => Model.Host.Banner = null;
+    private void DismissBanner_Click(object sender, RoutedEventArgs e) => Model.Host.DismissBanner();
 
     private bool _signingInToAws;
 

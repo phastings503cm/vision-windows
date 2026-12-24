@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using Vision.App.Infrastructure;
 using Vision.App.Model;
+using Vision.App.Model.Code;
 using Vision.Core;
 
 namespace Vision.App.Views.Chat;
@@ -15,7 +16,9 @@ namespace Vision.App.Views.Chat;
 // nothing to merge). For a new code chat in a repository: the "Use worktree" checkbox; then "Creating worktree…" while its first
 // message waits on git, or what went wrong and what to do about it (Edit Message, Try Again, Send in My Checkout). The repository
 // is looked up in the background, and the bars follow the chat's own changes and its list of entries — never each streamed token.
-// The same bars and words as Vision for macOS (ChatBars.swift, AutoWorktreeBar).
+// The same bars and words as Vision for macOS (ChatBars.swift, AutoWorktreeBar). In Code mode, one more while the file tree, editor
+// and terminal show another folder than the chat works in (they stay when a terminal or unsaved changes would go), with the button
+// that moves them.
 
 public partial class ChatView
 {
@@ -31,6 +34,8 @@ public partial class ChatView
     private Border _worktreeCreating = null!;
     private Border _worktreeFailed = null!;
     private TextBlock _worktreeFailedText = null!;
+    private Border _filesElsewhere = null!;
+    private TextBlock _filesElsewhereText = null!;
 
     public const string UseWorktreeHelp =
         "Each new code chat in this repository works in its own git worktree, on a branch named after its first message (vision/…), " +
@@ -39,6 +44,7 @@ public partial class ChatView
     private void InitWorktreeBar()
     {
         var bars = new StackPanel();
+        bars.Children.Add(_filesElsewhere = BuildFilesElsewhere());
         bars.Children.Add(_worktreeStrip = BuildWorktreeStrip());
         bars.Children.Add(_worktreeChoice = BuildWorktreeChoice());
         bars.Children.Add(_worktreeCreating = BuildWorktreeCreating());
@@ -47,6 +53,14 @@ public partial class ChatView
         _model.Host.RepoStateChanged += _ => UpdateWorktreeBar();
         _model.Host.WorktreesChanged += UpdateWorktreeBar;
         _model.Config.WorktreeProjectsChanged += UpdateWorktreeBar;
+        _model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppModel.Mode)) UpdateFilesElsewhere();
+        };
+        _model.Code.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CodeWorkspace.Root)) UpdateFilesElsewhere();
+        };
         UpdateWorktreeBar();
     }
 
@@ -204,6 +218,37 @@ public partial class ChatView
         }
     }
 
+    /// <summary>Code mode shows another folder than the chat works in: which one, and the button that moves the panes.</summary>
+    private Border BuildFilesElsewhere()
+    {
+        var border = Strip("SubtleFillColorSecondaryBrush");
+        var dock = new DockPanel();
+        var show = Ui.Button(AutoWorktree.ShowFilesButton, () =>
+        {
+            if (_session is { } session) _model.ShowChatFiles(session);
+        }, tooltip: "Move the file tree, editor and terminal to the folder this chat works in. It asks before it ends a terminal or closes a file with unsaved changes.");
+        show.FontSize = 12;
+        show.Padding = new Thickness(10, 2, 10, 2);
+        show.MinWidth = 0;
+        show.Margin = new Thickness(10, 0, 0, 0);
+        show.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(show, Dock.Right);
+        dock.Children.Add(show);
+        _filesElsewhereText = Line("", secondary: true);
+        dock.Children.Add(_filesElsewhereText);
+        border.Child = dock;
+        return border;
+    }
+
+    private void UpdateFilesElsewhere()
+    {
+        var shown = _session is { } session ? _model.FilesShownElsewhere(session) : null;
+        _filesElsewhere.Visibility = shown is null ? Visibility.Collapsed : Visibility.Visible;
+        if (shown is null) return;
+        _filesElsewhereText.Text = $"The file tree, editor and terminal show “{shown}”.";
+        _filesElsewhere.ToolTip = $"{_filesElsewhereText.Text}\nThis chat works in {_session!.WorkspacePath}";
+    }
+
     /// <summary>The chat shown changed (called at the start of Attach): follow its changes, and find out — in the background —
     /// whether its folder is a repository when it could still choose a worktree.</summary>
     private void AttachWorktreeBar(SessionVM? session)
@@ -260,6 +305,7 @@ public partial class ChatView
     private void UpdateWorktreeBar()
     {
         if (_worktreeStrip is null) return;
+        UpdateFilesElsewhere();
         var session = _session;
         // A worktree chat: its branch and what it holds.
         if (session?.Worktree is { } reference)

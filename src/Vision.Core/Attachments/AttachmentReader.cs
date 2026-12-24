@@ -208,6 +208,9 @@ public static class AttachmentReader
         return TextExtensions.TryGetValue(ext, out var f) ? f : DigestFormat.Binary;
     }
 
+    /// <summary>A document the agent can't read by its path (read_file takes text) but Vision can: a PDF or an Office file.</summary>
+    internal static bool OnlyVisionReads(string name) => Ext(name) is var ext && (ext == "pdf" || OfficeKind(ext) is not null);
+
     internal static OfficeText.Kind? OfficeKind(string ext) => ext switch
     {
         "docx" or "docm" or "dotx" or "dotm" => OfficeText.Kind.Word,

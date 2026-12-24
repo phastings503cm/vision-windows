@@ -18,7 +18,8 @@ namespace Vision.Core;
 /// least one was estimated from the text (about four characters a token).</param>
 /// <param name="TokensPerSecond">Decode speed: tokens written per second between each call's first streamed token and the end of its
 /// stream. Null when nothing streamed over a measurable stretch (a server that sends the whole answer at once).</param>
-/// <param name="TimeToFirstToken">From the request going out to the first streamed token, on the first call that streamed anything.</param>
+/// <param name="TimeToFirstToken">From the request going out to the first streamed token, on the first call that streamed anything.
+/// (On a Claude Code turn, the time Claude Code gives, which starts when it takes the message: <see cref="ClaudeCodeMeter"/>.)</param>
 /// <param name="Duration">The whole turn, tools and all.</param>
 [JsonConverter(typeof(GenerationStatsJsonConverter))]
 public sealed record GenerationStats(int OutputTokens, bool TokensReported, double? TokensPerSecond, double? TimeToFirstToken, double Duration)

@@ -93,4 +93,14 @@ public sealed class AutoWorktreeTests
         Assert.False(AutoWorktree.ShouldCreate(true, FirstMessage with { HasProject = false }));   // no project
         Assert.False(AutoWorktree.ShouldCreate(true, FirstMessage with { OptedOut = true }));      // chose the main checkout
     }
+
+    // MARK: Files and terminals left where they are
+
+    [Theory]
+    [InlineData(true, false, "a terminal is open there")]
+    [InlineData(false, true, "a file there has unsaved changes")]
+    [InlineData(true, true, "a terminal is open there and a file has unsaved changes")]
+    public void TheNoticeSaysWhyTheFilesStayedAndHowToMoveThem(bool terminals, bool unsaved, string why) =>
+        Assert.Equal($"📂 The file tree, editor and terminal still show “app”: {why}. Show This Chat's Files, above the box in Code " +
+                     "mode, moves them to this chat's worktree.", AutoWorktree.FilesStayedNotice("app", terminals, unsaved));
 }

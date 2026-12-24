@@ -79,6 +79,14 @@ public static class ClaudeCodeRunner
     /// pipe and still holds it) before the turn stops waiting for its end.</summary>
     public static TimeSpan DrainGrace { get; set; } = TimeSpan.FromSeconds(3);
 
+    /// <summary>How long after its background work ended Claude Code gets to begin a turn about it, before stdin is closed (it
+    /// begins one within milliseconds).</summary>
+    public static TimeSpan ContinuationGrace { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long the agents, workflows and watches Claude Code left in the background get after its answer. It gives them as
+    /// long by itself, but only counts once stdin is closed.</summary>
+    public static TimeSpan BackgroundLimit { get; set; } = TimeSpan.FromMinutes(10);
+
     public static ClaudeCodeProcessStarter DefaultStarter { get; } = (launch, args, cwd) => ClaudeCodeProcess.Start(launch.StartInfo(args, cwd));
 
     /// <summary>The turns running now: their process, and how to stop them when Vision closes.</summary>
@@ -116,12 +124,17 @@ public static class ClaudeCodeRunner
     /// the way Claude Code's own Esc does, then kills the process if it doesn't end; it surfaces as
     /// <see cref="OperationCanceledException"/>. A question whose answer can no longer reach Claude Code — stdin closed once
     /// the reply is in, the process gone, the CLI withdrew it — is cancelled (<paramref name="decide"/>'s token), so a card
-    /// nobody can answer never holds the turn.</summary>
+    /// nobody can answer never holds the turn. With <paramref name="checkpoints"/>, what Claude Code's own tools change is
+    /// recorded: it says before each such call what it is about to do, and is answered once the files are kept; stdin then stays
+    /// open until its background work is done too, since it refuses those calls once nobody can answer — for as long as Claude
+    /// Code would wait for that work by itself (<see cref="BackgroundLimit"/>).</summary>
     public static async Task<ClaudeCodeTurnResult> RunAsync(ClaudeCodeLaunch launch, ClaudeCodeTurnOptions options, string workingDirectory,
         string userMessage, ClaudeCodeStream stream, Func<ClaudeCodePermissionRequest, CancellationToken, Task<ClaudeCodePermissionDecision>> decide,
-        CancellationToken cancellationToken, ClaudeCodeProcessStarter? starter = null, Action<string?>? activity = null)
+        CancellationToken cancellationToken, ClaudeCodeProcessStarter? starter = null, Action<string?>? activity = null,
+        ClaudeCodeCheckpoints? checkpoints = null)
     {
         starter ??= DefaultStarter;
+        stream.Checkpoints = checkpoints;
         // Stopped before it started: nothing runs.
         cancellationToken.ThrowIfCancellationRequested();
         IClaudeCodeProcess started;
@@ -171,6 +184,7 @@ public static class ClaudeCodeRunner
             if (process.InputClosed || answerable.IsCancellationRequested) return;
             var own = CancellationTokenSource.CreateLinkedTokenSource(answerable.Token);
             lock (questions) questions[question.RequestId] = own;
+            if (question.ToolUseId is { } asked) checkpoints?.Asked(asked);
             pending.Add(Task.Run(async () =>
             {
                 ClaudeCodePermissionDecision decision;
@@ -189,6 +203,11 @@ public static class ClaudeCodeRunner
                 }
                 if (!own.IsCancellationRequested)
                 {
+                    if (question.ToolUseId is { } call)
+                    {
+                        if (decision is ClaudeCodePermissionDecision.Allow) checkpoints?.Allowed(call, question.ToolName, question.Input);
+                        else checkpoints?.Refused(call);
+                    }
                     await Write(decision switch
                     {
                         ClaudeCodePermissionDecision.Allow => ClaudeCodeCommand.Allow(question.RequestId, question.Input, question.ToolUseId),
@@ -198,6 +217,13 @@ public static class ClaudeCodeRunner
                 }
                 own.Dispose();
             }, CancellationToken.None));
+        }
+
+        async Task CloseInput()
+        {
+            await writeLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try { process.CloseInput(); } finally { writeLock.Release(); }
+            Unanswerable();
         }
 
         void Unanswerable()
@@ -216,8 +242,8 @@ public static class ClaudeCodeRunner
             interrupted = true;
             _ = Task.Run(async () =>
             {
-                // The reply is already in and stdin closed (it is finishing background work): nothing to interrupt — end it.
-                if (process.InputClosed)
+                // The reply is already in (it is finishing background work): nothing to interrupt — end it.
+                if (process.InputClosed || stream.Idle)
                 {
                     if (!stopping.IsCancellationRequested) process.Kill();
                     return;
@@ -235,15 +261,32 @@ public static class ClaudeCodeRunner
             });
         });
 
+        if (checkpoints is not null) await Write(ClaudeCodeCommand.Initialize("vision-init")).ConfigureAwait(false);
         await Write(userMessage).ConfigureAwait(false);
         try
         {
             var gone = GoneAsync();
             Task<string?>? read = null;
+            Task? quiet = null; // the reply is in and the background work done: closes stdin unless another turn begins
+            Task? overdue = null; // the reply is in: what is still at work then has had its time
             while (true)
             {
                 read ??= ReadAsync();
-                if (await Task.WhenAny(read, gone).ConfigureAwait(false) != read) break; // gone, stdout held open by a child
+                var first = await Task.WhenAny(new[] { read, gone, quiet, overdue }.OfType<Task>()).ConfigureAwait(false);
+                if (first == quiet)
+                {
+                    quiet = null;
+                    await CloseInput().ConfigureAwait(false);
+                    continue;
+                }
+                if (first == overdue)
+                {
+                    overdue = null;
+                    // (Closing stdin alone would only start Claude Code's own ten minutes, with every change its agents make refused.)
+                    if (!process.InputClosed && stream.BackgroundAgents) process.Kill();
+                    continue;
+                }
+                if (first != read) break; // gone, stdout held open by a child
                 var line = await read.ConfigureAwait(false);
                 read = null;
                 if (line is null) break;
@@ -252,6 +295,11 @@ public static class ClaudeCodeRunner
                 if (question is not null)
                 {
                     Ask(question);
+                }
+                else if (stream.HookCall is { } hook)
+                {
+                    if (hook.ToolUseId is { } id) checkpoints?.Starting(id, hook.Tool, hook.Input, hook.Folder);
+                    await Write(ClaudeCodeCommand.HookAnswer(hook.RequestId)).ConfigureAwait(false);
                 }
                 else if (unhandled is { } request)
                 {
@@ -267,15 +315,16 @@ public static class ClaudeCodeRunner
                 {
                     results++;
                     usage = LlmUsage.Sum(usage, result.Usage);
-                    // The reply is in: let it finish (and wait for any background work it started) and exit.
-                    if (!process.InputClosed)
-                    {
-                        await writeLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                        try { process.CloseInput(); } finally { writeLock.Release(); }
-                        Unanswerable();
-                    }
                     if (results == 1 && !interrupted) _ = NoteBackgroundWorkAsync();
+                    overdue = checkpoints is null ? null : Task.Delay(BackgroundLimit, stopping.Token);
                 }
+                // The reply is in: let it finish (and wait for any background work it started) and exit. While it still has to be
+                // answered before it changes a file, stdin stays open for that work, and for the turn it begins once that is done.
+                if (!stream.Idle) overdue = null;
+                if (stream.Result is null || process.InputClosed) continue;
+                if (!stream.Idle || (stream.BackgroundTasks > 0 && !interrupted && checkpoints is not null)) quiet = null;
+                else if (checkpoints is null || stream.BackgroundTasks is null || interrupted) await CloseInput().ConfigureAwait(false);
+                else quiet ??= Task.Delay(ContinuationGrace);
             }
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
         }
@@ -293,6 +342,7 @@ public static class ClaudeCodeRunner
             }
             if (!process.HasExited) process.Kill();
             Live.TryRemove(process, out _);
+            checkpoints?.Settle();
         }
 
         stream.CloseDangling(interrupted ? "Stopped before it finished" : "Not finished — Claude Code ended the turn first");

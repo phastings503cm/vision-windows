@@ -171,8 +171,9 @@ public sealed partial class AppConfig : ObservableObject
     /// <summary>Per project folder ("" = chats without a project): the model and thinking level its chats last chose — what a
     /// new chat there starts with (see AgentHost.ChatRoutes.cs).</summary>
     public Dictionary<string, ChatChoice> ProjectChoices { get; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Project folders (<see cref="ProjectKey"/>) with Auto-merge on: their chats finish code work by merging it
-    /// (see <see cref="Vision.Core.AutoMerge"/>). Off everywhere else. Older builds ignore it.</summary>
+    /// <summary>Project folders (<see cref="ProjectKey"/>; a repository's main checkout for one inside it, see
+    /// AgentHost.SetAutoMergeFor) with Auto-merge on: their chats finish code work by merging it (see
+    /// <see cref="Vision.Core.AutoMerge"/>). Off everywhere else. Older builds ignore it.</summary>
     public HashSet<string> AutoMergeProjects { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Guardian's models enlisted for subagents while signed in (model id → subagents at a time, 0 = the default 2): they
     /// are routes without being saved, so their "Subagent" tick lives here. A saved Guardian route keeps its own flag, which
@@ -300,15 +301,67 @@ public sealed partial class AppConfig : ObservableObject
     }
 
     /// <summary>A name for a route serving <paramref name="model"/> that no other route has with that model (route ids are
-    /// "name|model"): <paramref name="name"/> itself, else "name 2", "name 3"…</summary>
+    /// "name|model"): <paramref name="name"/> itself, else "name 2", "name 3"… Case doesn't tell two apart: Windows Credential
+    /// Manager ignores it, so their keys would be one entry.</summary>
     public string UniqueRouteName(string name, string model, string? exceptRouteId = null)
     {
-        bool Taken(string candidate) => Providers.Any(p => p.RouteId != exceptRouteId && p.RouteId == $"{candidate}|{model}");
+        bool Taken(string candidate) => Providers.Any(p => p.RouteId != exceptRouteId
+                                                            && p.RouteId.Equals($"{candidate}|{model}", StringComparison.OrdinalIgnoreCase));
         if (!Taken(name)) return name;
         for (var n = 2; ; n++)
         {
             if (!Taken($"{name} {n}")) return $"{name} {n}";
         }
+    }
+
+    /// <summary>Add a route the user filled in by hand, with its key, and make it the primary. One that is already there with
+    /// that name and model would be the same route to Vision, so then nothing changes — not that route, its key or its roles, nor
+    /// the primary — and what to do about it is returned. Null: it was added.</summary>
+    public string? AddRoute(ProviderProfile route, string apiKey)
+    {
+        var free = UniqueRouteName(route.Name, route.Model);
+        if (free != route.Name)
+            return $"“{route.Name}” already serves {route.Model}. Give this route a different name (for example “{free}”), or cancel and choose Edit… on the one you have.";
+        Activate(route);
+        // An empty box is no key, whatever a removed route of this name left behind.
+        SetApiKey(apiKey, route);
+        return null;
+    }
+
+    /// <summary>The saved route that <paramref name="route"/>, as the setup wizard has it, sets up again: one of its name and model
+    /// at the same server, or a preset of a fresh install nobody has filled in. Null when there is none — also when the one of
+    /// that name and model is another server's.</summary>
+    private ProviderProfile? SetUpAgain(ProviderProfile route, string? exceptRouteId) =>
+        Providers.FirstOrDefault(p => p.RouteId == route.RouteId && p.RouteId != exceptRouteId
+                                      && ((p.Kind == route.Kind && SwapperConnection.SameBase(p.BaseUrl, route.BaseUrl))
+                                          || (p.IsUntouchedPreset && ApiKey(p).Length == 0)));
+
+    /// <summary>Save the route the setup wizard's steps describe, with its key, and make it the primary.
+    /// <paramref name="draft"/> puts the steps' answers on the route it is given, or (null) on the one the wizard works on,
+    /// <paramref name="editing"/>, which the saved one replaces. A server and model set up again (a new key, say) stay the one
+    /// route they were, with what the steps don't show; so does a preset nobody has filled in. Another server's route of that
+    /// name and model is left as it is, with its key: the new one gets a name of its own. No <paramref name="key"/> leaves the
+    /// one there is when it is the same server's; another's is never sent to this one. Returns the route as saved, and its
+    /// key.</summary>
+    public (ProviderProfile Route, string Key) SetUpRoute(Func<ProviderProfile?, ProviderProfile> draft, string key, ProviderProfile? editing)
+    {
+        var route = draft(null);
+        if (SetUpAgain(route, editing?.RouteId) is { } again)
+        {
+            route = draft(again);
+            if (key.Length == 0) key = ApiKey(again);
+        }
+        else route.Name = UniqueRouteName(route.Name, route.Model, editing?.RouteId);
+        route.ApiKey = null;
+        // The key kept under this name may be the one of the server the wizard began with, or of a route that was removed.
+        // (Case doesn't tell two names apart: Credential Manager has one entry for both.)
+        var sameServer = Providers.Any(p => p.RouteId.Equals(route.RouteId, StringComparison.OrdinalIgnoreCase)
+                                            && p.Kind == route.Kind && SwapperConnection.SameBase(p.BaseUrl, route.BaseUrl));
+        if (editing is not null && editing.RouteId != route.RouteId && Providers.Any(p => p.RouteId == editing.RouteId))
+            RemoveProvider(editing);
+        Activate(route);
+        if (key.Length > 0 || !sameServer) SetApiKey(key, route);
+        return (route, key);
     }
 
     /// <summary>Put <paramref name="updated"/> where the route <paramref name="oldRouteId"/> was — the same place in the
@@ -335,7 +388,11 @@ public sealed partial class AppConfig : ObservableObject
                 _keyCache.Remove(old.RouteId);
                 ForgetSecretFailureLocked(SecretStore.ProviderTarget(old.RouteId));
             }
-            try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
+            // (Credential Manager ignores case: renamed from "Spark" to "spark", the old entry is the one just written.)
+            if (!old.RouteId.Equals(copy.RouteId, StringComparison.OrdinalIgnoreCase))
+            {
+                try { SecretStore.Delete(SecretStore.ProviderTarget(old.RouteId)); } catch (Exception) { }
+            }
         }
         if (wasPrimary) ActiveRoute = copy.RouteId;
         OnPropertyChanged(nameof(ActiveProvider));
@@ -439,7 +496,8 @@ public sealed partial class AppConfig : ObservableObject
         if (sensitive ? SensitiveProjects.Add(key) : SensitiveProjects.Remove(key)) OnPropertyChanged(nameof(SensitiveProjects));
     }
 
-    /// <summary>Auto-merge is on for this project folder (never for chats without a project).</summary>
+    /// <summary>Auto-merge is kept as on for exactly this folder (never for chats without a project). AgentHost.AutoMergesFolder also
+    /// asks for the folder's repository.</summary>
     public bool AutoMerges(string? project)
     {
         var key = ProjectKey(project);
@@ -694,6 +752,8 @@ public sealed partial class AppConfig : ObservableObject
         public Dictionary<string, CodeState>? CodeStates { get; set; }
         public Dictionary<string, ChatChoice>? ProjectChoices { get; set; }
         public Dictionary<string, string>? MovedRoutes { get; set; }
+        /// <summary>What to say about routes that moved off retired models (AppConfig.RetiredModels.cs); absent once shown.</summary>
+        public string? PendingRouteNotice { get; set; }
         public List<string>? AutoMergeProjects { get; set; }
         /// <summary>Main checkouts whose new code chats each get a worktree (Use worktree); absent while none is on.</summary>
         public List<string>? WorktreeProjects { get; set; }
@@ -797,6 +857,7 @@ public sealed partial class AppConfig : ObservableObject
             foreach (var (k, v) in stored?.CodeStates ?? []) CodeStates[k] = v;
             foreach (var (k, v) in stored?.ProjectChoices ?? []) if (v is not null) ProjectChoices[k] = v;
             foreach (var (k, v) in stored?.MovedRoutes ?? []) if (!string.IsNullOrEmpty(v)) MovedRoutes[k] = v;
+            PendingRouteNotice = string.IsNullOrWhiteSpace(stored?.PendingRouteNotice) ? null : stored.PendingRouteNotice;
             foreach (var p in stored?.AutoMergeProjects ?? []) if (!string.IsNullOrWhiteSpace(p)) AutoMergeProjects.Add(ProjectKey(p));
             LoadWorktreeProjects(stored?.WorktreeProjects);
             CleanUpWorktreeWhenArchived = stored?.CleanUpWorktreeWhenArchived ?? true;
@@ -1003,6 +1064,7 @@ public sealed partial class AppConfig : ObservableObject
             CodeStates = new Dictionary<string, CodeState>(CodeStates),
             ProjectChoices = ProjectChoices.Count == 0 ? null : new Dictionary<string, ChatChoice>(ProjectChoices),
             MovedRoutes = MovedRoutes.Count == 0 ? null : new Dictionary<string, string>(MovedRoutes),
+            PendingRouteNotice = PendingRouteNotice,
             AutoMergeProjects = AutoMergeProjects.Count == 0 ? null : AutoMergeProjects.Order(StringComparer.OrdinalIgnoreCase).ToList(),
             WorktreeProjects = WorktreeProjectsToStore,
             CleanUpWorktreeWhenArchived = CleanUpWorktreeWhenArchived ? null : false,

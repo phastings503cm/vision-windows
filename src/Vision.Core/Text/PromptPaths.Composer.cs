@@ -7,8 +7,9 @@ namespace Vision.Core;
 // — writes each one out as a line with its kept path: "Attached image: C:\…\attachments\<chat>\images\<hash>\shot.png" for a
 // picture, "@C:\…\files\<hash>\report.pdf" for a file (the Windows way of naming a file by its path). The composer shows
 // those lines as cards while they are in the text, and sending the prompt makes each picture that is still on disk a picture
-// of the message again, so the model sees it as well as its path. A file line only names the file: it is never attached
-// again. The Mac's "Attached file:" and "Attached folder:" lines (a chat made on the Mac) read as links too.
+// of the message again, so the model sees it as well as its path. A file line only names the file, except a kept document the
+// agent couldn't read by its path (a PDF, an Office file): that one is attached again (NamedAttachments). The Mac's "Attached
+// file:" and "Attached folder:" lines (a chat made on the Mac) read as links too.
 
 public static partial class PromptPaths
 {
@@ -167,8 +168,9 @@ public static partial class PromptPaths
 
     /// <summary>A prompt as it comes back into the box (Ctrl+Up, Up in an empty box, Edit and Resend): its words, then a line
     /// for every picture and file it carried that is kept on disk ("Attached image: C:\…", "@C:\…"). A line the text already
-    /// has isn't written twice, so a prompt that was sent with its lines comes back the same; a picture named by a line
-    /// outside the store travelled as a kept copy, and that copy isn't written out again either.</summary>
+    /// has isn't written twice, so a prompt that was sent with its lines comes back the same (a line naming another chat's copy
+    /// of the same picture or file included); a picture named by a line outside the store travelled as a kept copy, and that
+    /// copy isn't written out again either.</summary>
     public static string RecallText(string text, IEnumerable<KeptAttachment> kept)
     {
         var named = new List<LinkedPath>();
@@ -183,15 +185,17 @@ public static partial class PromptPaths
     }
 
     /// <summary>Whether <paramref name="badge"/>'s kept copy (at <paramref name="keptPath"/>) is what <paramref name="link"/>
-    /// names: the same path; or, for a picture line naming a kept copy (in this chat's store or another's), a copy of the same
-    /// picture (the same content hash); or, for a picture line naming a file outside any store, the copy sending it made —
+    /// names: the same path; or, for a line naming a kept copy (in this chat's store or another's), a copy of the same picture
+    /// or file (the same content hash); or, for a picture line naming a file outside any store, the copy sending it made —
     /// kept under the file's own name, or that name with ".png" when it was re-encoded. A line that names a kept copy matches by
     /// its hash only, so two pictures that only share a name stay two.</summary>
     public static bool Covers(LinkedPath link, AttachmentBadge badge, string? keptPath)
     {
         if (keptPath is null) return false;
         if (string.Equals(link.Path, keptPath, StringComparison.OrdinalIgnoreCase)) return true;
-        if (!link.IsImage || !badge.Image) return false;
+        if (link.IsImage != badge.Image) return false;
+        // A file outside the store stays its own thing: linking it by its path sent no copy.
+        if (!link.IsImage) return KeptFileHash(link.Path) is { } fileHash && string.Equals(fileHash, KeptFileHash(keptPath), StringComparison.OrdinalIgnoreCase);
         if (KeptPictureHash(link.Path) is { } lineHash) return string.Equals(lineHash, KeptPictureHash(keptPath), StringComparison.OrdinalIgnoreCase);
         // A picture outside the store: the copy sending it made, when the badge's file is the store's.
         if (KeptPictureHash(keptPath) is null) return false;
@@ -201,13 +205,18 @@ public static partial class PromptPaths
     }
 
     /// <summary>The content hash of a picture kept by a chat's store (…\images\&lt;16 hex&gt;\name), or null for any other path.</summary>
-    public static string? KeptPictureHash(string path)
+    public static string? KeptPictureHash(string path) => KeptHash(path, AttachmentStore.ImagesFolder);
+
+    /// <summary>The content hash of a file kept by a chat's store (…\files\&lt;16 hex&gt;\name), or null for any other path.</summary>
+    public static string? KeptFileHash(string path) => KeptHash(path, AttachmentStore.FilesFolder);
+
+    private static string? KeptHash(string path, string folder)
     {
         var parts = path.Split('\\', '/');
         if (parts.Length < 3) return null;
         var hash = parts[^2];
         return hash.Length == 16 && hash.All(char.IsAsciiHexDigit)
-               && string.Equals(parts[^3], AttachmentStore.ImagesFolder, StringComparison.OrdinalIgnoreCase)
+               && string.Equals(parts[^3], folder, StringComparison.OrdinalIgnoreCase)
             ? hash
             : null;
     }

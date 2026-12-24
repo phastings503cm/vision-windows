@@ -63,8 +63,15 @@ public sealed class SubagentOutcomeTests : IDisposable
         var file = Path.Combine(_root.Path, "made.txt");
         var write = new ToolCall("w1", WriteFileTool.ToolName, Args.Json(new { file_path = file, content = "hi" }));
         var client = new ScriptedClient(Turn.Calling(write), new Turn(""), new Turn(""), new Turn(""));
-        var result = await new AgentTool().ExecuteAsync("""{"description":"maker","prompt":"make a file"}""", Context(client),
+        var roster = new AgentRoster();
+        var seen = new List<bool>();
+        roster.Changed += run =>
+        {
+            if (run.Edits == 1) seen.Add(File.Exists(file));
+        };
+        var result = await new AgentTool().ExecuteAsync("""{"description":"maker","prompt":"make a file"}""", Context(client) with { Roster = roster },
             CancellationToken.None);
+        Assert.True(seen[0]); // its row says so as soon as the file is there, for the panel that lists it
 
         Assert.StartsWith("Subagent 'maker' failed: It stopped answering before it was done.", result.Output);
         var change = Assert.Single(result.Files);
@@ -95,7 +102,8 @@ public sealed class SubagentOutcomeTests : IDisposable
         var events = new EventRecorder();
         var client = new ScriptedClient(Turn.Calling(new ToolCall("s1", "slow_writer", "{}")), new Turn("gave up on it"));
         var engine = new Engine(client, new ToolRegistry([new HangingWriter(file)]), "s",
-            new EngineConfig("t") { MaxIterations = 4, ToolTimeout = TimeSpan.FromMilliseconds(300) }, _root.Path,
+            // (Long enough for the tool to get its turn on a busy machine: the limit counts from before it starts.)
+            new EngineConfig("t") { MaxIterations = 4, ToolTimeout = TimeSpan.FromSeconds(5) }, _root.Path,
             new PermissionPolicy(PermissionPreset.FullAccess, _root.Path), Gates.Allow);
         await engine.RunAsync([], "go", sink: events.Record);
 

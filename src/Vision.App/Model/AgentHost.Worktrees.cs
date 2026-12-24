@@ -48,6 +48,8 @@ public sealed partial class AgentHost
         }
         vm.Worktree = reference;
         if (reference is null) vm.WorktreeStatus = null;
+        // Switched off, or no worktree any more: nothing is to be merged by itself now.
+        if (reference is not { AutoMerge: true }) _mergesDue.Remove(vm.Id);
         Log.SetWorktree(vm.Id, reference);
         _engineKeys.Remove(vm.Id);
         WorktreesChanged?.Invoke();
@@ -86,8 +88,8 @@ public sealed partial class AgentHost
             Broadcast(error.Message, error: true);
             return null;
         }
-        // Its Auto-merge starts as its repository's switch has it.
-        if (Config.AutoMerges(reference.RepoPath)) reference = reference with { AutoMerge = true };
+        // Its Auto-merge starts as its project's switch has it.
+        reference = WithProjectAutoMerge(reference, repo);
         // A code chat like any other: it starts with Code mode's preset (full access, when that is on, never asks here either).
         // (Selected once it is a worktree chat: its prompt box is its own, not the one the repository's new chats share.)
         var vm = NewSession(reference.WorktreePath, Config.PresetFor(PresetSection.Code), select: false);
@@ -157,9 +159,10 @@ public sealed partial class AgentHost
     }
 
     /// <summary>The chat is still the one whose worktree was asked about: not deleted or archived, the same worktree, and not
-    /// working on a turn (a merge waiting behind another one checks again before it runs).</summary>
+    /// working on a turn, or about to with what its last one never read (a merge waiting behind another one checks again before it
+    /// runs).</summary>
     private bool StillReadyToMerge(SessionVM vm, WorktreeRef reference) =>
-        Sessions.Contains(vm) && SameWorktree(WorktreeFor(vm.Id), reference) && !vm.Running;
+        Sessions.Contains(vm) && SameWorktree(WorktreeFor(vm.Id), reference) && !vm.Running && !_leftoverAfterMerge.Contains(vm.Id);
 
     public const string ChangedWhileWaitingNotice = "Didn't merge: the chat changed while it waited for another merge to finish.";
 

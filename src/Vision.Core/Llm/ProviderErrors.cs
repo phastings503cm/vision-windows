@@ -199,6 +199,11 @@ public static class ZaiErrors
 
 public static class KimiErrors
 {
+    /// <summary>Kimi Code's refusal of a model the membership doesn't include ("Your current subscription does not have access to
+    /// k3.1-pro"): the key itself is fine. (Kimi's error reference gives it as a 403; it used to be a 401.)</summary>
+    public static bool IsMissingFromMembership(int status, string body) =>
+        status is 401 or 403 && ParameterRejection.Text(body).Contains("does not have access", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A Kimi / Moonshot error in plain words (null = leave it to the generic handling). Kimi Code's error reference:
     /// kimi.com/code/docs/en/kimi-code/error-reference.html.</summary>
     public static ProviderErrorExplanation? Explain(int status, string body, KnownProvider provider, string model)
@@ -208,8 +213,10 @@ public static class KimiErrors
         {
             case (KnownProvider.KimiCode, 401) when lower.Contains("invalid authentication", StringComparison.Ordinal):
                 return new("Kimi Code didn't accept the key. A Moonshot platform key (or address) doesn't work with Kimi Code — use a key from the Kimi Code console, or set this route up as “Moonshot (Kimi) — pay-as-you-go API”.", true);
-            case (KnownProvider.KimiCode, 401) when lower.Contains("does not have access", StringComparison.Ordinal):
-                return new($"Your Kimi Code membership doesn't include `{model}`. Use kimi-for-coding, or upgrade the membership.", true);
+            case (KnownProvider.KimiCode, _) when IsMissingFromMembership(status, body):
+                return new(model.Contains("highspeed", StringComparison.OrdinalIgnoreCase)
+                    ? $"Your Kimi Code membership doesn't include `{model}`: the HighSpeed models start at Pro (Allegretto on Kimi's older plans). Use k3.1-pro or kimi-for-coding, or upgrade the membership."
+                    : $"Your Kimi Code membership doesn't include `{model}`. Use kimi-for-coding, or upgrade the membership.", true);
             case (KnownProvider.KimiCode, 401) when lower.Contains("model id does not exist", StringComparison.Ordinal):
                 return new($"Kimi Code doesn't know the model `{model}`. Use k3.1-pro, k3.1-pro-highspeed, kimi-for-coding or kimi-for-coding-highspeed.", true);
             case (KnownProvider.KimiCode, 403) when lower.Contains("usage limit", StringComparison.Ordinal):
