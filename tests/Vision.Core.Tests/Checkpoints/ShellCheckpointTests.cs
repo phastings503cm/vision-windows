@@ -1053,6 +1053,37 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Fact]
+    public void ARebaseThatStopsOnAConflictLeavesItsFilesAlone()
+    {
+        Repository("");
+        var (app, gone, both) = (_tools.Root["src/app.cs"], File_("gone.cs", "class Gone;\n"), File_("both.txt", "1\n2\n3\n4\n5\n6\n7\n"));
+        Git("add", ".");
+        Git("commit", "-q", "-m", "more");
+        Git("checkout", "-q", "-b", "theirs");
+        File.WriteAllText(app, "class Theirs;\n");
+        File.WriteAllText(both, "one\n2\n3\n4\n5\n6\n7\n");
+        Git("commit", "-q", "-a", "-m", "theirs");
+        Git("checkout", "-q", "-b", "mine", "HEAD~1");
+        File.WriteAllText(app, "class Mine;\n");
+        File.WriteAllText(both, "1\n2\n3\n4\n5\n6\nseven\n");
+        File.Delete(gone);
+        Git("commit", "-q", "-a", "-m", "mine");
+        var made = _tools.Root["made.txt"];
+        var turn = GitTurn("git rebase theirs; echo > made.txt", () =>
+        {
+            Git("-c", "alias.try=!git rebase -q theirs >/dev/null 2>&1 || true", "try");
+            File.WriteAllText(made, "\n");
+        })!;
+        // Git had checked out "theirs" and was making the changes of "mine" there: neither the turn's, nor as they were before it.
+        Assert.Equal(["both.txt", "made.txt", "src/app.cs"], turn.Files.Select(f => Path.GetRelativePath(Root, f.Path).Replace('\\', '/')).Order(StringComparer.Ordinal));
+        Assert.Equal(2, turn.Files.Count(f => f.Skipped == TurnRecorder.GitCouldntSay));
+        Assert.Equal("one\n2\n3\n4\n5\n6\nseven\n", File.ReadAllText(both));
+        Assert.Contains("<<<<<<<", File.ReadAllText(app));
+        Assert.False(File.Exists(gone)); // (which "theirs" still has, but wasn't there before the turn)
+        Assert.False(File.Exists(made));
+    }
+
+    [Fact]
     public void AFileTakenBackFromTheBranchBeforeIsntChanged()
     {
         var (app, _) = Branches();

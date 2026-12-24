@@ -142,7 +142,7 @@ public sealed class TurnRecorder
     {
         if (before is null) return [];
         var log = new Lazy<IReadOnlyList<(string, string)>>(() => HeadLog(before));
-        var elsewhere = new Lazy<GitMove?>(() => GitFiles.Moved(before, log.Value));
+        var elsewhere = new Lazy<GitMove?>(() => Moved(before, log.Value));
         var found = NamedChanges(before, by, elsewhere);
         foreach (var change in found) _store.NoteWriter(this, change.Path, before.Named[change.Path]);
         if (!stillRunning) Close(before);
@@ -200,7 +200,7 @@ public sealed class TurnRecorder
         // Not listed before the command: a clean file then, which held what the commit has — or one git left out — or none at all.
         var began = FileTimeOf(before.TakenAtUtc, git.Root);
         var commit = GitFiles.Commit(before, moved);
-        // (After a reset nobody can say which of two commits' files the command found.)
+        // (After a reset, or in the middle of a rebase, nobody can say which of two commits' files the command found.)
         bool EitherOfTwo(string full) => moved is { Written: false } && moved.Files.Contains(full);
         bool WasThere(string full) => commit is null || commit.Has(full) || git.LeftOut(full) || commit.InSubmodule(full) || (EitherOfTwo(full) && Path.Exists(full));
         // One that was there, still is, and hasn't been written to isn't the command's doing, whatever git makes of it now: it was
@@ -486,10 +486,13 @@ public sealed class TurnRecorder
     private IReadOnlyList<(string, string)> HeadLog(ShellSnapshot before) =>
         before.Within is { } root && IndexFile(root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc ? GitFiles.HeadLog(root) : [];
 
+    private GitMove? Moved(ShellSnapshot before, IReadOnlyList<(string, string)> log) =>
+        log.Count == 0 ? null : GitFiles.Moved(before, log, halfway: IndexFile(before.Within!) is { } index && GitFiles.Halfway(index));
+
     /// <param name="elsewhere">Where the command took HEAD, when that is asked for elsewhere too.</param>
     private List<FileChange> NamedChanges(ShellSnapshot before, string by, Lazy<GitMove?>? elsewhere = null)
     {
-        elsewhere ??= new Lazy<GitMove?>(() => GitFiles.Moved(before, HeadLog(before)));
+        elsewhere ??= new Lazy<GitMove?>(() => Moved(before, HeadLog(before)));
         var found = new List<FileChange>();
         foreach (var (full, held) in before.Named)
         {

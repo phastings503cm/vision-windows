@@ -149,7 +149,8 @@ public sealed record GitConversion(IReadOnlyList<string> Options, bool Links = t
 /// <param name="Commit">The commit the last such step left checked out.</param>
 /// <param name="Files">The files that aren't the same in it as in the commit from before the command.</param>
 /// <param name="Written">Git wrote them out, so what the command did to them after that it did to this commit's. A reset may as well
-/// have left them as they were (then <paramref name="Files"/> are only those that still aren't the same in what was committed since).</param>
+/// have left them as they were, and a rebase that stopped on a conflict was changing them itself (then <paramref name="Files"/> are
+/// only those that still aren't the same in the commit checked out now).</param>
 public sealed record GitMove(string Commit, IReadOnlySet<string> Files, bool Written);
 
 /// <summary>The files of one commit by their full paths, each with the name its content has in git. They are compared and read as git
@@ -523,18 +524,25 @@ public static class GitFiles
     }
 
     /// <summary>The last step that took HEAD elsewhere than a commit of the command's own does; null when there was none.</summary>
-    public static GitMove? Moved(ShellSnapshot before, IReadOnlyList<(string Commit, string How)> log)
+    /// <param name="halfway">Git has stopped on the way (<see cref="Halfway"/>).</param>
+    public static GitMove? Moved(ShellSnapshot before, IReadOnlyList<(string Commit, string How)> log, bool halfway)
     {
         if (before is not { Within: { } root, Head: { } head }) return null;
         foreach (var (commit, how) in log)
         {
             if (commit == head) return null;
             if (how.StartsWith("commit:", StringComparison.Ordinal) || how.StartsWith("commit (amend):", StringComparison.Ordinal)) continue;
-            var written = !how.StartsWith("reset:", StringComparison.Ordinal);
+            var written = !halfway && !how.StartsWith("reset:", StringComparison.Ordinal);
             return new GitMove(commit, Between(root, head, written ? commit : log[0].Commit).ToHashSet(TurnRecorder.PathComparer), written);
         }
         return null;
     }
+
+    /// <summary>Whether a rebase, a merge or a cherry-pick has stopped on the way, most likely on a conflict: what it had changed by then
+    /// is in the files, and git lists it like anybody's changes.</summary>
+    /// <param name="indexFile">Git's index, which lies beside what git notes of that.</param>
+    public static bool Halfway(string indexFile) => Path.GetDirectoryName(indexFile) is { } folder
+        && new[] { "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD" }.Any(name => Path.Exists(Path.Combine(folder, name)));
 
     /// <summary>The commits HEAD was at and how it got to each, the newest first.</summary>
     public static IReadOnlyList<(string Commit, string How)> HeadLog(string root) =>
