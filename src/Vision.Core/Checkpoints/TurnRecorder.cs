@@ -36,6 +36,8 @@ public sealed class TurnRecorder
     /// <summary>A file's time moves in steps (about 16 ms on Windows): one written this shortly before it was read may be written
     /// again and look the same.</summary>
     private static readonly TimeSpan ClockStep = TimeSpan.FromMilliseconds(100);
+    /// <summary>A tool that said it was about to write a file has done so by then.</summary>
+    private static readonly TimeSpan ToolsWrite = TimeSpan.FromMilliseconds(500);
     /// <summary>How far a file server's clock may be behind.</summary>
     private static readonly TimeSpan ServerClock = TimeSpan.FromMinutes(5);
     private readonly Lock _lock = new();
@@ -155,9 +157,12 @@ public sealed class TurnRecorder
         lock (_lock) candidates.ExceptWith(_files.Keys);
 
         // Another turn wrote to it meanwhile, and had found it as it was before the command: not the command's doing. (What it found
-        // changed, the command had changed by then: without it here that change would be in neither turn.)
+        // changed, the command had changed by then, and what was written again after it the command may have: without it here that
+        // change would be in neither turn. With it, Finish has a rewind ask.)
         bool IsAnothers(string full, string? was) => _store.FirstWritten(full, before.TakenAtUtc, except: this) is { } other
-            && (other.Held is null || other.Held.Hash == was);
+            && (other.Held is null || other.Held.Hash == was) && !WrittenAgain(full);
+        bool WrittenAgain(string full) => _store.LastWritten(full, except: this) is { } last
+            && Stamp(full).Written > last + (IsOnShare(git.Root) ? ServerClock : ToolsWrite);
 
         void Changed(string full, string? was, string? skipped, DateTimeOffset keptAt, string? link = null)
         {

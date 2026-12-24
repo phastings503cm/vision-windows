@@ -117,6 +117,12 @@ public sealed partial class CheckpointStore
         lock (_lock) return _writers.GetValueOrDefault(full)?.Find(w => w.AtUtc >= sinceUtc && w.Turn != except.Key && (w.Sure || !sure));
     }
 
+    /// <summary>When another turn last wrote to a file for certain.</summary>
+    internal DateTime? LastWritten(string full, TurnRecorder except)
+    {
+        lock (_lock) return _writers.GetValueOrDefault(full)?.FindLast(w => w.Turn != except.Key && w.Sure)?.AtUtc;
+    }
+
     /// <summary>A command is about to run.</summary>
     internal void CommandBegins(TurnRecorder recorder, ShellSnapshot command)
     {

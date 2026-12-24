@@ -1122,6 +1122,32 @@ public sealed class ShellCheckpointTests : IDisposable
         Assert.False(File.Exists(made));
     }
 
+    [Fact]
+    public void WhatACommandWritesToAFileAfterAnotherChatsEditGoesBackOnlyWhenConfirmed()
+    {
+        Repository("");
+        var (app, made) = (_tools.Root["src/app.cs"], _tools.Root["made.lock"]);
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Add a line");
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("npm install left-pad"));
+        other.BeforeChange(app, "edit");
+        File.WriteAllText(app, "class App;\n// the other chat's\n");
+        other.Finish();
+        File.WriteAllText(app, "class App;\n// the other chat's\n// installed\n");
+        File.SetLastWriteTimeUtc(app, DateTime.UtcNow.AddSeconds(5)); // (some time after the edit)
+        File.WriteAllText(made, "left-pad\n");
+        Assert.Equal(2, _recorder.AfterShell(before, "run_shell_command").Count);
+
+        // Left out, the rewind would take the install back only in part, and not say so.
+        var plan = CheckpointRewind.Plan(_store, _recorder.Finish()!);
+        Assert.Equal("1 file it created is removed (made.lock).\n\n1 file changed since this turn (src/app.cs): rewinding it throws those later changes away.",
+            CheckpointRewind.Confirmation(plan, Root));
+        CheckpointRewind.Apply(_store, plan, includeConflicts: false);
+        Assert.EndsWith("installed\n", File.ReadAllText(app));
+        CheckpointRewind.Apply(_store, plan, includeConflicts: true);
+        Assert.Equal("class App;\n", File.ReadAllText(app));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
