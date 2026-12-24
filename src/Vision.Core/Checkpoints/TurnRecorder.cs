@@ -50,6 +50,8 @@ public sealed class TurnRecorder
     private string? _indexFile;
     /// <summary>The commit checked out before the turn's first command.</summary>
     private string? _firstHead;
+    /// <summary>Files known only by a commit made while a command ran: the command's, or somebody else's.</summary>
+    private readonly HashSet<string> _committed = new(PathComparer);
 
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -160,6 +162,8 @@ public sealed class TurnRecorder
         {
             var now = Look(full).Hash;
             if (was == now || (link is not null && LinkAt(full) == link) || IsAnothers(full, was)) return;
+            if (!before.Dirty.ContainsKey(full) && committed.Contains(full))
+                lock (_lock) _committed.Add(full);
             Add(new CheckpointFile { Path = full, Before = was, After = was, By = by, Skipped = skipped, KeptAt = keptAt, Link = link });
             found.Add(new FileChange(full, was is null ? FileChangeKind.Created : now is null ? FileChangeKind.Deleted : FileChangeKind.Modified));
             // (Of two turns' commands at work at once either may have done it: both list it, and the one that is done last asks before
@@ -362,9 +366,12 @@ public sealed class TurnRecorder
             foreach (var file in files)
             {
                 TakeAfter(file, keep: true);
-                // (What another turn wrote to it since is in there too, and would go with it: a rewind asks first.)
-                if (file is { Unchanged: false, Skipped: null, KeptAt: { } kept } && _store.FirstWritten(file.Path, kept.UtcDateTime, except: this, sure: false) is not null)
-                    lock (_lock) file.Late = true;
+                if (file is not { Unchanged: false, Skipped: null, KeptAt: { } kept }) continue;
+                // (What another turn wrote to it since is in there too, and would go with it: a rewind asks first. As it does for what was
+                // committed: a program in the background or the person may have done that while the command ran.)
+                var anothers = _store.FirstWritten(file.Path, kept.UtcDateTime, except: this, sure: false) is not null;
+                lock (_lock)
+                    if (anothers || _committed.Contains(file.Path)) file.Late = true;
             }
         }
         TurnCheckpoint snapshot = null!;

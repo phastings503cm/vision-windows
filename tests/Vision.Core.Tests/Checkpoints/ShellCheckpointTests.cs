@@ -847,31 +847,56 @@ public sealed class ShellCheckpointTests : IDisposable
     // MARK: What a command commits itself
 
     [Fact]
-    public void WhatACommandChangesAndCommitsGoesBackToBeforeTheTurn()
+    public void WhatACommandChangesAndCommitsGoesBackToBeforeTheTurnWhenConfirmed()
     {
         Repository("");
         var app = _tools.Root["src/app.cs"];
-        var old = File_("old.txt", "old\n");
+        var (old, notes) = (File_("old.txt", "old\n"), File_("notes.md", "one\n"));
         Git("add", ".");
         Git("commit", "-q", "-m", "old");
+        File.WriteAllText(notes, "not committed yet\n");
         Wait();
         var before = _recorder.BeforeShell(Root, Line("./release.sh"));
         File.WriteAllText(app, "class App2;\n");
+        File.WriteAllText(notes, "formatted\n");
         File.Delete(old);
         var made = File_("made.txt", "made\n");
         Git("add", ".");
         Git("commit", "-q", "-m", "release");
-        Assert.Equal(3, _recorder.AfterShell(before, "run_shell_command").Count);
+        Assert.Equal(4, _recorder.AfterShell(before, "run_shell_command").Count);
         // Another command of the turn changes them again: what the first one committed isn't how they were before the turn.
         var turn = GitTurn("./again.sh", () =>
         {
             File.WriteAllText(app, "class App3;\n");
             File.WriteAllText(made, "more\n");
         })!;
-        Assert.Equal(3, turn.Files.Count);
+        Assert.Equal(4, turn.Files.Count);
+        Assert.Equal(("class App3;\n", "more\n"), (File.ReadAllText(app), File.ReadAllText(made)));
+        Assert.Equal("not committed yet\n", File.ReadAllText(notes)); // (which git listed before)
+        CheckpointRewind.Apply(_store, CheckpointRewind.Plan(_store, turn), includeConflicts: true);
         Assert.Equal("class App;\n", File.ReadAllText(app));
         Assert.Equal("old\n", File.ReadAllText(old));
         Assert.False(File.Exists(made));
+    }
+
+    [Fact]
+    public void WhatIsCommittedWhileACommandRunsGoesBackOnlyWhenConfirmed()
+    {
+        Repository("");
+        var (app, version, coverage) = (_tools.Root["src/app.cs"], _tools.Root["VERSION"], _tools.Root["coverage.txt"]);
+        var turn = GitTurn("npm test", () =>
+        {
+            // (A release the turn before left at work in the background, or the person's own in a terminal.)
+            File.WriteAllText(app, "class App2;\n");
+            File.WriteAllText(version, "2\n");
+            Git("add", ".");
+            Git("commit", "-q", "-m", "release");
+            File.WriteAllText(coverage, "90 %\n");
+        })!;
+        Assert.False(File.Exists(coverage));
+        Assert.Equal(("class App2;\n", "2\n"), (File.ReadAllText(app), File.ReadAllText(version)));
+        Assert.Equal(2, CheckpointRewind.Plan(_store, turn).Conflicts.Count);
+        Git("diff", "--exit-code");
     }
 
     [Theory]

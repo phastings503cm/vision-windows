@@ -36,7 +36,8 @@ public sealed class CheckpointFile
     /// <summary>Not text: no line diff. Windows only.</summary>
     public bool Binary { get; set; }
     /// <summary>Changed after its turn had ended (a background agent or command of that turn), or by another turn as well while this one was
-    /// at work: what it left can't be told apart from a later edit, so rewinding it asks first. Windows only.</summary>
+    /// at work, or in a commit made meanwhile, by whomever: what it left can't be told apart from a later edit, so rewinding it asks
+    /// first. Windows only.</summary>
     public bool? Late { get; set; }
     /// <summary>When it held <see cref="Before"/> (null in older records): turns that touched one file while a background agent of another
     /// did follow each other by this. Windows only.</summary>
