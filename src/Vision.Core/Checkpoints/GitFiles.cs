@@ -31,8 +31,8 @@ public sealed class ShellSnapshot
     /// <summary>Git's index as it was before the command: what each file it had checked looked like (<see cref="GitFiles.Touched"/>).
     /// Null when it couldn't be read.</summary>
     public GitIndex? Index { get; init; }
-    /// <summary>When this was taken: the command had not begun.</summary>
-    public DateTime TakenAtUtc { get; } = DateTime.UtcNow;
+    /// <summary>When git began to be asked: what is written from then on may be missing here, though the command hasn't begun.</summary>
+    public DateTime TakenAtUtc { get; init; } = DateTime.UtcNow;
     /// <summary>Full path → what was there before the command, for files git listed as changed (and those that links among them lead to).</summary>
     public IReadOnlyDictionary<string, HeldFile> Dirty { get; init; } = new Dictionary<string, HeldFile>();
     /// <summary>Full path → what was there, for the files the call itself names (and those that links among them lead to).</summary>

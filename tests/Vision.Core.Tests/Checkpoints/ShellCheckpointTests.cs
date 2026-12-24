@@ -1078,6 +1078,25 @@ public sealed class ShellCheckpointTests : IDisposable
     }
 
     [Fact]
+    public async Task WhatAnotherChatWritesWhileGitIsAskedBeforeACommandIsntTheCommands()
+    {
+        var files = Enumerable.Range(0, 500).Select(i => File_($"src/f{i}.cs", $"class F{i};\n")).ToList();
+        Repository("");
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Rename them");
+        Wait();
+        _recorder.Release(_recorder.BeforeShell(Root, Line("ls"))!); // (what is asked only once is known by now)
+        var asked = Task.Run(() => _recorder.BeforeShell(Root, Line("ls src")));
+        await Task.Delay(10);
+        foreach (var file in files.TakeWhile(_ => !asked.IsCompleted))
+        {
+            other.BeforeChange(file, "edit");
+            File.AppendAllText(file, "// more\n");
+        }
+        Assert.Empty(_recorder.AfterShell(await asked, "run_shell_command"));
+        Assert.Empty(CheckpointRewind.Plan(_store, other.Finish()!).Conflicts);
+    }
+
+    [Fact]
     public void WhatACommandHadChangedWhenAnotherChatWroteToTheFileIsStillTheCommands()
     {
         Repository("");

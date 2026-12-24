@@ -115,6 +115,7 @@ public sealed class TurnRecorder
     public ShellSnapshot? BeforeShell(string workspace, ShellCommandLine? command = null)
     {
         var root = RepoRoot(workspace);
+        var began = DateTime.UtcNow;
         var listing = new Lazy<GitListing?>(() => root is null ? null : GitFiles.Listing(root));
         // Whether git finds what the command changes. Where it can't, the folders it names are kept file by file as well.
         var git = command is { Background: true } || listing.Value is not { } all || all.Changed.Count > GitFiles.MaxDirtyFiles ? null : all;
@@ -125,7 +126,7 @@ public sealed class TurnRecorder
         foreach (var full in git.Changed) Keep(full, dirty, named);
         var head = GitFiles.Head(git.Root);
         lock (_lock) _firstHead ??= head;
-        return Open(new ShellSnapshot { Git = git, Head = head, Conversion = Conversion(git.Root), Index = GitFiles.ReadIndex(IndexFile(git.Root)), Dirty = dirty, Named = named, By = by });
+        return Open(new ShellSnapshot { Git = git, Head = head, Conversion = Conversion(git.Root), Index = GitFiles.ReadIndex(IndexFile(git.Root)), Dirty = dirty, Named = named, By = by, TakenAtUtc = began });
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
