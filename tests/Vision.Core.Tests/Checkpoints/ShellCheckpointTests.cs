@@ -1016,6 +1016,24 @@ public sealed class ShellCheckpointTests : IDisposable
         Git("diff", "--exit-code");
     }
 
+    [Fact]
+    public void WhatABackgroundCommandHadGitBringInIsntOneItCreated()
+    {
+        var (app, wizard) = Branches();
+        var log = _tools.Root["serve.log"];
+        Wait();
+        var before = _recorder.BeforeShell(Root, Line("git checkout -q feature && sed -i s/class/struct/ src/app.cs src/wizard.cs && ./serve.sh > serve.log", background: true))!;
+        Git("checkout", "-q", "feature");
+        File.WriteAllText(app, "struct Mine;\n");
+        File.WriteAllText(wizard, "struct Wizard;\n");
+        File.WriteAllText(log, "listening\n");
+        Assert.Equal(new FileChange(log, FileChangeKind.Created), Assert.Single(_recorder.AfterBackground(before)));
+        // (Git isn't asked about a command that goes on in the background, so nobody can say what they held in between.)
+        Rewind(_recorder.Finish()!);
+        Assert.Equal(("struct Mine;\n", "struct Wizard;\n"), (File.ReadAllText(app), File.ReadAllText(wizard)));
+        Assert.False(File.Exists(log));
+    }
+
     [Theory]
     [InlineData("--hard")]
     [InlineData("--mixed")] // (leaves them as they are)

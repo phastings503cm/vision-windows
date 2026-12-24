@@ -126,12 +126,12 @@ public sealed class TurnRecorder
         var git = command is { Background: true } || listing.Value is not { } all || all.Changed.Count > GitFiles.MaxDirtyFiles ? null : all;
         var by = command?.By ?? "";
         var named = Held(command is null ? [] : ShellTargets.Of(command with { Folder = Spelled(command.Folder) ?? command.Folder }, () => listing.Value, git is not null));
-        if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Named = named, By = by });
+        if (git is null) return named.Count == 0 ? null : Open(new ShellSnapshot { Within = root, Head = root is null ? null : GitFiles.Head(root), Named = named, By = by });
         var dirty = new Dictionary<string, HeldFile>(PathComparer);
         foreach (var full in git.Changed) Keep(full, dirty, named);
         var head = GitFiles.Head(git.Root);
         lock (_lock) _firstHead ??= head;
-        return Open(new ShellSnapshot { Git = git, Head = head, Conversion = Conversion(git.Root), Index = GitFiles.ReadIndex(IndexFile(git.Root)), Dirty = dirty, Named = named, By = by, TakenAtUtc = began });
+        return Open(new ShellSnapshot { Git = git, Within = git.Root, Head = head, Conversion = Conversion(git.Root), Index = GitFiles.ReadIndex(IndexFile(git.Root)), Dirty = dirty, Named = named, By = by, TakenAtUtc = began });
     }
 
     /// <summary>After a shell command: every file git lists whose content moved since <paramref name="before"/>, and every file it
@@ -484,7 +484,7 @@ public sealed class TurnRecorder
 
     /// <summary>What HEAD's log says when the command may have moved it (it can't without git writing a new index).</summary>
     private IReadOnlyList<(string, string)> HeadLog(ShellSnapshot before) =>
-        before.Git is { Root: var root } && IndexFile(root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc ? GitFiles.HeadLog(root) : [];
+        before.Within is { } root && IndexFile(root) is { } index && Stamp(index).Written != before.Index?.WrittenUtc ? GitFiles.HeadLog(root) : [];
 
     /// <param name="elsewhere">Where the command took HEAD, when that is asked for elsewhere too.</param>
     private List<FileChange> NamedChanges(ShellSnapshot before, string by, Lazy<GitMove?>? elsewhere = null)
@@ -496,7 +496,7 @@ public sealed class TurnRecorder
             var now = Look(full);
             if (now.Hash == held.Hash || held.IsUnknown) continue;
             if (held.Link is not null && LinkAt(full) == held.Link) continue; // (the file it leads to changed)
-            if (elsewhere.Value?.Files.Contains(full) == true) continue; // (a checkout brought in another first: git is asked what it held)
+            if (elsewhere.Value?.Files.Contains(full) == true) continue; // (a checkout brought in another first: git is asked what it held, or nobody)
             var was = EarliestHeld(full) ?? held;
             Add(new CheckpointFile { Path = full, Before = was.Hash, After = was.Hash, By = by, Skipped = was.Skipped, KeptAt = was.At, Link = was.Link });
             // (One that can't be read just now is still there.)

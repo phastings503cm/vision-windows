@@ -24,6 +24,8 @@ public sealed class ShellSnapshot
     public string? RepoRoot => Git?.Root;
     /// <summary>What git said of that repository before the command.</summary>
     public GitListing? Git { get; init; }
+    /// <summary>The repository it runs in, also when git isn't asked what it changed (it goes on in the background).</summary>
+    public string? Within { get; init; }
     /// <summary>The commit checked out before the command (null = none yet).</summary>
     public string? Head { get; init; }
     /// <summary>How git wrote files out before the turn's commands (null = git couldn't say).</summary>
@@ -523,7 +525,7 @@ public static class GitFiles
     /// <summary>The last step that took HEAD elsewhere than a commit of the command's own does; null when there was none.</summary>
     public static GitMove? Moved(ShellSnapshot before, IReadOnlyList<(string Commit, string How)> log)
     {
-        if (before is not { Git.Root: var root, Head: { } head }) return null;
+        if (before is not { Within: { } root, Head: { } head }) return null;
         foreach (var (commit, how) in log)
         {
             if (commit == head) return null;
