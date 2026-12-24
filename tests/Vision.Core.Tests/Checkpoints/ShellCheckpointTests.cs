@@ -1129,19 +1129,26 @@ public sealed class ShellCheckpointTests : IDisposable
     [Fact]
     public async Task WhatAnotherChatWritesWhileGitIsAskedBeforeACommandIsntTheCommands()
     {
-        var files = Enumerable.Range(0, 500).Select(i => File_($"src/f{i}.cs", $"class F{i};\n")).ToList();
         Repository("");
-        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Rename them");
+        var (app, slow) = (_tools.Root["src/app.cs"], File_("z.dat", "z\n"));
+        var (asked, wait) = (_tools.Root[".git/asked"], _tools.Root[".git/wait"]);
+        // (Git reads z.dat through this, once it has looked at the files before it.)
+        Git("config", "filter.slow.clean", "touch .git/asked; while test -e .git/wait; do sleep 0.1; done; cat");
+        File_(".gitattributes", "z.dat filter=slow\n");
+        Git("add", ".");
+        Git("commit", "-q", "-m", "slow");
+        var other = new TurnRecorder(_store, "chat-2", "turn-2", Root, "Add a line");
         Wait();
-        _recorder.Release(_recorder.BeforeShell(Root, Line("ls"))!); // (what is asked only once is known by now)
-        var asked = Task.Run(() => _recorder.BeforeShell(Root, Line("ls src")));
-        await Task.Delay(10);
-        foreach (var file in files.TakeWhile(_ => !asked.IsCompleted))
-        {
-            other.BeforeChange(file, "edit");
-            File.AppendAllText(file, "// more\n");
-        }
-        Assert.Empty(_recorder.AfterShell(await asked, "run_shell_command"));
+        File.SetLastWriteTimeUtc(slow, DateTime.UtcNow.AddMinutes(-1)); // (another date than git knows: it has to read it)
+        File.Delete(asked);
+        File.WriteAllText(wait, "");
+        var listing = Task.Run(() => _recorder.BeforeShell(Root, Line("ls src")));
+        for (var i = 0; i < 400 && !File.Exists(asked); i++) await Task.Delay(50);
+        Assert.True(File.Exists(asked));
+        other.BeforeChange(app, "edit");
+        File.AppendAllText(app, "// more\n");
+        File.Delete(wait);
+        Assert.Empty(_recorder.AfterShell(await listing, "run_shell_command"));
         Assert.Empty(CheckpointRewind.Plan(_store, other.Finish()!).Conflicts);
     }
 
