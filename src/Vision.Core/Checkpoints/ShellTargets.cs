@@ -10,10 +10,10 @@ namespace Vision.Core;
 // variable, `Get-ChildItem … | Remove-Item`, `find -delete`.
 //
 // A folder deleted, moved or copied over is kept file by file, up to a limit: a bigger one is left alone, as is one git ignores
-// as a whole (build output, node_modules), which is never looked at. In a repository only the files git ignores one by one are
-// looked for in a folder, since git knows the rest — if it is asked about the command at all, and unless the folder belongs to a
-// repository of its own. What git ignores is read from the one listing made before the command (GitListing), however many
-// folders it names.
+// as a whole (build output, node_modules), which is never looked at. So is a move whose files don't all fit: with some of them
+// put back, a project would lie in two folders. In a repository only the files git ignores one by one are looked for in a
+// folder, since git knows the rest — if it is asked about the command at all, and unless the folder belongs to a repository of
+// its own. What git ignores is read from the one listing made before the command (GitListing), however many folders it names.
 
 /// <summary>A command line about to run: where, in which shell, and the tool that runs it.</summary>
 /// <param name="Background">It keeps running after its call has answered: nobody can say when it is done, so git isn't asked
@@ -46,9 +46,10 @@ public static class ShellTargets
     {
         if (command.Text.Length > MaxCommandLength) return [];
         var files = new HashSet<string>(TurnRecorder.PathComparer);
+        var transfers = new List<ShellTransfer>();
         try
         {
-            foreach (var edit in ShellEdits.OnDisk(command.Text, command.Folder, command.Kind))
+            foreach (var edit in ShellEdits.OnDisk(command.Text, command.Folder, command.Kind, transfers))
             {
                 if (!Path.IsPathFullyQualified(edit.Path)) continue;
                 var room = new Room(0, MaxBytes);
@@ -60,6 +61,12 @@ public static class ShellTargets
                     var found = !Directory.Exists(path) ? [path] : edit.Operation == FileEditOperation.Deleted ? Inside(path, git?.Invoke(), gitFindsTheRest, room) : null;
                     if (found is not null) files.UnionWith(found);
                 }
+            }
+            foreach (var (to, moved) in transfers)
+            {
+                if (moved is not null && files.Count + moved.Count <= MaxFiles) files.UnionWith(moved.Where(Path.IsPathFullyQualified));
+                // (What the command then writes to there isn't one it creates: it may be all there is of a file it moved.)
+                else files.RemoveWhere(file => IsIn(file, to) && !Path.Exists(file));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
